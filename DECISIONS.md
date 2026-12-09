@@ -163,3 +163,11 @@ This file records the important technical and design decisions, with the reasons
 - Reason: The owner reported on v0.1.1 (2026-12-10) that the gate asked for auto-start again on every launch. The cause was verified in code: `_autoStartConfirmed` was kept only in memory for one launch. Persisting it is the only fix, because auto-start has no system state the app can query.
 - Alternatives considered: Keep it in memory and ask again on every launch (rejected by the owner: he already enabled it); store it in the ledger JsonStore (rejected: the gate should not depend on the ledger store, and SharedPreferences is already a dependency).
 - Related requirements: R-021, R-030
+
+### D-018: Single-manager only — no two-manager model
+- Date: 2026-12-10
+- Status: Active
+- Decision: Paradise-Flutter has ONE owner/manager only. The old Paradise two-manager model (old R-003: each manager with solo and joint records, solo records visible to the other only by explicit consent) does not apply and is not rebuilt. No second manager, no roles, no permissions, no solo/shared record visibility, no consent flow for a second manager. The data model is a plain single-owner model. Do not build any two-manager logic.
+- Reason: The owner confirmed on 2026-12-10 that the app is single-manager only.
+- Alternatives considered: Carry over the old two-manager model (rejected by the owner: single-manager only).
+- Related requirements: old R-003 (not carried over; superseded by this decision)
