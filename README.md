@@ -18,7 +18,7 @@ The single owner of Paradise: a real estate manager who tracks properties, trans
 
 ## Current status
 
-The live status is in `STATUS.md`. In one line: Building — documentation system done, SMS engine logic ported and tested, Supabase project and core schema created, Supabase wired into the app, Phase 3 (persistent sync outbox, automatic upload trigger, background service, notifications) done, Phase 4 (PIN authentication) done, v0.1.4 in release.
+The live status is in `STATUS.md`. In one line: Building — documentation system done, SMS engine logic ported and tested, Supabase project and core schema created, Supabase wired into the app, Phase 3 (persistent sync outbox, automatic upload trigger, background service, notifications) done, Phase 4 (PIN authentication) done, Phase 5 (Properties / Transactions / Accounting) done, v0.2.0 in release.
 
 ## How to run it
 
@@ -55,6 +55,7 @@ Paradise-flutter/
 ├── lib/             Dart source code
 │   ├── sms/         SMS parsing and bank detection
 │   ├── accounting/  Ledger, accounts and money rules
+│   ├── phase5/      Properties, deals, obligations, assets, journal, TGJU prices
 │   ├── supabase/    Supabase client, bootstrap after the permission gate, outbox upload
 │   ├── auth/        PIN authentication (setup/lock screens, salted PBKDF2 hash)
 │   ├── sync/        Sync outbox queue model, persistent store, payloads, upload trigger
