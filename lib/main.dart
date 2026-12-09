@@ -7,15 +7,50 @@
 // Bank detection works from the SMS body alone; the sender is never
 // required — see lib/sms/bank_detector.dart.
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
-import 'pages/bank_accounts_page.dart';
-import 'permissions/permission_gate.dart';
-import 'supabase/supabase_bootstrap.dart';
-import 'ui/paradise_theme.dart';
+import 'package:paradise/notifications/paradise_notifications.dart';
+import 'package:paradise/pages/bank_accounts_page.dart';
+import 'package:paradise/permissions/permission_gate.dart';
+import 'package:paradise/supabase/supabase_bootstrap.dart';
+import 'package:paradise/supabase/supabase_service.dart';
+import 'package:paradise/sync/persistent_outbox.dart';
+import 'package:paradise/sync/sync_scheduler.dart';
+import 'package:paradise/ui/paradise_theme.dart';
 
-void main() {
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  // The durable sync outbox (R-019, D-019): load the queue the
+  // previous launch left behind before the app starts, so nothing
+  // queued offline is ever lost across a restart. A failed load
+  // keeps the in-memory queue; the ledger snapshot rebuilds it.
+  try {
+    await PersistentOutbox.init();
+  } catch (_) {
+    // The app still opens offline with an empty in-memory queue.
+  }
+  // The automatic upload trigger (R-019, D-019): the scheduler
+  // uploads the outbox whenever connectivity returns and whenever a
+  // local change lands while online. It only starts listening inside
+  // SupabaseBootstrap — after the permission gate passes — so no
+  // sync starts before all four permissions are granted (R-021).
+  SyncUploadScheduler.configure(
+    upload: () =>
+        SupabaseService.instance.uploadOutbox(PersistentOutbox.instance),
+  );
+  // Repeated sync failure (R-020): when an entry reaches 3 failed
+  // attempts, tell the owner. The entry stays queued; nothing is
+  // lost. The hook never throws into the uploader.
+  SupabaseService.instance.onRepeatedSyncFailure = (failedCount) {
+    unawaited(
+      ParadiseNotifications.instance.showSyncProblem(
+        failedCount: failedCount,
+      ),
+    );
+  };
   runApp(const ParadiseApp());
 }
 
@@ -46,10 +81,22 @@ class ParadiseApp extends StatelessWidget {
       // until the owner has granted ALL permissions. BankAccountsPage
       // — and its SMS scanning — is only mounted after the gate passes.
       // Supabase is initialized inside the gate (D-009), so no sync
-      // ever starts before all permissions are granted.
-      home: const PermissionGate(
-        child: SupabaseBootstrap(child: BankAccountsPage()),
+      // ever starts before all permissions are granted. The shared
+      // persistent outbox is handed to the bootstrap, so the queued
+      // changes upload at the first opportunity after the background
+      // connect succeeds (R-019). Not const: the shared outbox is
+      // read at build time, after main() loaded it.
+      home: PermissionGate(
+        child: SupabaseBootstrap(
+          outbox: _sharedOutbox,
+          child: const BankAccountsPage(),
+        ),
       ),
     );
   }
 }
+
+/// The shared durable outbox. [PersistentOutbox.init] in main() loads
+/// the saved queue into this instance before runApp; reading
+/// [PersistentOutbox.instance] here returns that same instance.
+PersistentOutbox get _sharedOutbox => PersistentOutbox.instance;
