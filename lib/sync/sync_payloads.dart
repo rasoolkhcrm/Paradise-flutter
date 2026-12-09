@@ -1,0 +1,175 @@
+// Sync payloads — turns local ledger rows into the exact JSON the
+// sync-ingest Edge Function accepts (R-019, D-012, D-019).
+//
+// The function validates every entry strictly before writing
+// anything, so these builders must produce exactly its shape:
+// - entity 'bank_account': payload {id, bank_name,
+//   account_number_last4, balance_rial}; entity_id is a uuid.
+// - entity 'transaction': payload {id, bank_account_id, amount_rial,
+//   balance_rial, direction, sms_hash, occurred_at}; entity_id is a
+//   uuid; amount_rial is non-zero; direction is 'in'/'out'.
+// Any extra or missing key rejects the whole request with 400.
+//
+// Local ids are NOT uuids (the ledger uses deterministic ids like
+// 'acc-<sha256>' and 'doc-<sha256>'), so [syncUuidForLocalId] maps
+// each local id to one stable uuid: the same local row always maps to
+// the same uuid, so a re-sent account upserts instead of duplicating
+// and a re-sent transaction is skipped by its sms_hash.
+//
+// Amounts are signed Rial, exactly as stored locally: positive is
+// money in, negative is money out (see ParsedTransaction). The signed
+// amount is sent as-is; the direction is derived from its sign.
+// Display converts Rial to Toman elsewhere; nothing here divides.
+//
+// This file is pure Dart (no Flutter imports) so it can be
+// unit-tested with `dart test`.
+
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:crypto/crypto.dart';
+import 'package:paradise/accounting/accounting_models.dart';
+import 'package:paradise/accounting/ledger_store.dart';
+import 'package:paradise/sync/sync_outbox.dart';
+
+/// The uuid format the Edge Function requires (copied from
+/// supabase/functions/sync-ingest/index.ts, UUID_RE).
+final RegExp syncUuidPattern = RegExp(
+  r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
+);
+
+/// Maps a local ledger id to one stable uuid, deterministically.
+///
+/// The uuid is the first 16 bytes of the SHA-256 of the local id,
+/// with the version nibble set to 5 and the variant bits set, so the
+/// result is a well-formed uuid. The same local id always maps to the
+/// same uuid on every device and every launch, which is what makes
+/// re-sends idempotent: the server upserts the account by id and
+/// skips the transaction by sms_hash. A random uuid per enqueue would
+/// create a new server row on every retry instead.
+String syncUuidForLocalId(String localId) {
+  final digest = sha256.convert(utf8.encode(localId)).bytes;
+  final bytes = Uint8List.fromList(digest.sublist(0, 16));
+  // Version 5 (name-based, SHA-1 family — here SHA-256 truncated,
+  // the version nibble only marks the derivation scheme).
+  bytes[6] = (bytes[6] & 0x0f) | 0x50;
+  // Variant 10xx (RFC 4122).
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  final hex = bytes
+      .map((b) => b.toRadixString(16).padLeft(2, '0'))
+      .join();
+  return '${hex.substring(0, 8)}-${hex.substring(8, 12)}-'
+      '${hex.substring(12, 16)}-${hex.substring(16, 20)}-'
+      '${hex.substring(20, 32)}';
+}
+
+/// The last four digits of a card or account number, or null when
+/// there are no four digits to show. The Edge Function accepts only
+/// null or exactly four digits for account_number_last4.
+String? last4Digits(String cardNumber, String accountNumber) {
+  final digits = (cardNumber.isNotEmpty ? cardNumber : accountNumber)
+      .replaceAll(RegExp(r'\D'), '');
+  if (digits.length < 4) {
+    return null;
+  }
+  return digits.substring(digits.length - 4);
+}
+
+/// The sync-ingest payload for one bank account. The balance is the
+/// ledger sum in Rial; it is sent as-is and never converted to Toman.
+///
+/// Throws [ArgumentError] when the account cannot be a valid server
+/// row (empty bank name, negative balance), so a bad row is never
+/// queued — a queued bad row would reject the whole upload batch.
+Map<String, dynamic> bankAccountSyncPayload(BankAccount account) {
+  if (account.bankName.trim().isEmpty) {
+    throw ArgumentError('Bank account has no bank name: ${account.id}');
+  }
+  if (account.balanceRial < 0) {
+    throw ArgumentError(
+      'Bank account has a negative balance: ${account.id}',
+    );
+  }
+  return {
+    'id': syncUuidForLocalId(account.id),
+    'bank_name': account.bankName,
+    'account_number_last4': last4Digits(
+      account.cardNumber,
+      account.accountNumber,
+    ),
+    'balance_rial': account.balanceRial,
+  };
+}
+
+/// The sync-ingest payload for one ledger transaction document.
+/// Only kind == 'transaction' documents sync: opening documents only
+/// carry the balance the account upsert already sends, and adjustment
+/// documents only move the balance to a stated value the account
+/// upsert also sends — syncing either would double-count the money.
+///
+/// [smsHash] is the dedup key the server uses: the document id
+/// itself ('doc-<sha256 of sender|date|body>'), unique per SMS and
+/// stable across retries, so a re-sent SMS is skipped, never
+/// duplicated. The amount is signed Rial (positive in, negative out)
+/// and the direction follows its sign.
+///
+/// Throws [ArgumentError] when the document cannot be a valid server
+/// row (wrong kind, zero amount), so a bad row is never queued.
+Map<String, dynamic> transactionSyncPayload(
+  LedgerDocument doc, {
+  required String smsHash,
+}) {
+  if (doc.kind != 'transaction') {
+    throw ArgumentError(
+      'Only transaction documents sync, got kind ${doc.kind}: ${doc.id}',
+    );
+  }
+  if (doc.amountRial == 0) {
+    throw ArgumentError('Transaction amount is zero: ${doc.id}');
+  }
+  final occurredMillis = doc.smsDateMillis ?? doc.createdAtMillis;
+  return {
+    'id': syncUuidForLocalId(doc.id),
+    'bank_account_id': syncUuidForLocalId(doc.accountId),
+    'amount_rial': doc.amountRial,
+    'balance_rial': doc.statedBalanceRial,
+    'direction': doc.amountRial > 0 ? 'in' : 'out',
+    'sms_hash': smsHash,
+    'occurred_at': DateTime.fromMillisecondsSinceEpoch(
+      occurredMillis,
+      isUtc: true,
+    ).toIso8601String(),
+  };
+}
+
+/// Builds the outbox entry that uploads one bank account. The entry
+/// id is queue-local and deterministic ('sync-acc-<local id>'), so
+/// re-enqueueing the same account replaces its payload instead of
+/// queueing a second entry (see [SyncOutbox.upsert]). The entity_id
+/// is the stable uuid the Edge Function requires.
+OutboxEntry bankAccountOutboxEntry(BankAccount account) {
+  final entityId = syncUuidForLocalId(account.id);
+  return OutboxEntry(
+    id: 'sync-acc-${account.id}',
+    entity: 'bank_account',
+    entityId: entityId,
+    payloadJson: jsonEncode(bankAccountSyncPayload(account)),
+    createdAtMillis: DateTime.now().millisecondsSinceEpoch,
+  );
+}
+
+/// Builds the outbox entry that uploads one transaction document.
+/// The sms_hash is the document id: it is unique per SMS and stable
+/// across retries, so the server skips a re-sent SMS.
+OutboxEntry transactionOutboxEntry(LedgerDocument doc) {
+  final entityId = syncUuidForLocalId(doc.id);
+  return OutboxEntry(
+    id: 'sync-tx-${doc.id}',
+    entity: 'transaction',
+    entityId: entityId,
+    payloadJson: jsonEncode(
+      transactionSyncPayload(doc, smsHash: doc.id),
+    ),
+    createdAtMillis: DateTime.now().millisecondsSinceEpoch,
+  );
+}
