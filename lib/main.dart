@@ -13,12 +13,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'package:paradise/auth/pin_lock.dart';
+import 'package:paradise/notifications/due_alerts.dart';
 import 'package:paradise/notifications/paradise_notifications.dart';
 import 'package:paradise/pages/home_shell.dart';
 import 'package:paradise/permissions/permission_gate.dart';
 import 'package:paradise/supabase/supabase_bootstrap.dart';
 import 'package:paradise/supabase/supabase_service.dart';
 import 'package:paradise/sync/persistent_outbox.dart';
+import 'package:paradise/sync/photo_upload.dart';
+import 'package:paradise/sync/sync_coordinator.dart';
 import 'package:paradise/sync/sync_scheduler.dart';
 import 'package:paradise/ui/paradise_theme.dart';
 
@@ -33,14 +36,31 @@ Future<void> main() async {
   } catch (_) {
     // The app still opens offline with an empty in-memory queue.
   }
-  // The automatic upload trigger (R-019, D-019): the scheduler
-  // uploads the outbox whenever connectivity returns and whenever a
-  // local change lands while online. It only starts listening inside
-  // SupabaseBootstrap — after the permission gate passes — so no
-  // sync starts before all four permissions are granted (R-021).
+  // The durable photo upload queue (R-017, old R-040, D-030): photos
+  // picked offline wait here until the device is online again.
+  try {
+    await PhotoUploadQueue.init();
+  } catch (_) {
+    // The app still opens; photos queue in memory for this launch.
+  }
+  // Due-alert notification record (old R-104, D-032): which dues
+  // were already notified today, so the bell notifies once a day.
+  try {
+    await DueAlertService.init();
+  } catch (_) {
+    // The app still opens; dues notify in memory for this launch.
+  }
+  // The sync coordinator (R-017, D-029): one run uploads the
+  // outbox, pulls the server snapshot, and drains the photo queue.
+  // The automatic upload trigger (R-019, D-019) IS the coordinator:
+  // the scheduler calls syncNow whenever connectivity returns and
+  // whenever a local change lands while online. It only starts
+  // listening inside SupabaseBootstrap — after the permission gate
+  // passes — so no sync starts before all four permissions are
+  // granted (R-021).
+  SyncCoordinator.configure(outbox: PersistentOutbox.instance);
   SyncUploadScheduler.configure(
-    upload: () =>
-        SupabaseService.instance.uploadOutbox(PersistentOutbox.instance),
+    upload: () => SyncCoordinator.instance.syncNow(),
   );
   // Repeated sync failure (R-020): when an entry reaches 3 failed
   // attempts, tell the owner. The entry stays queued; nothing is
@@ -100,6 +120,11 @@ class ParadiseApp extends StatelessWidget {
         child: PinLock(
           child: SupabaseBootstrap(
             outbox: _sharedOutbox,
+            // The post-connect upload IS the sync coordinator
+            // (D-029): upload, then pull, then the photo drain —
+            // so a fresh connect also brings the server state to
+            // this device.
+            uploadOutbox: (_) => SyncCoordinator.instance.syncNow(),
             child: const HomeShell(),
           ),
         ),
