@@ -16,7 +16,7 @@ Goal: Documentation system, project skeleton, and release pipeline in place.
 - [x] Create the core database schema in the new project: bank_accounts, transactions, sync_outbox, RLS enabled (R-023) — applied and verified 2026-12-10, migration supabase/migrations/20261210000001_core_schema.sql
 - [x] Wire Supabase into the Flutter app, initialized after the permission gate (R-022) — lib/supabase/, verified 2026-12-10: analyze 0 errors, test 110/110 passed
 - [x] Create the Flutter app skeleton with package name `paradise` (R-001) — Android and Windows runners generated with `flutter create` 2026-12-10, verified with Flutter 3.50.2
-- [ ] Add the GitHub Actions release workflow (only Windows Portable x64 and Android APK ARMv8, version in filename) (R-005) — updated 2026-12-10 (dart-define values, Flutter 3.50.2, release signing, versionCode check), first run pending the v0.1.0 tag
+- [x] Add the GitHub Actions release workflow (only Windows Portable x64 and Android APK ARMv8, version in filename) (R-005) — first run 2026-12-10 failed on the Windows `unzip` problem, fixed, second run (48410573541) succeeded and published v0.1.0
 - [x] Add the secure sync write path: Edge Function sync-ingest deployed and verified end-to-end, migration 20261210000002 applied (R-019, R-023, D-012)
 - [x] Add in-place upgrade support: one release signing key (GitHub Actions secrets), versionCode check in the workflow, user data outside the app folder, local schema migrations (R-027, D-014)
 - [x] Push the project to rasoolkhcrm/Paradise-flutter, branch main (R-007) — verified on GitHub 2026-12-10: all 38 files present
@@ -64,8 +64,8 @@ Goal: The same data on Android and Windows, with public sharing.
 ### Phase 7: Release (v0.1.0)
 Goal: First release of Paradise-Flutter.
 
-- [ ] Full test pass on Android and Windows (R-003)
-- [ ] Release v0.1.0 with only two artifacts: Windows Portable x64 and Android APK ARMv8 (R-005, R-026) — everything ready, tag not yet pushed
+- [ ] Full test pass on Android and Windows (R-003) — v0.1.0 built and published, but not yet installed and tried on a real phone and PC
+- [x] Release v0.1.0 with only two artifacts: Windows Portable x64 and Android APK ARMv8 (R-005, R-026) — published 2026-12-10, run 48410573541
 
 ## Ideas parking lot
 
