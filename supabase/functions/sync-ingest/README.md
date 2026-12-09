@@ -9,7 +9,9 @@ the service_role key, which bypasses Row Level Security.
 
 - Accepts `POST { entries: [{ entity, entity_id, payload }] }` with an
   `Authorization: Bearer <anon key>` header.
-- `entity` must be `bank_account` or `transaction`.
+- `entity` must be `bank_account` or `transaction`, or one of the
+  Phase 5 entities (D-023): `property`, `person`, `deal`,
+  `obligation`, `personal_asset`, `journal_entry`, `trash_record`.
 - Every entry is validated **before** anything is written. Any invalid
   entry rejects the whole request with `400` and nothing is applied.
 - `bank_account` entries are upserted by `id`.
@@ -20,7 +22,52 @@ the service_role key, which bypasses Row Level Security.
   because a re-sent entry carries the same `id` and would violate
   the primary key first (fixed 2026-12-10 after an end-to-end test
   returned 500 on a re-send).
+- Phase 5 entries are upserted by `id` (properties, people, deals,
+  obligations, personal assets, journal entries, trash records),
+  in dependency order. A journal entry must be a balanced
+  double-entry (debits equal credits, both positive, every line
+  one-sided) or the whole request is rejected. A deal's
+  `property_id` and an obligation's / journal entry's `deal_id`
+  must exist in the database or in the same batch, or the whole
+  request is rejected.
 - Returns JSON `{ applied, skipped, errors }`.
+
+### Validation rules (Phase 5)
+
+`property` payload: `id` uuid; `code` non-empty text; `type` one of
+apartment/house/land/shop/office/garden/other; `purpose` sale/rent;
+`status` available/sold/rented/archived; money fields integers >= 0
+or null; `photo_urls` an array of text; `created_at`/`updated_at`
+ISO timestamps.
+
+`person` payload: `id` uuid; `name` non-empty text; `phone`/`role`/
+`notes` text; timestamps ISO.
+
+`deal` payload: `id` uuid; `property_id` uuid or null;
+`kind` buy/sell/rent; `final_price_rial` and
+`total_commission_rial` integers >= 0; `status`
+draft/active/completed/cancelled; `receipts` an array whose amounts
+are positive integers; `completed_at` ISO or null.
+
+`obligation` payload: `id` uuid; `kind` cheque/installment/debt;
+`title` non-empty; `amount_rial` positive integer; `paid_rial`
+between 0 and `amount_rial`; `due_date` ISO; `deal_id` uuid or null;
+`status` pending/partial/settled/bounced.
+
+`personal_asset` payload: `id` uuid; `kind` gold/coin/dollar/cash/
+other; `name` non-empty; `amount` a number >= 0;
+`purchase_price_rial` and `estimated_sale_price_rial` integers >= 0
+or null; `purchase_at` ISO or null.
+
+`journal_entry` payload: `id` uuid; `date` ISO; `kind`
+income/expense/transfer; `lines` at least two one-sided lines whose
+debits equal credits; `deal_id` uuid or null.
+
+`trash_record` payload: `id` uuid; `kind` and `entity_id` non-empty
+text; `data` an object; `deleted_at` ISO; `reason` text.
+
+Unknown or missing payload fields are rejected. Money is always whole
+Rial (bigint); 1 Toman = 10 Rial.
 
 ### Validation rules
 
@@ -64,7 +111,12 @@ Deployed 2026-12-10 via the Supabase Management API deploy endpoint
 (`POST /v1/projects/{ref}/functions/deploy?slug=sync-ingest`,
 multipart/form-data with the source file and a metadata part
 `{entrypoint_path: "index.ts", name: "sync-ingest", verify_jwt: true}`),
-verified ACTIVE version 1. The Supabase CLI is not needed; the same
+verified ACTIVE version 1. Redeployed 2026-12-10 as version 3 with
+the Phase 5 entities (D-023) and verified end-to-end the same day:
+a valid property + balanced journal entry applied (applied 2), an
+unbalanced journal entry rejected with 400 and nothing applied, a
+deal referencing an unknown property rejected with 400; test rows
+deleted afterwards, tables empty again. The Supabase CLI is not needed; the same
 deploy can also be done from a machine with the CLI:
 
 ```sh
