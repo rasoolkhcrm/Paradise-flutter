@@ -1,0 +1,44 @@
+# Paradise (Flutter rewrite) — SMS engine port
+#
+# Money rule (Paradise, binding): amounts are stored as integer RIAL
+# everywhere (bigint *_rial). Display is in Toman: divide by 10 and
+# TRUNCATE toward zero, never round (Paradise formatToman). Storage is
+# never Toman — that was Locket's choice and it is deliberately not
+# kept here. See README.md and lib/ui/paradise_format.dart.
+
+name: paradise
+description: Paradise SMS engine — Locket logic, Paradise Rial storage and UI.
+publish_to: none
+version: 1.0.0
+
+environment:
+  sdk: ^3.4.0
+  flutter: '>=3.22.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  crypto: ^3.0.0
+  permission_handler: ^11.0.0
+  shared_preferences: ^2.2.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  # The logic tests (test/*) use package:test so they also run with the
+  # Dart SDK alone (`dart test`); flutter_test exposes the same
+  # test/group/expect API.
+  test: ^1.25.0
+  flutter_lints: ^4.0.0
+
+flutter:
+  uses-material-design: true
+  fonts:
+    # Dastkhat is Paradise's font (see the web app's index.html).
+    # The font file itself is not in this bundle yet — add it under
+    # assets/fonts/ and uncomment the block below before shipping.
+    # - family: Dastkhat
+    #   fonts:
+    #     - asset: assets/fonts/Dastkhat.ttf
