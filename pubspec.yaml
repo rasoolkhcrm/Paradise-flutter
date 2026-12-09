@@ -14,7 +14,7 @@ publish_to: none
 # release (R-027): the release workflow fails the build if it does not.
 # Never lower the build number — Android refuses to install an update
 # with a versionCode equal to or lower than the installed one.
-version: 0.1.4+5
+version: 0.2.0+6
 
 environment:
   sdk: ^3.4.0
@@ -38,6 +38,7 @@ dependencies:
   # local data — see lib/storage/paradise_paths.dart.
   path_provider: ^2.1.0
   connectivity_plus: ^7.3.2
+  image_picker: ^1.2.4
 
 dev_dependencies:
   flutter_test:
@@ -50,6 +51,9 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
-    # - family: Dastkhat
-    #   fonts:
-    #     - asset: assets/fonts/Dastkhat.ttf
+  fonts:
+    - family: Dastkhat
+      fonts:
+        - asset: assets/fonts/Dastkhat-Regular.ttf
+        - asset: assets/fonts/Dastkhat-Bold.ttf
+          weight: 700
