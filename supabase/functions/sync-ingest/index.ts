@@ -23,7 +23,12 @@
 //
 // Behaviour:
 // - Accepts POST { entries: [{ entity, entity_id, payload }] }.
-// - entity must be 'bank_account' or 'transaction'.
+// - entity must be 'bank_account', 'transaction', or one of the
+//   Phase 5 entities: 'property', 'person', 'deal', 'obligation',
+//   'personal_asset', 'journal_entry', 'trash_record' (D-023).
+//   Phase 5 entities are upserted by id after the same strict
+//   whole-request validation; a journal entry must also be a
+//   balanced double-entry (debits equal credits).
 // - Every entry is validated BEFORE anything is written. Any invalid
 //   entry rejects the WHOLE request with 400 and nothing is applied.
 // - bank_account entries are upserted by id.
@@ -46,6 +51,41 @@ const BANK_ACCOUNT_KEYS = [
   "bank_name",
   "account_number_last4",
   "balance_rial",
+] as const;
+const PROPERTY_KEYS = [
+  "id", "code", "type", "purpose", "title", "province", "city",
+  "address", "area_sqm", "rooms", "floor", "total_floors",
+  "units_per_floor", "year_built", "deed_status", "land_kind",
+  "apartment_scope", "price_per_metre_rial", "total_price_rial",
+  "rent_deposit_rial", "monthly_rent_rial", "latitude", "longitude",
+  "owner_name", "owner_phone", "description", "status", "photo_urls",
+  "created_at", "updated_at",
+] as const;
+const PERSON_KEYS = [
+  "id", "name", "phone", "role", "notes", "created_at", "updated_at",
+] as const;
+const DEAL_KEYS = [
+  "id", "property_id", "property_code", "kind", "final_price_rial",
+  "total_commission_rial", "buyer_name", "seller_name", "notes",
+  "status", "receipts", "completed_at", "created_at", "updated_at",
+] as const;
+const OBLIGATION_KEYS = [
+  "id", "kind", "title", "amount_rial", "paid_rial", "due_date",
+  "person_name", "deal_id", "status", "notes", "created_at",
+  "updated_at",
+] as const;
+const PERSONAL_ASSET_KEYS = [
+  "id", "kind", "name", "amount", "unit", "purchase_price_rial",
+  "purchase_at", "rate_key", "description",
+  "last_quantity_change_reason", "estimated_sale_price_rial",
+  "created_at", "updated_at",
+] as const;
+const JOURNAL_ENTRY_KEYS = [
+  "id", "date", "description", "kind", "lines", "deal_id",
+  "created_at",
+] as const;
+const TRASH_RECORD_KEYS = [
+  "id", "kind", "entity_id", "data", "deleted_at", "reason",
 ] as const;
 const TRANSACTION_KEYS = [
   "id",
@@ -77,6 +117,31 @@ function isNonEmptyText(value: unknown): value is string {
 
 function isIsoTimestamp(value: unknown): value is string {
   return typeof value === "string" && !Number.isNaN(Date.parse(value));
+}
+
+function isOptText(value: unknown): boolean {
+  return value === null || typeof value === "string";
+}
+
+function isOptInt(value: unknown, min: number): boolean {
+  return value === null || (isInt(value) && value >= min);
+}
+
+function isOptNumber(value: unknown): boolean {
+  return value === null || typeof value === "number";
+}
+
+function isOptUuid(value: unknown): boolean {
+  return value === null || isUuid(value);
+}
+
+function isOptIso(value: unknown): boolean {
+  return value === null || isIsoTimestamp(value);
+}
+
+function isTextArray(value: unknown): value is string[] {
+  return Array.isArray(value) &&
+    value.every((item) => typeof item === "string");
 }
 
 function jsonResponse(
@@ -160,6 +225,132 @@ function validateTransaction(
   return null;
 }
 
+
+function validateProperty(payload: JsonObject, where: string): string | null {
+  const keyError = checkKeys(payload, PROPERTY_KEYS, where);
+  if (keyError) return keyError;
+  if (!isUuid(payload.id)) return `${where}: id must be a uuid`;
+  if (!isNonEmptyText(payload.code)) return `${where}: code must be non-empty text`;
+  if (!["apartment", "house", "land", "shop", "office", "garden", "other"].includes(payload.type as string)) return `${where}: type is not a known property type`;
+  if (payload.purpose !== "sale" && payload.purpose !== "rent") return `${where}: purpose must be 'sale' or 'rent'`;
+  if (!["available", "sold", "rented", "archived"].includes(payload.status as string)) return `${where}: status is not a known property status`;
+  for (const key of ["title", "province", "city", "address", "deed_status", "land_kind", "apartment_scope", "owner_name", "owner_phone", "description"]) {
+    if (typeof payload[key] !== "string") return `${where}: ${key} must be text`;
+  }
+  for (const key of ["area_sqm", "latitude", "longitude"]) {
+    if (!isOptNumber(payload[key])) return `${where}: ${key} must be a number or null`;
+  }
+  for (const key of ["rooms", "floor", "total_floors", "units_per_floor", "year_built"]) {
+    if (!isOptInt(payload[key], 0)) return `${where}: ${key} must be an integer >= 0 or null`;
+  }
+  for (const key of ["price_per_metre_rial", "total_price_rial", "rent_deposit_rial", "monthly_rent_rial"]) {
+    if (!isOptInt(payload[key], 0)) return `${where}: ${key} must be an integer >= 0 or null`;
+  }
+  if (!isTextArray(payload.photo_urls)) return `${where}: photo_urls must be an array of text`;
+  if (!isIsoTimestamp(payload.created_at) || !isIsoTimestamp(payload.updated_at)) return `${where}: created_at and updated_at must be ISO timestamps`;
+  return null;
+}
+
+function validatePerson(payload: JsonObject, where: string): string | null {
+  const keyError = checkKeys(payload, PERSON_KEYS, where);
+  if (keyError) return keyError;
+  if (!isUuid(payload.id)) return `${where}: id must be a uuid`;
+  if (!isNonEmptyText(payload.name)) return `${where}: name must be non-empty text`;
+  for (const key of ["phone", "role", "notes"]) {
+    if (typeof payload[key] !== "string") return `${where}: ${key} must be text`;
+  }
+  if (!isIsoTimestamp(payload.created_at) || !isIsoTimestamp(payload.updated_at)) return `${where}: created_at and updated_at must be ISO timestamps`;
+  return null;
+}
+
+function validateDeal(payload: JsonObject, where: string): string | null {
+  const keyError = checkKeys(payload, DEAL_KEYS, where);
+  if (keyError) return keyError;
+  if (!isUuid(payload.id)) return `${where}: id must be a uuid`;
+  if (!isOptUuid(payload.property_id)) return `${where}: property_id must be a uuid or null`;
+  if (!["buy", "sell", "rent"].includes(payload.kind as string)) return `${where}: kind must be 'buy', 'sell' or 'rent'`;
+  if (!isInt(payload.final_price_rial) || payload.final_price_rial < 0) return `${where}: final_price_rial must be an integer >= 0`;
+  if (!isInt(payload.total_commission_rial) || payload.total_commission_rial < 0) return `${where}: total_commission_rial must be an integer >= 0`;
+  if (!["draft", "active", "completed", "cancelled"].includes(payload.status as string)) return `${where}: status is not a known deal status`;
+  if (!Array.isArray(payload.receipts)) return `${where}: receipts must be an array`;
+  for (const receipt of payload.receipts as unknown[]) {
+    if (!isRecord(receipt)) return `${where}: each receipt must be an object`;
+    if (!isInt(receipt.amountRial) || receipt.amountRial <= 0) return `${where}: receipt amountRial must be a positive integer`;
+  }
+  if (!isOptIso(payload.completed_at)) return `${where}: completed_at must be an ISO timestamp or null`;
+  if (!isIsoTimestamp(payload.created_at) || !isIsoTimestamp(payload.updated_at)) return `${where}: created_at and updated_at must be ISO timestamps`;
+  return null;
+}
+
+function validateObligation(payload: JsonObject, where: string): string | null {
+  const keyError = checkKeys(payload, OBLIGATION_KEYS, where);
+  if (keyError) return keyError;
+  if (!isUuid(payload.id)) return `${where}: id must be a uuid`;
+  if (!["cheque", "installment", "debt"].includes(payload.kind as string)) return `${where}: kind must be 'cheque', 'installment' or 'debt'`;
+  if (!isNonEmptyText(payload.title)) return `${where}: title must be non-empty text`;
+  if (!isInt(payload.amount_rial) || payload.amount_rial <= 0) return `${where}: amount_rial must be a positive integer`;
+  if (!isInt(payload.paid_rial) || payload.paid_rial < 0 || payload.paid_rial > payload.amount_rial) return `${where}: paid_rial must be an integer between 0 and amount_rial`;
+  if (!isIsoTimestamp(payload.due_date)) return `${where}: due_date must be an ISO timestamp`;
+  if (!isOptUuid(payload.deal_id)) return `${where}: deal_id must be a uuid or null`;
+  if (!["pending", "partial", "settled", "bounced"].includes(payload.status as string)) return `${where}: status is not a known obligation status`;
+  if (!isIsoTimestamp(payload.created_at) || !isIsoTimestamp(payload.updated_at)) return `${where}: created_at and updated_at must be ISO timestamps`;
+  return null;
+}
+
+function validatePersonalAsset(payload: JsonObject, where: string): string | null {
+  const keyError = checkKeys(payload, PERSONAL_ASSET_KEYS, where);
+  if (keyError) return keyError;
+  if (!isUuid(payload.id)) return `${where}: id must be a uuid`;
+  if (!["gold", "coin", "dollar", "cash", "other"].includes(payload.kind as string)) return `${where}: kind must be a known asset kind`;
+  if (!isNonEmptyText(payload.name)) return `${where}: name must be non-empty text`;
+  if (typeof payload.amount !== "number" || payload.amount < 0) return `${where}: amount must be a number >= 0`;
+  if (!isOptInt(payload.purchase_price_rial, 0)) return `${where}: purchase_price_rial must be an integer >= 0 or null`;
+  if (!isOptIso(payload.purchase_at)) return `${where}: purchase_at must be an ISO timestamp or null`;
+  if (!isOptInt(payload.estimated_sale_price_rial, 0)) return `${where}: estimated_sale_price_rial must be an integer >= 0 or null`;
+  for (const key of ["unit", "rate_key", "description", "last_quantity_change_reason"]) {
+    if (typeof payload[key] !== "string") return `${where}: ${key} must be text`;
+  }
+  if (!isIsoTimestamp(payload.created_at) || !isIsoTimestamp(payload.updated_at)) return `${where}: created_at and updated_at must be ISO timestamps`;
+  return null;
+}
+
+function validateJournalEntry(payload: JsonObject, where: string): string | null {
+  const keyError = checkKeys(payload, JOURNAL_ENTRY_KEYS, where);
+  if (keyError) return keyError;
+  if (!isUuid(payload.id)) return `${where}: id must be a uuid`;
+  if (!isIsoTimestamp(payload.date)) return `${where}: date must be an ISO timestamp`;
+  if (!["income", "expense", "transfer"].includes(payload.kind as string)) return `${where}: kind must be 'income', 'expense' or 'transfer'`;
+  if (!isOptUuid(payload.deal_id)) return `${where}: deal_id must be a uuid or null`;
+  if (!Array.isArray(payload.lines) || payload.lines.length < 2) return `${where}: lines must be an array of at least two lines`;
+  let debits = 0;
+  let credits = 0;
+  for (const line of payload.lines as unknown[]) {
+    if (!isRecord(line)) return `${where}: each line must be an object`;
+    if (!isNonEmptyText(line.account)) return `${where}: each line needs a non-empty account`;
+    if (!isInt(line.debitRial) || line.debitRial < 0) return `${where}: line debitRial must be an integer >= 0`;
+    if (!isInt(line.creditRial) || line.creditRial < 0) return `${where}: line creditRial must be an integer >= 0`;
+    const oneSided = (line.debitRial > 0 && line.creditRial === 0) || (line.creditRial > 0 && line.debitRial === 0);
+    if (!oneSided) return `${where}: each line must be one-sided (debit or credit only)`;
+    debits += line.debitRial;
+    credits += line.creditRial;
+  }
+  if (debits <= 0 || debits !== credits) return `${where}: journal entry must balance (debits equal credits, both positive)`;
+  if (!isIsoTimestamp(payload.created_at)) return `${where}: created_at must be an ISO timestamp`;
+  return null;
+}
+
+function validateTrashRecord(payload: JsonObject, where: string): string | null {
+  const keyError = checkKeys(payload, TRASH_RECORD_KEYS, where);
+  if (keyError) return keyError;
+  if (!isUuid(payload.id)) return `${where}: id must be a uuid`;
+  if (!isNonEmptyText(payload.kind)) return `${where}: kind must be non-empty text`;
+  if (!isNonEmptyText(payload.entity_id)) return `${where}: entity_id must be non-empty text`;
+  if (!isRecord(payload.data)) return `${where}: data must be an object`;
+  if (!isIsoTimestamp(payload.deleted_at)) return `${where}: deleted_at must be an ISO timestamp`;
+  if (typeof payload.reason !== "string") return `${where}: reason must be text`;
+  return null;
+}
+
 serve(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { status: 204 });
@@ -222,15 +413,45 @@ serve(async (req: Request) => {
   const errors: string[] = [];
   const bankAccounts: JsonObject[] = [];
   const transactions: JsonObject[] = [];
+  const properties: JsonObject[] = [];
+  const people: JsonObject[] = [];
+  const deals: JsonObject[] = [];
+  const obligations: JsonObject[] = [];
+  const personalAssets: JsonObject[] = [];
+  const journalEntries: JsonObject[] = [];
+  const trashRecords: JsonObject[] = [];
+  const validators: Record<string, (payload: JsonObject, where: string) => string | null> = {
+    bank_account: validateBankAccount,
+    transaction: validateTransaction,
+    property: validateProperty,
+    person: validatePerson,
+    deal: validateDeal,
+    obligation: validateObligation,
+    personal_asset: validatePersonalAsset,
+    journal_entry: validateJournalEntry,
+    trash_record: validateTrashRecord,
+  };
+  const buckets: Record<string, JsonObject[]> = {
+    bank_account: bankAccounts,
+    transaction: transactions,
+    property: properties,
+    person: people,
+    deal: deals,
+    obligation: obligations,
+    personal_asset: personalAssets,
+    journal_entry: journalEntries,
+    trash_record: trashRecords,
+  };
   entries.forEach((entry, index) => {
     const where = `entries[${index}]`;
     if (!isRecord(entry)) {
       errors.push(`${where}: entry must be an object`);
       return;
     }
-    if (entry.entity !== "bank_account" && entry.entity !== "transaction") {
+    const validator = validators[entry.entity as string];
+    if (!validator) {
       errors.push(
-        `${where}: entity must be 'bank_account' or 'transaction'`,
+        `${where}: entity must be one of ${Object.keys(validators).join(", ")}`,
       );
       return;
     }
@@ -242,18 +463,12 @@ serve(async (req: Request) => {
       errors.push(`${where}: payload must be an object`);
       return;
     }
-    const error = entry.entity === "bank_account"
-      ? validateBankAccount(entry.payload, where)
-      : validateTransaction(entry.payload, where);
+    const error = validator(entry.payload, where);
     if (error) {
       errors.push(error);
       return;
     }
-    if (entry.entity === "bank_account") {
-      bankAccounts.push(entry.payload);
-    } else {
-      transactions.push(entry.payload);
-    }
+    buckets[entry.entity as string].push(entry.payload);
   });
   if (errors.length > 0) {
     return jsonResponse(400, { applied: 0, skipped: 0, errors });
@@ -302,8 +517,68 @@ serve(async (req: Request) => {
     }
   }
 
+  // Phase 5 references: a deal's property must exist (in the
+  // database or in this same batch); an obligation's or journal
+  // entry's deal must exist the same way. A bad reference fails
+  // the whole request instead of leaving half-applied rows behind.
+  async function checkReferences(
+    table: string,
+    ids: string[],
+    batchIds: Set<string>,
+    label: string,
+  ): Promise<string | null> {
+    const missing = ids.filter((id) => !batchIds.has(id));
+    if (missing.length === 0) return null;
+    const { data, error } = await supabase.from(table).select("id").in("id", missing);
+    if (error) return `failed to check ${label}: ${error.message}`;
+    const existing = new Set((data ?? []).map((row) => row.id as string));
+    const unknown = missing.filter((id) => !existing.has(id));
+    if (unknown.length > 0) return `unknown ${label}: ${unknown.join(", ")}`;
+    return null;
+  }
+  const propertyIds = new Set(properties.map((p) => p.id as string));
+  const dealIds = new Set(deals.map((d) => d.id as string));
+  const dealPropertyRefs = deals
+    .map((d) => d.property_id as string | null)
+    .filter((id): id is string => id !== null);
+  const dealRefs = [
+    ...obligations.map((o) => o.deal_id as string | null),
+    ...journalEntries.map((j) => j.deal_id as string | null),
+  ].filter((id): id is string => id !== null);
+  const refError = (await checkReferences("properties", dealPropertyRefs, propertyIds, "property_id")) ??
+    (await checkReferences("deals", dealRefs, dealIds, "deal_id"));
+  if (refError) {
+    return jsonResponse(400, { applied: 0, skipped: 0, errors: [refError] });
+  }
+
   let applied = 0;
   let skipped = 0;
+
+  // Phase 5 entities upsert by id, in dependency order.
+  const upserts: Array<{ table: string; rows: JsonObject[] }> = [
+    { table: "properties", rows: properties },
+    { table: "people", rows: people },
+    { table: "deals", rows: deals },
+    { table: "obligations", rows: obligations },
+    { table: "personal_assets", rows: personalAssets },
+    { table: "journal_entries", rows: journalEntries },
+    { table: "phase5_trash", rows: trashRecords },
+  ];
+  for (const { table, rows } of upserts) {
+    if (rows.length === 0) continue;
+    const { data, error } = await supabase
+      .from(table)
+      .upsert(rows, { onConflict: "id" })
+      .select("id");
+    if (error) {
+      return jsonResponse(500, {
+        applied,
+        skipped: 0,
+        errors: [`failed to upsert ${table}: ${error.message}`],
+      });
+    }
+    applied += data?.length ?? 0;
+  }
 
   if (bankAccounts.length > 0) {
     const { data, error } = await supabase
