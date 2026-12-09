@@ -71,7 +71,7 @@ Goal: First release of Paradise-Flutter.
 - [x] Release v0.1.0 with only two artifacts: Windows Portable x64 and Android APK ARMv8 (R-005, R-026) — published 2026-12-10, run 48410573541
 - [x] Release v0.1.1 with only two artifacts: Windows Portable x64 and Android APK ARMv8 (R-005, R-028) — fixes the post-permission-gate hang; versionCode 2 (pubspec 0.1.1+2); published 2026-12-10, run 48414979429
 - [x] Release v0.1.2 with only two artifacts: Windows Portable x64 and Android APK ARMv8 (R-005, R-029, R-030) — fixes the empty bank accounts page on a fresh install (automatic sender discovery) and the gate asking for auto-start on every launch (persisted confirmation); versionCode 3 (pubspec 0.1.2+3); published 2026-12-10, run 48418631794
-- [ ] Release v0.1.3 with only two artifacts: Windows Portable x64 and Android APK ARMv8 (R-005, R-019, R-020) — Phase 3: persistent sync outbox, automatic upload trigger, background/foreground service and notifications; versionCode 4 (pubspec 0.1.3+4)
+- [x] Release v0.1.3 with only two artifacts: Windows Portable x64 and Android APK ARMv8 (R-005, R-019, R-020) — Phase 3: persistent sync outbox, automatic upload trigger, background/foreground service and notifications; versionCode 4 (pubspec 0.1.3+4); published 2026-12-10, run 48423253178
 
 ## Ideas parking lot
 
