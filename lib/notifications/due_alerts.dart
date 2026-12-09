@@ -1,0 +1,145 @@
+// Due-date bell notifications (R-017, old R-104, old R-154, D-032).
+//
+// Obligations due soon must reach the owner without opening the
+// app: the dashboard bell shows how many dues need attention, and
+// one local notification fires for dues coming up. The alert rule
+// is the old one (old R-104): deal payment plans due within 7 days
+// or overdue, with cheque alerts re-firing at 3 days.
+//
+// One notification per day per obligation at most: notified
+// obligations are recorded in SharedPreferences under
+// [DueAlertService.storageKey] as {obligationId: 'yyyy-mm-dd'}, so
+// opening the dashboard ten times does not notify ten times. A due
+// that is still open tomorrow notifies again tomorrow — a reminder
+// that stops repeating is not a reminder.
+//
+// Notification text follows the same discipline as the other
+// notifications (D-020): no amounts ever appear. The body names
+// only the count and the soonest title.
+library;
+
+import 'dart:convert';
+
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:paradise/notifications/paradise_notifications.dart';
+import 'package:paradise/phase5/phase5_models.dart';
+
+/// The alert rule (old R-104), pure and testable: cheques alert at
+/// 3 days, everything else at 7 days; overdue always alerts;
+/// settled never alerts. Mirrors Obligation.needsAlert, which reads
+/// the clock itself.
+bool dueAlertDue(Obligation obligation, int nowMillis) {
+  if (obligation.isSettled || obligation.dueDateMillis == 0) {
+    return false;
+  }
+  if (obligation.dueDateMillis < nowMillis) return true;
+  final days = obligation.kind == 'cheque'
+      ? chequeAlertDays
+      : obligationDueSoonDays;
+  return obligation.dueWithin(days, nowMillis);
+}
+
+/// Obligations needing an alert right now, soonest first.
+List<Obligation> dueAlertCandidates(
+  List<Obligation> obligations,
+  int nowMillis,
+) {
+  final candidates = obligations
+      .where((o) => dueAlertDue(o, nowMillis))
+      .toList();
+  candidates.sort((a, b) => a.dueDateMillis.compareTo(b.dueDateMillis));
+  return candidates;
+}
+
+/// Checks dues and notifies once per obligation per day.
+class DueAlertService {
+  DueAlertService({SharedPreferences? prefs, ParadiseNotifications? notifications})
+    : _prefs = prefs,
+      _notifications = notifications ?? ParadiseNotifications.instance {
+    _load();
+  }
+
+  /// SharedPreferences key holding {obligationId: 'yyyy-mm-dd'}.
+  static const String storageKey = 'due_alerts_notified_v1';
+
+  static DueAlertService? _instance;
+
+  static DueAlertService get instance =>
+      _instance ??= DueAlertService();
+
+  static Future<void> init() async {
+    final prefs = await SharedPreferences.getInstance();
+    _instance = DueAlertService(prefs: prefs);
+  }
+
+  final SharedPreferences? _prefs;
+  final ParadiseNotifications _notifications;
+  final Map<String, String> _notified = {};
+
+  void _load() {
+    final prefs = _prefs;
+    if (prefs == null) return;
+    try {
+      final raw = prefs.getString(storageKey);
+      if (raw == null || raw.isEmpty) return;
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map<String, dynamic>) return;
+      for (final entry in decoded.entries) {
+        if (entry.value is String) {
+          _notified[entry.key] = entry.value as String;
+        }
+      }
+    } catch (_) {
+      return;
+    }
+  }
+
+  void _save() {
+    final prefs = _prefs;
+    if (prefs == null) return;
+    try {
+      prefs.setString(storageKey, jsonEncode(_notified));
+    } catch (_) {
+      // The in-memory record keeps working for this launch.
+    }
+  }
+
+  static String _dayKey(int nowMillis) {
+    final date = DateTime.fromMillisecondsSinceEpoch(nowMillis);
+    final month = date.month.toString().padLeft(2, '0');
+    final day = date.day.toString().padLeft(2, '0');
+    return '${date.year}-$month-$day';
+  }
+
+  /// Notifies once for the dues that need an alert and have not
+  /// been notified today. Sends a single summary notification
+  /// (count + soonest title, never an amount) and records every
+  /// candidate as notified today. Returns how many dues the
+  /// notification covered. Never throws.
+  Future<int> checkAndNotify(
+    List<Obligation> obligations, {
+    int? nowMillis,
+  }) async {
+    try {
+      final now = nowMillis ?? DateTime.now().millisecondsSinceEpoch;
+      final candidates = dueAlertCandidates(obligations, now);
+      final today = _dayKey(now);
+      final fresh = candidates
+          .where((o) => _notified[o.id] != today)
+          .toList();
+      if (fresh.isEmpty) return 0;
+      await _notifications.showDueAlert(
+        count: fresh.length,
+        soonestTitle: fresh.first.title,
+      );
+      for (final obligation in fresh) {
+        _notified[obligation.id] = today;
+      }
+      _save();
+      return fresh.length;
+    } catch (_) {
+      return 0;
+    }
+  }
+}
