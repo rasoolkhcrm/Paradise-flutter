@@ -64,6 +64,8 @@
 //   LedgerStore.setDocumentReason / removePendingReason exactly as
 //   Locket did; it does not reproduce Locket's full sheet UI.
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../accounting/accounting_models.dart';
@@ -266,7 +268,16 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
           }
         });
       }
-      await _rescanAndListen();
+      // Timeout (R-028, D-015): the SMS re-scan calls the native
+      // channel, which can hang; without a timeout a hung re-scan
+      // would leave _loading true forever. On timeout the stored
+      // accounts are shown as-is and the re-scan is retried on the
+      // next pull-to-refresh.
+      try {
+        await _rescanAndListen().timeout(const Duration(seconds: 8));
+      } on TimeoutException {
+        // Show the stored accounts; the re-scan stays pending.
+      }
       final refreshed = await _ledger.loadAccounts();
       if (mounted) {
         setState(() {
@@ -297,7 +308,14 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
       _scanning = true;
     });
     try {
-      await _rescanAndListen();
+      // Same 8-second timeout as in _load (R-028, D-015): a hung
+      // native SMS channel must not leave the refresh indicator
+      // spinning forever.
+      try {
+        await _rescanAndListen().timeout(const Duration(seconds: 8));
+      } on TimeoutException {
+        // Keep the stored accounts; the re-scan stays pending.
+      }
       final refreshed = await _ledger.loadAccounts();
       if (mounted) {
         setState(() {
