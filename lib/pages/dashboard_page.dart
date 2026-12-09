@@ -12,10 +12,13 @@
 // reminders). Everything is local-first; the page works offline.
 library;
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:paradise/accounting/accounting_models.dart';
 import 'package:paradise/accounting/ledger_store.dart';
 import 'package:paradise/accounting/shared_preferences_store.dart';
+import 'package:paradise/notifications/due_alerts.dart';
 import 'package:paradise/phase5/phase5_models.dart';
 import 'package:paradise/phase5/phase5_store.dart';
 import 'package:paradise/phase5/tgju_prices.dart';
@@ -83,6 +86,11 @@ class _DashboardPageState extends State<DashboardPage> {
       _pendingReasons = pending.length;
       _loading = false;
     });
+    // Due-date bell (old R-104, D-032): dues coming up notify once
+    // per obligation per day, and the bell below shows the count.
+    // Fire-and-forget on purpose: a notification problem must never
+    // block the dashboard.
+    unawaited(DueAlertService.instance.checkAndNotify(obligations));
     // Live TGJU prices are best-effort (old R-036, R-067): when the
     // fetch fails the dashboard keeps the purchase-price values.
     final prices = await fetchTgjuPrices();
@@ -157,6 +165,10 @@ class _DashboardPageState extends State<DashboardPage> {
     final latestIn = txs.where((d) => d.amountRial > 0).firstOrNull;
     final latestOut = txs.where((d) => d.amountRial < 0).firstOrNull;
     final needsAction = _needsAction;
+    final dueCount = dueAlertCandidates(
+      _obligations,
+      DateTime.now().millisecondsSinceEpoch,
+    ).length;
     final upcomingReminders =
         _reminders.where((r) => !r.done).toList()
           ..sort((a, b) => a.dueDateMillis.compareTo(b.dueDateMillis));
@@ -165,6 +177,59 @@ class _DashboardPageState extends State<DashboardPage> {
       child: ListView(
         padding: const EdgeInsets.all(ParadiseSpacing.pagePadding),
         children: [
+          // Bell (old R-104, old R-154, D-032): dues coming up.
+          // The badge counts obligations needing an alert (cheques
+          // 3 days, others 7 days, overdue always). Tapping opens
+          // the Obligations tab.
+          Row(
+            children: [
+              const Text(
+                'داشبورد',
+                style: ParadiseTypography.title,
+              ),
+              const Spacer(),
+              Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  IconButton(
+                    icon: Icon(
+                      dueCount > 0
+                          ? Icons.notifications
+                          : Icons.notifications_outlined,
+                    ),
+                    tooltip: 'سررسیدها',
+                    onPressed: () => widget.onOpenTab(3),
+                  ),
+                  if (dueCount > 0)
+                    Positioned(
+                      top: 2,
+                      left: 2,
+                      child: Container(
+                        padding: const EdgeInsets.all(3),
+                        decoration: const BoxDecoration(
+                          color: Colors.red,
+                          shape: BoxShape.circle,
+                        ),
+                        constraints: const BoxConstraints(
+                          minWidth: 18,
+                          minHeight: 18,
+                        ),
+                        child: Text(
+                          toFaDigits('$dueCount'),
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 11,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ),
+          const SizedBox(height: ParadiseSpacing.sm),
           // Hero: estimated total wealth (old R-196, R-204). The only
           // brand-gradient card on the page.
           Container(
