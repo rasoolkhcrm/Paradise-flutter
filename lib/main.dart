@@ -12,6 +12,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'pages/bank_accounts_page.dart';
 import 'permissions/permission_gate.dart';
+import 'supabase/supabase_bootstrap.dart';
 import 'ui/paradise_theme.dart';
 
 void main() {
@@ -44,7 +45,11 @@ class ParadiseApp extends StatelessWidget {
       // Permission gate (R-021, D-008): the app must NOT start working
       // until the owner has granted ALL permissions. BankAccountsPage
       // — and its SMS scanning — is only mounted after the gate passes.
-      home: const PermissionGate(child: BankAccountsPage()),
+      // Supabase is initialized inside the gate (D-009), so no sync
+      // ever starts before all permissions are granted.
+      home: const PermissionGate(
+        child: SupabaseBootstrap(child: BankAccountsPage()),
+      ),
     );
   }
 }
