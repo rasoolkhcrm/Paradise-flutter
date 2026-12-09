@@ -91,4 +91,22 @@ class ParadiseNotifications {
       kind: 'sync',
     );
   }
+
+  /// Obligations are due soon (old R-104, D-032). One summary
+  /// notification for [count] dues, naming only the soonest title.
+  /// There is deliberately no amount parameter: no amount may ever
+  /// appear in a notification.
+  Future<void> showDueAlert({
+    required int count,
+    required String soonestTitle,
+  }) {
+    final body = count == 1
+        ? 'سررسید نزدیک است: $soonestTitle'
+        : '$count تعهد در روزهای آینده سررسید می‌شود؛ اولین: $soonestTitle';
+    return _sender(
+      title: 'Paradise',
+      body: body,
+      kind: 'due',
+    );
+  }
 }
