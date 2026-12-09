@@ -111,4 +111,7 @@ Before the session ends, or when I say I'm stopping or switching assistants:
 - How to test: `dart test test/` for pure Dart logic (SMS parser, ledger, formatting). `flutter test` for widget tests. Note: `flutter test` needs a Flutter SDK, which was not installed on the setup VM.
 - Money rule (binding): store all money as Rial, as a whole number (bigint in the database). 1 Toman = 10 Rial. Display money in Toman, dividing by 10 and truncating toward zero — never round. Display values must never feed back into calculations.
 - SMS rule (binding): bank detection must work from the SMS body (message text) alone. The sender may be empty and must never be required. OTP and advertising messages are never transactions.
+- Offline-first rule (binding): the app works fully offline; local changes queue in the sync outbox and upload automatically to Supabase when the internet connects. There is no manual sync button. See docs/SYNC_AND_BACKGROUND.md.
+- Permission gate rule (binding): no SMS scanning, sync or background work starts until the owner has granted ALL required permissions (SMS and notifications on Android). The gate lives at the app entry point (lib/main.dart, lib/permissions/permission_gate.dart).
+- Background rule: the app must always run in the background and send notifications. The background service is Planned, not built yet (lib/background/background_service.dart is a stub).
 - Workflow rule: changing `.github/workflows/` needs owner approval. The initial release workflow is owner-approved (see DECISIONS.md D-006).
