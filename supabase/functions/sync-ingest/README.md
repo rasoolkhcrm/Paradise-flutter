@@ -11,7 +11,13 @@ the service_role key, which bypasses Row Level Security.
   `Authorization: Bearer <anon key>` header.
 - `entity` must be `bank_account` or `transaction`, or one of the
   Phase 5 entities (D-023): `property`, `person`, `deal`,
-  `obligation`, `personal_asset`, `journal_entry`, `trash_record`.
+  `obligation`, `personal_asset`, `journal_entry`, `trash_record`,
+  or `delete` (D-029): removes a server row from a Phase 5 table,
+  so a deletion on one device reaches the other one. A delete
+  payload is `{ table, id }` with the table one of `properties`,
+  `people`, `deals`, `obligations`, `personal_assets`,
+  `journal_entries`, `phase5_trash`, and the id equal to the
+  entry's `entity_id`. Deleting a missing row is not an error.
 - Every entry is validated **before** anything is written. Any invalid
   entry rejects the whole request with `400` and nothing is applied.
 - `bank_account` entries are upserted by `id`.
@@ -116,7 +122,12 @@ the Phase 5 entities (D-023) and verified end-to-end the same day:
 a valid property + balanced journal entry applied (applied 2), an
 unbalanced journal entry rejected with 400 and nothing applied, a
 deal referencing an unknown property rejected with 400; test rows
-deleted afterwards, tables empty again. The Supabase CLI is not needed; the same
+deleted afterwards, tables empty again. Redeployed 2026-12-10 as
+version 4 with the `delete` entity (D-029). The file part in the
+multipart body is named `file` and its filename is the entrypoint
+path — the server stores files by filename, so a part named
+`index.ts` with filename `file` fails with "Entrypoint path does
+not exist" (found while deploying v4). The Supabase CLI is not needed; the same
 deploy can also be done from a machine with the CLI:
 
 ```sh
