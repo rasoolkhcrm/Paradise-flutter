@@ -103,6 +103,7 @@ Before the session ends, or when I say I'm stopping or switching assistants:
 - Folder layout:
   - `lib/sms/` — SMS parsing and bank detection (pure Dart, no Flutter imports)
   - `lib/accounting/` — ledger, bank accounts, money rules (pure Dart)
+  - `lib/auth/` — PIN authentication: setup/lock screens, salted PBKDF2 hash storage (pure Dart logic)
   - `lib/supabase/` — Supabase client, bootstrap after the permission gate, outbox upload
   - `lib/sync/` — sync outbox queue model (pure Dart)
   - `lib/storage/` — user-data location and local schema migrations (pure Dart, except the path_provider directory lookup)
