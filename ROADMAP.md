@@ -27,12 +27,22 @@ Goal: Bank SMS reading, bank detection, and the ledger working inside the Flutte
 - [ ] Confirm the Kotlin package name for the SMS channel (R-011)
 - [ ] Bundle the Dastkhat font and verify the design tokens (R-010)
 
-### Phase 3: Auth / PIN
+### Phase 3: Offline-first, background and permissions
+Goal: The app works fully offline, syncs itself when online, stays alive in the background, and never starts working before all permissions are granted.
+
+- [x] Record the requirements (R-019, R-020, R-021) and the design decision (D-008)
+- [x] Design note for the sync outbox and background service (docs/SYNC_AND_BACKGROUND.md)
+- [x] Permission gate in the app entry point: no SMS scanning or sync starts before all required permissions are granted (R-021)
+- [ ] Sync outbox: local writes queue up offline and upload automatically on reconnect, with no manual sync button (R-019, R-008)
+- [ ] Background/foreground service on Android so the app always runs and sends notifications (R-020)
+- [ ] Notifications for new bank transactions and sync problems (R-020)
+
+### Phase 4: Auth / PIN
 Goal: The app opens only with the owner's PIN.
 
 - [ ] PIN authentication screen and storage (R-014)
 
-### Phase 4: Properties / Transactions / Accounting
+### Phase 5: Properties / Transactions / Accounting
 Goal: The core real estate and accounting features of Paradise.
 
 - [ ] Properties module (R-015)
@@ -40,14 +50,14 @@ Goal: The core real estate and accounting features of Paradise.
 - [ ] Accounting module: income, expenses, transfers, reports (R-016)
 - [ ] Persian RTL interface, Jalali dates, Persian digits (R-009, R-010)
 
-### Phase 5: Sync / Sharing
+### Phase 6: Sync / Sharing
 Goal: The same data on Android and Windows, with public sharing.
 
-- [ ] Offline-first local storage with Supabase sync (R-008)
+- [ ] Offline-first local storage with Supabase sync (R-008, R-019)
 - [ ] Windows sees Android SMS data through sync (R-017)
 - [ ] Public sharing as in the old Paradise (R-017)
 
-### Phase 6: Release (v1.0.0)
+### Phase 7: Release (v1.0.0)
 Goal: First public release of Paradise-Flutter.
 
 - [ ] Full test pass on Android and Windows (R-003)
