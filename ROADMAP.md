@@ -75,7 +75,7 @@ Goal: The same data on Android and Windows, with public sharing.
 - [x] Property photo upload to Storage (old R-040, R-087) — built 2026-12-10 (D-030): `photo-upload` Edge Function (service_role write path, magic bytes + 5 MB checks) and `photo-url` for signed display URLs; photos picked offline wait in a durable queue and upload when online; verified live end-to-end (upload + signed URL + non-image 400)
 - [x] Due-date bell notifications (old R-104, R-154, R-148) — built 2026-12-10 (D-032): dashboard bell with badge count, opens the Obligations tab; one summary notification per due per day, no amounts
 - [x] Tests — 28 new tests (sync enqueue, pull round-trip, photo queueing, share visibility, due alerts); `flutter analyze --no-fatal-infos` 0 errors and 0 warnings, `flutter test` 244/244 passed
-- [ ] Release v0.3.0 with only two artifacts: Windows Portable x64 and Android APK ARMv8 (R-005) — versionCode 7 (pubspec 0.3.0+7); tag v0.3.0, verify the workflow run succeeds and the Release contains only the two assets
+- [x] Release v0.3.0 with only two artifacts: Windows Portable x64 and Android APK ARMv8 (R-005) — published 2026-12-10, run 48433599016, versionCode 7 (pubspec 0.3.0+7)
 
 ### Phase 7: Complete v1.0.0 parity audit
 Goal: The Flutter app contains every feature from the old web app (v1.0.0), with the only platform exception that Windows cannot read SMS itself. Audit section 6 of REQUIREMENTS.md against the real app, close the remaining gaps, and release v1.0.0.
@@ -86,7 +86,6 @@ Goal: The Flutter app contains every feature from the old web app (v1.0.0), with
 - [x] Release v0.1.3 with only two artifacts: Windows Portable x64 and Android APK ARMv8 (R-005, R-019, R-020) — Phase 3: persistent sync outbox, automatic upload trigger, background/foreground service and notifications; versionCode 4 (pubspec 0.1.3+4); published 2026-12-10, run 48423253178
 - [x] Release v0.1.4 with only two artifacts: Windows Portable x64 and Android APK ARMv8 (R-005, R-014) — Phase 4: PIN authentication; versionCode 5 (pubspec 0.1.4+5); published 2026-12-10, run 48425544552
 - [x] Release v0.2.0 with only two artifacts: Windows Portable x64 and Android APK ARMv8 (R-005, R-015, R-016) — Phase 5: Properties / Transactions / Accounting; versionCode 6 (pubspec 0.2.0+6); published 2026-12-10, run 48429487008
-- [x] Release v0.3.0 with only two artifacts: Windows Portable x64 and Android APK ARMv8 (R-005, R-017) — Phase 6: Sync / Sharing; versionCode 7 (pubspec 0.3.0+7); published 2026-12-10
 - [ ] Full parity audit: compare every old R- row in REQUIREMENTS.md section 6 with the real Flutter app; list what is complete, partial or missing; close the gaps
 - [ ] Excel export for the three reports (old R-170, R-180) — Phase 7 polish, not built yet
 - [ ] Dark theme (old R-053) — light theme only so far; dark-theme hex values are still approximations
