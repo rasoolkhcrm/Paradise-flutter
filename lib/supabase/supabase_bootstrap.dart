@@ -1,8 +1,10 @@
 // Supabase bootstrap — initializes Supabase AFTER the permission
-// gate passes (R-021, D-009), in the background only.
+// gate passes (R-021, D-009) and AFTER the owner unlocks with the
+// PIN (R-014, D-022), in the background only.
 //
-// This widget is mounted only as the child of PermissionGate, so it
-// never runs before all four permissions are granted.
+// This widget is mounted only inside PinLock, itself the child of
+// PermissionGate, so it never runs before all four permissions are
+// granted and never before the PIN is entered.
 //
 // Offline-first (R-019, R-028, D-015): the app opens OFFLINE
 // immediately. This widget shows its child on the very first frame
