@@ -1,0 +1,60 @@
+# ROADMAP.md: Planned work, in priority order
+
+This is the plan for the future: what gets built, and in what order. `STATUS.md` looks at the present and `REQUIREMENTS.md` records what I asked for, while this file looks ahead. Every item here should trace back to a requirement. It's written in English only.
+
+Last updated: 2026-12-10
+
+---
+
+## Phases
+
+### Phase 1: Foundation
+Goal: Documentation system, project skeleton, and release pipeline in place.
+
+- [x] Set up the documentation system (README, AGENTS, REQUIREMENTS, STATUS, DECISIONS, ROADMAP) (R-001)
+- [ ] Create the new Supabase project Paradise-Flutter, region eu-central-1 (R-006)
+- [ ] Create the Flutter app skeleton with package name `paradise` (R-001)
+- [ ] Add the GitHub Actions release workflow (only Windows Portable x64 and Android APK ARMv8, version in filename) (R-005)
+- [ ] Push the project to rasoolkhcrm/Paradise-flutter, branch main (R-007)
+
+### Phase 2: SMS engine
+Goal: Bank SMS reading, bank detection, and the ledger working inside the Flutter app.
+
+- [x] Port the SMS engine logic from the Locket engine (parser, bank detector, ledger) (R-002)
+- [x] Verify the port: 104/104 Dart tests passed, including 39/39 SMS Pack samples with empty sender (R-002, R-012)
+- [ ] Wire the SMS engine into the Flutter app and compile it with `flutter analyze` and `flutter test` (R-002, R-011)
+- [ ] Wire the native SMS channel `paradise/android/sms` on Android (R-011)
+- [ ] Confirm the Kotlin package name for the SMS channel (R-011)
+- [ ] Bundle the Dastkhat font and verify the design tokens (R-010)
+
+### Phase 3: Auth / PIN
+Goal: The app opens only with the owner's PIN.
+
+- [ ] PIN authentication screen and storage (R-014)
+
+### Phase 4: Properties / Transactions / Accounting
+Goal: The core real estate and accounting features of Paradise.
+
+- [ ] Properties module (R-015)
+- [ ] Transactions module (R-016)
+- [ ] Accounting module: income, expenses, transfers, reports (R-016)
+- [ ] Persian RTL interface, Jalali dates, Persian digits (R-009, R-010)
+
+### Phase 5: Sync / Sharing
+Goal: The same data on Android and Windows, with public sharing.
+
+- [ ] Offline-first local storage with Supabase sync (R-008)
+- [ ] Windows sees Android SMS data through sync (R-017)
+- [ ] Public sharing as in the old Paradise (R-017)
+
+### Phase 6: Release (v1.0.0)
+Goal: First public release of Paradise-Flutter.
+
+- [ ] Full test pass on Android and Windows (R-003)
+- [ ] Release v1.0.0 with only two artifacts: Windows Portable x64 and Android APK ARMv8 (R-005)
+
+## Ideas parking lot
+
+Ideas I haven't approved yet. Please don't build these until I say yes and they're written into `REQUIREMENTS.md`.
+
+- No idea is approved yet.
