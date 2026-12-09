@@ -1,7 +1,8 @@
 <!-- Permissions for the Paradise SMS engine and background service.
      Source: Locket SMS Engine v0.15.0, android/AndroidManifest-sms-snippet.xml
-     (extended for Paradise). Add these inside <manifest> in
-     AndroidManifest.xml.
+     (extended for Paradise). These permissions are now live in
+     android/app/src/main/AndroidManifest.xml; this file is kept as
+     the reference for what each permission is for.
      - READ_SMS lets the app re-scan the inbox; RECEIVE_SMS lets the
        live incoming-SMS receiver deliver messages while the app is
        open. Both are requested together through the permission_handler
