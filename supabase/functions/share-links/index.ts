@@ -1,0 +1,233 @@
+// share-links Edge Function (Paradise-Flutter, D-031).
+//
+// Creates, lists and revokes public share links for property
+// files. The Flutter app calls this function with the anon key
+// (verify_jwt true); the function validates the request and writes
+// the `share_links` table with the service_role key (D-012). RLS
+// is enabled on the table with deliberately NO permissive policies,
+// so the anon key cannot read or write it directly.
+//
+// Behaviour:
+// - Accepts POST { action, ... }.
+// - action 'create': { property_id, expires_at, allow_location,
+//   photo_paths }. The property must exist; expires_at must be an
+//   ISO timestamp in the future or null (no expiry); every photo
+//   path must be a storage reference inside this property's
+//   folder (`property-photos/<property uuid>/...`), so a link can
+//   only share this file's own uploaded photos. The token is 32
+//   random hex characters. Returns { link }, including the public
+//   URL, built with the real project origin (old R-241):
+//   `<SUPABASE_URL>/functions/v1/public-share?token=<token>`.
+// - action 'list': { property_id }. Returns { links }, newest
+//   first, each with its public URL.
+// - action 'revoke': { token }. Sets enabled=false; the link
+//   stops opening at once. Returns { ok: true }; an unknown token
+//   is 404.
+// - Any invalid request is rejected with 400 and nothing is
+//   written. The public page itself is the `public-share` function
+//   (verify_jwt false); this function never renders it.
+
+import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const BUCKET = "property-photos";
+
+type JsonObject = Record<string, unknown>;
+
+function isRecord(value: unknown): value is JsonObject {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function jsonResponse(status: number, body: JsonObject): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+function randomToken(): string {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  return [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function publicUrl(supabaseUrl: string, token: string): string {
+  return `${supabaseUrl}/functions/v1/public-share?token=${token}`;
+}
+
+function linkJson(supabaseUrl: string, row: JsonObject): JsonObject {
+  return {
+    id: row.id,
+    property_id: row.property_id,
+    token: row.token,
+    url: publicUrl(supabaseUrl, row.token as string),
+    enabled: row.enabled,
+    expires_at: row.expires_at,
+    allow_location: row.allow_location,
+    photo_paths: row.photo_paths,
+    created_at: row.created_at,
+  };
+}
+
+serve(async (req: Request) => {
+  if (req.method === "OPTIONS") {
+    return new Response(null, { status: 204 });
+  }
+  if (req.method !== "POST") {
+    return jsonResponse(405, { ok: false, errors: ["only POST is allowed"] });
+  }
+
+  const auth = req.headers.get("Authorization");
+  if (auth === null || !auth.startsWith("Bearer ") || auth.length < 10) {
+    return jsonResponse(401, {
+      ok: false,
+      errors: ["missing Authorization Bearer token"],
+    });
+  }
+
+  const supabaseUrl = Deno.env.get("SUPABASE_URL");
+  const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  if (!supabaseUrl || !serviceRoleKey) {
+    return jsonResponse(500, { ok: false, errors: ["server is not configured"] });
+  }
+
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
+    return jsonResponse(400, { ok: false, errors: ["request body must be valid JSON"] });
+  }
+  if (!isRecord(body)) {
+    return jsonResponse(400, { ok: false, errors: ["request body must be an object"] });
+  }
+  const action = body.action;
+  if (typeof action !== "string") {
+    return jsonResponse(400, { ok: false, errors: ["action must be text"] });
+  }
+
+  const supabase = createClient(supabaseUrl, serviceRoleKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+
+  if (action === "create") {
+    const propertyId = body.property_id;
+    if (typeof propertyId !== "string" || !UUID_RE.test(propertyId)) {
+      return jsonResponse(400, { ok: false, errors: ["property_id must be a uuid"] });
+    }
+    const expiresAt = body.expires_at;
+    if (
+      expiresAt !== null &&
+      (typeof expiresAt !== "string" || Number.isNaN(Date.parse(expiresAt)) ||
+        Date.parse(expiresAt) <= Date.now())
+    ) {
+      return jsonResponse(400, {
+        ok: false,
+        errors: ["expires_at must be a future ISO timestamp or null"],
+      });
+    }
+    if (typeof body.allow_location !== "boolean") {
+      return jsonResponse(400, {
+        ok: false,
+        errors: ["allow_location must be a boolean"],
+      });
+    }
+    const photoPaths = body.photo_paths;
+    if (
+      !Array.isArray(photoPaths) ||
+      photoPaths.some((p) =>
+        typeof p !== "string" || !p.startsWith(`${BUCKET}/${propertyId}/`)
+      )
+    ) {
+      return jsonResponse(400, {
+        ok: false,
+        errors: [
+          "photo_paths must be storage references inside this property's folder",
+        ],
+      });
+    }
+    const { data: property, error: propertyError } = await supabase
+      .from("properties")
+      .select("id")
+      .eq("id", propertyId)
+      .maybeSingle();
+    if (propertyError) {
+      return jsonResponse(500, {
+        ok: false,
+        errors: [`failed to check property: ${propertyError.message}`],
+      });
+    }
+    if (!property) {
+      return jsonResponse(404, { ok: false, errors: ["unknown property_id"] });
+    }
+    const { data, error } = await supabase
+      .from("share_links")
+      .insert({
+        property_id: propertyId,
+        token: randomToken(),
+        enabled: true,
+        expires_at: expiresAt,
+        allow_location: body.allow_location,
+        photo_paths: photoPaths,
+      })
+      .select()
+      .single();
+    if (error || !data) {
+      return jsonResponse(500, {
+        ok: false,
+        errors: [`failed to create link: ${error?.message ?? "unknown error"}`],
+      });
+    }
+    return jsonResponse(200, { ok: true, link: linkJson(supabaseUrl, data) });
+  }
+
+  if (action === "list") {
+    const propertyId = body.property_id;
+    if (typeof propertyId !== "string" || !UUID_RE.test(propertyId)) {
+      return jsonResponse(400, { ok: false, errors: ["property_id must be a uuid"] });
+    }
+    const { data, error } = await supabase
+      .from("share_links")
+      .select("*")
+      .eq("property_id", propertyId)
+      .order("created_at", { ascending: false });
+    if (error) {
+      return jsonResponse(500, {
+        ok: false,
+        errors: [`failed to list links: ${error.message}`],
+      });
+    }
+    return jsonResponse(200, {
+      ok: true,
+      links: (data ?? []).map((row) => linkJson(supabaseUrl, row)),
+    });
+  }
+
+  if (action === "revoke") {
+    const token = body.token;
+    if (typeof token !== "string" || token.length === 0) {
+      return jsonResponse(400, { ok: false, errors: ["token must be non-empty text"] });
+    }
+    const { data, error } = await supabase
+      .from("share_links")
+      .update({ enabled: false })
+      .eq("token", token)
+      .select("id");
+    if (error) {
+      return jsonResponse(500, {
+        ok: false,
+        errors: [`failed to revoke link: ${error.message}`],
+      });
+    }
+    if (!data || data.length === 0) {
+      return jsonResponse(404, { ok: false, errors: ["unknown token"] });
+    }
+    return jsonResponse(200, { ok: true });
+  }
+
+  return jsonResponse(400, {
+    ok: false,
+    errors: ["action must be 'create', 'list' or 'revoke'"],
+  });
+});
