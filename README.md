@@ -22,13 +22,22 @@ The live status is in `STATUS.md`. In one line: Building — documentation syste
 
 ## How to run it
 
-You need the Flutter SDK installed. (Note: the Flutter SDK was not installed on the VM used to set up this project, so the app has not been built or run yet.)
+You need the Flutter SDK installed.
 
 1. Install the Flutter SDK and make sure `flutter doctor` reports no blocking problems.
 2. Copy `.env.example` to `.env` and fill in the real Supabase URL and anon key of the Paradise-Flutter project. Never commit the real `.env` file. In CI, the same two values come from the GitHub Actions secrets `SUPABASE_URL` and `SUPABASE_ANON_KEY` as `--dart-define` values.
 3. Run `flutter pub get` to install dependencies.
 4. Run `flutter run` to start the app. Use `flutter run -d windows` on Windows or `flutter run -d android` on Android.
 5. To run the pure Dart logic tests only (no Flutter SDK needed beyond the Dart SDK): `dart test test/`.
+
+## Upgrading to a new version (R-027)
+
+A new version always installs OVER the previous one. Never uninstall first, and never delete user data to upgrade.
+
+- **Android:** install the new APK over the old app. This works because the package name never changes (`com.paradise.paradise`), every APK is signed with the same release key, and `versionCode` goes up by 1 on every release. If any of the three changes, Android refuses the update.
+- **Windows Portable:** unpack the new zip over the previous folder. User data is NOT inside that folder: it lives in the platform app-data directory (on Windows, under `%APPDATA%`, for example `%APPDATA%\Paradise` — see `lib/storage/paradise_paths.dart`). Replacing the portable folder never deletes it.
+- **Local data:** stored local data carries a schema version (`lib/storage/local_schema.dart`). A newer app migrates it forward step by step and never drops tables or deletes stored rows. Data written by a newer app version than the one being installed is refused rather than opened, so it cannot be corrupted.
+- **Database (Supabase):** schema changes ship only as numbered migrations under `supabase/migrations/`. Migrations only add things; they never drop a table or a column.
 
 ## Project structure
 
@@ -48,13 +57,17 @@ Paradise-flutter/
 │   ├── accounting/  Ledger, accounts and money rules
 │   ├── supabase/    Supabase client, bootstrap after the permission gate, outbox upload
 │   ├── sync/        Sync outbox queue model
+│   ├── storage/     User-data location and local schema migrations
 │   ├── background/  Background service (stub)
 │   ├── permissions/ Permission gate (four permissions, in order)
 │   ├── ui/          Theme, formatting and shared widgets
 │   └── pages/       App screens
-├── supabase/migrations/  Database migrations for the new Paradise-Flutter project
-├── test/            Dart tests (SMS engine, ledger)
+├── supabase/
+│   ├── migrations/  Database migrations for the new Paradise-Flutter project
+│   └── functions/   Edge Functions (sync-ingest is the only write path)
+├── test/            Dart tests (SMS engine, ledger, local schema)
 ├── android/         Android app code, including the SMS channel
+├── windows/         Windows portable runner
 └── .github/workflows/  GitHub Actions release workflow
 ```
 
