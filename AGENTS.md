@@ -106,7 +106,8 @@ Before the session ends, or when I say I'm stopping or switching assistants:
   - `lib/supabase/` — Supabase client, bootstrap after the permission gate, outbox upload
   - `lib/sync/` — sync outbox queue model (pure Dart)
   - `lib/storage/` — user-data location and local schema migrations (pure Dart, except the path_provider directory lookup)
-  - `lib/background/` — background service (stub, Planned)
+  - `lib/background/` — background service (Android foreground service)
+  - `lib/notifications/` — local notifications (new transaction, sync problem)
   - `lib/permissions/` — permission gate (four permissions, in order)
   - `lib/ui/` — theme, money/date formatting, shared widgets
   - `lib/pages/` — app screens
@@ -123,6 +124,6 @@ Before the session ends, or when I say I'm stopping or switching assistants:
 - SMS rule (binding): bank detection must work from the SMS body (message text) alone. The sender may be empty and must never be required. OTP and advertising messages are never transactions.
 - Offline-first rule (binding): the app works fully offline; local changes queue in the sync outbox and upload automatically to Supabase when the internet connects. There is no manual sync button. See docs/SYNC_AND_BACKGROUND.md.
 - Permission gate rule (binding): no SMS scanning, sync or background work starts until the owner has granted ALL four required permissions, in this order: (1) Notifications, (2) SMS (READ_SMS + RECEIVE_SMS), (3) Ignore battery optimization, (4) Auto start (manufacturer auto-start, enabled manually by the owner — it has no runtime permission dialog and the gate counts it only when the owner confirms it). The gate lives at the app entry point (lib/main.dart, lib/permissions/permission_gate.dart).
-- Background rule: the app must always run in the background and send notifications. The background service is Planned, not built yet (lib/background/background_service.dart is a stub).
+- Background rule: the app must always run in the background and send notifications. The background service is built (Android foreground service, started only after the permission gate passes; see D-021). Honest limit: it keeps the process alive but hosts no background Flutter engine yet — SMS received while the process is dead are applied by the inbox re-scan, never lost.
 - Workflow rule: changing `.github/workflows/` needs owner approval. The initial release workflow is owner-approved (see DECISIONS.md D-006).
 - Upgrade rule (binding, R-027): a new version must install over the old one, with no uninstall and no data loss. Never change the Android package name (`com.paradise.paradise`) or the release signing key (stored only as GitHub Actions secrets); increase `versionCode` by +1 on every release (the workflow fails the build if it did not increase vs the previous tag); keep user data outside the app folder (`lib/storage/paradise_paths.dart`); migrate local data forward with `lib/storage/local_schema.dart` and never drop a table or a stored row on upgrade.
