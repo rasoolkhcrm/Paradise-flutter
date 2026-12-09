@@ -39,7 +39,8 @@ import 'package:flutter/material.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../sms/sms_service.dart';
+import 'package:paradise/background/background_service.dart';
+import 'package:paradise/sms/sms_service.dart';
 
 /// SharedPreferences key for the owner's auto-start confirmation
 /// (R-030, D-017). Auto-start has no system state the app can query,
@@ -95,6 +96,12 @@ class _PermissionGateState extends State<PermissionGate>
   /// (R-030, D-017) and loaded before the first check, so a confirmed
   /// auto-start stays confirmed across restarts and upgrades.
   bool _autoStartConfirmed = false;
+
+  /// The foreground service was started once for this launch. The
+  /// service starts only after the gate passes (R-020, D-021): it is
+  /// background work, and no background work starts before all four
+  /// permissions are granted (R-021).
+  bool _backgroundStarted = false;
 
   @override
   void initState() {
@@ -176,6 +183,28 @@ class _PermissionGateState extends State<PermissionGate>
     }
     if (mounted) {
       setState(() => _steps = steps);
+    }
+    if (_allGranted) {
+      // The gate just passed (or passed again after a resume): start
+      // the foreground service once for this launch, so the app stays
+      // alive in the background and keeps listening for bank SMS
+      // (R-020, D-021). Best-effort: a failed start only loses the
+      // background service, never the app itself.
+      await _startBackgroundOnce();
+    }
+  }
+
+  /// Starts the foreground service once. Never throws: on Windows
+  /// and in tests the call is a no-op.
+  Future<void> _startBackgroundOnce() async {
+    if (_backgroundStarted) {
+      return;
+    }
+    _backgroundStarted = true;
+    try {
+      await BackgroundService.start();
+    } catch (_) {
+      // The app keeps working in the foreground without the service.
     }
   }
 
