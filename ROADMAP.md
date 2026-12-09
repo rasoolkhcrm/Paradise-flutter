@@ -13,9 +13,9 @@ Goal: Documentation system, project skeleton, and release pipeline in place.
 
 - [x] Set up the documentation system (README, AGENTS, REQUIREMENTS, STATUS, DECISIONS, ROADMAP) (R-001)
 - [ ] Create the new Supabase project Paradise-Flutter, region eu-central-1 (R-006)
-- [ ] Create the Flutter app skeleton with package name `paradise` (R-001)
-- [ ] Add the GitHub Actions release workflow (only Windows Portable x64 and Android APK ARMv8, version in filename) (R-005)
-- [ ] Push the project to rasoolkhcrm/Paradise-flutter, branch main (R-007)
+- [ ] Create the Flutter app skeleton with package name `paradise` (R-001) — files uploaded 2026-12-10, compile pending (no Flutter SDK on the setup VM)
+- [ ] Add the GitHub Actions release workflow (only Windows Portable x64 and Android APK ARMv8, version in filename) (R-005) — file uploaded 2026-12-10, first run pending a v* tag
+- [x] Push the project to rasoolkhcrm/Paradise-flutter, branch main (R-007) — verified on GitHub 2026-12-10: all 38 files present
 
 ### Phase 2: SMS engine
 Goal: Bank SMS reading, bank detection, and the ledger working inside the Flutter app.
