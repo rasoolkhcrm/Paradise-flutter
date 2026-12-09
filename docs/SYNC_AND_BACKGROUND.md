@@ -86,9 +86,15 @@ are:
 
 ## 4. What is NOT built yet
 
-- The Supabase upload worker (takes outbox entries, uploads them,
-  removes confirmed ones). Blocked on the new Supabase project
-  Paradise-Flutter, which needs a database password from the owner.
+- The Supabase upload worker exists as a minimal version:
+  `SupabaseService.uploadOutbox` in lib/supabase/supabase_service.dart
+  uploads queued entries to the `sync_outbox` table and removes an
+  entry only after Supabase confirms it. It is currently blocked by
+  design: RLS is enabled on the new project's tables with no
+  permissive policies yet, so anon-key uploads are rejected and the
+  entries stay queued. Authenticated policies (or an Edge Function
+  write path) are a later phase — do NOT "fix" this with a public
+  policy (see D-010).
 - The Android foreground service and the notification sender.
 - Connectivity listening (detecting when the internet returns).
 - Windows autostart.
