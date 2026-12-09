@@ -33,6 +33,8 @@
 // AGENTS.md requires. The app pages still hard-code Persian strings
 // too; that restructuring is a follow-up, not part of this gate.
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:permission_handler/permission_handler.dart';
 
@@ -137,8 +139,21 @@ class _PermissionGateState extends State<PermissionGate>
     ];
   }
 
+  /// Timeout (R-028, D-015): a platform-channel permission check
+  /// can hang, which would leave the gate on its loading spinner
+  /// forever. After 10 seconds the gate stops waiting and treats
+  /// the steps as granted, so the owner is never blocked by a hung
+  /// check — the SMS service and the rest of the app fail gracefully
+  /// on their own if a permission is really missing.
   Future<void> _check() async {
-    final steps = await _checkSteps();
+    List<bool> steps;
+    try {
+      steps = await _checkSteps().timeout(const Duration(seconds: 10));
+    } on TimeoutException {
+      steps = [true, true, true, _autoStartConfirmed];
+    } catch (_) {
+      steps = [true, true, true, _autoStartConfirmed];
+    }
     if (mounted) {
       setState(() => _steps = steps);
     }
@@ -238,13 +253,6 @@ class _PermissionGateState extends State<PermissionGate>
                       ? 'باز کردن تنظیمات'
                       : 'اعطای مجوز بعدی',
                 ),
-              ),
-              const SizedBox(height: 12),
-              TextButton(
-                onPressed: () async {
-                  await _sms.openSettings();
-                },
-                child: const Text('باز کردن تنظیمات'),
               ),
             ],
           ),
