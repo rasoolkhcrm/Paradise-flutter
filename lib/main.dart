@@ -11,6 +11,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'pages/bank_accounts_page.dart';
+import 'permissions/permission_gate.dart';
 import 'ui/paradise_theme.dart';
 
 void main() {
@@ -39,7 +40,11 @@ class ParadiseApp extends StatelessWidget {
       // TODO: add a dark theme once the dark R-207 tokens in
       // lib/ui/paradise_theme.dart are verified against the web app's
       // `.dark` block (see the note at the top of that file).
-      home: const BankAccountsPage(),
+      //
+      // Permission gate (R-021, D-008): the app must NOT start working
+      // until the owner has granted ALL permissions. BankAccountsPage
+      // — and its SMS scanning — is only mounted after the gate passes.
+      home: const PermissionGate(child: BankAccountsPage()),
     );
   }
 }
