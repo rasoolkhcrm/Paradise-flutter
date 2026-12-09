@@ -9,7 +9,7 @@ Updated by: PØKI (Muse)
 
 ## In one line
 
-Building: the sync write path is live (Edge Function sync-ingest deployed and verified end-to-end), GitHub Actions secrets are set, the release signing key and versionCode check are in place, and Flutter 3.50.2 verifies the app on this VM: analyze 0 errors, test 110/110 passed. The first release (v0.1.0) is ready to tag.
+Released: v0.1.0 is published on GitHub with exactly the two assets (Windows Portable x64 zip and Android APK ARMv8); the sync write path is live (Edge Function sync-ingest deployed and verified end-to-end), GitHub Actions secrets are set, the release signing key and versionCode check are in place, and Flutter 3.50.2 verifies the app on this VM: analyze 0 errors, test 110/110 passed.
 
 ## Current phase
 
@@ -34,16 +34,17 @@ Building
 - In-place upgrade support built (R-027, D-014): one fixed package name `com.paradise.paradise`; one release keystore created 2026-12-10 (RSA 2048, PKCS12 via openssl — no JDK on this VM), stored only as GitHub Actions secrets, restored by the workflow before the Android build, release signing in `android/app/build.gradle.kts` (debug fallback locally); `versionCode` starts at 1 for v0.1.0 (`pubspec.yaml` 0.1.0+1) and the workflow fails the build if it did not increase vs the previous tag; user data lives outside the app folder (`lib/storage/paradise_paths.dart`, %APPDATA% on Windows); local schema-version migrations (`lib/storage/local_schema.dart`, version 1) with tests; README documents the upgrade rules
 - Flutter re-verified after all of the above on 2026-12-10: `flutter analyze --no-fatal-infos` 0 errors and 0 warnings, `flutter test` 110/110 passed (104 SMS/ledger tests + 6 new local-schema migration tests)
 
+- First release v0.1.0 (R-026): PUBLISHED 2026-12-10 — release https://github.com/rasoolkhcrm/Paradise-flutter/releases/tag/v0.1.0 with exactly two assets: paradise-0.1.0-windows-portable-x64.zip (12,631,087 bytes) and paradise-0.1.0-android-armv8.apk (18,982,513 bytes). Workflow run 48410573541: all three jobs succeeded (build-windows, build-android, release). The first attempt (run 48409376146) failed in the Windows job at "Set up Flutter" (`unzip: command not found`); fixed by adding Git usr/bin to PATH, tag recreated at the fixed commit.
+
 ## In progress
 
-- First release v0.1.0 (R-026): everything is ready; the v0.1.0 tag has not been pushed yet and the release workflow has never run
 - Sync outbox upload (R-019): the write path is deployed and verified end-to-end, but the automatic upload trigger and the persistent (on-disk) outbox are not built yet — the queue is still in-memory
 - Background service (R-020): stub only in lib/background/background_service.dart, platform work not built yet
 - PIN / owner authentication (R-014, D-012): not built yet — the sync-ingest function currently trusts any caller with a valid anon-key JWT
 
 ## Next step (one clear action)
 
-Push the v0.1.0 tag, watch the release workflow run on GitHub Actions, and confirm the release has exactly the two assets (paradise-0.1.0-windows-portable-x64.zip and paradise-0.1.0-android-armv8.apk).
+Install the v0.1.0 APK over any previous install (or the Windows zip over the previous folder) to confirm the in-place upgrade works, then start the next phase: PIN authentication (R-014).
 
 ## Known problems and risks
 
@@ -55,7 +56,7 @@ Push the v0.1.0 tag, watch the release workflow run on GitHub Actions, and confi
 | Repo is PUBLIC (D-011) | Any secret committed by mistake would be visible to everyone; every push must be checked for secrets first | R-024 |
 | The sync-ingest function trusts any caller with a valid anon-key JWT until PIN/auth exists (D-012) | Anyone holding the anon key could call the function; the strict payload validation still applies, but there is no per-owner authentication yet | R-014, R-019 |
 | Release signing key and passwords exist only as GitHub Actions secrets (and one local 0600 keystore file, gitignored) | If the secrets were deleted, no new APK could be signed with the same key and Android would refuse updates; never rotate the key (D-014) | R-027 |
-| First release build has never run | The workflow, runners, keystore restore and versionCode check are new and unproven until the v0.1.0 run succeeds | R-005, R-026 |
+| First release build succeeded 2026-12-10 (run 48410573541) | Both builds and the release job passed; the two assets are published | R-005, R-026 |
 | Dastkhat font file not bundled yet | The app falls back to a default font until the font file is added | R-010 |
 | Dark-theme hex values in the SMS port are approximations | Dark mode must be verified against the old Paradise styles before shipping | R-010 |
 | Background service not built yet | The app cannot stay alive in the background or send notifications until the Android foreground service is built | R-020 |
@@ -76,6 +77,7 @@ Flutter SDK 3.50.2 is installed on this VM at ~/flutter (run it with `TAR_OPTION
 Newest first, one short entry per session.
 
 - 2026-12-10 PØKI: Sync write path, secrets, signing and upgrade rules — Edge Function sync-ingest deployed via the Management API deploy endpoint (ACTIVE v2, verify_jwt true) and verified end-to-end (valid applied, re-send skipped, invalid 400, anon insert still rejected; duplicate-handling bug found and fixed); GitHub Actions secrets set (SUPABASE_URL, SUPABASE_ANON_KEY, 4 Android signing secrets); release workflow updated with dart-define values, Flutter 3.50.2 and Android/Windows runners; release keystore created (PKCS12) with versionCode check; local schema migrations added; `flutter analyze` 0 errors, `flutter test` 110/110 passed. First release v0.1.0 ready to tag.
+- 2026-12-10 PØKI: First release v0.1.0 PUBLISHED — first run (48409376146) failed in the Windows job at "Set up Flutter" (`unzip: command not found`, exit 127); fixed by adding Git usr/bin to PATH, tag recreated at the fixed commit. Second run (48410573541) succeeded: build-windows, build-android and release all passed; release https://github.com/rasoolkhcrm/Paradise-flutter/releases/tag/v0.1.0 has exactly the two assets (paradise-0.1.0-windows-portable-x64.zip, 12,631,087 bytes; paradise-0.1.0-android-armv8.apk, 18,982,513 bytes).
 - 2026-12-10 PØKI: First release run failed, fix applied — tag v0.1.0 pushed, run 48409376146 failed: build-android succeeded (keystore restore, versionCode check and APK build all work), build-windows failed at "Set up Flutter" (`setup.sh: line 54: unzip: command not found`, exit 127; the windows-latest runner's Git Bash has no unzip on PATH). Fixed by adding `C:\Program Files\Git\usr\bin` (which ships unzip.exe) to PATH before the Flutter setup step. Tag v0.1.0 to be recreated at the fixed commit and the run repeated; no release was published.
 - 2026-12-10 PØKI: Flutter verification — Flutter 3.50.2 installed at ~/flutter; `flutter analyze` 0 errors and 0 warnings (47 info-level issues) and `flutter test` 104/104 passed, verified again by hand; fixed the 8 analyze errors (pubspec fonts key, String.fromEnvironment, CardThemeData, duplicate isFaLocale); pushed the Supabase wiring, core schema migration and docs to GitHub after a final secret check and verified the pushed files.
 - 2026-12-10 PØKI: Supabase wiring phase — anon key fetched for the new project only and written to the local .env file (never printed or committed); core schema applied and verified in Paradise-Flutter only (bank_accounts, transactions, sync_outbox, RLS on); Supabase wired into the app after the permission gate; repo made PUBLIC by the owner (verified) and recorded as R-024/D-011 with a full secret scan (only .env holds a key); found that the release workflow has no Supabase dart-define values, so release builds would run offline-only until the workflow is updated with owner approval.
