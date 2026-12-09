@@ -14,7 +14,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'package:paradise/auth/pin_lock.dart';
 import 'package:paradise/notifications/paradise_notifications.dart';
-import 'package:paradise/pages/bank_accounts_page.dart';
+import 'package:paradise/pages/home_shell.dart';
 import 'package:paradise/permissions/permission_gate.dart';
 import 'package:paradise/supabase/supabase_bootstrap.dart';
 import 'package:paradise/supabase/supabase_service.dart';
@@ -90,13 +90,17 @@ class ParadiseApp extends StatelessWidget {
       // the PIN lock. The shared persistent outbox is handed to the
       // bootstrap, so the queued changes upload at the first
       // opportunity after the background connect succeeds (R-019).
+      // Phase 5 (R-015, R-016): the home shell holds the five
+      // bottom-navigation tabs (Home / Assets / Files / Obligations
+      // / More, old R-201); the bank accounts page stays reachable
+      // from the Assets tab.
       // Not const: the shared outbox is read at build time, after
       // main() loaded it.
       home: PermissionGate(
         child: PinLock(
           child: SupabaseBootstrap(
             outbox: _sharedOutbox,
-            child: const BankAccountsPage(),
+            child: const HomeShell(),
           ),
         ),
       ),
