@@ -1,0 +1,284 @@
+// PIN lock screen and settings widget tests (R-014, D-022).
+//
+// The lock screen must show the setup screen on first launch, the
+// lock screen afterwards, and the app itself only after the correct
+// PIN. Coming back from the background after the timeout must ask
+// for the PIN again. PIN change in settings requires the old PIN.
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:paradise/auth/pin_auth.dart';
+import 'package:paradise/auth/pin_lock.dart';
+import 'package:paradise/pages/settings_page.dart';
+
+/// In-memory [PinStore] so the widget tests never touch the device.
+class MemoryPinStore implements PinStore {
+  String? record;
+
+  @override
+  Future<String?> readRecord() async => record;
+
+  @override
+  Future<bool> writeRecord(String json) async {
+    record = json;
+    return true;
+  }
+
+  @override
+  Future<bool> deleteRecord() async {
+    record = null;
+    return true;
+  }
+}
+
+void main() {
+  var now = DateTime(2026, 12, 10, 12, 0, 0);
+
+  PinAuth auth(MemoryPinStore store) => PinAuth(
+        store: store,
+        iterations: 100,
+        now: () => now,
+      );
+
+  setUp(() {
+    now = DateTime(2026, 12, 10, 12, 0, 0);
+  });
+
+  /// The app behind the lock: visible only after an unlock.
+  const unlockedChild = Text('bank accounts page');
+
+  group('PinLock setup', () {
+    testWidgets('first launch shows the PIN setup screen, not the app',
+        (tester) async {
+      final store = MemoryPinStore();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: PinLock(
+            auth: auth(store),
+            now: () => now,
+            child: unlockedChild,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('تعیین رمز عبور'), findsOneWidget);
+      expect(find.text('bank accounts page'), findsNothing);
+    });
+
+    testWidgets('mismatched confirmation shows an error and stays locked',
+        (tester) async {
+      final store = MemoryPinStore();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: PinLock(
+            auth: auth(store),
+            now: () => now,
+            child: unlockedChild,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final fields = find.byType(TextField);
+      await tester.enterText(fields.at(0), '1234');
+      await tester.enterText(fields.at(1), '4321');
+      await tester.tap(find.text('ذخیره رمز'));
+      await tester.pumpAndSettle();
+      expect(find.text('دو رمز واردشده یکی نیست؛ دوباره وارد کنید.'),
+          findsOneWidget);
+      expect(find.text('bank accounts page'), findsNothing);
+      expect(store.record, isNull);
+    });
+
+    testWidgets('matching PINs set the PIN and open the app',
+        (tester) async {
+      final store = MemoryPinStore();
+      var unlocked = false;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: PinLock(
+            auth: auth(store),
+            now: () => now,
+            onUnlocked: () => unlocked = true,
+            child: unlockedChild,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final fields = find.byType(TextField);
+      await tester.enterText(fields.at(0), '1234');
+      await tester.enterText(fields.at(1), '1234');
+      await tester.tap(find.text('ذخیره رمز'));
+      await tester.pumpAndSettle();
+      expect(find.text('bank accounts page'), findsOneWidget);
+      expect(unlocked, isTrue);
+      expect(store.record, isNotNull);
+    });
+  });
+
+  group('PinLock unlock', () {
+    testWidgets('a set PIN shows the lock screen, not the app',
+        (tester) async {
+      final store = MemoryPinStore();
+      await auth(store).setPin('1234', '1234');
+      await tester.pumpWidget(
+        MaterialApp(
+          home: PinLock(
+            auth: auth(store),
+            now: () => now,
+            child: unlockedChild,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('ورود با رمز عبور'), findsOneWidget);
+      expect(find.text('bank accounts page'), findsNothing);
+    });
+
+    testWidgets('a wrong PIN shows an error and stays locked',
+        (tester) async {
+      final store = MemoryPinStore();
+      await auth(store).setPin('1234', '1234');
+      await tester.pumpWidget(
+        MaterialApp(
+          home: PinLock(
+            auth: auth(store),
+            now: () => now,
+            child: unlockedChild,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), '0000');
+      await tester.tap(find.text('باز کردن'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('رمز اشتباه است'), findsOneWidget);
+      expect(find.text('bank accounts page'), findsNothing);
+    });
+
+    testWidgets('the correct PIN opens the app', (tester) async {
+      final store = MemoryPinStore();
+      await auth(store).setPin('1234', '1234');
+      await tester.pumpWidget(
+        MaterialApp(
+          home: PinLock(
+            auth: auth(store),
+            now: () => now,
+            child: unlockedChild,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), '1234');
+      await tester.tap(find.text('باز کردن'));
+      await tester.pumpAndSettle();
+      expect(find.text('bank accounts page'), findsOneWidget);
+    });
+  });
+
+  group('PinLock re-lock on resume', () {
+    testWidgets('resume after the timeout asks for the PIN again',
+        (tester) async {
+      final store = MemoryPinStore();
+      await auth(store).setPin('1234', '1234');
+      await tester.pumpWidget(
+        MaterialApp(
+          home: PinLock(
+            auth: auth(store),
+            now: () => now,
+            // A 1-second timeout so the test can fast-forward it.
+            lockTimeout: const Duration(seconds: 1),
+            child: unlockedChild,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), '1234');
+      await tester.tap(find.text('باز کردن'));
+      await tester.pumpAndSettle();
+      expect(find.text('bank accounts page'), findsOneWidget);
+      // Background, then forward the clock past the timeout.
+      tester.binding.handleAppLifecycleStateChanged(
+        AppLifecycleState.paused,
+      );
+      now = now.add(const Duration(seconds: 2));
+      tester.binding.handleAppLifecycleStateChanged(
+        AppLifecycleState.resumed,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('ورود با رمز عبور'), findsOneWidget);
+      expect(find.text('bank accounts page'), findsNothing);
+    });
+
+    testWidgets('resume within the timeout does not re-lock',
+        (tester) async {
+      final store = MemoryPinStore();
+      await auth(store).setPin('1234', '1234');
+      await tester.pumpWidget(
+        MaterialApp(
+          home: PinLock(
+            auth: auth(store),
+            now: () => now,
+            lockTimeout: const Duration(minutes: 5),
+            child: unlockedChild,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), '1234');
+      await tester.tap(find.text('باز کردن'));
+      await tester.pumpAndSettle();
+      expect(find.text('bank accounts page'), findsOneWidget);
+      tester.binding.handleAppLifecycleStateChanged(
+        AppLifecycleState.paused,
+      );
+      now = now.add(const Duration(seconds: 30));
+      tester.binding.handleAppLifecycleStateChanged(
+        AppLifecycleState.resumed,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('bank accounts page'), findsOneWidget);
+    });
+  });
+
+  group('SettingsPage PIN change', () {
+    testWidgets('change with the wrong old PIN shows an error',
+        (tester) async {
+      final store = MemoryPinStore();
+      final pin = auth(store);
+      await pin.setPin('1234', '1234');
+      await tester.pumpWidget(
+        MaterialApp(home: SettingsPage(auth: pin)),
+      );
+      await tester.pumpAndSettle();
+      final fields = find.byType(TextField);
+      await tester.enterText(fields.at(0), '0000');
+      await tester.enterText(fields.at(1), '5678');
+      await tester.enterText(fields.at(2), '5678');
+      await tester.tap(find.widgetWithText(FilledButton, 'تغییر رمز عبور'));
+      await tester.pumpAndSettle();
+      expect(find.text('رمز قبلی اشتباه است.'), findsOneWidget);
+      expect((await pin.verify('1234')).result, PinVerifyResult.ok);
+    });
+
+    testWidgets('change with the correct old PIN succeeds', (tester) async {
+      final store = MemoryPinStore();
+      final pin = auth(store);
+      await pin.setPin('1234', '1234');
+      await tester.pumpWidget(
+        MaterialApp(home: SettingsPage(auth: pin)),
+      );
+      await tester.pumpAndSettle();
+      final fields = find.byType(TextField);
+      await tester.enterText(fields.at(0), '1234');
+      await tester.enterText(fields.at(1), '5678');
+      await tester.enterText(fields.at(2), '5678');
+      await tester.tap(find.widgetWithText(FilledButton, 'تغییر رمز عبور'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('رمز عبور با موفقیت تغییر کرد.'),
+        findsOneWidget,
+      );
+      expect((await pin.verify('5678')).result, PinVerifyResult.ok);
+    });
+  });
+}
