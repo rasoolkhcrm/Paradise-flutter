@@ -29,6 +29,7 @@ Goal: Bank SMS reading, bank detection, and the ledger working inside the Flutte
 - [x] Wire the SMS engine into the Flutter app and compile it with `flutter analyze` and `flutter test` (R-002, R-011) — verified 2026-12-10: Flutter 3.50.2, analyze 0 errors and 0 warnings (47 info-level issues), test 110/110 passed
 - [x] Wire the native SMS channel `paradise/android/sms` on Android (R-011) — MainActivity registers ParadiseSmsChannel 2026-12-10; not yet run on a real device
 - [x] Confirm the Kotlin package name for the SMS channel (R-011) — fixed as `com.paradise.paradise` in the manifest and gradle (D-014); changing it later would break Android upgrades
+- [x] Automatic sender discovery: fresh installs create accounts from bank SMS bodies with no manual sender setup; monitored list is a cache, never a filter; visible "Scan SMS" button (R-029, D-016) — fixed 2026-12-10 in v0.1.2: 3 new widget tests prove a Refah SMS and a sender-less Mellat SMS create accounts and an OTP-only inbox creates none
 - [ ] Bundle the Dastkhat font and verify the design tokens (R-010)
 
 ### Phase 3: Offline-first, background and permissions
@@ -39,6 +40,7 @@ Goal: The app works fully offline, syncs itself when online, stays alive in the 
 - [x] Permission gate in the app entry point: no SMS scanning or sync starts before all required permissions are granted (R-021)
 - [ ] Sync outbox: local writes queue up offline and upload automatically on reconnect, with no manual sync button (R-019, R-008) — write path deployed and verified end-to-end 2026-12-10 (Edge Function sync-ingest, D-012); the automatic upload trigger and the persistent on-disk outbox are still missing (the queue is still in-memory)
 - [x] App opens offline immediately and connects in the background with retry (R-028, D-015) — fixed 2026-12-10 in v0.1.1: bootstrap shows the child on the first frame with no loading screen, background connect retries with backoff (5s, 15s, 30s, 60s, 120s) until it connects and then uploads the outbox; 3 new widget tests prove it
+- [x] Auto-start confirmation persists across restarts (R-030, D-017) — fixed 2026-12-10 in v0.1.2: stored in SharedPreferences under `autostart_confirmed`; 2 new widget tests prove a persisted confirmation opens the app at once; the gate body is scrollable now (the fixed Column overflowed by 29 px on a short screen)
 - [ ] Background/foreground service on Android so the app always runs and sends notifications (R-020)
 - [ ] Notifications for new bank transactions and sync problems (R-020)
 
