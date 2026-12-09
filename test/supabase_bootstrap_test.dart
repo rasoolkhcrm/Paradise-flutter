@@ -28,6 +28,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:paradise/supabase/supabase_bootstrap.dart';
+import 'package:paradise/supabase/supabase_service.dart';
+import 'package:paradise/sync/sync_outbox.dart';
 
 void main() {
   testWidgets('shows the child immediately, even when initialize hangs',
@@ -109,5 +111,68 @@ void main() {
 
     expect(find.text('accounts'), findsOneWidget);
     expect(find.byType(CircularProgressIndicator), findsNothing);
+  });
+
+  testWidgets('uploads the outbox after the background connect succeeds',
+      (tester) async {
+    // The automatic upload trigger (R-019, D-019): the first
+    // successful background connect uploads the queued outbox.
+    var attempts = 0;
+    Future<bool> failOnceThenSucceed() async {
+      attempts++;
+      return attempts >= 2;
+    }
+
+    final outbox = SyncOutbox();
+    outbox.enqueue(
+      const OutboxEntry(
+        id: 'sync-tx-doc-1',
+        entity: 'transaction',
+        entityId: '11111111-1111-5111-8111-111111111111',
+        payloadJson: '{"id":"x"}',
+        createdAtMillis: 1765234567000,
+      ),
+    );
+    var uploadCalls = 0;
+    SyncOutbox? uploaded;
+    Future<int> fakeUpload(SyncOutbox o) async {
+      uploadCalls++;
+      uploaded = o;
+      return 1;
+    }
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SupabaseBootstrap(
+          initialize: failOnceThenSucceed,
+          retryDelays: const [Duration.zero],
+          outbox: outbox,
+          uploadOutbox: fakeUpload,
+          child: const Text('accounts'),
+        ),
+      ),
+    );
+
+    // Flush the background retry loop: first attempt fails, second
+    // succeeds and uploads.
+    await tester.pump();
+    await tester.pump();
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+
+    expect(attempts, 2);
+    expect(uploadCalls, 1);
+    expect(identical(uploaded, outbox), isTrue);
+    expect(find.text('accounts'), findsOneWidget);
+  });
+
+  test('repeated-failure threshold fires exactly at 3 attempts', () {
+    // An entry that failed twice and fails a third time is the one
+    // the owner hears about (R-020); earlier and later failures do
+    // not notify again.
+    expect(SupabaseService.reachesRepeatedFailureThreshold(0), isFalse);
+    expect(SupabaseService.reachesRepeatedFailureThreshold(1), isFalse);
+    expect(SupabaseService.reachesRepeatedFailureThreshold(2), isTrue);
+    expect(SupabaseService.reachesRepeatedFailureThreshold(3), isFalse);
   });
 }
