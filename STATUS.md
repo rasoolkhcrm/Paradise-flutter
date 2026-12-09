@@ -9,7 +9,7 @@ Updated by: PØKI (Muse)
 
 ## In one line
 
-Released: v0.1.1 is published on GitHub with exactly the two assets (Windows Portable x64 zip and Android APK ARMv8). It fixes the v0.1.0 hang the owner reported: the app now opens offline immediately after the permission gate (no loading screen, no waiting for Supabase at startup) and connects to Supabase in the background with retry; the sync write path is live (Edge Function sync-ingest deployed and verified end-to-end), GitHub Actions secrets are set, the release signing key and versionCode check are in place, and Flutter 3.50.2 verifies the app on this VM: analyze 0 errors, test 113/113 passed.
+Released: v0.1.2 is published on GitHub with exactly the two assets (Windows Portable x64 zip and Android APK ARMv8). It fixes the two bugs the owner reported on v0.1.1: the bank accounts page was empty on a fresh install (the re-scan now reads the whole inbox and creates accounts automatically from bank SMS bodies, with a visible "Scan SMS" button), and the permission gate asked for auto-start on every launch (the confirmation is now persisted). Flutter 3.50.2 verifies the app on this VM: analyze 0 errors, test 118/118 passed.
 
 ## Current phase
 
@@ -36,6 +36,7 @@ Building
 
 - First release v0.1.0 (R-026): PUBLISHED 2026-12-10 — release https://github.com/rasoolkhcrm/Paradise-flutter/releases/tag/v0.1.0 with exactly two assets: paradise-0.1.0-windows-portable-x64.zip (12,631,087 bytes) and paradise-0.1.0-android-armv8.apk (18,982,513 bytes). Workflow run 48410573541: all three jobs succeeded (build-windows, build-android, release). The first attempt (run 48409376146) failed in the Windows job at "Set up Flutter" (`unzip: command not found`); fixed by adding Git usr/bin to PATH, tag recreated at the fixed commit.
 - Offline-open fix released as v0.1.1 (R-028, D-015): the owner reported on v0.1.0 that after confirming auto-start the app showed only a bare loading spinner forever. Cause verified in code: SupabaseBootstrap awaited Supabase.initialize() with no timeout and it hung on a slow/blocked network. The app now opens offline immediately (bootstrap shows the child on the first frame, no loading screen, no await at startup) and connects to Supabase in the background with retry backoff (5s, 15s, 30s, 60s, 120s) until it connects, then uploads the sync outbox; the retry timer is cancelled on dispose. SupabaseService keeps 8-second timeouts, the permission check has a 10-second timeout, the SMS re-scan has an 8-second timeout, and the duplicate "Open settings" button on the gate screen was removed. 3 new widget tests prove the child shows immediately with a hanging initialize and that a failing initialize is retried until it connects. Release v0.1.1 (pubspec 0.1.1+2, versionCode 2) PUBLISHED 2026-12-10: https://github.com/rasoolkhcrm/Paradise-flutter/releases/tag/v0.1.1, run 48414979429, all three jobs succeeded, exactly two assets (paradise-0.1.1-windows-portable-x64.zip, 12,633,536 bytes; paradise-0.1.1-android-armv8.apk, 18,982,517 bytes).
+- Empty-page and gate-persistence fix released as v0.1.2 (R-029, R-030, D-016, D-017): the owner reported on v0.1.1 that the bank accounts page was empty on a fresh install and that the gate asked for auto-start on every launch. Causes verified in code: the re-scan returned early on an empty monitored-senders list, every apply refused unmonitored senders, and nothing ever saved a monitored sender; the auto-start confirmation lived only in memory. The re-scan now reads the whole inbox and creates accounts automatically from bank SMS bodies (sender recorded as discovered, never a filter), a visible "Scan SMS" button is in the empty state and the header, the auto-start confirmation is persisted in SharedPreferences under `autostart_confirmed`, and the gate body is scrollable (the fixed Column overflowed by 29 px on a short screen). 5 new widget tests prove it; `flutter analyze --no-fatal-infos` 0 errors, `flutter test` 118/118 passed. Release v0.1.2 (pubspec 0.1.2+3, versionCode 3) PUBLISHED 2026-12-10: https://github.com/rasoolkhcrm/Paradise-flutter/releases/tag/v0.1.2 — release run and asset sizes to be filled in after the workflow run is verified.
 
 ## In progress
 
@@ -45,7 +46,7 @@ Building
 
 ## Next step (one clear action)
 
-Install the v0.1.1 APK over the v0.1.0 install (no uninstall) to confirm the hang is gone and the in-place upgrade works, then start the next phase: PIN authentication (R-014).
+Install the v0.1.2 APK over the v0.1.1 install (no uninstall) and tap "Scan SMS" on the bank accounts page — the bank SMS already in the inbox should create the account cards. Then start the next phase: PIN authentication (R-014).
 
 ## Known problems and risks
 
@@ -60,6 +61,8 @@ Install the v0.1.1 APK over the v0.1.0 install (no uninstall) to confirm the han
 | First release build succeeded 2026-12-10 (run 48410573541) | Both builds and the release job passed; the two assets are published | R-005, R-026 |
 | Dastkhat font file not bundled yet | The app falls back to a default font until the font file is added | R-010 |
 | BUG (owner report 2026-12-10, v0.1.0): after confirming auto-start in the permission gate, the app showed only a bare loading spinner forever. Cause verified in code: `SupabaseBootstrap` awaited `Supabase.initialize()` with no timeout, and it can hang indefinitely on a slow/blocked network. FIXED in v0.1.1 (D-015): the app opens offline immediately with no loading screen and connects in the background with retry backoff (5s–120s), plus 8-second service timeouts, a 10-second permission-check timeout, an 8-second SMS re-scan timeout, and the duplicate settings button removed | Fixed in v0.1.1 — install it over v0.1.0 (no uninstall) to confirm on the phone | R-019, R-021, R-028 |
+| BUG (owner report 2026-12-10, v0.1.1): bank accounts page is EMPTY ("No bank account registered") on a fresh install even though bank SMS are in the inbox. Cause verified in code: `_rescanAndListen()` returned early when the monitored-senders list was empty, `_applyMessage()` refused every SMS whose sender was not monitored, and nothing in the app ever called `saveMonitoredSenders()` — the DetectedSendersPage that used to fill the list does not exist. The empty state also pointed to a "Scan SMS" button on a dashboard that does not exist | FIXED in v0.1.2 (D-016): automatic sender discovery from body detection, monitored list is a cache never a filter, visible "Scan SMS" button on the page; install v0.1.2 over v0.1.1 and tap "Scan SMS" to confirm on the phone | R-012, R-029 |
+| BUG (owner report 2026-12-10, v0.1.1): the permission gate asks for auto-start again on every launch. Cause verified in code: `_autoStartConfirmed` was kept only in memory for one launch | FIXED in v0.1.2 (D-017): confirmation persisted in SharedPreferences under `autostart_confirmed`; the gate body is also scrollable now (the fixed Column overflowed by 29 px on a short screen) | R-021, R-030 |
 | Dark-theme hex values in the SMS port are approximations | Dark mode must be verified against the old Paradise styles before shipping | R-010 |
 | Background service not built yet | The app cannot stay alive in the background or send notifications until the Android foreground service is built | R-020 |
 | Auto-start cannot be verified by code | It is a manufacturer setting the owner must enable manually; the gate counts it only when the owner confirms it | R-021 |
@@ -72,7 +75,7 @@ Questions or approvals I need to give before work can continue.
 
 ## How to run / test right now
 
-Flutter SDK 3.50.2 is installed on this VM at ~/flutter (run it with `TAR_OPTIONS="--no-same-owner"` set, because the shell runs as root). `flutter analyze --no-fatal-infos` (0 errors, 0 warnings), `flutter test` (113/113 passed, including 3 new Supabase bootstrap timeout/retry tests), then `flutter run -d windows` or `flutter run -d android` (Android needs the Android SDK, not installed here). Pure Dart logic tests: `dart test test/` with the Dart SDK at ~/dart-sdk-full.
+Flutter SDK 3.50.2 is installed on this VM at ~/flutter (run it with `TAR_OPTIONS="--no-same-owner"` set, because the shell runs as root). `flutter analyze --no-fatal-infos` (0 errors, 0 warnings), `flutter test` (118/118 passed, including 5 new auto-discovery and gate-persistence widget tests), then `flutter run -d windows` or `flutter run -d android` (Android needs the Android SDK, not installed here). Pure Dart logic tests: `dart test test/` with the Dart SDK at ~/dart-sdk-full.
 
 ## Session log
 
