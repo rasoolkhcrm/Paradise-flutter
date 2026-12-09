@@ -1,0 +1,113 @@
+// Supabase bootstrap tests (R-028, D-015).
+//
+// Regression test for the bug the owner reported on v0.1.0
+// (2026-12-10): after confirming auto-start in the permission
+// gate, the app showed only a bare loading spinner forever.
+// The cause was verified in code: SupabaseBootstrap awaited an
+// initialize that never returned (Supabase.initialize() can hang
+// indefinitely on a slow or blocked network), so the spinner
+// never left.
+//
+// The design is now stronger (owner clarification, 2026-12-10):
+// the app opens OFFLINE immediately — the bootstrap shows its
+// child on the first frame with NO loading spinner and NO await
+// before the first frame. Supabase is initialized in the
+// background (fire-and-forget) and, if the first attempt fails,
+// retried with a growing backoff until it connects, and then the
+// sync outbox is uploaded.
+//
+// These tests prove: the child is shown immediately even when
+// initialize never completes; a failing initialize is retried
+// until it succeeds and onConnected fires; and a failing
+// initialize never shows a spinner. They use an injected
+// initialize function, so no real Supabase connection is
+// attempted.
+
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:paradise/supabase/supabase_bootstrap.dart';
+
+void main() {
+  testWidgets('shows the child immediately, even when initialize hangs',
+      (tester) async {
+    // An initialize that never completes, like a hung
+    // Supabase.initialize() on a blocked network.
+    Future<bool> neverCompletes() => Completer<bool>().future;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SupabaseBootstrap(
+          initialize: neverCompletes,
+          child: const Text('accounts'),
+        ),
+      ),
+    );
+
+    // The child is there on the very first frame — no spinner,
+    // no waiting at all.
+    expect(find.text('accounts'), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+
+    // Even after the old 10-second timeout window, nothing
+    // changes on screen: the app just keeps working offline.
+    await tester.pump(const Duration(seconds: 11));
+    expect(find.text('accounts'), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+  });
+
+  testWidgets('retries a failing initialize until it connects',
+      (tester) async {
+    var attempts = 0;
+    var connected = false;
+    Future<bool> failTwiceThenSucceed() async {
+      attempts++;
+      return attempts >= 3;
+    }
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SupabaseBootstrap(
+          initialize: failTwiceThenSucceed,
+          retryDelays: const [Duration.zero, Duration.zero],
+          onConnected: () => connected = true,
+          child: const Text('accounts'),
+        ),
+      ),
+    );
+
+    // The child is shown immediately while the background
+    // connect is still retrying.
+    expect(find.text('accounts'), findsOneWidget);
+
+    // Flush the background retry loop: first attempt fails,
+    // second fails, third succeeds.
+    await tester.pump();
+    await tester.pump();
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+
+    expect(attempts, 3);
+    expect(connected, isTrue);
+    expect(find.text('accounts'), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+  });
+
+  testWidgets('shows the child immediately when initialize fails',
+      (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SupabaseBootstrap(
+          initialize: () async => false,
+          retryDelays: const [Duration(seconds: 60)],
+          child: const Text('accounts'),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.text('accounts'), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+  });
+}
