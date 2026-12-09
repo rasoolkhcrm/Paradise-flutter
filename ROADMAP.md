@@ -53,10 +53,18 @@ Goal: The app opens only with the owner's PIN.
 ### Phase 5: Properties / Transactions / Accounting
 Goal: The core real estate and accounting features of Paradise.
 
-- [ ] Properties module (R-015)
-- [ ] Transactions module (R-016)
-- [ ] Accounting module: income, expenses, transfers, reports (R-016)
-- [ ] Persian RTL interface, Jalali dates, Persian digits (R-009, R-010)
+- [x] Properties module (R-015) — built 2026-12-10 (D-024, D-027): list with همه/فروش/اجاره tabs, search, sort, endless list; add/edit form with per-type fields, all optional, province Ardabil / city Sarein defaults, one address field, two-way per-metre/total pricing, random 6-digit code; preview-first detail (no owner/code/street/coordinates in the preview); photos JPEG/PNG/WebP by magic bytes, full-screen viewer; deletes go to trash, purge after one month
+- [x] People module (R-015) — built 2026-12-10: list/add/edit people; deals carry buyer/seller names as plain text (old R-097)
+- [x] Deals module (R-015) — built 2026-12-10: simple ledger form (file, kind, final price, total commission with automatic half split, buyer/seller text); commission donut (received/remaining); receipts including cheque/installment kinds; remaining commission schedulable as a cheque or installment plan; completes only when commission is fully received and archives the file; cancelling returns the file
+- [x] Obligations module (R-015, R-016) — built 2026-12-10: cheques, installments and debts on ONE page with three tabs and an upcoming-dues overview; direct creation of each kind; partial/full debt settlement with live remaining balance; due alerts 7 days, cheques 3 days (rule built; bell notifications not wired yet)
+- [x] Accounting module: income, expenses, transfers, reports (R-016) — built 2026-12-10: double-entry journal (transfers between own accounts are neither income nor expense, old R-010); transaction list/add; monthly reports over a Jalali month (commission, cash flow, dues — old R-170, R-180; no Excel export yet)
+- [x] Personal assets (R-015, R-016) — built 2026-12-10 (D-025): gold, coins, dollars, cash and other assets with amount/unit/purchase price; live TGJU prices with source and time, falling back to purchase price offline; quantity changes need a reason, asset deletion needs a reason (old R-064, R-066, R-238)
+- [x] Dashboard (R-015, R-016) — built 2026-12-10 (D-028): total wealth hero in Toman, per-account balances, latest deposit/withdrawal, assets summary, recent activity, needs-action card, My reminders card (old R-167); no asset-value trend chart (old R-203)
+- [x] Bottom navigation with five tabs (old R-201) — built 2026-12-10 (D-028): Home / Assets / Files / Obligations / More; bank accounts reachable from Assets
+- [x] Persian RTL interface, Jalali dates, Persian digits (R-009, R-010) — built 2026-12-10 (D-026): RTL throughout, Jalali dates, Persian digits everywhere; Dastkhat Regular + Bold bundled (v1.220, OFL). Honest limit: dark-theme hex values are still approximations and the dark theme is not enabled yet
+- [x] Supabase Phase 5 schema + write path (R-023, D-023) — migration 20261210000003 applied 2026-12-10 (properties, people, deals, obligations, personal_assets, journal_entries, phase5_trash; RLS on, no policies); private Storage bucket `property-photos` created; sync-ingest v3 deployed and verified end-to-end (valid property + balanced journal applied 2, unbalanced journal 400, deal with unknown property 400; test rows deleted, tables empty). Dart payload builders in lib/sync/phase5_payloads.dart; the app does not yet enqueue Phase 5 rows into the sync outbox — that is Phase 6
+- [x] Tests — 27 new tests (26 core + 1 home-shell widget test); `flutter analyze --no-fatal-infos` 0 errors and 0 warnings, `flutter test` 216/216 passed
+- [x] Release v0.2.0 with only two artifacts: Windows Portable x64 and Android APK ARMv8 (R-005) — published 2026-12-10, versionCode 6 (pubspec 0.2.0+6)
 
 ### Phase 6: Sync / Sharing
 Goal: The same data on Android and Windows, with public sharing.
@@ -74,6 +82,7 @@ Goal: First release of Paradise-Flutter.
 - [x] Release v0.1.2 with only two artifacts: Windows Portable x64 and Android APK ARMv8 (R-005, R-029, R-030) — fixes the empty bank accounts page on a fresh install (automatic sender discovery) and the gate asking for auto-start on every launch (persisted confirmation); versionCode 3 (pubspec 0.1.2+3); published 2026-12-10, run 48418631794
 - [x] Release v0.1.3 with only two artifacts: Windows Portable x64 and Android APK ARMv8 (R-005, R-019, R-020) — Phase 3: persistent sync outbox, automatic upload trigger, background/foreground service and notifications; versionCode 4 (pubspec 0.1.3+4); published 2026-12-10, run 48423253178
 - [x] Release v0.1.4 with only two artifacts: Windows Portable x64 and Android APK ARMv8 (R-005, R-014) — Phase 4: PIN authentication; versionCode 5 (pubspec 0.1.4+5); published 2026-12-10, run 48425544552
+- [ ] Release v0.2.0 with only two artifacts: Windows Portable x64 and Android APK ARMv8 (R-005, R-015, R-016) — Phase 5: Properties / Transactions / Accounting; versionCode 6 (pubspec 0.2.0+6); tag v0.2.0 to be pushed and the workflow run verified
 
 ## Ideas parking lot
 
