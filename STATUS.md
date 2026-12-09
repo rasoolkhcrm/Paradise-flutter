@@ -9,7 +9,7 @@ Updated by: PØKI (Muse)
 
 ## In one line
 
-Building: docs, SMS engine, permission gate and release workflow are pushed to rasoolkhcrm/Paradise-flutter (now PUBLIC, verified); the new Supabase project Paradise-Flutter exists with the core schema, Supabase is wired into the app, and Flutter 3.50.2 verifies it on this VM: analyze 0 errors, test 104/104 passed.
+Building: the sync write path is live (Edge Function sync-ingest deployed and verified end-to-end), GitHub Actions secrets are set, the release signing key and versionCode check are in place, and Flutter 3.50.2 verifies the app on this VM: analyze 0 errors, test 110/110 passed. The first release (v0.1.0) is ready to tag.
 
 ## Current phase
 
@@ -28,17 +28,22 @@ Building
 - Supabase wired into the Flutter app (lib/supabase/): client loads URL and anon key from the local .env file or --dart-define, initializes only after the permission gate passes, app still opens offline if init fails; minimal outbox uploader written
 - Repo made PUBLIC by the owner on 2026-12-10 to avoid GitHub Actions billing limits (verified private=false, visibility=public; R-007 superseded by R-024, D-011). Full secret scan of the repo on 2026-12-10: no anon key, service key, DB password or token anywhere in the files to be pushed — only the local .env file (gitignored, never pushed) holds a key; .env.example has fake values only
 - Flutter 3.50.2 (stable) installed on this VM at ~/flutter with Dart 3.14.2; `flutter analyze` gives 0 errors and 0 warnings (47 info-level issues remain, see below) and `flutter test` passes 104/104. Fixes made for Flutter 3.50: empty `fonts:` key in pubspec.yaml, `String.fromEnvironment` not constant in lib/supabase/supabase_service.dart, `CardTheme` to `CardThemeData` in lib/ui/paradise_theme.dart, ambiguous duplicate `isFaLocale` hidden in the two pages' bank_detector imports
+- Secure sync write path built and deployed (R-019, R-023, D-012): Edge Function `sync-ingest` (`supabase/functions/sync-ingest/`) is the only write path into the financial tables; migration `20261210000002_rls_and_sync.sql` applied (balance_rial >= 0, amount_rial <> 0, still zero RLS policies, anon still closed). Deployed via the Management API deploy endpoint on 2026-12-10 (ACTIVE, version 2, verify_jwt true). End-to-end verified: valid entry applied, re-sent entry skipped (200, skipped 1 — a duplicate-handling bug found by the test and fixed), invalid entry rejected with 400 and nothing applied, direct anon insert still rejected by RLS; test rows deleted afterwards, tables empty again. No custom secret was needed: Supabase injects SUPABASE_SERVICE_ROLE_KEY into Edge Functions automatically (the `SUPABASE_` prefix is reserved, Management API returns 400 for it).
+- GitHub Actions secrets set 2026-12-10 (names verified, values never printed or committed): SUPABASE_URL, SUPABASE_ANON_KEY, ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD
+- Release workflow updated (R-005, R-025, D-013): both builds pass Supabase `--dart-define` values from secrets and use Flutter 3.50.2; Android and Windows platform runners generated with `flutter create` (the repo previously had no runnable app); SMS channel moved into the Android source set and wired into MainActivity; SMS permissions merged into the real AndroidManifest.xml
+- In-place upgrade support built (R-027, D-014): one fixed package name `com.paradise.paradise`; one release keystore created 2026-12-10 (RSA 2048, PKCS12 via openssl — no JDK on this VM), stored only as GitHub Actions secrets, restored by the workflow before the Android build, release signing in `android/app/build.gradle.kts` (debug fallback locally); `versionCode` starts at 1 for v0.1.0 (`pubspec.yaml` 0.1.0+1) and the workflow fails the build if it did not increase vs the previous tag; user data lives outside the app folder (`lib/storage/paradise_paths.dart`, %APPDATA% on Windows); local schema-version migrations (`lib/storage/local_schema.dart`, version 1) with tests; README documents the upgrade rules
+- Flutter re-verified after all of the above on 2026-12-10: `flutter analyze --no-fatal-infos` 0 errors and 0 warnings, `flutter test` 110/110 passed (104 SMS/ledger tests + 6 new local-schema migration tests)
 
 ## In progress
 
-- Supabase wiring + core schema + docs updates (R-006, R-022, R-023, R-024, D-009, D-010, D-011) — written locally, being pushed now after the Flutter verification and a final secret check
-- GitHub Actions release workflow (only Windows Portable x64 and Android APK ARMv8, version in filename) — file uploaded, never run yet (no v* tag pushed)
-- Sync outbox upload (R-019): minimal uploader written, uploads currently rejected by RLS by design until authenticated policies or an Edge Function write path are added
+- First release v0.1.0 (R-026): everything is ready; the v0.1.0 tag has not been pushed yet and the release workflow has never run
+- Sync outbox upload (R-019): the write path is deployed and verified end-to-end, but the automatic upload trigger and the persistent (on-disk) outbox are not built yet — the queue is still in-memory
 - Background service (R-020): stub only in lib/background/background_service.dart, platform work not built yet
+- PIN / owner authentication (R-014, D-012): not built yet — the sync-ingest function currently trusts any caller with a valid anon-key JWT
 
 ## Next step (one clear action)
 
-Add authenticated RLS policies (or an Edge Function write path) for the new project's tables so the outbox uploader can actually upload, then add the SUPABASE_URL and SUPABASE_ANON_KEY GitHub Actions secrets and --dart-define values to the release workflow (needs owner approval) and build the first release.
+Push the v0.1.0 tag, watch the release workflow run on GitHub Actions, and confirm the release has exactly the two assets (paradise-0.1.0-windows-portable-x64.zip and paradise-0.1.0-android-armv8.apk).
 
 ## Known problems and risks
 
@@ -48,9 +53,9 @@ Add authenticated RLS policies (or an Edge Function write path) for the new proj
 | Android SDK not installed on this VM | No Android APK build has run yet; the release workflow builds Android on GitHub Actions instead | R-003, R-005 |
 | Linux desktop toolchain missing (clang++, ninja, GTK 3.0 dev) | No Linux desktop build on this VM | R-003 |
 | Repo is PUBLIC (D-011) | Any secret committed by mistake would be visible to everyone; every push must be checked for secrets first | R-024 |
-| Release workflow has no Supabase `--dart-define` values and no GitHub Actions secrets for them | A release build would start with no anon key and run offline-only until the workflow is updated (workflow changes need owner approval) | R-022 |
-| RLS has no permissive policies yet (by design, D-010) | Anon-key outbox uploads are rejected and entries stay queued until authenticated policies or an Edge Function write path are added | R-019, R-023 |
-| Kotlin package `com.paradise.paradise` is a guess, to confirm when wiring the SMS channel | The Android SMS channel may need a package rename | R-011 |
+| The sync-ingest function trusts any caller with a valid anon-key JWT until PIN/auth exists (D-012) | Anyone holding the anon key could call the function; the strict payload validation still applies, but there is no per-owner authentication yet | R-014, R-019 |
+| Release signing key and passwords exist only as GitHub Actions secrets (and one local 0600 keystore file, gitignored) | If the secrets were deleted, no new APK could be signed with the same key and Android would refuse updates; never rotate the key (D-014) | R-027 |
+| First release build has never run | The workflow, runners, keystore restore and versionCode check are new and unproven until the v0.1.0 run succeeds | R-005, R-026 |
 | Dastkhat font file not bundled yet | The app falls back to a default font until the font file is added | R-010 |
 | Dark-theme hex values in the SMS port are approximations | Dark mode must be verified against the old Paradise styles before shipping | R-010 |
 | Background service not built yet | The app cannot stay alive in the background or send notifications until the Android foreground service is built | R-020 |
@@ -60,17 +65,17 @@ Add authenticated RLS policies (or an Edge Function write path) for the new proj
 
 Questions or approvals I need to give before work can continue.
 
-- Confirm the Kotlin package name `com.paradise.paradise`, or give the correct one.
-- Approval to add the SUPABASE_URL and SUPABASE_ANON_KEY GitHub Actions secrets and `--dart-define` values to the release workflow, so release builds can connect to Supabase (changing a workflow needs owner approval per AGENTS.md).
+- None right now. The owner approved continuing on 2026-12-10 (RLS/Edge Function write path, GitHub Actions secrets, release workflow changes, first release) and added the in-place upgrade requirement (R-027) in the same session.
 
 ## How to run / test right now
 
-Flutter SDK 3.50.2 is installed on this VM at ~/flutter (run it with `TAR_OPTIONS="--no-same-owner"` set, because the shell runs as root). `flutter analyze --no-fatal-infos` (0 errors, 0 warnings), `flutter test` (104/104 passed), then `flutter run -d windows` or `flutter run -d android` (Android needs the Android SDK, not installed here). Pure Dart logic tests: `dart test test/` with the Dart SDK at ~/dart-sdk-full.
+Flutter SDK 3.50.2 is installed on this VM at ~/flutter (run it with `TAR_OPTIONS="--no-same-owner"` set, because the shell runs as root). `flutter analyze --no-fatal-infos` (0 errors, 0 warnings), `flutter test` (110/110 passed), then `flutter run -d windows` or `flutter run -d android` (Android needs the Android SDK, not installed here). Pure Dart logic tests: `dart test test/` with the Dart SDK at ~/dart-sdk-full.
 
 ## Session log
 
 Newest first, one short entry per session.
 
+- 2026-12-10 PØKI: Sync write path, secrets, signing and upgrade rules — Edge Function sync-ingest deployed via the Management API deploy endpoint (ACTIVE v2, verify_jwt true) and verified end-to-end (valid applied, re-send skipped, invalid 400, anon insert still rejected; duplicate-handling bug found and fixed); GitHub Actions secrets set (SUPABASE_URL, SUPABASE_ANON_KEY, 4 Android signing secrets); release workflow updated with dart-define values, Flutter 3.50.2 and Android/Windows runners; release keystore created (PKCS12) with versionCode check; local schema migrations added; `flutter analyze` 0 errors, `flutter test` 110/110 passed. First release v0.1.0 ready to tag.
 - 2026-12-10 PØKI: Flutter verification — Flutter 3.50.2 installed at ~/flutter; `flutter analyze` 0 errors and 0 warnings (47 info-level issues) and `flutter test` 104/104 passed, verified again by hand; fixed the 8 analyze errors (pubspec fonts key, String.fromEnvironment, CardThemeData, duplicate isFaLocale); pushed the Supabase wiring, core schema migration and docs to GitHub after a final secret check and verified the pushed files.
 - 2026-12-10 PØKI: Supabase wiring phase — anon key fetched for the new project only and written to the local .env file (never printed or committed); core schema applied and verified in Paradise-Flutter only (bank_accounts, transactions, sync_outbox, RLS on); Supabase wired into the app after the permission gate; repo made PUBLIC by the owner (verified) and recorded as R-024/D-011 with a full secret scan (only .env holds a key); found that the release workflow has no Supabase dart-define values, so release builds would run offline-only until the workflow is updated with owner approval.
 - 2026-12-10 PØKI: End of session — pushed everything to rasoolkhcrm/Paradise-flutter and verified all 38 files on GitHub by listing every folder; REQUIREMENTS.md checked against the real repo (R-005 workflow uploaded but never run, R-007 pushed and verified).
