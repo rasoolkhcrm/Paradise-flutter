@@ -1,0 +1,132 @@
+// Sync coordinator (R-017, D-029).
+//
+// One sync run, in order:
+// 1. Upload the sync outbox (local changes -> server, oldest
+//    first, confirm-only removal).
+// 2. Pull the server snapshot (server -> this device, so Windows
+//    sees what Android uploaded).
+// 3. Drain the photo upload queue (queued photos -> Storage, then
+//    the property row records the storage reference).
+//
+// A run never throws: each step keeps its own failures queued for
+// the next run. Runs never overlap: a trigger during a run runs
+// once right after, so no trigger is ever lost.
+//
+// Wiring (main.dart): the upload scheduler's upload callback IS
+// [syncNow], and SupabaseBootstrap calls it (as its uploadOutbox)
+// after the background connect succeeds — so a sync runs on
+// connect, on connectivity regain, and on every local change while
+// online, with no manual sync button (R-019, D-008, D-019).
+library;
+
+import 'dart:async';
+
+import 'package:paradise/accounting/ledger_store.dart';
+import 'package:paradise/accounting/shared_preferences_store.dart';
+import 'package:paradise/phase5/phase5_store.dart';
+import 'package:paradise/supabase/supabase_service.dart';
+import 'package:paradise/sync/photo_upload.dart';
+import 'package:paradise/sync/sync_outbox.dart';
+import 'package:paradise/sync/sync_pull.dart';
+
+/// Runs the three sync steps, one at a time, coalescing triggers.
+class SyncCoordinator {
+  SyncCoordinator({
+    required this.outbox,
+    required this.uploadOutbox,
+    SyncPullService? pull,
+    PhotoService? photoService,
+    PhotoUploadQueue? photoQueue,
+    Phase5Store? phase5Store,
+  }) : _pull =
+           pull ??
+           SyncPullService(
+             phase5Store: phase5Store ?? Phase5Store(JsonStore()),
+             ledgerStore: LedgerStore(backend: JsonStore()),
+             outbox: outbox,
+           ),
+       _photoService = photoService ?? PhotoService(),
+       _photoQueue = photoQueue ?? PhotoUploadQueue.instance,
+       _phase5Store = phase5Store ?? Phase5Store(JsonStore());
+
+  static SyncCoordinator? _instance;
+
+  /// The shared coordinator. Configure it in main() before runApp.
+  static SyncCoordinator get instance {
+    final coordinator = _instance;
+    if (coordinator == null) {
+      throw StateError(
+        'SyncCoordinator is not configured yet. '
+        'Call SyncCoordinator.configure() in main() first.',
+      );
+    }
+    return coordinator;
+  }
+
+  static SyncCoordinator? get instanceOrNull => _instance;
+
+  /// Creates the shared coordinator. Call once in main() before
+  /// runApp, after PersistentOutbox.init().
+  static void configure({required SyncOutbox outbox}) {
+    _instance = SyncCoordinator(
+      outbox: outbox,
+      uploadOutbox: () =>
+          SupabaseService.instance.uploadOutbox(outbox),
+    );
+  }
+
+  final SyncOutbox outbox;
+
+  /// Uploads the outbox. Defaults to the SupabaseService uploader.
+  final Future<int> Function() uploadOutbox;
+
+  final SyncPullService _pull;
+  final PhotoService _photoService;
+  final PhotoUploadQueue _photoQueue;
+  final Phase5Store _phase5Store;
+
+  bool _running = false;
+  bool _pending = false;
+
+  /// True while a sync run is in progress.
+  bool get isRunning => _running;
+
+  /// Runs upload, then pull, then the photo drain. Returns how
+  /// many outbox entries the upload confirmed. Never throws.
+  Future<int> syncNow() async {
+    if (_running) {
+      _pending = true;
+      return 0;
+    }
+    _running = true;
+    var uploaded = 0;
+    try {
+      try {
+        uploaded = await uploadOutbox();
+      } catch (_) {
+        // Failures stay queued; the pull and photo drain still run
+        // so this device can at least receive the server state.
+      }
+      try {
+        await _pull.pullOnce();
+      } catch (_) {
+        // A failed pull never blocks the next run.
+      }
+      try {
+        await _photoService.drainQueue(
+          queue: _photoQueue,
+          store: _phase5Store,
+        );
+      } catch (_) {
+        // Failed photos stay queued for the next run.
+      }
+    } finally {
+      _running = false;
+      if (_pending) {
+        _pending = false;
+        unawaited(syncNow());
+      }
+    }
+    return uploaded;
+  }
+}
