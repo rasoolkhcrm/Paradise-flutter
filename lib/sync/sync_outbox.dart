@@ -30,9 +30,13 @@ class OutboxEntry {
   /// 'sync-tx-doc-<hash>'). Never sent to Supabase.
   final String id;
 
-  /// What kind of record changed: 'bank_account' or 'transaction'.
+  /// What kind of record changed: 'bank_account', 'transaction',
+  /// one of the Phase 5 entities ('property', 'person', 'deal',
+  /// 'obligation', 'personal_asset', 'journal_entry',
+  /// 'trash_record'), or 'delete' (remove a server row).
   /// Must match the entity names the sync-ingest Edge Function
-  /// accepts (see lib/sync/sync_payloads.dart).
+  /// accepts (see lib/sync/sync_payloads.dart and
+  /// lib/sync/phase5_sync.dart).
   final String entity;
 
   /// Id of the changed record, as a UUID (see
