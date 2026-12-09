@@ -1,9 +1,16 @@
 # Offline-first sync, background service and permissions — design note
 
-Status: design only. The outbox model (`lib/sync/sync_outbox.dart`) and the
-permission gate (`lib/permissions/permission_gate.dart`) exist as code.
-The background service (`lib/background/background_service.dart`) is a
-stub marked Planned. The Supabase upload worker is not built yet.
+Status: design plus the Edge Function write path. The outbox model
+(`lib/sync/sync_outbox.dart`) and the permission gate
+(`lib/permissions/permission_gate.dart`) exist as code. The
+background service (`lib/background/background_service.dart`) is a
+stub marked Planned. The Supabase upload worker
+(`SupabaseService.uploadOutbox`) now calls the `sync-ingest` Edge
+Function instead of writing to the tables directly (D-012) — but the
+function itself is not deployed yet: this VM has no Supabase CLI, so
+deploy it with
+`supabase functions deploy sync-ingest --project-ref rswkfachflzbpzzhhesg`
+from a machine with the CLI, then verify the write path end to end.
 
 Related requirements: R-008, R-019, R-020, R-021. Decision: D-008.
 
@@ -84,17 +91,51 @@ are:
   to the foreground, because the owner can revoke a permission in the
   system settings at any time.
 
-## 4. What is NOT built yet
+## 4. The sync write path (D-012)
 
-- The Supabase upload worker exists as a minimal version:
-  `SupabaseService.uploadOutbox` in lib/supabase/supabase_service.dart
-  uploads queued entries to the `sync_outbox` table and removes an
-  entry only after Supabase confirms it. It is currently blocked by
-  design: RLS is enabled on the new project's tables with no
-  permissive policies yet, so anon-key uploads are rejected and the
-  entries stay queued. Authenticated policies (or an Edge Function
-  write path) are a later phase — do NOT "fix" this with a public
-  policy (see D-010).
+- The app never writes to the tables directly. RLS is enabled on
+  `bank_accounts`, `transactions` and `sync_outbox` with deliberately
+  NO permissive policies, so the anon key cannot read or write them.
+- The only write path is the `sync-ingest` Edge Function
+  (`supabase/functions/sync-ingest/`). `SupabaseService.uploadOutbox`
+  in lib/supabase/supabase_service.dart calls it with
+  `client.functions.invoke('sync-ingest', body: {'entries': [...]})`,
+  one entry per call, oldest first. Each local `OutboxEntry` is sent
+  as `{entity, entity_id, payload}`; `entity` must be
+  `bank_account` or `transaction`.
+- The function validates every entry strictly before writing
+  anything: a bank account needs a uuid id, a non-empty bank name, a
+  null or exactly-4-digit last4, and a balance `>= 0`; a transaction
+  needs uuid ids, a non-zero amount, a balance `>= 0` or null,
+  direction `in`/`out`, an optional sms hash, and an optional ISO
+  timestamp. Any invalid entry rejects the whole request with 400
+  and nothing is applied.
+- Valid bank accounts are upserted by id; valid transactions are
+  inserted with `onConflict: 'sms_hash'` ignore, so a re-sent SMS is
+  skipped, never duplicated. The function answers
+  `{applied, skipped, errors}`.
+- An entry leaves the local outbox only after the function confirms
+  it (applied, or skipped because it was already stored). On any
+  failure the entry stays queued, its attempt count grows, and it is
+  retried later. Nothing is ever deleted from the outbox just
+  because it failed.
+- The function writes with the service_role key, which Supabase
+  injects into the Edge Function runtime (`SUPABASE_SERVICE_ROLE_KEY`)
+  and which bypasses RLS. The key never appears in the app, the
+  repo, or logs, and it must not be set as a custom project secret
+  (the `SUPABASE_` prefix is reserved). Owner PIN / authenticated
+  access is still a later phase.
+- Not deployed yet: this VM has no Supabase CLI, and the Management
+  API cannot deploy function code. Deploy with
+  `supabase functions deploy sync-ingest --project-ref rswkfachflzbpzzhhesg`,
+  then verify end to end with one valid and one invalid call. Until
+  then, a direct anon-key insert is still rejected by RLS — that is
+  the secure default, not a bug.
+
+## 5. What is NOT built yet
+
+- The `sync-ingest` Edge Function is written but not deployed (see
+  section 4 for the deploy command).
 - The Android foreground service and the notification sender.
 - Connectivity listening (detecting when the internet returns).
 - Windows autostart.
