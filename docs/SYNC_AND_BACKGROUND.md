@@ -132,7 +132,36 @@ are:
   then, a direct anon-key insert is still rejected by RLS — that is
   the secure default, not a bug.
 
-## 5. What is NOT built yet
+## 5. Background connect with retry (R-028, D-015)
+
+The app opens offline immediately and never waits for Supabase at
+startup — not even with a timeout. `SupabaseBootstrap`
+(`lib/supabase/supabase_bootstrap.dart`) shows its child on the
+very first frame, with no loading screen at all, and starts the
+connection in the background (fire-and-forget) after the child is
+shown. `SupabaseService.initialize()` keeps its own 8-second
+timeouts as a first defence, and each background attempt is
+bounded by a 10-second timeout so a hung attempt is abandoned
+and retried.
+
+If the first background attempt fails (no internet), the
+bootstrap keeps retrying in the background with a growing
+backoff — 5s, 15s, 30s, 60s, then 120s — until it connects at
+the first opportunity. The delays grow so a phone with no
+internet does not retry in a tight loop and drain the battery.
+When the connection succeeds, the sync outbox is uploaded
+through `SupabaseService.uploadOutbox`. The retry loop never
+blocks the UI and never shows a loading screen; when init fails
+or there is no internet, nothing changes on screen and the app
+just keeps working offline.
+
+This is the fix for the bug the owner reported on v0.1.0
+(2026-12-10): after confirming auto-start, the app showed only
+a bare loading spinner forever because the old bootstrap
+awaited `Supabase.initialize()` with no timeout and it hung on
+a slow or blocked network.
+
+## 6. What is NOT built yet
 
 - The `sync-ingest` Edge Function is written but not deployed (see
   section 4 for the deploy command).
