@@ -13,8 +13,10 @@
 // without the channel (Windows, tests) the call is a silent no-op,
 // so starting the service or showing a notification can never crash
 // the app. The service is started only after the permission gate
-// passes (see lib/permissions/permission_gate.dart) — never before
-// all four permissions are granted (R-021). It respects the
+// passes AND the owner unlocks with the PIN (R-014, D-022) —
+// PinLock starts it after the first unlock of the launch, never
+// the permission gate, because no background work starts before
+// the PIN is entered. It respects the
 // ignore-battery-optimisation and auto-start permissions the owner
 // already granted: with those, Android leaves the foreground service
 // alone; without them the service can still be stopped by the
@@ -57,7 +59,8 @@ class BackgroundService {
   /// Starts the foreground service (Android only). Never throws:
   /// without the native channel the call is a silent no-op.
   /// Callers must still call this only after the permission gate
-  /// passes (R-021).
+  /// passes (R-021) AND the owner unlocks with the PIN (R-014):
+  /// only PinLock calls it, after the first unlock of the launch.
   static Future<void> start() async {
     if (!_isAndroid) {
       return;
