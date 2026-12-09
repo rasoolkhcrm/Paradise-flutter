@@ -89,3 +89,28 @@ This file records the important technical and design decisions, with the reasons
 - Reason: The owner needs the app to work with no internet at all, never lose a bank transaction, and always stay active — a missed SMS or a stopped service means a wrong balance.
 - Alternatives considered: Manual sync button (rejected: the owner asked for automatic upload); sync only when the app is open (rejected: the app must always run in the background); start SMS reading with partial permissions (rejected: the owner said all permissions are required before any work starts).
 - Related requirements: R-008, R-019, R-020, R-021
+
+### D-009: Supabase wiring — client in the app, init after the permission gate
+- Date: 2026-12-10
+- Status: Active
+- Decision: Use the `supabase_flutter` package. The project URL and anon key are loaded from a local `.env` file (never committed) or from `--dart-define` values supplied by GitHub Actions secrets in CI. Supabase is initialized in `lib/supabase/supabase_bootstrap.dart`, mounted only inside the PermissionGate, so no sync ever starts before all four permissions are granted. If initialization fails (no internet or no key), the app still opens and works fully offline.
+- Reason: The anon key is a publishable key but must still never sit in committed code; `.env` plus dart-define keeps it out of the repo while letting CI build without a checked-in file. Initializing after the gate keeps the R-021 rule true for sync as well as for SMS.
+- Alternatives considered: Hard-code the URL and key in Dart (rejected: the key would be committed); initialize Supabase in `main()` before the gate (rejected: sync could start before permissions).
+- Related requirements: R-006, R-019, R-021, R-022
+
+### D-010: Core schema — three tables, RLS on, no permissive policies yet
+- Date: 2026-12-10
+- Status: Active
+- Decision: The new Paradise-Flutter project has three core tables: `bank_accounts` (bank_name, account_number_last4, balance_rial bigint), `transactions` (bank_account_id, amount_rial bigint, balance_rial bigint, direction in/out, sms_hash unique), and `sync_outbox` (entity, entity_id, payload jsonb, status pending/uploaded/failed). Row Level Security is enabled on all three, with deliberately NO permissive policies yet. The schema is stored as migration `supabase/migrations/20261210000001_core_schema.sql` so it is reproducible.
+- Reason: A minimal core is enough to start syncing bank data; everything else (properties, PIN, accounting) gets its own migration later. RLS with no policies is the secure default — the anon key cannot read or write financial data until authenticated policies or an Edge Function write path are added. This matches the old Paradise rule of no direct client writes to financial data.
+- Alternatives considered: Permissive "allow all" policies so the first upload works immediately (rejected: it would expose financial data to anyone with the anon key); copying the old project's 90+ tables now (rejected: too much at once, and the old schema is being simplified).
+- Related requirements: R-006, R-013, R-019, R-023
+
+### D-011: Repo is public to avoid GitHub Actions billing limits
+- Date: 2026-12-10
+- Status: Active
+- Decision: The repo rasoolkhcrm/Paradise-flutter is PUBLIC (changed from private by the owner on 2026-12-10, verified private=false, visibility=public), so GitHub Actions minutes are free and there is no billing problem.
+- Reason: A private repo has limited free Actions minutes; the owner asked for the change so releases do not cost anything.
+- Alternatives considered: Keep the repo private and pay for Actions minutes (rejected by the owner).
+- Consequence (binding): because the repo is public, NO real secret may ever be committed to it — no anon key, no service key, no DB password, no token. Only `.env.example` with fake values. Real keys live in the local `.env` file (gitignored, never pushed) and in GitHub Actions secrets for CI. Every push must be checked for secrets first.
+- Related requirements: R-007, R-024
