@@ -9,6 +9,11 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
+    <!-- Background service (R-020, D-021): restart the foreground
+         service after a reboot, and read the network state for the
+         automatic sync upload trigger. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <application
         android:label="paradise"
         android:name="${applicationName}"
@@ -41,6 +46,24 @@
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />
+        <!-- Foreground service (R-020, D-021): keeps the app alive in
+             the background so the SMS listener keeps working. The
+             type is dataSync: the service's job is syncing bank SMS
+             to Supabase. Not exported: only the app starts it. -->
+        <service
+            android:name=".ParadiseForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+        <!-- Boot receiver (R-020, D-021): restarts the foreground
+             service after a reboot. Not exported: only the system
+             sends BOOT_COMPLETED. -->
+        <receiver
+            android:name=".ParadiseBootReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
     </application>
     <!-- Required to query activities that can process text, see:
          https://developer.android.com/training/package-visibility and
