@@ -12,7 +12,9 @@ Last updated: 2026-12-10
 Goal: Documentation system, project skeleton, and release pipeline in place.
 
 - [x] Set up the documentation system (README, AGENTS, REQUIREMENTS, STATUS, DECISIONS, ROADMAP) (R-001)
-- [ ] Create the new Supabase project Paradise-Flutter, region eu-central-1 (R-006)
+- [x] Create the new Supabase project Paradise-Flutter, region eu-central-1 (R-006) — created 2026-12-10, ref rswkfachflzbpzzhhesg, ACTIVE_HEALTHY
+- [x] Create the core database schema in the new project: bank_accounts, transactions, sync_outbox, RLS enabled (R-023) — applied and verified 2026-12-10, migration supabase/migrations/20261210000001_core_schema.sql
+- [x] Wire Supabase into the Flutter app, initialized after the permission gate (R-022) — lib/supabase/, Flutter compile pending
 - [ ] Create the Flutter app skeleton with package name `paradise` (R-001) — files uploaded 2026-12-10, compile pending (no Flutter SDK on the setup VM)
 - [ ] Add the GitHub Actions release workflow (only Windows Portable x64 and Android APK ARMv8, version in filename) (R-005) — file uploaded 2026-12-10, first run pending a v* tag
 - [x] Push the project to rasoolkhcrm/Paradise-flutter, branch main (R-007) — verified on GitHub 2026-12-10: all 38 files present
@@ -22,7 +24,7 @@ Goal: Bank SMS reading, bank detection, and the ledger working inside the Flutte
 
 - [x] Port the SMS engine logic from the Locket engine (parser, bank detector, ledger) (R-002)
 - [x] Verify the port: 104/104 Dart tests passed, including 39/39 SMS Pack samples with empty sender (R-002, R-012)
-- [ ] Wire the SMS engine into the Flutter app and compile it with `flutter analyze` and `flutter test` (R-002, R-011)
+- [x] Wire the SMS engine into the Flutter app and compile it with `flutter analyze` and `flutter test` (R-002, R-011) — verified 2026-12-10: Flutter 3.50.2, analyze 0 errors and 0 warnings (47 info-level issues), test 104/104 passed
 - [ ] Wire the native SMS channel `paradise/android/sms` on Android (R-011)
 - [ ] Confirm the Kotlin package name for the SMS channel (R-011)
 - [ ] Bundle the Dastkhat font and verify the design tokens (R-010)
@@ -33,7 +35,7 @@ Goal: The app works fully offline, syncs itself when online, stays alive in the 
 - [x] Record the requirements (R-019, R-020, R-021) and the design decision (D-008)
 - [x] Design note for the sync outbox and background service (docs/SYNC_AND_BACKGROUND.md)
 - [x] Permission gate in the app entry point: no SMS scanning or sync starts before all required permissions are granted (R-021)
-- [ ] Sync outbox: local writes queue up offline and upload automatically on reconnect, with no manual sync button (R-019, R-008)
+- [ ] Sync outbox: local writes queue up offline and upload automatically on reconnect, with no manual sync button (R-019, R-008) — minimal uploader written 2026-12-10 (lib/supabase/supabase_service.dart), uploads currently rejected by RLS until authenticated policies or an Edge Function write path are added (R-023, D-010)
 - [ ] Background/foreground service on Android so the app always runs and sends notifications (R-020)
 - [ ] Notifications for new bank transactions and sync problems (R-020)
 
