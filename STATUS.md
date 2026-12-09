@@ -9,7 +9,7 @@ Updated by: PØKI (Muse)
 
 ## In one line
 
-Building: documentation system done, SMS engine logic ported and tested, offline-first/background/permission-gate requirements recorded and designed, Flutter skeleton and release workflow in progress.
+Building: docs, SMS engine, skeleton, permission gate (four permissions) and release workflow are pushed to rasoolkhcrm/Paradise-flutter and verified on GitHub; the app has not been compiled yet and the new Supabase project does not exist yet.
 
 ## Current phase
 
@@ -20,12 +20,14 @@ Building
 - Documentation system set up (README, AGENTS, REQUIREMENTS, STATUS, DECISIONS, ROADMAP, docs/PERSIAN_RTL.md, .gitignore, .env.example)
 - SMS engine logic ported from the Locket SMS Engine into Dart (parser, bank detector, ledger, Paradise UI)
 - 104/104 Dart tests passed, including 39/39 SMS Pack samples detected from the message body alone with an empty sender
+- All 38 project files pushed to rasoolkhcrm/Paradise-flutter (branch main) and verified on GitHub by listing every folder, including the release workflow (`.github/workflows/release.yml`)
+- Offline-first, background and permission-gate requirements recorded (R-019, R-020, R-021), Phase 3 and D-008 added, sync outbox design note and background service stub written
+- Permission gate updated to the owner's exact four permissions in order: Notifications, SMS, Ignore battery optimization, Auto start (manual manufacturer setting, counted only on the owner's confirmation)
 
 ## In progress
 
-- Flutter app skeleton (package name `paradise`, folders lib/sms, lib/accounting, lib/ui, lib/pages, test/, android/)
-- GitHub Actions release workflow (only Windows Portable x64 and Android APK ARMv8, version in filename)
-- Permission gate (R-021): gate code written in lib/main.dart and lib/permissions/permission_gate.dart, now checking all four permissions in the owner's order (Notifications, SMS, Ignore battery optimization, Auto start), not yet compiled (no Flutter SDK on this VM)
+- Flutter app skeleton (package name `paradise`, folders lib/sms, lib/accounting, lib/ui, lib/pages, lib/sync, lib/background, lib/permissions, test/, android/) — files uploaded, not yet compiled (no Flutter SDK on this VM)
+- GitHub Actions release workflow (only Windows Portable x64 and Android APK ARMv8, version in filename) — file uploaded, never run yet (no v* tag pushed)
 - Sync outbox design (R-019): outbox model in lib/sync/sync_outbox.dart, Supabase upload worker not built yet
 - Background service (R-020): stub only in lib/background/background_service.dart, platform work not built yet
 
@@ -61,6 +63,7 @@ Not runnable yet on this VM: the Flutter SDK is not installed here. Once it is: 
 
 Newest first, one short entry per session.
 
+- 2026-12-10 PØKI: End of session — pushed everything to rasoolkhcrm/Paradise-flutter and verified all 38 files on GitHub by listing every folder; REQUIREMENTS.md checked against the real repo (R-005 workflow uploaded but never run, R-007 pushed and verified).
 - 2026-12-10 PØKI: Recorded the owner's exact four-permission list (Notifications, SMS, Ignore battery optimization, Auto start, in that order) in R-021, D-008 and the permission gate; auto-start is a manual manufacturer setting, counted only on the owner's confirmation.
 - 2026-12-10 PØKI: Recorded the owner's new requirements first (R-019 fully offline-first with auto-sync, R-020 background service and notifications, R-021 permission gate), added Phase 3 and D-008, and added the sync outbox design note, background service stub and permission gate in main.dart.
 - 2026-12-10 PØKI: Set up the documentation system for Paradise-Flutter and recorded the SMS engine port (104/104 tests passed) in REQUIREMENTS, DECISIONS and ROADMAP.
