@@ -41,9 +41,9 @@ Last updated: 2026-12-10
 
 | ID | Requirement | Status | Date | Notes |
 |---|---|---|---|---|
-| R-005 | Releases are built by GitHub Actions with ONLY two artifacts: Windows Portable x64 and Android APK ARMv8, with the version in the filename. No other artifacts. | Planned | 2026-12-10 | Initial release workflow is owner-approved (D-006) |
+| R-005 | Releases are built by GitHub Actions with ONLY two artifacts: Windows Portable x64 and Android APK ARMv8, with the version in the filename. No other artifacts. | Planned | 2026-12-10 | Release workflow file uploaded to main on 2026-12-10; it has never run yet (no v* tag pushed). Initial release workflow is owner-approved (D-006) |
 | R-006 | Use a NEW Supabase project named Paradise-Flutter, region eu-central-1. The old Paradise Supabase project must stay untouched. | Planned | 2026-12-10 | Project not created yet; needs a database password from the owner |
-| R-007 | Use a NEW private GitHub repo rasoolkhcrm/Paradise-flutter, branch main. The old Paradise repo must stay untouched. | Planned | 2026-12-10 | Repo exists (empty); code not pushed yet |
+| R-007 | Use a NEW private GitHub repo rasoolkhcrm/Paradise-flutter, branch main. The old Paradise repo must stay untouched. | Planned | 2026-12-10 | Repo exists; docs, SMS engine, skeleton, permission gate and release workflow pushed to main on 2026-12-10 and verified on GitHub |
 | R-008 | The app works offline first with local storage on the device, and syncs through Supabase when online. | Planned | 2026-12-10 | Local store replaces the SMS port's temporary SharedPreferences seam |
 
 ## 3. Appearance and user interface
