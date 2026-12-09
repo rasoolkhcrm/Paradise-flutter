@@ -1,18 +1,20 @@
 # Offline-first sync, background service and permissions — design note
 
-Status: design plus the Edge Function write path. The outbox model
-(`lib/sync/sync_outbox.dart`) and the permission gate
-(`lib/permissions/permission_gate.dart`) exist as code. The
-background service (`lib/background/background_service.dart`) is a
-stub marked Planned. The Supabase upload worker
-(`SupabaseService.uploadOutbox`) now calls the `sync-ingest` Edge
-Function instead of writing to the tables directly (D-012) — but the
-function itself is not deployed yet: this VM has no Supabase CLI, so
-deploy it with
-`supabase functions deploy sync-ingest --project-ref rswkfachflzbpzzhhesg`
-from a machine with the CLI, then verify the write path end to end.
+Status: Phase 3 built. The outbox model (`lib/sync/sync_outbox.dart`),
+the persistent store (`lib/sync/persistent_outbox.dart`), the payload
+builders (`lib/sync/sync_payloads.dart`), the upload trigger
+(`lib/sync/sync_scheduler.dart`), the permission gate
+(`lib/permissions/permission_gate.dart`), the background service
+(`lib/background/background_service.dart` plus the Kotlin service,
+channel and boot receiver) and the notifications
+(`lib/notifications/paradise_notifications.dart`) exist as code.
+The Supabase upload worker (`SupabaseService.uploadOutbox`) calls
+the deployed `sync-ingest` Edge Function (D-012) and was verified
+end to end, including with payloads built by the real Dart builders
+on 2026-12-10 (applied 2, re-send skipped, invalid 400).
 
-Related requirements: R-008, R-019, R-020, R-021. Decision: D-008.
+Related requirements: R-008, R-019, R-020, R-021. Decisions: D-008,
+D-019, D-020, D-021.
 
 ## 1. Offline-first (R-019)
 
@@ -23,26 +25,85 @@ The app is local-first:
 - Every local change also creates one entry in the sync outbox
   (`lib/sync/sync_outbox.dart`). The outbox is the single source of
   "what has not reached Supabase yet".
+- The outbox is DURABLE (D-019): `PersistentOutbox` keeps the whole
+  queue as one JSON string in SharedPreferences under the key
+  `sync_outbox_v1` (the store this project already uses for the
+  ledger and the gate). Entries survive an app restart and an
+  in-place upgrade, because SharedPreferences lives in the app-data
+  area, not the app folder. The bank accounts page enqueues the
+  account and the transaction document after every applied SMS, and
+  re-enqueues the whole ledger snapshot after every inbox re-scan —
+  so entries applied by older versions are backfilled on the first
+  launch of this version. Upsert keeps one entry per record (same
+  entity + entityId): an account's entry is replaced with the newest
+  balance, and an identical payload is a no-op. A corrupt stored
+  queue is dropped, never crashes the app — the ledger snapshot
+  rebuilds it.
+- Local ledger ids are NOT uuids (`acc-<hash>`, `doc-<hash>`), and
+  sync-ingest requires uuids, so `syncUuidForLocalId`
+  (`lib/sync/sync_payloads.dart`) maps each local id to one stable
+  uuid deterministically (first 16 bytes of its SHA-256, version
+  nibble 5, RFC 4122 variant). The same local row always maps to the
+  same uuid, so a re-sent account upserts and a re-sent transaction
+  is skipped by its sms_hash (the document id). Only kind ==
+  'transaction' documents sync: opening and adjustment documents
+  only carry money the account upsert already sends. Amounts are
+  signed Rial (positive in, negative out); the direction follows
+  the sign.
 - When the internet connects, the outbox uploads itself to Supabase
   automatically, oldest entry first. There is no manual sync button.
+  Three triggers (D-019): right after the background Supabase
+  connect succeeds (SupabaseBootstrap), whenever connectivity
+  returns (`SyncUploadScheduler` watches connectivity_plus), and
+  right after a local change lands while online (the page calls
+  `notifyLocalChange`). While offline no upload is ever attempted,
+  so a failed attempt always means the server rejected it. Uploads
+  run one at a time; a trigger during an upload runs once right
+  after.
 - An entry leaves the outbox only after Supabase confirms it. A failed
   entry stays queued, its attempt count grows, and it is retried later.
   Nothing is ever deleted from the outbox just because it failed.
+  When an entry reaches exactly 3 failed attempts, the owner is
+  notified (see section 2).
 
 ## 2. Background service and notifications (R-020)
 
 The app must always run in the background and send notifications to
 the user (for example when a new bank transaction arrives).
 
-Planned, not built yet. The platform work needed is:
+Built 2026-12-10 (D-020, D-021):
 
-- Android: a foreground service (Android 14 needs the
-  `FOREGROUND_SERVICE` manifest permission), the `POST_NOTIFICATIONS`
-  runtime permission, `RECEIVE_BOOT_COMPLETED` so the service restarts
-  after a reboot, and wiring in `MainActivity` / the Android manifest.
-  The old Paradise Kotlin app already did this with a foreground
-  service; the Flutter version must match that behaviour, not copy
-  its code blindly.
+- Android: a foreground service (`ParadiseForegroundService`) with a
+  persistent ongoing notification ("Paradise is running"), type
+  dataSync, START_STICKY, the `FOREGROUND_SERVICE` and
+  `FOREGROUND_SERVICE_DATA_SYNC` manifest permissions, the
+  `POST_NOTIFICATIONS` runtime permission (step 1 of the gate), and
+  `RECEIVE_BOOT_COMPLETED` so the service restarts after a reboot
+  (`ParadiseBootReceiver`). Dart starts it through the
+  `paradise/android/background` MethodChannel
+  (`ParadiseBackgroundChannel`, `BackgroundService`), only after the
+  permission gate passes — never before all four permissions are
+  granted (R-021). Every Dart call is best-effort and never throws;
+  on Windows starting the service is a no-op. The service respects
+  the ignore-battery-optimisation and auto-start permissions the
+  gate already required.
+- Notifications (`ParadiseNotifications`) go through the same
+  platform channel to the native NotificationManager — no new plugin.
+  A new bank transaction notifies with the bank name and direction
+  only (no amount ever appears in a notification title or body;
+  there is no amount parameter at all in the notification code).
+  Only live incoming SMS notify; re-scanned old messages never do.
+  A sync problem notifies when one outbox entry reaches exactly 3
+  failed attempts: the body says sync is failing and the data is
+  still safely queued on the device.
+- Honest limit (D-021): the service keeps the app process alive so
+  the existing in-app SMS listener keeps running, but it does not
+  host its own background Flutter engine. If Android kills the
+  process anyway, or before the first launch after a reboot, SMS
+  received in the meantime are NOT lost — the bank accounts page
+  re-scans the whole inbox when it opens and applies every missed
+  message, and the snapshot re-enqueues them for sync. A background
+  engine that applies SMS while the UI is destroyed is a later step.
 - Windows: the app must start with Windows (autostart) or the user
   must open it; there is no Android-style background service on
   Windows. This is still an open design point — do not claim Windows
@@ -125,12 +186,13 @@ are:
   repo, or logs, and it must not be set as a custom project secret
   (the `SUPABASE_` prefix is reserved). Owner PIN / authenticated
   access is still a later phase.
-- Not deployed yet: this VM has no Supabase CLI, and the Management
-  API cannot deploy function code. Deploy with
-  `supabase functions deploy sync-ingest --project-ref rswkfachflzbpzzhhesg`,
-  then verify end to end with one valid and one invalid call. Until
-  then, a direct anon-key insert is still rejected by RLS — that is
-  the secure default, not a bug.
+- Deployed and verified: the function was deployed 2026-12-10 via
+  the Management API (ACTIVE, version 2, verify_jwt true) and
+  verified end to end (valid applied, re-send skipped, invalid 400,
+  anon insert still rejected; test rows deleted, tables empty). On
+  2026-12-10 the payloads built by the real Dart builders were
+  verified live the same way (applied 2, re-send skipped 1,
+  invalid 400, test rows deleted).
 
 ## 5. Background connect with retry (R-028, D-015)
 
@@ -163,8 +225,12 @@ a slow or blocked network.
 
 ## 6. What is NOT built yet
 
-- The `sync-ingest` Edge Function is written but not deployed (see
-  section 4 for the deploy command).
-- The Android foreground service and the notification sender.
-- Connectivity listening (detecting when the internet returns).
+- A background Flutter engine that applies SMS while the UI is
+  destroyed (D-021): the foreground service keeps the process alive,
+  and the inbox re-scan covers everything else.
+- Connectivity listening is built (`SyncUploadScheduler`); what is
+  still missing is a periodic safety-net upload, deliberately left
+  out — the three triggers (connect, connectivity regain, local
+  change while online) cover every case without a battery-draining
+  timer.
 - Windows autostart.
