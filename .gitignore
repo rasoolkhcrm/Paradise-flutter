@@ -4,6 +4,13 @@
 !.env.example
 *.pem
 *.key
+# Android release signing key (R-027): the keystore and its passwords
+# live only in GitHub Actions secrets. Never commit them.
+*.keystore
+*.jks
+key.properties
+android/key.properties
+android/app/key.properties
 
 # Local third-party tools (see docs/PERSIAN_RTL.md)
 .tools/
