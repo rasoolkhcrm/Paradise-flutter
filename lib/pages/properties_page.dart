@@ -28,6 +28,8 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:paradise/phase5/phase5_models.dart';
 import 'package:paradise/phase5/phase5_store.dart';
+import 'package:paradise/pages/share_page.dart';
+import 'package:paradise/sync/photo_upload.dart';
 import 'package:paradise/ui/paradise_format.dart';
 import 'package:paradise/ui/paradise_theme.dart';
 import 'package:paradise/ui/widgets/paradise_widgets.dart';
@@ -478,6 +480,11 @@ class _PropertyFormPageState extends State<PropertyFormPage> {
     }
     setState(() => _saving = true);
     await widget.store.upsertProperty(file);
+    // Photos picked offline queue for upload (old R-040, D-030):
+    // the queue drains when the device is online, through the
+    // photo-upload Edge Function. The property upsert above already
+    // notified the upload scheduler through the store's sync hook.
+    PhotoUploadQueue.instance.enqueueForProperty(file);
     if (!mounted) return;
     Navigator.of(context).pop(true);
   }
@@ -725,6 +732,17 @@ class PropertyDetailPage extends StatelessWidget {
         ),
         actions: [
           IconButton(
+            icon: const Icon(Icons.share_outlined),
+            tooltip: 'اشتراک‌گذاری',
+            onPressed: () async {
+              await Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => SharePage(file: file),
+                ),
+              );
+            },
+          ),
+          IconButton(
             icon: const Icon(Icons.edit_outlined),
             tooltip: 'ویرایش',
             onPressed: () async {
@@ -761,9 +779,6 @@ class PropertyDetailPage extends StatelessWidget {
                 itemCount: photos.length,
                 itemBuilder: (context, i) {
                   final source = photos[i];
-                  final image = source.startsWith('http')
-                      ? Image.network(source, fit: BoxFit.cover)
-                      : Image.file(File(source), fit: BoxFit.cover);
                   return GestureDetector(
                     onTap: () => Navigator.of(context).push(
                       MaterialPageRoute(
@@ -777,7 +792,10 @@ class PropertyDetailPage extends StatelessWidget {
                       borderRadius: const BorderRadius.all(
                         Radius.circular(ParadiseRadii.card),
                       ),
-                      child: image,
+                      child: PropertyPhotoImage(
+                        source: source,
+                        fit: BoxFit.cover,
+                      ),
                     ),
                   );
                 },
