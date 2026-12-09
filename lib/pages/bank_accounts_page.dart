@@ -69,9 +69,12 @@
 //   so the page does not auto-reload on sync changes; pull-to-refresh
 //   and the SMS listener are the reload paths. Call [reload] (via a
 //   GlobalKey) after an external data change if one is ever wired in.
-// - Notification service (notifyTransaction, R-128/R-113): no
-//   notification service in this bundle, so no notification is raised
-//   for a new transaction. The SMS itself is still applied.
+// - Notification service (notifyTransaction, R-128/R-113): built in
+//   Phase 3 (R-020, D-020) as lib/notifications/
+//   paradise_notifications.dart. A live incoming SMS raises a
+//   notification with the bank name and direction only — never an
+//   amount — and a repeatedly failing upload raises a sync-problem
+//   notification. Re-scanned old messages never notify.
 // - showTransactionReasonSheet / pending_reason_banner: replaced by
 //   the minimal Paradise reason sheet in this file
 //   (_showReasonSheet) and a ParadiseBanner listing the count of
@@ -83,6 +86,10 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:paradise/notifications/paradise_notifications.dart';
+import 'package:paradise/sync/persistent_outbox.dart';
+import 'package:paradise/sync/sync_payloads.dart';
+import 'package:paradise/sync/sync_scheduler.dart';
 
 import '../accounting/accounting_models.dart';
 import '../accounting/ledger_store.dart';
@@ -383,7 +390,11 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
       // One message that cannot be applied (a corrupt ledger throws)
       // must not abort the scan for the rest of the inbox.
       try {
-        await _applyMessage(message);
+        // No per-message enqueue during the scan: the snapshot at
+        // the end of this method enqueues every account and
+        // transaction once, which also backfills entries from before
+        // this version (R-019, D-019).
+        await _applyMessage(message, enqueueSync: false);
       } catch (_) {
         continue;
       }
@@ -393,6 +404,13 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
     // apply pass above skips already-processed SMS, so it can never
     // correct them.
     await _reconcileBalances(inbox);
+    // Sync snapshot (R-019, D-019): enqueue every account and every
+    // transaction document, so the outbox always carries the newest
+    // balances — including balances corrected by the reconcile above
+    // and entries applied by older versions that never enqueued.
+    // Upsert skips payloads that did not change, so a re-scan that
+    // changed nothing rewrites nothing.
+    await _enqueueSyncSnapshot();
   }
 
   /// Reconciles every account's stored balance to its newest
@@ -458,6 +476,22 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
     if (!changed || !mounted) {
       return;
     }
+    // A new live bank transaction (R-020, D-020): tell the owner —
+    // bank name and direction only, never an amount — and trigger an
+    // upload now when online (the scheduler skips the attempt while
+    // offline, and the connectivity-regain event uploads later).
+    // Re-scanned old messages never notify: only live arrivals do.
+    final parsed = parseTransaction(message.body);
+    final bank = detectBank(message.sender, message.body);
+    if (parsed != null && bank != null) {
+      unawaited(
+        ParadiseNotifications.instance.showTransaction(
+          bankName: bankDisplayName(bank.englishName, widget.locale),
+          moneyIn: parsed.amount > 0,
+        ),
+      );
+    }
+    SyncUploadScheduler.instanceOrNull?.notifyLocalChange();
     try {
       final accounts = await _ledger.loadAccounts();
       if (mounted) {
@@ -487,7 +521,17 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
   /// an account that does not exist yet, the account is created from
   /// the message itself (see `_maybeCreateAccountFromSms`) instead of
   /// dropping the message. The sender is never a filter.
-  Future<bool> _applyMessage(SmsRecord message) async {
+  ///
+  /// SYNC (R-019, D-019): when [enqueueSync] is true (live incoming
+  /// SMS), a changed apply also enqueues the account and its new
+  /// transaction document into the persistent outbox for upload. The
+  /// re-scan passes false and enqueues the whole snapshot once at
+  /// the end instead, so one inbox scan does not reload the ledger
+  /// once per message.
+  Future<bool> _applyMessage(
+    SmsRecord message, {
+    bool enqueueSync = true,
+  }) async {
     if (isOtpOrAd(message.body)) {
       return false;
     }
@@ -522,10 +566,90 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
       parsedAmount: transaction?.amount,
       statedBalance: balance,
     );
-    // GAP: Locket raised a transaction notification here (R-128,
-    // amounts hidden on the lock screen, R-113). No notification
-    // service exists in this bundle, so nothing is raised.
-    return created || updated.balanceRial != before;
+    // The transaction notification for a live SMS is raised by
+    // _onIncomingSms, not here: the re-scan also applies messages,
+    // and old messages must never notify (R-020, D-020).
+    final changed = created || updated.balanceRial != before;
+    if (changed && enqueueSync) {
+      await _enqueueSyncFor(account: updated, message: message);
+    }
+    return changed;
+  }
+
+  /// Enqueues one applied SMS into the persistent sync outbox
+  /// (R-019, D-019): the account (newest balance) and, when this SMS
+  /// booked a transaction document, that document. Upsert keeps one
+  /// entry per record, so a re-applied SMS never duplicates. Never
+  /// throws: enqueueing must never break the apply that already
+  /// landed — the snapshot after the next re-scan rebuilds anything
+  /// missed here.
+  Future<void> _enqueueSyncFor({
+    required BankAccount account,
+    required SmsRecord message,
+  }) async {
+    final outbox = PersistentOutbox.instance;
+    try {
+      outbox.upsert(bankAccountOutboxEntry(account));
+    } catch (_) {
+      // A bad account payload is never queued; the transaction below
+      // can still queue.
+    }
+    try {
+      final docId = _ledger.transactionDocId(
+        message.sender,
+        message.dateMillis,
+        message.body,
+      );
+      final docs = await _ledger.loadDocuments();
+      LedgerDocument? doc;
+      for (final candidate in docs) {
+        if (candidate.id == docId && candidate.kind == 'transaction') {
+          doc = candidate;
+          break;
+        }
+      }
+      if (doc != null) {
+        outbox.upsert(transactionOutboxEntry(doc));
+      }
+    } catch (_) {
+      // The account entry above is already queued; the snapshot
+      // after the next re-scan picks up the transaction.
+    }
+  }
+
+  /// Enqueues the whole ledger snapshot into the persistent sync
+  /// outbox (R-019, D-019): every account and every transaction
+  /// document. Upsert skips payloads that did not change, so a
+  /// re-scan that changed nothing rewrites nothing. Opening and
+  /// adjustment documents are not enqueued: their money is already
+  /// carried by the account upsert (see transactionSyncPayload).
+  /// Best-effort: a failure here only delays the upload to the next
+  /// re-scan or live SMS.
+  Future<void> _enqueueSyncSnapshot() async {
+    final outbox = PersistentOutbox.instance;
+    try {
+      final accounts = await _ledger.loadAccounts();
+      for (final account in accounts) {
+        try {
+          outbox.upsert(bankAccountOutboxEntry(account));
+        } catch (_) {
+          continue;
+        }
+      }
+      final docs = await _ledger.loadDocuments();
+      for (final doc in docs) {
+        if (doc.kind != 'transaction') {
+          continue;
+        }
+        try {
+          outbox.upsert(transactionOutboxEntry(doc));
+        } catch (_) {
+          continue;
+        }
+      }
+    } catch (_) {
+      // The snapshot is best-effort; the next re-scan retries it.
+    }
   }
 
   /// Creates the account for a bank SMS that belongs to no known
