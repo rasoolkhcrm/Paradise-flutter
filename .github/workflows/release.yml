@@ -1,0 +1,108 @@
+# Release workflow for Paradise-Flutter.
+#
+# CHANGING THIS WORKFLOW NEEDS OWNER APPROVAL per AGENTS.md
+# (section 5). This initial version was approved by the owner in
+# chat on 2026-12-10 (see DECISIONS.md D-006).
+#
+# Runs only when a version tag (v*) is pushed. It builds exactly two
+# release assets — a Windows portable zip and an Android ARMv8 APK —
+# and publishes them on the GitHub release for that tag. No AAB, no
+# other APK ABI, no installer, no other artifact is published.
+
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.27.0'
+          channel: stable
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Build Windows (release)
+        run: flutter build windows --release
+
+      - name: Package portable zip
+        shell: pwsh
+        run: |
+          $version = $env:GITHUB_REF_NAME -replace '^v', ''
+          $zip = "paradise-$version-windows-portable-x64.zip"
+          Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath $zip
+          "ZIP_NAME=$zip" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Upload portable zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: paradise-windows-portable-x64
+          path: ${{ env.ZIP_NAME }}
+
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.27.0'
+          channel: stable
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Build Android APK (release, ARMv8 only)
+        run: flutter build apk --release --target-platform android-arm64
+
+      - name: Rename APK
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          apk="paradise-${version}-android-armv8.apk"
+          mv build/app/outputs/flutter-apk/app-release.apk "$apk"
+          echo "APK_NAME=$apk" >> "$GITHUB_ENV"
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: paradise-android-armv8
+          path: ${{ env.APK_NAME }}
+
+  release:
+    needs: [build-windows, build-android]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download Windows portable zip
+        uses: actions/download-artifact@v4
+        with:
+          name: paradise-windows-portable-x64
+          path: dist
+
+      - name: Download Android APK
+        uses: actions/download-artifact@v4
+        with:
+          name: paradise-android-armv8
+          path: dist
+
+      - name: Publish GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          generate_release_notes: true
+          files: |
+            dist/paradise-*-windows-portable-x64.zip
+            dist/paradise-*-android-armv8.apk
