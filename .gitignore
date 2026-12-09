@@ -1,0 +1,29 @@
+# Secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Local third-party tools (see docs/PERSIAN_RTL.md)
+.tools/
+
+# Common local files
+node_modules/
+__pycache__/
+*.log
+.DS_Store
+
+# The starter kit is a setup guide, not part of the project
+project-starter-kit/
+project-starter-kit.zip
+
+# Flutter / Dart
+.dart_tool/
+build/
+.flutter-plugins
+.flutter-plugins-dependencies
+.packages
+*.iml
+.idea/
+.vscode/
