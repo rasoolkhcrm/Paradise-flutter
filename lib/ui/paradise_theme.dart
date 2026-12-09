@@ -220,7 +220,7 @@ ThemeData paradiseLightTheme() {
       elevation: 0,
       centerTitle: true,
     ),
-    cardTheme: const CardTheme(
+    cardTheme: const CardThemeData(
       color: ParadiseColors.surface,
       elevation: 0,
       shape: RoundedRectangleBorder(
