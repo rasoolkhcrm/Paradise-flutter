@@ -1,0 +1,1563 @@
+/// Ledger storage: one document per transaction, adjustment or opening
+/// balance, per bank account.
+///
+/// SOURCE: Locket SMS Engine v0.15.0, `dart/accounting/ledger_store.dart`
+/// (2026-12-09). Logic below is preserved verbatim from Locket EXCEPT
+/// for the changes listed under PARADISE CHANGES.
+///
+/// KEPT VERBATIM: `applyBankSms` (OTP/ad skip, duplicate-hash guard,
+/// stale-message guard, R-126 due-match with the 24h window, R-116
+/// suspicious-balance hold, bank-wins adjustment, documents-saved-
+/// before-processed-mark ordering, R-088 pending-reason enqueue),
+/// `reconcileBalanceToStated` (R-144 re-scan correction, deterministic
+/// adjustment id replacing a stale adjustment instead of doubling it),
+/// `acceptPendingBalanceCheck` / `ignorePendingBalanceCheck`,
+/// `addManualTransaction` (R-089), `setDocumentReason` (R-088, R-118
+/// own-transfer flag), `createAccountFromSender` (R-036/R-037, opening
+/// backfill), deterministic ids, the serialised apply queue, and the
+/// `LedgerDocument` / `PendingBalanceCheck` shapes.
+///
+/// PARADISE CHANGES (binding, see the Rial note in
+/// `lib/sms/sms_parser.dart`):
+/// - Money is stored as integer RIAL everywhere (1 Toman = 10 Rial).
+///   Locket stored Toman. Renamed: `amountToman` -> `amountRial`,
+///   `statedBalanceToman` -> `statedBalanceRial`,
+///   `previousBalanceToman` -> `previousBalanceRial`,
+///   `suspiciousBalanceMaxToman` -> `suspiciousBalanceMaxRial`,
+///   `suspiciousBalancePreviousMinToman` ->
+///   `suspiciousBalancePreviousMinRial`. Thresholds in Rial:
+///   suspicious-balance max 1,000 Toman -> 10,000 Rial;
+///   previous-balance minimum 1,000,000 Toman -> 10,000,000 Rial.
+///   There is NO division anywhere in this file: a Rial value that is
+///   not a whole number of Tomans keeps its exact remainder. The one
+///   `~/ 100` in [LedgerStore.isSuspiciousBalance] is a 1% ratio
+///   comparison on a Rial balance, not a unit conversion — Locket's
+///   own comment there says the same.
+/// - `toJson` writes Rial keys only. `fromJson` still accepts the
+///   legacy Locket `*Toman` keys and multiplies them by 10 — a
+///   one-time migration for documents written by Locket, clearly
+///   marked below.
+/// - Storage abstraction: Locket's `core/storage/local_store.dart`
+///   (`LedgerBackend`, `JsonStore`, `CorruptStoreException`) is not in
+///   the source bundle, so the abstraction is defined in
+///   `storage.dart` from how this file uses it. The backend is now a
+///   REQUIRED constructor parameter: Locket defaulted to `JsonStore()`,
+///   but that default would pull the SharedPreferences plugin into
+///   this file and break pure-Dart testability. Production passes the
+///   SharedPreferences-backed `JsonStore` from
+///   `shared_preferences_store.dart`; tests pass a
+///   `MemoryLedgerBackend`.
+/// - The ledger itself is pure Dart: no flutter/material imports, so
+///   it stays unit-testable with the Dart SDK alone.
+/// - No money DISPLAY code lives here: display in Toman (truncating
+///   toward zero) lives in `lib/ui/paradise_format.dart`. This file is
+///   storage only.
+library;
+
+import 'dart:convert';
+import 'dart:math' as math;
+
+import 'package:crypto/crypto.dart';
+
+import '../sms/sms_parser.dart';
+import 'accounting_models.dart';
+import 'storage.dart';
+
+/// One ledger document for a bank account. The balance shown on a card
+/// is always the sum of its account's documents (R-032, R-039); there
+/// is no other source of history and no way to set a balance directly.
+class LedgerDocument {
+  LedgerDocument({
+    required this.id,
+    required this.accountId,
+    required this.kind,
+    required this.amountRial,
+    this.statedBalanceRial,
+    this.smsDateMillis,
+    required this.description,
+    required this.createdAtMillis,
+    int? updatedAtMillis,
+    this.reason = '',
+    this.source = 'sms',
+    this.isOwnTransfer = false,
+    this.dueId = '',
+  }) : updatedAtMillis = updatedAtMillis ?? createdAtMillis;
+
+  final String id;
+  final String accountId;
+  final String kind;
+  final int amountRial;
+  final int? statedBalanceRial;
+  final int? smsDateMillis;
+  final String description;
+  final int createdAtMillis;
+
+  /// Last local modification, the ordering key for last-write-wins
+  /// synchronization merges (C-S01): creation time is not a
+  /// last-modified time, so a reason set later never won against a
+  /// copy of the same SMS created later on another device. A reason
+  /// edit bumps this, and a re-applied SMS keeps it, so the reasoned
+  /// copy is the newer one. Defaults to [createdAtMillis] for
+  /// documents written before this field existed.
+  final int updatedAtMillis;
+
+  /// Optional free-text reason for the transaction (R-088), '' when
+  /// none was given. Stored exactly as typed, never localized.
+  final String reason;
+
+  /// Where the document came from (R-088): 'sms' for a transaction
+  /// detected from a bank SMS, 'manual' for a hand-entered one
+  /// (R-089). Only SMS transactions ever raise a reason banner.
+  final String source;
+
+  /// True when this transaction only moved money between the
+  /// owner's own accounts (R-118): own transfers are excluded from
+  /// the in/out totals and listed separately in the report, because
+  /// the money never left the owner's pocket — counting it would
+  /// book the same move as spending in one account and income in
+  /// the other. Defaults to false for every legacy document.
+  final bool isOwnTransfer;
+
+  /// The due this document was posted for (R-126), '' when the
+  /// document is an ordinary transaction (see the field's full
+  /// documentation above the constructor).
+  final String dueId;
+
+  /// A copy with the given fields replaced. [reason] and [source]
+  /// are covered so the reason flow (R-088) and manual entry
+  /// (R-089) never need to rebuild a document by hand.
+  /// [updatedAtMillis] is covered so a reason edit can bump the
+  /// last-modified time without rebuilding the document.
+  LedgerDocument copyWith({
+    String? id,
+    String? accountId,
+    String? kind,
+    int? amountRial,
+    int? statedBalanceRial,
+    int? smsDateMillis,
+    String? description,
+    int? createdAtMillis,
+    int? updatedAtMillis,
+    String? reason,
+    String? source,
+    bool? isOwnTransfer,
+    String? dueId,
+  }) {
+    return LedgerDocument(
+      id: id ?? this.id,
+      accountId: accountId ?? this.accountId,
+      kind: kind ?? this.kind,
+      amountRial: amountRial ?? this.amountRial,
+      statedBalanceRial: statedBalanceRial ?? this.statedBalanceRial,
+      smsDateMillis: smsDateMillis ?? this.smsDateMillis,
+      description: description ?? this.description,
+      createdAtMillis: createdAtMillis ?? this.createdAtMillis,
+      updatedAtMillis: updatedAtMillis ?? this.updatedAtMillis,
+      reason: reason ?? this.reason,
+      source: source ?? this.source,
+      isOwnTransfer: isOwnTransfer ?? this.isOwnTransfer,
+      dueId: dueId ?? this.dueId,
+    );
+  }
+
+  factory LedgerDocument.fromJson(Map<String, dynamic> json) {
+    return LedgerDocument(
+      id: json['id'] as String? ?? '',
+      accountId: json['accountId'] as String? ?? '',
+      kind: json['kind'] as String? ?? '',
+      // LEGACY MIGRATION (one-time): documents written by Locket carry
+      // `amountToman` / `statedBalanceToman`. A Toman value is
+      // multiplied by 10 to become Rial; the Rial key wins when both
+      // are present. New documents write Rial keys only (see toJson).
+      amountRial: _rialFromJson(json, 'amountRial', 'amountToman'),
+      statedBalanceRial: _rialFromJsonNullable(
+        json,
+        'statedBalanceRial',
+        'statedBalanceToman',
+      ),
+      smsDateMillis: (json['smsDateMillis'] as num?)?.toInt(),
+      description: json['description'] as String? ?? '',
+      createdAtMillis: (json['createdAtMillis'] as num?)?.toInt() ?? 0,
+      // Absent in documents written before the field existed: the
+      // constructor falls back to createdAtMillis.
+      updatedAtMillis: (json['updatedAtMillis'] as num?)?.toInt(),
+      reason: json['reason'] as String? ?? '',
+      source: json['source'] as String? ?? 'sms',
+      // Absent in documents written before R-118: false, so legacy
+      // transactions keep counting in the totals.
+      isOwnTransfer: json['isOwnTransfer'] as bool? ?? false,
+      dueId: json['dueId'] as String? ?? '',
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return {
+      'id': id,
+      'accountId': accountId,
+      'kind': kind,
+      'amountRial': amountRial,
+      'statedBalanceRial': statedBalanceRial,
+      'smsDateMillis': smsDateMillis,
+      'description': description,
+      'createdAtMillis': createdAtMillis,
+      // The last-modified time serializes only when it differs from
+      // the creation time, so documents with default values serialize
+      // exactly as before and legacy documents read back unchanged.
+      if (updatedAtMillis != createdAtMillis)
+        'updatedAtMillis': updatedAtMillis,
+      // Reason and source serialize only when they differ from the
+      // defaults, so documents with default values serialize exactly
+      // as before and legacy documents read back as '' / 'sms'.
+      if (reason.isNotEmpty) 'reason': reason,
+      if (source != 'sms') 'source': source,
+      if (isOwnTransfer) 'isOwnTransfer': true,
+      if (dueId.isNotEmpty) 'dueId': dueId,
+    };
+  }
+}
+
+/// Reads an integer Rial amount from [json]: the Rial key when present,
+/// otherwise the legacy Locket Toman key multiplied by 10 (one-time
+/// migration), otherwise [fallback]. The multiplication is the ONLY
+/// arithmetic in this migration — there is no division anywhere, so a
+/// legacy Toman value converts exactly.
+int _rialFromJson(
+  Map<String, dynamic> json,
+  String rialKey,
+  String legacyTomanKey, [
+  int fallback = 0,
+]) {
+  final rial = (json[rialKey] as num?)?.toInt();
+  if (rial != null) {
+    return rial;
+  }
+  final toman = (json[legacyTomanKey] as num?)?.toInt();
+  if (toman != null) {
+    return toman * 10;
+  }
+  return fallback;
+}
+
+/// Nullable variant of [_rialFromJson]: null when neither key is present.
+int? _rialFromJsonNullable(
+  Map<String, dynamic> json,
+  String rialKey,
+  String legacyTomanKey,
+) {
+  final rial = (json[rialKey] as num?)?.toInt();
+  if (rial != null) {
+    return rial;
+  }
+  final toman = (json[legacyTomanKey] as num?)?.toInt();
+  if (toman != null) {
+    return toman * 10;
+  }
+  return null;
+}
+
+/// How far from a due-posted document a matching bank SMS may arrive
+/// and still be linked into it instead of booking the money twice
+/// (R-126): 24 hours in either direction covers an SMS that lands
+/// just before or just after the owner taps mark-as-paid.
+const Duration dueSmsMatchWindow = Duration(hours: 24);
+
+/// Normalizes a free-text reason for grouping (R-118): trimmed, all
+/// digits converted to Latin, internal whitespace collapsed — so
+/// 'خرید', 'خرید ' and a Persian-digit variant of the same reason
+/// form ONE report group, not three. The stored reason keeps the
+/// text exactly as typed; this is a grouping key only.
+String normalizeReason(String reason) {
+  final trimmed = reason.trim();
+  if (trimmed.isEmpty) {
+    return '';
+  }
+  final latin = toLatinDigits(trimmed);
+  return latin.replaceAll(RegExp(r'\s+'), ' ');
+}
+
+/// A bank-stated balance held for the owner's decision (R-116,
+/// D-137). The SMS parsed a balance that looks wrong (see
+/// [LedgerStore.isSuspiciousBalance]); the ledger did NOT apply it —
+/// no adjustment document was written — and this record waits on the
+/// Dashboard banner until the owner accepts (writes the adjustment)
+/// or ignores (drops it). The id is the deterministic adjustment
+/// document id for the SMS, so a retried application can never
+/// enqueue the same check twice.
+class PendingBalanceCheck {
+  const PendingBalanceCheck({
+    required this.id,
+    required this.accountId,
+    required this.statedBalanceRial,
+    required this.previousBalanceRial,
+    required this.smsDateMillis,
+  });
+
+  final String id;
+  final String accountId;
+  final int statedBalanceRial;
+  final int previousBalanceRial;
+  final int smsDateMillis;
+
+  factory PendingBalanceCheck.fromJson(Map<String, dynamic> json) {
+    return PendingBalanceCheck(
+      id: json['id'] as String? ?? '',
+      accountId: json['accountId'] as String? ?? '',
+      // LEGACY MIGRATION (one-time): Locket wrote `statedBalanceToman`
+      // / `previousBalanceToman`; multiply by 10 to become Rial.
+      statedBalanceRial: _rialFromJson(
+        json,
+        'statedBalanceRial',
+        'statedBalanceToman',
+      ),
+      previousBalanceRial: _rialFromJson(
+        json,
+        'previousBalanceRial',
+        'previousBalanceToman',
+      ),
+      smsDateMillis: (json['smsDateMillis'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return {
+      'id': id,
+      'accountId': accountId,
+      'statedBalanceRial': statedBalanceRial,
+      'previousBalanceRial': previousBalanceRial,
+      'smsDateMillis': smsDateMillis,
+    };
+  }
+}
+
+/// Ledger storage on top of the JSON store.
+/// The store backend is injectable so tests can use an in-memory fake.
+///
+/// Balance rule (R-032, R-037): the balance of an account is the sum of
+/// its ledger documents. It is never written directly. The only writes
+/// are: an 'opening' document when an account is created, a
+/// 'transaction' document per bank SMS, a 'transaction' document per
+/// manual entry (R-089), and an 'adjustment' document when the stated
+/// bank balance differs from the ledger sum — the bank balance wins.
+/// The account's balanceRial field is only a cached copy
+/// of that sum, refreshed by these functions for display.
+class LedgerStore {
+  /// [backend] is required: Locket defaulted to `JsonStore()`, but
+  /// that default would pull the SharedPreferences plugin into this
+  /// pure-Dart file. Production passes the SharedPreferences-backed
+  /// `JsonStore` from `shared_preferences_store.dart`; tests pass a
+  /// `MemoryLedgerBackend` (see `storage.dart`).
+  LedgerStore({required LedgerBackend backend}) : _backend = backend;
+
+  final LedgerBackend _backend;
+
+  static const String accountsKey = 'bank_accounts';
+  static const String documentsKey = 'ledger_documents';
+  static const String processedSmsKey = 'processed_sms';
+  static const String monitoredSendersKey = 'monitored_sms_senders';
+  static const String ignoredSendersKey = 'ignored_sms_senders';
+
+  /// Device-local list of newly detected SMS transaction document
+  /// ids still waiting for a reason (R-088, D-086). A plain list of
+  /// doc ids, resolved against the ledger at display time; it is
+  /// never synced (SyncRepository.collectLocal never reads this
+  /// key). Manual entries never appear here.
+  static const String pendingReasonsKey = 'pending_transaction_reasons';
+
+  /// Most pending reasons kept. The list only grows by one entry per
+  /// new SMS transaction and shrinks on every handled banner, so
+  /// this bound is a safety net, never a normal path; the oldest
+  /// unhandled entries are dropped first.
+  static const int maxPendingReasons = 100;
+
+  /// Device-local list of held balance checks (R-116, D-137). Never
+  /// synced: the check is a device-local decision about one SMS; the
+  /// adjustment document an accepted check writes syncs like any
+  /// other document.
+  static const String pendingBalanceChecksKey = 'pending_balance_checks';
+
+  /// Most pending balance checks kept. A check only appears when a
+  /// parsed balance looks wrong, so the list is normally empty; the
+  /// bound is a safety net and the oldest unhandled checks are
+  /// dropped first.
+  static const int maxPendingBalanceChecks = 100;
+
+  /// A parsed balance is suspicious — and is held instead of applied
+  /// — when it is below [suspiciousBalanceMaxRial], or under 1% of
+  /// the previous balance when that was above
+  /// [suspiciousBalancePreviousMinRial] (R-116, D-137). Thresholds
+  /// are a starting point; the owner confirms them (D-136,
+  /// question 3). The 1% comparison divides the previous balance
+  /// by 100 (`~/ 100` below) — that is a ratio comparison on a Rial
+  /// balance, NOT a Toman conversion: no multiplication can overflow
+  /// on a very large balance, and no money is converted here.
+  static const int suspiciousBalanceMaxRial = 10000;
+  static const int suspiciousBalancePreviousMinRial = 10000000;
+
+  static bool isSuspiciousBalance({
+    required int statedBalance,
+    required int previousBalance,
+  }) {
+    if (statedBalance < suspiciousBalanceMaxRial) {
+      return true;
+    }
+    if (previousBalance > suspiciousBalancePreviousMinRial) {
+      return statedBalance < previousBalance ~/ 100;
+    }
+    return false;
+  }
+
+  /// Most processed-SMS hashes kept (C-N05). The dedup list grows by
+  /// one 64-character hash per applied or skipped SMS and is
+  /// re-saved whole each time, so it is capped: the oldest hashes
+  /// are dropped first. Dropping an old hash is safe — re-applying
+  /// that SMS is a no-op (deterministic document ids, and the stale
+  /// guard skips anything older than the newest applied SMS).
+  static const int maxProcessedSms = 2000;
+
+  /// Short stable hash used to build deterministic identifiers for
+  /// entities derived from an SMS. Deterministic ids make ledger writes
+  /// idempotent across devices and retries: the same SMS (or the same
+  /// sender and account clue) always produces the same id, so syncing
+  /// or re-applying can never create a second copy of the same row.
+  static String _stableHash(String input) {
+    return sha256.convert(utf8.encode(input)).toString().substring(0, 16);
+  }
+
+  /// Deterministic account id for a confirmed sender. One sender can
+  /// have several accounts when the account clue differs (R-036), so
+  /// the clue is part of the identity.
+  static String accountIdForSender(String sender, String? clue) {
+    return 'acc-${_stableHash('$sender|${clue ?? ''}')}';
+  }
+
+  /// Deterministic id for the opening document of an account.
+  static String openingDocIdFor(String accountIdSuffix) {
+    return 'doc-open-$accountIdSuffix';
+  }
+
+  /// Deterministic id for the transaction document of one SMS.
+  String transactionDocId(String sender, int smsDateMillis, String body) {
+    return 'doc-${_smsHash(sender, smsDateMillis, body)}';
+  }
+
+  /// Deterministic id for the bank-wins adjustment document of one SMS.
+  String adjustmentDocId(String sender, int smsDateMillis, String body) {
+    return 'doc-adj-${_smsHash(sender, smsDateMillis, body)}';
+  }
+
+  Future<List<BankAccount>> loadAccounts() async {
+    final list = await _backend.loadList(accountsKey);
+    final accounts = list.map(BankAccount.fromJson).toList();
+    // An account with an empty id is corruption, not an empty row:
+    // the same fail-closed rule as loadDocuments (C-S05, R3-C01).
+    if (accounts.any((a) => a.id.isEmpty)) {
+      throw CorruptStoreException(accountsKey);
+    }
+    return accounts;
+  }
+
+  /// Persists the accounts and reports whether the write really reached
+  /// storage, so callers that must not lose data (the SMS pipeline,
+  /// account creation) can check it.
+  Future<bool> saveAccounts(List<BankAccount> accounts) {
+    return _backend.saveList(
+      accountsKey,
+      accounts.map((a) => a.toJson()).toList(),
+    );
+  }
+
+  /// Persists ONE account-details edit (R-102 stale-list guard). The
+  /// edit replaces the stored row BY ID in a freshly read list, queued
+  /// behind the same serialiser the SMS path uses — both are
+  /// read-modify-write passes over the whole accounts list, and an
+  /// unsynchronised pair could lose the other's change.
+  ///
+  /// This is the safe replacement for a page saving its own whole
+  /// in-memory list: a row that synchronization (or a live SMS) added
+  /// or changed after the page loaded survives the save instead of
+  /// being wiped by the page's older copy — the wipe used to become a
+  /// tombstone on the next sync and delete the row everywhere. A row
+  /// that only exists in the incoming edit (an id the store does not
+  /// know yet) is added, so the edit can never vanish.
+  Future<bool> updateAccount(BankAccount updated) {
+    final task = _applyQueue.then((_) => _updateAccountLocked(updated));
+    _applyQueue = task.then<void>((_) {}, onError: (_) {});
+    return task;
+  }
+
+  Future<bool> _updateAccountLocked(BankAccount updated) async {
+    final accounts = await loadAccounts();
+    final index = accounts.indexWhere((a) => a.id == updated.id);
+    if (index < 0) {
+      accounts.add(updated);
+    } else {
+      accounts[index] = updated;
+    }
+    return saveAccounts(accounts);
+  }
+
+  Future<List<LedgerDocument>> loadDocuments() async {
+    final list = await _backend.loadList(documentsKey);
+    final documents = list.map(LedgerDocument.fromJson).toList();
+    // A document with an empty id is corruption, not an empty row:
+    // damaged documents would otherwise collapse onto id '' and
+    // overwrite each other by upsert (C-S05).
+    if (documents.any((d) => d.id.isEmpty)) {
+      throw CorruptStoreException(documentsKey);
+    }
+    return documents;
+  }
+
+  /// Persists the documents and reports whether the write really
+  /// reached storage; the SMS pipeline refuses to mark a message
+  /// processed when this returns false.
+  Future<bool> saveDocuments(List<LedgerDocument> documents) {
+    return _backend.saveList(
+      documentsKey,
+      documents.map((d) => d.toJson()).toList(),
+    );
+  }
+
+  /// Pure sum of one account's documents. This is the account balance.
+  static int balanceOf(List<LedgerDocument> documents, String accountId) {
+    var sum = 0;
+    for (final doc in documents) {
+      if (doc.accountId == accountId) {
+        sum += doc.amountRial;
+      }
+    }
+    return sum;
+  }
+
+  Future<int> accountBalance(String accountId) async {
+    return balanceOf(await loadDocuments(), accountId);
+  }
+
+  Future<List<LedgerDocument>> documentsForAccount(String accountId) async {
+    final docs = await loadDocuments();
+    final own = docs.where((d) => d.accountId == accountId).toList();
+    own.sort((a, b) => b.createdAtMillis.compareTo(a.createdAtMillis));
+    return own;
+  }
+
+  Future<BankAccount?> findAccountByBankAndClue(
+    String bankName,
+    String? clue,
+  ) async {
+    final accounts = await loadAccounts();
+    for (final account in accounts) {
+      if (account.bankName == bankName && account.accountClue == (clue ?? '')) {
+        return account;
+      }
+    }
+    return null;
+  }
+
+  Future<List<BankAccount>> findAccountsBySender(String sender) async {
+    final accounts = await loadAccounts();
+    return accounts.where((a) => a.sender == sender).toList();
+  }
+
+  Future<BankAccount?> findAccountBySender(String sender) async {
+    final accounts = await loadAccounts();
+    for (final account in accounts) {
+      if (account.sender == sender) {
+        return account;
+      }
+    }
+    return null;
+  }
+
+  /// Routes one SMS to its account (R-036). The clue is extracted
+  /// from the message and matched by bank and clue, so one sender
+  /// with two accounts never routes every SMS to the first account.
+  /// When the message carries no clue, the single account for the
+  /// sender is used — but only when exactly one exists. A clue that
+  /// matches no known account routes nowhere: the message belongs to
+  /// an account that has not been confirmed yet, and guessing would
+  /// corrupt another account's balance.
+  Future<BankAccount?> findAccountForSms({
+    required String sender,
+    required String body,
+  }) async {
+    final sameSender = await findAccountsBySender(sender);
+    if (sameSender.isEmpty) {
+      return null;
+    }
+    final clue = extractAccountClue(body);
+    if (clue != null) {
+      final byClue = await findAccountByBankAndClue(
+        sameSender.first.bankName,
+        clue,
+      );
+      if (byClue != null) {
+        return byClue;
+      }
+      // The bank name may have been edited after the account was
+      // created; a clue match within the same sender still counts.
+      for (final account in sameSender) {
+        if (account.accountClue == clue) {
+          return account;
+        }
+      }
+      return null;
+    }
+    return sameSender.length == 1 ? sameSender.first : null;
+  }
+
+  Future<List<String>> loadMonitoredSenders() async {
+    return _backend.loadStringList(monitoredSendersKey);
+  }
+
+  Future<void> saveMonitoredSenders(List<String> senders) async {
+    await _backend.saveStringList(monitoredSendersKey, senders);
+  }
+
+  Future<List<String>> loadIgnoredSenders() async {
+    return _backend.loadStringList(ignoredSendersKey);
+  }
+
+  Future<void> saveIgnoredSenders(List<String> senders) async {
+    await _backend.saveStringList(ignoredSendersKey, senders);
+  }
+
+  /// Sets the free-text reason of one ledger document (R-088).
+  /// The reason is stored exactly as typed (Persian or English,
+  /// trimmed, never localized) and capped at 200 characters.
+  /// Setting a reason bumps the document's last-modified time, so
+  /// the reasoned copy wins the sync merge over a copy of the same
+  /// SMS created later on another device (C-S01). Returns whether
+  /// the save succeeded; false when no document with [docId] exists
+  /// or the save failed.
+  /// Sets the reason of one document and, optionally, its
+  /// own-transfer flag (R-118): the reason sheet's "Own transfer"
+  /// chip marks the transaction as money that moved between the
+  /// owner's own accounts, so the report excludes it from the
+  /// in/out totals. The flag rides the same single-document save as
+  /// the reason, so one edit stamps one updatedAtMillis.
+  Future<bool> setDocumentReason(
+    String docId,
+    String reason, {
+    bool isOwnTransfer = false,
+  }) async {
+    final trimmed = reason.trim();
+    final capped = String.fromCharCodes(trimmed.runes.take(200));
+    final documents = await loadDocuments();
+    final index = documents.indexWhere((d) => d.id == docId);
+    if (index < 0) {
+      return false;
+    }
+    documents[index] = documents[index].copyWith(
+      reason: capped,
+      isOwnTransfer: isOwnTransfer,
+      updatedAtMillis: DateTime.now().millisecondsSinceEpoch,
+    );
+    return saveDocuments(documents);
+  }
+
+  /// The most-used normalized reasons across the ledger, biggest
+  /// first (R-118): the pending-reason sheet offers the top five as
+  /// chips. Computed from the documents themselves, so it needs no
+  /// extra storage and never disagrees with the report's grouping.
+  Future<List<String>> mostUsedReasons({int limit = 5}) async {
+    final documents = await loadDocuments();
+    final counts = <String, int>{};
+    for (final doc in documents) {
+      final key = normalizeReason(doc.reason);
+      if (key.isEmpty) {
+        continue;
+      }
+      counts[key] = (counts[key] ?? 0) + 1;
+    }
+    final entries = counts.entries.toList()
+      ..sort((a, b) {
+        final byCount = b.value.compareTo(a.value);
+        if (byCount != 0) {
+          return byCount;
+        }
+        return a.key.compareTo(b.key);
+      });
+    return entries.take(limit).map((e) => e.key).toList();
+  }
+
+  /// Pending reason document ids, in enqueue order.
+  Future<List<String>> loadPendingReasons() async {
+    return _backend.loadStringList(pendingReasonsKey);
+  }
+
+  /// Enqueues a document id for the reason banner (R-088). An id
+  /// already pending is never added twice, so a retried SMS
+  /// application cannot raise the banner again.
+  Future<bool> enqueuePendingReason(String docId) async {
+    final pending = await loadPendingReasons();
+    if (pending.contains(docId)) {
+      return true;
+    }
+    pending.add(docId);
+    final trimmed = pending.length > maxPendingReasons
+        ? pending.sublist(pending.length - maxPendingReasons)
+        : pending;
+    return _backend.saveStringList(pendingReasonsKey, trimmed);
+  }
+
+  /// Removes a document id from the pending list: the transaction
+  /// has been handled (a reason was saved, or the owner chose no
+  /// reason), so its banner must never reappear.
+  Future<bool> removePendingReason(String docId) async {
+    final pending = await loadPendingReasons();
+    if (!pending.remove(docId)) {
+      return true;
+    }
+    return _backend.saveStringList(pendingReasonsKey, pending);
+  }
+
+  /// Pending SMS transactions, resolved against the ledger at
+  /// display time (R-088, D-086): only documents that still exist,
+  /// are 'transaction' documents and came from SMS, in pending
+  /// order. Ids that no longer resolve (a document deleted since)
+  /// are skipped, never shown; manual documents are never returned
+  /// even if their id somehow reached the pending list.
+  Future<List<LedgerDocument>> pendingReasonDocuments() async {
+    final pending = await loadPendingReasons();
+    if (pending.isEmpty) {
+      return [];
+    }
+    final documents = await loadDocuments();
+    final byId = {for (final doc in documents) doc.id: doc};
+    final resolved = <LedgerDocument>[];
+    for (final id in pending) {
+      final doc = byId[id];
+      if (doc != null && doc.kind == 'transaction' && doc.source == 'sms') {
+        resolved.add(doc);
+      }
+    }
+    return resolved;
+  }
+
+  /// Pending balance checks, stored as one JSON object per list
+  /// entry. A malformed entry is skipped, never fatal: a corrupt
+  /// check must not block the Dashboard from loading the rest.
+  Future<List<PendingBalanceCheck>> loadPendingBalanceChecks() async {
+    final raw = await _backend.loadStringList(pendingBalanceChecksKey);
+    final checks = <PendingBalanceCheck>[];
+    for (final entry in raw) {
+      try {
+        final decoded = jsonDecode(entry);
+        if (decoded is Map<String, dynamic>) {
+          final check = PendingBalanceCheck.fromJson(decoded);
+          if (check.id.isNotEmpty && check.accountId.isNotEmpty) {
+            checks.add(check);
+          }
+        }
+      } catch (_) {
+        // Skip one bad entry; the rest still load.
+      }
+    }
+    return checks;
+  }
+
+  Future<bool> _savePendingBalanceChecks(
+    List<PendingBalanceCheck> checks,
+  ) async {
+    final trimmed = checks.length > maxPendingBalanceChecks
+        ? checks.sublist(checks.length - maxPendingBalanceChecks)
+        : checks;
+    return _backend.saveStringList(
+      pendingBalanceChecksKey,
+      trimmed.map((c) => jsonEncode(c.toJson())).toList(),
+    );
+  }
+
+  /// Enqueues a held balance check (R-116). A check with the same id
+  /// is never added twice, so a retried SMS application cannot raise
+  /// the banner again.
+  Future<bool> enqueuePendingBalanceCheck(PendingBalanceCheck check) async {
+    final checks = await loadPendingBalanceChecks();
+    if (checks.any((c) => c.id == check.id)) {
+      return true;
+    }
+    checks.add(check);
+    return _savePendingBalanceChecks(checks);
+  }
+
+  /// Removes a held balance check: the owner ignored it, so the
+  /// stated balance is dropped and must never reappear.
+  Future<bool> removePendingBalanceCheck(String checkId) async {
+    final checks = await loadPendingBalanceChecks();
+    final before = checks.length;
+    checks.removeWhere((c) => c.id == checkId);
+    if (checks.length == before) {
+      return true;
+    }
+    return _savePendingBalanceChecks(checks);
+  }
+
+  /// Pending balance checks, resolved against the accounts at
+  /// display time (R-116): only checks whose account still exists,
+  /// in enqueue order. A check for a deleted account is skipped,
+  /// never shown.
+  Future<List<PendingBalanceCheck>> pendingBalanceChecks() async {
+    final checks = await loadPendingBalanceChecks();
+    if (checks.isEmpty) {
+      return [];
+    }
+    final accounts = await loadAccounts();
+    final ids = {for (final a in accounts) a.id};
+    return checks.where((c) => ids.contains(c.accountId)).toList();
+  }
+
+  /// Accepts a held balance check (R-116): writes the adjustment
+  /// document the SMS would have written, refreshes the account's
+  /// cached balance to the stated balance, and removes the check.
+  /// When a later SMS already adjusted the ledger to this balance,
+  /// the check is moot and is just dropped. Runs through the same
+  /// serialising queue as the SMS path, so an accepted check racing
+  /// a live SMS application cannot lose the other's write.
+  Future<bool> acceptPendingBalanceCheck(String checkId) {
+    final task = _applyQueue.then(
+      (_) => _acceptPendingBalanceCheckLocked(checkId),
+    );
+    _applyQueue = task.then<void>((_) {}, onError: (_) {});
+    return task;
+  }
+
+  Future<bool> _acceptPendingBalanceCheckLocked(String checkId) async {
+    final checks = await loadPendingBalanceChecks();
+    final index = checks.indexWhere((c) => c.id == checkId);
+    if (index < 0) {
+      return false;
+    }
+    final check = checks[index];
+    final accounts = await loadAccounts();
+    if (!accounts.any((a) => a.id == check.accountId)) {
+      // The account is gone: the check is moot. Drop it without
+      // writing an adjustment for an account that no longer exists.
+      checks.removeAt(index);
+      await _savePendingBalanceChecks(checks);
+      return true;
+    }
+    final documents = await loadDocuments();
+    final sum = balanceOf(documents, check.accountId);
+    if (sum == check.statedBalanceRial) {
+      checks.removeAt(index);
+      return _savePendingBalanceChecks(checks);
+    }
+    final now = DateTime.now().millisecondsSinceEpoch;
+    _upsertDocById(
+      documents,
+      LedgerDocument(
+        id: check.id,
+        accountId: check.accountId,
+        kind: 'adjustment',
+        amountRial: check.statedBalanceRial - sum,
+        statedBalanceRial: check.statedBalanceRial,
+        smsDateMillis: check.smsDateMillis,
+        description: 'Adjustment to stated bank balance',
+        createdAtMillis: now,
+      ),
+    );
+    if (!await saveDocuments(documents)) {
+      return false;
+    }
+    checks.removeAt(index);
+    if (!await _savePendingBalanceChecks(checks)) {
+      // The adjustment landed but the check removal did not: the
+      // banner would reappear once, and accepting it again is a
+      // no-op (the sum already equals the stated balance), so this
+      // is not a data-loss path.
+      return true;
+    }
+    final accountIndex = accounts.indexWhere((a) => a.id == check.accountId);
+    if (accountIndex >= 0) {
+      await _refreshAccountCache(
+        accounts[accountIndex],
+        check.statedBalanceRial,
+      );
+    }
+    return true;
+  }
+
+  /// Ignores a held balance check (R-116): the stated balance is
+  /// dropped and no adjustment is written. The SMS is already marked
+  /// processed, so the check never reappears.
+  Future<bool> ignorePendingBalanceCheck(String checkId) {
+    return removePendingBalanceCheck(checkId);
+  }
+
+  Future<List<String>> _loadProcessedSms() async {
+    return _backend.loadStringList(processedSmsKey);
+  }
+
+  /// Persists the processed-SMS dedup list, keeping only the newest
+  /// [maxProcessedSms] hashes (C-N05).
+  Future<bool> _saveProcessedSms(List<String> processed) async {
+    final trimmed = processed.length > maxProcessedSms
+        ? processed.sublist(processed.length - maxProcessedSms)
+        : processed;
+    return _backend.saveStringList(processedSmsKey, trimmed);
+  }
+
+  /// Creates the account for a confirmed bank sender, or returns the
+  /// existing account when the same bank and account clue already exist
+  /// (R-036: no duplicates; one bank can have several accounts when the
+  /// clue differs). A matching ledger account entry is created at the
+  /// same time (R-035) and the opening balance is recorded as an
+  /// 'opening' document from the newest stated balance (R-037). Older
+  /// transactions are never recorded.
+  Future<BankAccount> createAccountFromSender({
+    required String sender,
+    required String bankName,
+    String? clue,
+    String? cardNumber,
+    String? accountNumber,
+    required int openingBalance,
+    required int smsDateMillis,
+  }) async {
+    final existing = await findAccountByBankAndClue(bankName, clue);
+    if (existing != null) {
+      // The account already exists — but a previous creation may have
+      // saved the account and then failed to save its opening
+      // document, leaving a balance of 0 forever. Backfill the
+      // missing opening document now (its deterministic id makes the
+      // retry safe); a retry of the same confirmation heals the
+      // half-created account instead of returning it broken.
+      await _ensureOpeningDocument(existing, smsDateMillis: smsDateMillis);
+      return existing;
+    }
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final id = accountIdForSender(sender, clue);
+    final account = BankAccount(
+      id: id,
+      bankName: bankName,
+      cardNumber: cardNumber ?? '',
+      accountNumber: accountNumber ?? '',
+      iban: '',
+      balanceRial: openingBalance,
+      sender: sender,
+      accountClue: clue ?? '',
+      ledgerAccountId: 'ledger-$id',
+      createdAtMillis: now,
+      lastSmsDateMillis: smsDateMillis,
+      updatedAtMillis: now,
+    );
+    final opening = LedgerDocument(
+      id: openingDocIdFor(id),
+      accountId: id,
+      kind: 'opening',
+      amountRial: openingBalance,
+      statedBalanceRial: openingBalance,
+      smsDateMillis: smsDateMillis,
+      description: 'Opening balance from SMS',
+      createdAtMillis: now,
+    );
+    final accounts = await loadAccounts();
+    // The id already exists when the account was created on another
+    // device and synced, or by a retried confirmation; linking to the
+    // same account (R-036) then means returning it unchanged — after
+    // backfilling a missing opening document, as above.
+    if (accounts.any((a) => a.id == id)) {
+      final linked = accounts.firstWhere((a) => a.id == id);
+      await _ensureOpeningDocument(linked, smsDateMillis: smsDateMillis);
+      return linked;
+    }
+    accounts.add(account);
+    if (!await saveAccounts(accounts)) {
+      throw StateError('bank account could not be persisted');
+    }
+    final documents = await loadDocuments();
+    _upsertDocById(documents, opening);
+    if (!await saveDocuments(documents)) {
+      throw StateError('opening document could not be persisted');
+    }
+    return account;
+  }
+
+  /// Adds the opening document of [account] when it is missing.
+  /// The amount restores the account's cached balance: the opening
+  /// document is the difference between that balance and whatever
+  /// documents already exist, so an account with no documents gets
+  /// its full opening balance back, and an account whose later
+  /// documents already sum to the cached balance gets a zero opening
+  /// document that changes nothing. The deterministic id makes the
+  /// backfill idempotent. Throws when the document cannot be
+  /// persisted, so the caller can report the failure and retry.
+  Future<void> _ensureOpeningDocument(
+    BankAccount account, {
+    required int smsDateMillis,
+  }) async {
+    final documents = await loadDocuments();
+    final openingId = openingDocIdFor(account.id);
+    if (documents.any((d) => d.id == openingId)) {
+      return;
+    }
+    final now = DateTime.now().millisecondsSinceEpoch;
+    _upsertDocById(
+      documents,
+      LedgerDocument(
+        id: openingId,
+        accountId: account.id,
+        kind: 'opening',
+        amountRial: account.balanceRial - balanceOf(documents, account.id),
+        statedBalanceRial: account.balanceRial,
+        smsDateMillis: account.lastSmsDateMillis ?? smsDateMillis,
+        description: 'Opening balance from SMS',
+        createdAtMillis: now,
+      ),
+    );
+    if (!await saveDocuments(documents)) {
+      throw StateError('opening document could not be persisted');
+    }
+  }
+
+  String _smsHash(String sender, int smsDateMillis, String body) {
+    final bytes = utf8.encode('$sender|$smsDateMillis|$body');
+    return sha256.convert(bytes).toString();
+  }
+
+  /// Finds the due-posted document an incoming bank SMS confirms
+  /// (R-126): source 'due', same account, same signed amount, and
+  /// the SMS arrived within [dueSmsMatchWindow] of the posting.
+  /// Null when nothing matches — the SMS books normally.
+  static LedgerDocument? _findDuePostedDocument(
+    List<LedgerDocument> documents, {
+    required String accountId,
+    required int amountRial,
+    required int smsDateMillis,
+  }) {
+    LedgerDocument? best;
+    for (final doc in documents) {
+      if (doc.source != 'due' ||
+          doc.dueId.isEmpty ||
+          doc.accountId != accountId ||
+          doc.amountRial != amountRial) {
+        continue;
+      }
+      final distance = (smsDateMillis - doc.createdAtMillis).abs();
+      if (distance <= dueSmsMatchWindow.inMilliseconds &&
+          (best == null ||
+              distance < (smsDateMillis - best.createdAtMillis).abs())) {
+        best = doc;
+      }
+    }
+    return best;
+  }
+
+  /// Refreshes an account's cached balance from the documents (the
+  /// ledger sum) after a merge that added no new document. In the
+  /// normal merge case the sum already equals the cached balance
+  /// (mark-as-paid moved it when it posted), so the account returns
+  /// unchanged; any difference is left to the bank-wins stated
+  /// balance path, never silently patched here.
+  BankAccount _withRefreshedBalance(
+    List<LedgerDocument> documents,
+    BankAccount account,
+  ) {
+    final sum = balanceOf(documents, account.id);
+    if (sum == account.balanceRial) {
+      return account;
+    }
+    // The ledger sum moved without the cached copy knowing (the
+    // posted document landed between the cached read and this SMS):
+    // persist the corrected cache the same way applyBankSms does.
+    final updated = BankAccount(
+      id: account.id,
+      bankName: account.bankName,
+      cardNumber: account.cardNumber,
+      accountNumber: account.accountNumber,
+      iban: account.iban,
+      balanceRial: sum,
+      sender: account.sender,
+      accountClue: account.accountClue,
+      ledgerAccountId: account.ledgerAccountId,
+      createdAtMillis: account.createdAtMillis,
+      lastSmsDateMillis: account.lastSmsDateMillis,
+      updatedAtMillis: account.updatedAtMillis,
+      lowBalanceThresholdRial: account.lowBalanceThresholdRial,
+      expiry: account.expiry,
+    );
+    saveAccounts([updated]);
+    return updated;
+  }
+
+  /// Applies one bank SMS to an account. Reliability contract:
+  ///
+  /// - OTP and advertising messages are ignored and never create a
+  ///   transaction or an account.
+  /// - A message already processed (same sender, date and body) is
+  ///   skipped, so a re-scan never records a transaction twice.
+  /// - A message strictly older than the newest SMS already applied to
+  ///   this account ([BankAccount.lastSmsDateMillis]) is skipped: a
+  ///   late-arriving historical message must never create a stale
+  ///   transaction or drag the bank-wins adjustment back to an old
+  ///   balance.
+  /// - The ledger documents are saved FIRST and the processed mark is
+  ///   written only after the documents were persisted successfully:
+  ///   a failed storage operation never marks an SMS as successfully
+  ///   processed, so the message is applied again on the next scan
+  ///   instead of being lost. Document ids are deterministic, so a
+  ///   retried application can never create a duplicate document.
+  ///
+  /// A transaction document carries the signed amount; when the stated
+  /// bank balance differs from the new ledger sum, an 'adjustment'
+  /// document corrects the difference so the ledger sum equals the bank
+  /// balance (the bank wins, R-037). Returns the account with its
+  /// cached balance refreshed to the new ledger sum.
+  /// Serialises SMS applications: at most one [applyBankSms] runs at
+  /// a time. The application is a read-modify-write over the whole
+  /// documents list and the processed-SMS list, so two concurrent
+  /// applies (live incoming SMS racing a re-scan, or two live SMS
+  /// arriving together) could each read the same documents and one
+  /// of them would overwrite — and lose — the other's transaction.
+  /// Calls are queued in arrival order; a failed application never
+  /// blocks the queue.
+  Future<void> _applyQueue = Future<void>.value();
+
+  Future<BankAccount> applyBankSms({
+    required BankAccount account,
+    required String sender,
+    required String body,
+    required int smsDateMillis,
+    int? parsedAmount,
+    int? statedBalance,
+  }) {
+    final task = _applyQueue.then(
+      (_) => _applyBankSmsLocked(
+        account: account,
+        sender: sender,
+        body: body,
+        smsDateMillis: smsDateMillis,
+        parsedAmount: parsedAmount,
+        statedBalance: statedBalance,
+      ),
+    );
+    _applyQueue = task.then<void>((_) {}, onError: (_) {});
+    return task;
+  }
+
+  Future<BankAccount> _applyBankSmsLocked({
+    required BankAccount account,
+    required String sender,
+    required String body,
+    required int smsDateMillis,
+    int? parsedAmount,
+    int? statedBalance,
+  }) async {
+    final processed = await _loadProcessedSms();
+    final hash = _smsHash(sender, smsDateMillis, body);
+    if (processed.contains(hash)) {
+      return account;
+    }
+    // Stale-message guard: never apply anything older than the newest
+    // SMS already reflected in this account's ledger. The mark below
+    // keeps the skip cheap on later scans.
+    final lastApplied = account.lastSmsDateMillis;
+    if (lastApplied != null && smsDateMillis < lastApplied) {
+      processed.add(hash);
+      await _saveProcessedSms(processed);
+      return account;
+    }
+    if (isOtpOrAd(body)) {
+      processed.add(hash);
+      await _saveProcessedSms(processed);
+      return account;
+    }
+    if (parsedAmount == null && statedBalance == null) {
+      processed.add(hash);
+      await _saveProcessedSms(processed);
+      return account;
+    }
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final documents = await loadDocuments();
+    // R-126 double-count protection: a bank SMS that matches a
+    // transaction the mark-as-paid flow already posted (source 'due'
+    // with a dueId, same account, same signed amount, arrived within
+    // 24 hours of the posting) is LINKED into that document instead
+    // of booking the money a second time. The posted document
+    // already moved the balance; the SMS then only confirms it. The
+    // stated balance below still applies through the normal
+    // bank-wins path, and it now agrees with the ledger sum, so no
+    // adjustment is written.
+    if (parsedAmount != null && parsedAmount != 0) {
+      final matchedDueDoc = _findDuePostedDocument(
+        documents,
+        accountId: account.id,
+        amountRial: parsedAmount,
+        smsDateMillis: smsDateMillis,
+      );
+      if (matchedDueDoc != null) {
+        documents[documents.indexWhere(
+          (d) => d.id == matchedDueDoc.id,
+        )] = matchedDueDoc.copyWith(
+          smsDateMillis: smsDateMillis,
+          updatedAtMillis: now,
+        );
+        // The balance already includes the posted document; refresh
+        // the cached copy and mark the SMS processed. No new
+        // transaction, no second balance move.
+        if (statedBalance == null ||
+            statedBalance == balanceOf(documents, account.id)) {
+          if (await saveDocuments(documents)) {
+            processed.add(hash);
+            await _saveProcessedSms(processed);
+            return _withRefreshedBalance(documents, account);
+          }
+          throw StateError('due-matched document could not be persisted');
+        }
+        // A stated balance also came with the SMS: fall through so
+        // the normal bank-wins adjustment applies on top of the
+        // linked document.
+        parsedAmount = null;
+      }
+    }
+    // R-088: a transaction document is new only when no document
+    // with its deterministic id exists yet. A retried application
+    // overwrites the same document and must not enqueue it again,
+    // or the banner would reappear for an already-handled
+    // transaction.
+    final transactionId = transactionDocId(sender, smsDateMillis, body);
+    final isNewTransaction =
+        parsedAmount != null &&
+        parsedAmount != 0 &&
+        !documents.any((d) => d.id == transactionId);
+    if (parsedAmount != null && parsedAmount != 0) {
+      // C-S01: a re-application rebuilds the document from scratch,
+      // so the reason the owner already typed would be wiped with
+      // it. Carry the existing reason — and its last-modified time,
+      // so the reasoned copy keeps winning the sync merge — into the
+      // rebuilt document.
+      final existing = documents.where((d) => d.id == transactionId).toList();
+      _upsertDocById(
+        documents,
+        LedgerDocument(
+          id: transactionId,
+          accountId: account.id,
+          kind: 'transaction',
+          amountRial: parsedAmount,
+          statedBalanceRial: statedBalance,
+          smsDateMillis: smsDateMillis,
+          description: 'Bank SMS',
+          createdAtMillis: now,
+          updatedAtMillis: existing.isEmpty
+              ? now
+              : existing.first.updatedAtMillis,
+          reason: existing.isEmpty ? '' : existing.first.reason,
+        ),
+      );
+    }
+    var sum = balanceOf(documents, account.id);
+    if (statedBalance != null && statedBalance != sum) {
+      // R-116: a balance that looks wrong is held for the owner
+      // instead of applied. The transaction above still lands; only
+      // the adjustment waits on the Dashboard banner, where Accept
+      // writes it and Ignore drops it. The check id is the
+      // deterministic adjustment id, so a retried application never
+      // enqueues the same check twice. The previous balance is the
+      // cached balance before this SMS, not the sum after the
+      // transaction above: the rule compares the stated balance
+      // with what the owner saw before this message arrived.
+      if (isSuspiciousBalance(
+        statedBalance: statedBalance,
+        previousBalance: account.balanceRial,
+      )) {
+        await enqueuePendingBalanceCheck(
+          PendingBalanceCheck(
+            id: adjustmentDocId(sender, smsDateMillis, body),
+            accountId: account.id,
+            statedBalanceRial: statedBalance,
+            previousBalanceRial: account.balanceRial,
+            smsDateMillis: smsDateMillis,
+          ),
+        );
+      } else {
+        _upsertDocById(
+          documents,
+          LedgerDocument(
+            id: adjustmentDocId(sender, smsDateMillis, body),
+            accountId: account.id,
+            kind: 'adjustment',
+            amountRial: statedBalance - sum,
+            statedBalanceRial: statedBalance,
+            smsDateMillis: smsDateMillis,
+            description: 'Adjustment to stated bank balance',
+            createdAtMillis: now + 1,
+          ),
+        );
+        sum = statedBalance;
+      }
+    }
+    // Persist the documents before anything is marked processed: a
+    // failed save leaves the SMS unmarked, so the next scan retries it
+    // and the deterministic ids keep the retry a no-op when the data
+    // did land despite the reported failure.
+    if (!await saveDocuments(documents)) {
+      return account;
+    }
+    // R-088: enqueue the new SMS transaction for the reason banner.
+    // Best-effort on purpose: the documents are already persisted
+    // and the SMS must still be marked processed below, so a failed
+    // enqueue only loses this banner, never the transaction. The
+    // enqueue happens after the documents land, so the banner can
+    // always resolve the id against the ledger; and it happens here
+    // — inside applyBankSms — so every path that applies an SMS (the
+    // inbox re-scan and the live listener) enqueues exactly once,
+    // including SMS detected while the app was closed.
+    if (isNewTransaction) {
+      await enqueuePendingReason(transactionId);
+    }
+    processed.add(hash);
+    if (!await _saveProcessedSms(processed)) {
+      // The documents are stored but the dedup mark failed: retrying
+      // the same SMS is safe because document ids are deterministic
+      // (the retried application overwrites the same rows), so this is
+      // not a data-loss path.
+      return _refreshAccountCache(account, sum);
+    }
+    return _refreshAccountCache(
+      account,
+      sum,
+      newestAppliedSmsDate: smsDateMillis,
+    );
+  }
+
+  /// Reconciles one account's stored balance to the stated balance of
+  /// its newest balance-stating SMS (R-144).
+  ///
+  /// Stored balances can hold stale 10x values: before the R-133
+  /// parser fix a Rial balance was stored undivided as Toman, and the
+  /// balance only self-corrects when a new balance SMS arrives — so an
+  /// account with no new SMS keeps the wrong balance. A re-scan
+  /// (Check SMS) calls this for each account's newest balance SMS,
+  /// re-parsed with the current parser, so the bank's latest statement
+  /// wins and the stored balance is corrected.
+  ///
+  /// Only the balance is reconciled: no transaction is (re-)booked,
+  /// the SMS is not marked processed (it already is), and no reason
+  /// banner is enqueued. The adjustment document reuses the
+  /// deterministic id of the SMS it comes from
+  /// ([adjustmentDocId]), so re-running the reconciliation overwrites
+  /// the same document instead of adding another one — and a stale
+  /// 10x adjustment written by the old parser is replaced, not
+  /// doubled. A suspicious balance is held as a pending check
+  /// (R-116) instead of applied, exactly like the SMS path. Returns
+  /// the account with its cached balance refreshed, or the unchanged
+  /// account when there is nothing to correct. Runs through the same
+  /// serialising queue as the SMS path.
+  Future<BankAccount> reconcileBalanceToStated({
+    required BankAccount account,
+    required String sender,
+    required String body,
+    required int smsDateMillis,
+    required int statedBalance,
+  }) {
+    final task = _applyQueue.then(
+      (_) => _reconcileBalanceToStatedLocked(
+        account: account,
+        sender: sender,
+        body: body,
+        smsDateMillis: smsDateMillis,
+        statedBalance: statedBalance,
+      ),
+    );
+    _applyQueue = task.then<void>((_) {}, onError: (_) {});
+    return task;
+  }
+
+  Future<BankAccount> _reconcileBalanceToStatedLocked({
+    required BankAccount account,
+    required String sender,
+    required String body,
+    required int smsDateMillis,
+    required int statedBalance,
+  }) async {
+    final documents = await loadDocuments();
+    final sum = balanceOf(documents, account.id);
+    if (statedBalance == sum) {
+      return account;
+    }
+    final now = DateTime.now().millisecondsSinceEpoch;
+    if (isSuspiciousBalance(
+      statedBalance: statedBalance,
+      previousBalance: account.balanceRial,
+    )) {
+      await enqueuePendingBalanceCheck(
+        PendingBalanceCheck(
+          id: adjustmentDocId(sender, smsDateMillis, body),
+          accountId: account.id,
+          statedBalanceRial: statedBalance,
+          previousBalanceRial: account.balanceRial,
+          smsDateMillis: smsDateMillis,
+        ),
+      );
+      return account;
+    }
+    // The adjustment reuses the deterministic id of the SMS it comes
+    // from, so it replaces any stale adjustment written for the same
+    // SMS — for example a 10x value from the pre-R-133 parser. The
+    // new amount is therefore computed against the sum of the other
+    // documents, not the total: the replaced adjustment's amount must
+    // not be subtracted twice.
+    final id = adjustmentDocId(sender, smsDateMillis, body);
+    var base = sum;
+    for (final doc in documents) {
+      if (doc.id == id &&
+          doc.accountId == account.id &&
+          doc.kind == 'adjustment') {
+        base -= doc.amountRial;
+      }
+    }
+    _upsertDocById(
+      documents,
+      LedgerDocument(
+        id: id,
+        accountId: account.id,
+        kind: 'adjustment',
+        amountRial: statedBalance - base,
+        statedBalanceRial: statedBalance,
+        smsDateMillis: smsDateMillis,
+        description: 'Adjustment to stated bank balance',
+        createdAtMillis: now + 1,
+      ),
+    );
+    if (!await saveDocuments(documents)) {
+      return account;
+    }
+    return _refreshAccountCache(
+      account,
+      statedBalance,
+      newestAppliedSmsDate: smsDateMillis,
+    );
+  }
+
+  /// Records a transaction the owner entered by hand (R-089).
+  ///
+  /// [amountRial] is signed: positive is money in, negative is money
+  /// out. [reason] is the free-text reason (R-088), '' when none was
+  /// given. The entry is a plain 'transaction' document with source
+  /// 'manual', so it shows in history and in the monthly report like
+  /// any SMS transaction — and it moves the ledger sum, and therefore
+  /// the displayed balance, immediately (D-087). There is no
+  /// adjustment document: a manual entry carries no bank-stated
+  /// balance, so there is nothing to reconcile against. When a later
+  /// SMS states a different bank balance, the SMS path still wins via
+  /// its adjustment document; the manual entry stays visible in
+  /// history and in the report.
+  ///
+  /// The write runs through the same serialising queue as the SMS
+  /// path, so a manual entry racing a live SMS application cannot
+  /// lose the other one's transaction. A zero amount is rejected: a
+  /// zero document would be a history row that changes nothing.
+  Future<BankAccount> addManualTransaction({
+    required BankAccount account,
+    required int amountRial,
+    required String reason,
+    bool isOwnTransfer = false,
+  }) {
+    final task = _applyQueue.then(
+      (_) => _addManualTransactionLocked(
+        account: account,
+        amountRial: amountRial,
+        reason: reason,
+        isOwnTransfer: isOwnTransfer,
+      ),
+    );
+    _applyQueue = task.then<void>((_) {}, onError: (_) {});
+    return task;
+  }
+
+  Future<BankAccount> _addManualTransactionLocked({
+    required BankAccount account,
+    required int amountRial,
+    required String reason,
+    bool isOwnTransfer = false,
+  }) async {
+    if (amountRial == 0) {
+      throw ArgumentError('amountRial must not be zero');
+    }
+    // C-N04: the manual-entry reason carries the same 200-character
+    // cap as the SMS reason path (setDocumentReason).
+    final cappedReason = String.fromCharCodes(reason.trim().runes.take(200));
+    final now = DateTime.now().millisecondsSinceEpoch;
+    // C-S02: the id hashes the account, the creation millisecond, the
+    // amount, the reason AND a random component, so two identical
+    // manual entries in the same millisecond — or the same entry
+    // with a different reason — can never collide and silently
+    // overwrite each other. The format stays doc-manual-<16 hex>.
+    final randomPart = math.Random.secure().nextInt(1 << 32).toRadixString(16);
+    final document = LedgerDocument(
+      id: 'doc-manual-${_stableHash('${account.id}|$now|$amountRial|$cappedReason|$randomPart')}',
+      accountId: account.id,
+      kind: 'transaction',
+      amountRial: amountRial,
+      statedBalanceRial: null,
+      smsDateMillis: null,
+      description: 'Manual transaction',
+      createdAtMillis: now,
+      reason: cappedReason,
+      source: 'manual',
+      isOwnTransfer: isOwnTransfer,
+    );
+    final documents = await loadDocuments();
+    _upsertDocById(documents, document);
+    if (!await saveDocuments(documents)) {
+      throw StateError('manual transaction could not be persisted');
+    }
+    return _refreshAccountCache(account, balanceOf(documents, account.id));
+  }
+
+  /// Replaces the document with the same id, or appends when the id is
+  /// new. Deterministic ids make a retried SMS application overwrite
+  /// the same document instead of adding a second copy, so retries and
+  /// multi-device sync can never double-count a transaction.
+  static void _upsertDocById(
+    List<LedgerDocument> documents,
+    LedgerDocument document,
+  ) {
+    final index = documents.indexWhere((d) => d.id == document.id);
+    if (index >= 0) {
+      documents[index] = document;
+    } else {
+      documents.add(document);
+    }
+  }
+
+  /// Updates the account's cached ledger sum and, when an SMS was
+  /// actually applied, its newest-applied-SMS marker.
+  Future<BankAccount> _refreshAccountCache(
+    BankAccount account,
+    int sum, {
+    int? newestAppliedSmsDate,
+  }) async {
+    final currentLast = account.lastSmsDateMillis ?? 0;
+    final nextLast = newestAppliedSmsDate != null
+        ? (newestAppliedSmsDate > currentLast
+              ? newestAppliedSmsDate
+              : currentLast)
+        : currentLast;
+    if (sum == account.balanceRial && nextLast == account.lastSmsDateMillis) {
+      return account;
+    }
+    final updated = BankAccount(
+      id: account.id,
+      bankName: account.bankName,
+      cardNumber: account.cardNumber,
+      accountNumber: account.accountNumber,
+      iban: account.iban,
+      balanceRial: sum,
+      sender: account.sender,
+      accountClue: account.accountClue,
+      ledgerAccountId: account.ledgerAccountId,
+      createdAtMillis: account.createdAtMillis,
+      lastSmsDateMillis: nextLast > 0 ? nextLast : account.lastSmsDateMillis,
+      // A balance refresh is not a details edit: the sync timestamp
+      // stays untouched so caches never look like changes (R-026).
+      updatedAtMillis: account.updatedAtMillis,
+    );
+    final accounts = await loadAccounts();
+    final index = accounts.indexWhere((a) => a.id == account.id);
+    if (index >= 0) {
+      accounts[index] = updated;
+      await saveAccounts(accounts);
+    }
+    return updated;
+  }
+}
