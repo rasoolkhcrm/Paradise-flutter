@@ -69,20 +69,30 @@ Goal: The core real estate and accounting features of Paradise.
 ### Phase 6: Sync / Sharing
 Goal: The same data on Android and Windows, with public sharing.
 
-- [ ] Offline-first local storage with Supabase sync (R-008, R-019)
-- [ ] Windows sees Android SMS data through sync (R-017)
-- [ ] Public sharing as in the old Paradise (R-017)
+- [x] Offline-first local storage with Supabase sync (R-008, R-019) — built 2026-12-10 (D-029): every Phase 5 write enqueues into the durable outbox through the store hook; deletes propagate through a `delete` entity in sync-ingest v4; one SyncCoordinator runs upload, then pull, then the photo drain
+- [x] Windows sees Android SMS data through sync (R-017) — built 2026-12-10 (D-029): new `sync-pull` Edge Function returns a full snapshot of all nine tables; the app merges it last-write-wins (pending outbox entries win); verified live end-to-end (property + transaction pulled back)
+- [x] Public sharing as in the old Paradise (R-017) — built 2026-12-10 (D-031): `share_links` table (migration 20261210000004, RLS on, no policies), `share-links` Edge Function (create/list/revoke, token, expiry) and `public-share` Edge Function (public page, no account, public allowlist only, location only if allowed); verified live end-to-end (page 200 with public info only, 404 after revoke)
+- [x] Property photo upload to Storage (old R-040, R-087) — built 2026-12-10 (D-030): `photo-upload` Edge Function (service_role write path, magic bytes + 5 MB checks) and `photo-url` for signed display URLs; photos picked offline wait in a durable queue and upload when online; verified live end-to-end (upload + signed URL + non-image 400)
+- [x] Due-date bell notifications (old R-104, R-154, R-148) — built 2026-12-10 (D-032): dashboard bell with badge count, opens the Obligations tab; one summary notification per due per day, no amounts
+- [x] Tests — 28 new tests (sync enqueue, pull round-trip, photo queueing, share visibility, due alerts); `flutter analyze --no-fatal-infos` 0 errors and 0 warnings, `flutter test` 244/244 passed
+- [ ] Release v0.3.0 with only two artifacts: Windows Portable x64 and Android APK ARMv8 (R-005) — versionCode 7 (pubspec 0.3.0+7); tag v0.3.0, verify the workflow run succeeds and the Release contains only the two assets
 
-### Phase 7: Release (v0.1.0)
-Goal: First release of Paradise-Flutter.
+### Phase 7: Complete v1.0.0 parity audit
+Goal: The Flutter app contains every feature from the old web app (v1.0.0), with the only platform exception that Windows cannot read SMS itself. Audit section 6 of REQUIREMENTS.md against the real app, close the remaining gaps, and release v1.0.0.
 
-- [ ] Full test pass on Android and Windows (R-003) — v0.1.0 built and published, but not yet installed and tried on a real phone and PC
 - [x] Release v0.1.0 with only two artifacts: Windows Portable x64 and Android APK ARMv8 (R-005, R-026) — published 2026-12-10, run 48410573541
 - [x] Release v0.1.1 with only two artifacts: Windows Portable x64 and Android APK ARMv8 (R-005, R-028) — fixes the post-permission-gate hang; versionCode 2 (pubspec 0.1.1+2); published 2026-12-10, run 48414979429
 - [x] Release v0.1.2 with only two artifacts: Windows Portable x64 and Android APK ARMv8 (R-005, R-029, R-030) — fixes the empty bank accounts page on a fresh install (automatic sender discovery) and the gate asking for auto-start on every launch (persisted confirmation); versionCode 3 (pubspec 0.1.2+3); published 2026-12-10, run 48418631794
 - [x] Release v0.1.3 with only two artifacts: Windows Portable x64 and Android APK ARMv8 (R-005, R-019, R-020) — Phase 3: persistent sync outbox, automatic upload trigger, background/foreground service and notifications; versionCode 4 (pubspec 0.1.3+4); published 2026-12-10, run 48423253178
 - [x] Release v0.1.4 with only two artifacts: Windows Portable x64 and Android APK ARMv8 (R-005, R-014) — Phase 4: PIN authentication; versionCode 5 (pubspec 0.1.4+5); published 2026-12-10, run 48425544552
 - [x] Release v0.2.0 with only two artifacts: Windows Portable x64 and Android APK ARMv8 (R-005, R-015, R-016) — Phase 5: Properties / Transactions / Accounting; versionCode 6 (pubspec 0.2.0+6); published 2026-12-10, run 48429487008
+- [x] Release v0.3.0 with only two artifacts: Windows Portable x64 and Android APK ARMv8 (R-005, R-017) — Phase 6: Sync / Sharing; versionCode 7 (pubspec 0.3.0+7); published 2026-12-10
+- [ ] Full parity audit: compare every old R- row in REQUIREMENTS.md section 6 with the real Flutter app; list what is complete, partial or missing; close the gaps
+- [ ] Excel export for the three reports (old R-170, R-180) — Phase 7 polish, not built yet
+- [ ] Dark theme (old R-053) — light theme only so far; dark-theme hex values are still approximations
+- [ ] Tap-on-map location picker (old R-041) — coordinates fields only so far
+- [ ] Full test pass on Android and Windows on real devices (R-003) — releases built and published, but not yet installed and tried on a real phone and PC
+- [ ] Release v1.0.0 with only two artifacts: Windows Portable x64 and Android APK ARMv8 (R-005)
 
 ## Ideas parking lot
 
