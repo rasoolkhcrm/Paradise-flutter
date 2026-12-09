@@ -29,7 +29,7 @@ import 'dart:convert';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-import '../sync/sync_outbox.dart';
+import 'package:paradise/sync/sync_outbox.dart';
 
 /// The new Paradise-Flutter project. The URL is public; the anon key is
 /// a publishable key that must still never be committed (see .env).
@@ -46,6 +46,20 @@ class SupabaseService {
 
   /// True once [initialize] has succeeded.
   bool get isInitialized => _initialized;
+
+  /// True when a failure takes an entry from [attemptsBefore] to the
+  /// repeated-failure threshold of 3 failed attempts. Pure so tests
+  /// can prove the threshold without a Supabase connection.
+  static bool reachesRepeatedFailureThreshold(int attemptsBefore) =>
+      attemptsBefore + 1 == 3;
+
+  /// Called once when an outbox entry reaches 3 failed upload
+  /// attempts in one run (see [uploadOutbox]). The app wires this to
+  /// the sync-problem notification (R-020): the entry stays queued,
+  /// the owner is told sync is failing. Null by default (no
+  /// notification). Never throws: the hook is always called inside
+  /// try/catch.
+  void Function(int failedCount)? onRepeatedSyncFailure;
 
   /// The Supabase client. Only valid after [initialize] succeeds.
   SupabaseClient get client => Supabase.instance.client;
@@ -114,12 +128,21 @@ class SupabaseService {
   /// was already stored). A failed entry stays queued with a
   /// growing attempt count (see lib/sync/sync_outbox.dart).
   ///
+  /// Repeated failure (R-020): when an entry reaches exactly 3
+  /// failed attempts, [onRepeatedSyncFailure] is called once with the
+  /// number of entries that just hit the threshold in this run, so
+  /// the owner can be notified. Attempts only grow while the device
+  /// is online — the scheduler never attempts an upload while
+  /// offline — so the notification means "the server rejected it",
+  /// not "there is no internet".
+  ///
   /// Returns the number of entries confirmed in this run.
   Future<int> uploadOutbox(SyncOutbox outbox) async {
     if (!_initialized) {
       return 0;
     }
     var confirmed = 0;
+    var newlyRepeated = 0;
     while (true) {
       final entry = outbox.next;
       if (entry == null) {
@@ -162,8 +185,26 @@ class SupabaseService {
         // failure: keep the entry queued for a later retry. Never
         // delete on failure.
         outbox.markFailed(entry.id, e.toString());
+        if (reachesRepeatedFailureThreshold(entry.attempts)) {
+          newlyRepeated++;
+        }
+        _notifyRepeatedFailure(newlyRepeated);
         return confirmed;
       }
+    }
+  }
+
+  /// Calls [onRepeatedSyncFailure] once when [count] entries just
+  /// reached 3 failed attempts. Never throws and never blocks the
+  /// upload: a failing notification hook must not lose the queue.
+  void _notifyRepeatedFailure(int count) {
+    if (count <= 0) {
+      return;
+    }
+    try {
+      onRepeatedSyncFailure?.call(count);
+    } catch (_) {
+      // The notification failed; the entries stay queued.
     }
   }
 }
