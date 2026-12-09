@@ -81,3 +81,11 @@ This file records the important technical and design decisions, with the reasons
 - Reason: Windows has no access to phone SMS. Syncing through Supabase is the only way Windows can see bank transactions.
 - Alternatives considered: Read SMS on Windows some other way (rejected: not possible without the phone).
 - Related requirements: R-011, R-017
+
+### D-008: Offline-first with a sync outbox, background service, and a permission gate
+- Date: 2026-12-10
+- Status: Active
+- Decision: The app is local-first. Every local change is written to local storage and also queued in a sync outbox; when the internet connects, the outbox uploads itself to Supabase automatically, with no manual sync button. The app runs in the background (Android foreground service) and sends notifications. No SMS scanning, sync, or background work starts until the owner has granted ALL required permissions (SMS and notifications on Android); a permission gate at the app entry point enforces this.
+- Reason: The owner needs the app to work with no internet at all, never lose a bank transaction, and always stay active — a missed SMS or a stopped service means a wrong balance.
+- Alternatives considered: Manual sync button (rejected: the owner asked for automatic upload); sync only when the app is open (rejected: the app must always run in the background); start SMS reading with partial permissions (rejected: the owner said all permissions are required before any work starts).
+- Related requirements: R-008, R-019, R-020, R-021
