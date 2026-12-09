@@ -14,6 +14,8 @@ import 'package:paradise/pages/dashboard_page.dart';
 import 'package:paradise/pages/more_page.dart';
 import 'package:paradise/pages/obligations_page.dart';
 import 'package:paradise/pages/properties_page.dart';
+import 'package:paradise/sync/persistent_outbox.dart';
+import 'package:paradise/sync/sync_scheduler.dart';
 
 class HomeShell extends StatefulWidget {
   const HomeShell({super.key});
@@ -24,7 +26,19 @@ class HomeShell extends StatefulWidget {
 
 class _HomeShellState extends State<HomeShell> {
   int _index = 0;
-  late final Phase5Store _store = Phase5Store(JsonStore());
+
+  /// The one shared Phase 5 store. Every local Phase 5 write flows
+  /// through it, and the sync hook (R-017, D-029) enqueues each
+  /// change into the shared durable outbox and notifies the upload
+  /// scheduler, so the change uploads automatically when online
+  /// and waits in the queue when offline.
+  late final Phase5Store _store = Phase5Store(
+    JsonStore(),
+    onSyncEnqueue: (entry) {
+      PersistentOutbox.instance.upsert(entry);
+      SyncUploadScheduler.instanceOrNull?.notifyLocalChange();
+    },
+  );
 
   void _openBankAccounts() {
     Navigator.of(context).push(
