@@ -1,0 +1,842 @@
+// Properties module (R-015; old R-039..R-041, R-080..R-083, R-085,
+// R-086, R-089, R-091, R-095, R-096, R-120, R-131, R-136, R-162,
+// R-176, R-205).
+//
+// List: همه/فروش/اجاره tabs directly under the header (old R-096,
+// with the همه segment restored by old R-176), search at the top
+// (old R-081), sort, endless list with no numbered pagination
+// (old R-089). Form: fields vary by property type, all optional
+// (old R-039, R-082); province defaults to Ardabil, city to Sarein,
+// one address field (old R-085); price two-way per-metre or total
+// (old R-083); a random 6-digit code is generated automatically
+// (old R-086). Detail is preview-first (old R-093, R-120): the
+// customer face opens first and never shows owner, code, street or
+// coordinates; the owner/admin fields live only in the edit form.
+// Photos: JPEG/PNG/WebP only by magic bytes (old R-136), full-screen
+// viewer with previous/next (old R-162). Deleted files go to trash
+// and purge after one month (old R-047).
+//
+// Location (D-023): coordinates fields, not a full map SDK — a map
+// library would add a heavy dependency and an online tile service
+// to an offline-first app; the coordinates are stored the same way
+// and shown on the detail page. See DECISIONS.md.
+library;
+
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:paradise/phase5/phase5_models.dart';
+import 'package:paradise/phase5/phase5_store.dart';
+import 'package:paradise/ui/paradise_format.dart';
+import 'package:paradise/ui/paradise_theme.dart';
+import 'package:paradise/ui/widgets/paradise_widgets.dart';
+import 'package:paradise/pages/phase5_helpers.dart';
+import 'package:path_provider/path_provider.dart';
+
+const Map<String, String> _typeLabels = {
+  'apartment': 'آپارتمان',
+  'house': 'خانه / ویلا',
+  'land': 'زمین',
+  'shop': 'مغازه',
+  'office': 'دفتر',
+  'garden': 'باغ',
+  'other': 'سایر',
+};
+
+class PropertiesPage extends StatefulWidget {
+  const PropertiesPage({super.key, required this.store});
+
+  final Phase5Store store;
+
+  @override
+  State<PropertiesPage> createState() => _PropertiesPageState();
+}
+
+class _PropertiesPageState extends State<PropertiesPage> {
+  List<PropertyFile> _files = [];
+  String _tab = 'all';
+  String _query = '';
+  String _sort = 'newest';
+  bool _loading = true;
+  final _searchController = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    final files = await widget.store.loadProperties();
+    if (!mounted) return;
+    setState(() {
+      _files = files;
+      _loading = false;
+    });
+  }
+
+  List<PropertyFile> get _visible {
+    final filtered = filterProperties(_files, _tab, _query);
+    return sortProperties(filtered, _sort);
+  }
+
+  Future<void> _openForm([PropertyFile? existing]) async {
+    final changed = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => PropertyFormPage(store: widget.store, existing: existing),
+      ),
+    );
+    if (changed == true) await _load();
+  }
+
+  Future<void> _openDetail(PropertyFile file) async {
+    final changed = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => PropertyDetailPage(store: widget.store, file: file),
+      ),
+    );
+    if (changed == true) await _load();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final visible = _visible;
+    return Scaffold(
+      appBar: AppBar(title: const Text('فایل‌های ملکی')),
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+            child: TextField(
+              controller: _searchController,
+              onChanged: (value) => setState(() => _query = value),
+              decoration: const InputDecoration(
+                hintText: 'جستجو: عنوان، کد، شهر…',
+                prefixIcon: Icon(Icons.search),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.all(
+                    Radius.circular(ParadiseRadii.small),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          // Sale/rent tabs directly under the header (old R-096),
+          // with the همه segment (old R-176).
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            child: Row(
+              children: [
+                for (final tab in ['all', 'sale', 'rent'])
+                  Padding(
+                    padding: const EdgeInsetsDirectional.only(end: 8),
+                    child: ChoiceChip(
+                      label: Text(
+                        tab == 'all'
+                            ? 'همه'
+                            : tab == 'sale'
+                                ? 'فروش'
+                                : 'اجاره',
+                      ),
+                      selected: _tab == tab,
+                      onSelected: (_) => setState(() => _tab = tab),
+                    ),
+                  ),
+                const Spacer(),
+                DropdownButton<String>(
+                  value: _sort,
+                  underline: const SizedBox.shrink(),
+                  items: const [
+                    DropdownMenuItem(value: 'newest', child: Text('جدیدترین')),
+                    DropdownMenuItem(value: 'priceAsc', child: Text('ارزان‌ترین')),
+                    DropdownMenuItem(value: 'priceDesc', child: Text('گران‌ترین')),
+                    DropdownMenuItem(value: 'areaDesc', child: Text('بزرگ‌ترین')),
+                  ],
+                  onChanged: (value) {
+                    if (value != null) setState(() => _sort = value);
+                  },
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: _loading
+                ? const Center(child: ParadiseSkeletonList())
+                : visible.isEmpty
+                    ? const Center(
+                        child: ParadiseEmptyState(
+                          icon: Icons.home_outlined,
+                          title: 'فایلی نیست',
+                          message: 'با دکمهٔ + یک فایل ملکی جدید بسازید.',
+                        ),
+                      )
+                    : RefreshIndicator(
+                        onRefresh: _load,
+                        // Endless list (old R-089): every file is
+                        // shown, no numbered pages.
+                        child: ListView.builder(
+                          padding: const EdgeInsets.all(
+                            ParadiseSpacing.pagePadding,
+                          ),
+                          itemCount: visible.length,
+                          itemBuilder: (context, index) {
+                            final file = visible[index];
+                            return Padding(
+                              padding: const EdgeInsets.only(
+                                bottom: ParadiseSpacing.sm,
+                              ),
+                              child: ParadiseCard(
+                                onTap: () => _openDetail(file),
+                                child: Row(
+                                  children: [
+                                    CircleAvatar(
+                                      backgroundColor:
+                                          ParadiseColors.primarySoft,
+                                      child: Icon(
+                                        file.type == 'land'
+                                            ? Icons.landscape_outlined
+                                            : Icons.home_outlined,
+                                        color: ParadiseColors.primary,
+                                      ),
+                                    ),
+                                    const SizedBox(width: ParadiseSpacing.md),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            file.title.isEmpty
+                                                ? _typeLabels[file.type]!
+                                                : file.title,
+                                            style:
+                                                ParadiseTypography.cardTitle,
+                                          ),
+                                          Text(
+                                            '${file.city} • ${_typeLabels[file.type]} • ${toFaDigits(file.code)}',
+                                            style: ParadiseTypography.caption,
+                                          ),
+                                          if (file.totalPriceRial != null)
+                                            Text(
+                                              formatTomanWithUnit(
+                                                file.totalPriceRial!,
+                                              ),
+                                              style: ParadiseTypography
+                                                  .balanceSmall,
+                                            ),
+                                          if (file.purpose == 'rent' &&
+                                              file.monthlyRentRial != null)
+                                            Text(
+                                              'اجاره ماهانه: ${formatTomanWithUnit(file.monthlyRentRial!)}',
+                                              style: ParadiseTypography.body,
+                                            ),
+                                        ],
+                                      ),
+                                    ),
+                                    Text(
+                                      file.status == 'available'
+                                          ? 'فعال'
+                                          : file.status == 'archived'
+                                              ? 'بایگانی'
+                                              : file.status == 'sold'
+                                                  ? 'فروخته‌شده'
+                                                  : 'اجاره‌داده‌شده',
+                                      style: ParadiseTypography.caption,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+          ),
+        ],
+      ),
+      floatingActionButton: FloatingActionButton(
+        onPressed: () => _openForm(),
+        child: const Icon(Icons.add),
+      ),
+    );
+  }
+}
+
+/// Add/edit form. Section order (old R-095): basic, physical,
+/// financial, address and map, images, main owner, internal,
+/// description always last. All fields optional (old R-039).
+class PropertyFormPage extends StatefulWidget {
+  const PropertyFormPage({super.key, required this.store, this.existing});
+
+  final Phase5Store store;
+  final PropertyFile? existing;
+
+  @override
+  State<PropertyFormPage> createState() => _PropertyFormPageState();
+}
+
+class _PropertyFormPageState extends State<PropertyFormPage> {
+  late String _type;
+  late String _purpose;
+  late String _status;
+  final _title = TextEditingController();
+  final _province = TextEditingController(text: 'اردبیل');
+  final _city = TextEditingController(text: 'سرعین');
+  final _address = TextEditingController();
+  final _area = TextEditingController();
+  final _rooms = TextEditingController();
+  final _floor = TextEditingController();
+  final _totalFloors = TextEditingController();
+  final _unitsPerFloor = TextEditingController();
+  final _yearBuilt = TextEditingController();
+  final _deedStatus = TextEditingController();
+  String _landKind = '';
+  String _apartmentScope = '';
+  final _perMetre = TextEditingController();
+  final _totalPrice = TextEditingController();
+  final _deposit = TextEditingController();
+  final _monthlyRent = TextEditingController();
+  final _latitude = TextEditingController();
+  final _longitude = TextEditingController();
+  final _ownerName = TextEditingController();
+  final _ownerPhone = TextEditingController();
+  final _description = TextEditingController();
+  List<String> _photoPaths = [];
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final existing = widget.existing;
+    _type = existing?.type ?? 'apartment';
+    _purpose = existing?.purpose ?? 'sale';
+    _status = existing?.status ?? 'available';
+    if (existing != null) {
+      _title.text = existing.title;
+      _province.text = existing.province;
+      _city.text = existing.city;
+      _address.text = existing.address;
+      _area.text = existing.areaSqm?.toString() ?? '';
+      _rooms.text = existing.rooms?.toString() ?? '';
+      _floor.text = existing.floor?.toString() ?? '';
+      _totalFloors.text = existing.totalFloors?.toString() ?? '';
+      _unitsPerFloor.text = existing.unitsPerFloor?.toString() ?? '';
+      _yearBuilt.text = existing.yearBuilt?.toString() ?? '';
+      _deedStatus.text = existing.deedStatus;
+      _landKind = existing.landKind;
+      _apartmentScope = existing.apartmentScope;
+      _perMetre.text = existing.pricePerMetreRial == null
+          ? ''
+          : (existing.pricePerMetreRial! ~/ 10).toString();
+      _totalPrice.text = existing.totalPriceRial == null
+          ? ''
+          : (existing.totalPriceRial! ~/ 10).toString();
+      _deposit.text = existing.rentDepositRial == null
+          ? ''
+          : (existing.rentDepositRial! ~/ 10).toString();
+      _monthlyRent.text = existing.monthlyRentRial == null
+          ? ''
+          : (existing.monthlyRentRial! ~/ 10).toString();
+      _latitude.text = existing.latitude?.toString() ?? '';
+      _longitude.text = existing.longitude?.toString() ?? '';
+      _ownerName.text = existing.ownerName;
+      _ownerPhone.text = existing.ownerPhone;
+      _description.text = existing.description;
+      _photoPaths = List.of(existing.photoPaths);
+    }
+  }
+
+  @override
+  void dispose() {
+    for (final c in [
+      _title, _province, _city, _address, _area, _rooms, _floor,
+      _totalFloors, _unitsPerFloor, _yearBuilt, _deedStatus, _perMetre,
+      _totalPrice, _deposit, _monthlyRent, _latitude, _longitude,
+      _ownerName, _ownerPhone, _description,
+    ]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  int? _intField(TextEditingController c) {
+    final text = normalizeDigits(c.text.trim());
+    if (text.isEmpty) return null;
+    return int.tryParse(text);
+  }
+
+  double? _doubleField(TextEditingController c) {
+    final text = normalizeDigits(c.text.trim());
+    if (text.isEmpty) return null;
+    return double.tryParse(text);
+  }
+
+  /// Two-way pricing (old R-083): when the owner edits one price
+  /// field, the other recomputes from the area basis.
+  void _onPerMetreChanged() {
+    final perMetre = readTomanField(context, _perMetre, required: false);
+    final area = _doubleField(_area);
+    final total = PropertyFile.totalFromPerMetre(perMetre, area);
+    if (total != null) {
+      _totalPrice.text = (total ~/ 10).toString();
+    }
+  }
+
+  void _onTotalChanged() {
+    final total = readTomanField(context, _totalPrice, required: false);
+    final area = _doubleField(_area);
+    final perMetre = PropertyFile.perMetreFromTotal(total, area);
+    if (perMetre != null) {
+      _perMetre.text = (perMetre ~/ 10).toString();
+    }
+  }
+
+  Future<void> _pickPhotos() async {
+    final picker = ImagePicker();
+    final picked = await picker.pickMultiImage();
+    if (picked.isEmpty) return;
+    final dir = await getApplicationDocumentsDirectory();
+    final photosDir = Directory('${dir.path}/paradise_photos');
+    await photosDir.create(recursive: true);
+    final added = <String>[];
+    for (final image in picked) {
+      final bytes = await image.readAsBytes();
+      if (!isSupportedImageBytes(bytes)) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('فقط عکس‌های JPEG و PNG و WebP پذیرفته می‌شوند.'),
+          ),
+        );
+        continue;
+      }
+      final ext = image.name.contains('.')
+          ? image.name.split('.').last
+          : 'jpg';
+      final target =
+          File('${photosDir.path}/${DateTime.now().millisecondsSinceEpoch}_${added.length}.$ext');
+      await target.writeAsBytes(bytes);
+      added.add(target.path);
+    }
+    if (added.isNotEmpty) {
+      setState(() => _photoPaths = [..._photoPaths, ...added]);
+    }
+  }
+
+  Future<void> _save() async {
+    if (_saving) return;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final file = PropertyFile(
+      id: widget.existing?.id ?? newPhase5Id('prop'),
+      code: widget.existing?.code ?? randomFileCode(),
+      type: _type,
+      purpose: _purpose,
+      title: _title.text.trim(),
+      province: _province.text.trim().isEmpty ? 'اردبیل' : _province.text.trim(),
+      city: _city.text.trim().isEmpty ? 'سرعین' : _city.text.trim(),
+      address: _address.text.trim(),
+      areaSqm: _doubleField(_area),
+      rooms: _type == 'land' ? null : _intField(_rooms),
+      floor: _type == 'land' ? null : _intField(_floor),
+      totalFloors: _type == 'land' ? null : _intField(_totalFloors),
+      unitsPerFloor: _type == 'land' ? null : _intField(_unitsPerFloor),
+      yearBuilt: _type == 'land' ? null : _intField(_yearBuilt),
+      deedStatus: _deedStatus.text.trim(),
+      landKind: _type == 'land' ? _landKind : '',
+      apartmentScope: _type == 'apartment' ? _apartmentScope : '',
+      pricePerMetreRial:
+          readTomanField(context, _perMetre, required: false),
+      totalPriceRial:
+          readTomanField(context, _totalPrice, required: false),
+      rentDepositRial:
+          readTomanField(context, _deposit, required: false),
+      monthlyRentRial:
+          readTomanField(context, _monthlyRent, required: false),
+      latitude: _doubleField(_latitude),
+      longitude: _doubleField(_longitude),
+      ownerName: _ownerName.text.trim(),
+      ownerPhone: normalizeDigits(_ownerPhone.text.trim()),
+      description: _description.text.trim(),
+      status: _status,
+      photoPaths: _photoPaths,
+      photoUrls: widget.existing?.photoUrls ?? const [],
+      createdAtMillis: widget.existing?.createdAtMillis ?? now,
+      updatedAtMillis: now,
+    );
+    final errors = file.validate();
+    if (errors.isNotEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('مقدار بعضی فیلدها معتبر نیست.')),
+      );
+      return;
+    }
+    setState(() => _saving = true);
+    await widget.store.upsertProperty(file);
+    if (!mounted) return;
+    Navigator.of(context).pop(true);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isLand = _type == 'land';
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(widget.existing == null ? 'فایل جدید' : 'ویرایش فایل'),
+      ),
+      body: ListView(
+        padding: const EdgeInsets.all(ParadiseSpacing.pagePadding),
+        children: [
+          const ParadiseSectionHeader(title: 'مشخصات پایه'),
+          const SizedBox(height: ParadiseSpacing.sm),
+          DropdownButtonFormField<String>(
+            value: _type,
+            decoration: const InputDecoration(labelText: 'نوع ملک'),
+            items: _typeLabels.entries
+                .map((e) => DropdownMenuItem(value: e.key, child: Text(e.value)))
+                .toList(),
+            onChanged: (v) => setState(() => _type = v ?? 'apartment'),
+          ),
+          const SizedBox(height: ParadiseSpacing.md),
+          DropdownButtonFormField<String>(
+            value: _purpose,
+            decoration: const InputDecoration(labelText: 'فروش یا اجاره'),
+            items: const [
+              DropdownMenuItem(value: 'sale', child: Text('فروش')),
+              DropdownMenuItem(value: 'rent', child: Text('اجاره')),
+            ],
+            onChanged: (v) => setState(() => _purpose = v ?? 'sale'),
+          ),
+          const SizedBox(height: ParadiseSpacing.md),
+          phase5Field(label: 'عنوان', controller: _title),
+          const ParadiseSectionHeader(title: 'مشخصات فیزیکی'),
+          const SizedBox(height: ParadiseSpacing.sm),
+          phase5Field(
+            label: isLand ? 'مساحت زمین (متر مربع)' : 'متراژ (متر مربع)',
+            controller: _area,
+            keyboardType: TextInputType.number,
+          ),
+          if (!isLand) ...[
+            phase5Field(
+              label: 'تعداد اتاق',
+              controller: _rooms,
+              keyboardType: TextInputType.number,
+            ),
+            phase5Field(
+              label: 'طبقه',
+              controller: _floor,
+              keyboardType: TextInputType.number,
+            ),
+            phase5Field(
+              label: 'تعداد طبقات ساختمان',
+              controller: _totalFloors,
+              keyboardType: TextInputType.number,
+            ),
+            phase5Field(
+              label: 'واحد در هر طبقه',
+              controller: _unitsPerFloor,
+              keyboardType: TextInputType.number,
+            ),
+            phase5Field(
+              label: 'سال ساخت',
+              controller: _yearBuilt,
+              keyboardType: TextInputType.number,
+            ),
+            phase5Field(label: 'وضعیت سند', controller: _deedStatus),
+          ],
+          if (isLand)
+            DropdownButtonFormField<String>(
+              value: _landKind.isEmpty ? null : _landKind,
+              decoration: const InputDecoration(labelText: 'نوع زمین'),
+              items: landKinds
+                  .map((k) => DropdownMenuItem(value: k, child: Text(k)))
+                  .toList(),
+              onChanged: (v) => setState(() => _landKind = v ?? ''),
+            ),
+          if (_type == 'apartment') ...[
+            const SizedBox(height: ParadiseSpacing.md),
+            DropdownButtonFormField<String>(
+              value: _apartmentScope.isEmpty ? null : _apartmentScope,
+              decoration: const InputDecoration(labelText: 'کاربری آپارتمان'),
+              items: apartmentScopes
+                  .map((k) => DropdownMenuItem(value: k, child: Text(k)))
+                  .toList(),
+              onChanged: (v) => setState(() => _apartmentScope = v ?? ''),
+            ),
+          ],
+          const SizedBox(height: ParadiseSpacing.md),
+          const ParadiseSectionHeader(title: 'مالی'),
+          const SizedBox(height: ParadiseSpacing.sm),
+          if (_purpose == 'sale') ...[
+            TextField(
+              controller: _perMetre,
+              keyboardType: TextInputType.number,
+              onChanged: (_) => _onPerMetreChanged(),
+              decoration: const InputDecoration(
+                labelText: 'قیمت هر متر (تومان)',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: ParadiseSpacing.md),
+            TextField(
+              controller: _totalPrice,
+              keyboardType: TextInputType.number,
+              onChanged: (_) => _onTotalChanged(),
+              decoration: const InputDecoration(
+                labelText: 'قیمت کل (تومان)',
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ] else ...[
+            phase5Field(
+              label: 'ودیعه / رهن (تومان)',
+              controller: _deposit,
+              keyboardType: TextInputType.number,
+            ),
+            phase5Field(
+              label: 'اجاره ماهانه (تومان)',
+              controller: _monthlyRent,
+              keyboardType: TextInputType.number,
+            ),
+          ],
+          const SizedBox(height: ParadiseSpacing.md),
+          const ParadiseSectionHeader(title: 'آدرس و موقعیت'),
+          const SizedBox(height: ParadiseSpacing.sm),
+          phase5Field(label: 'استان', controller: _province),
+          phase5Field(label: 'شهر', controller: _city),
+          phase5Field(label: 'آدرس', controller: _address, maxLines: 2),
+          phase5Field(
+            label: 'عرض جغرافیایی (اختیاری)',
+            controller: _latitude,
+            keyboardType: TextInputType.number,
+          ),
+          phase5Field(
+            label: 'طول جغرافیایی (اختیاری)',
+            controller: _longitude,
+            keyboardType: TextInputType.number,
+          ),
+          const Text(
+            'موقعیت با وارد کردن مختصات ثبت می‌شود؛ نقشهٔ کامل در این نسخه نیست (D-023).',
+            style: ParadiseTypography.caption,
+          ),
+          const SizedBox(height: ParadiseSpacing.md),
+          const ParadiseSectionHeader(title: 'عکس‌ها'),
+          const SizedBox(height: ParadiseSpacing.sm),
+          if (_photoPaths.isNotEmpty)
+            SizedBox(
+              height: 90,
+              child: ListView.builder(
+                scrollDirection: Axis.horizontal,
+                itemCount: _photoPaths.length,
+                itemBuilder: (context, i) => Padding(
+                  padding: const EdgeInsetsDirectional.only(end: 8),
+                  child: GestureDetector(
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => PhotoViewerPage(
+                          photos: _photoPaths,
+                          initialIndex: i,
+                        ),
+                      ),
+                    ),
+                    child: ClipRRect(
+                      borderRadius: const BorderRadius.all(
+                        Radius.circular(ParadiseRadii.small),
+                      ),
+                      child: Image.file(
+                        File(_photoPaths[i]),
+                        width: 90,
+                        height: 90,
+                        fit: BoxFit.cover,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          TextButton.icon(
+            onPressed: _pickPhotos,
+            icon: const Icon(Icons.add_photo_alternate_outlined),
+            label: const Text('افزودن عکس (JPEG / PNG / WebP)'),
+          ),
+          const ParadiseSectionHeader(title: 'مالک اصلی'),
+          const SizedBox(height: ParadiseSpacing.sm),
+          phase5Field(label: 'نام مالک', controller: _ownerName),
+          phase5Field(
+            label: 'تلفن مالک',
+            controller: _ownerPhone,
+            keyboardType: TextInputType.phone,
+          ),
+          const ParadiseSectionHeader(title: 'داخلی'),
+          const SizedBox(height: ParadiseSpacing.sm),
+          DropdownButtonFormField<String>(
+            value: _status,
+            decoration: const InputDecoration(labelText: 'وضعیت فایل'),
+            items: const [
+              DropdownMenuItem(value: 'available', child: Text('فعال')),
+              DropdownMenuItem(value: 'sold', child: Text('فروخته‌شده')),
+              DropdownMenuItem(value: 'rented', child: Text('اجاره‌داده‌شده')),
+              DropdownMenuItem(value: 'archived', child: Text('بایگانی')),
+            ],
+            onChanged: (v) => setState(() => _status = v ?? 'available'),
+          ),
+          const SizedBox(height: ParadiseSpacing.md),
+          phase5Field(
+            label: 'توضیحات',
+            controller: _description,
+            maxLines: 4,
+          ),
+          const SizedBox(height: ParadiseSpacing.lg),
+          ParadisePrimaryButton(
+            label: _saving ? 'در حال ذخیره…' : 'ذخیرهٔ فایل',
+            onPressed: _save,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Detail page, preview-first (old R-093, R-120): the customer face
+/// opens first. Owner, code, street address and coordinates live
+/// only in the edit form, never in this preview.
+class PropertyDetailPage extends StatelessWidget {
+  const PropertyDetailPage({super.key, required this.store, required this.file});
+
+  final Phase5Store store;
+  final PropertyFile file;
+
+  @override
+  Widget build(BuildContext context) {
+    final preview = file.toPublicJson();
+    final photos = [
+      ...file.photoPaths,
+      ...file.photoUrls,
+    ];
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(
+          file.title.isEmpty ? _typeLabels[file.type]! : file.title,
+        ),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.edit_outlined),
+            tooltip: 'ویرایش',
+            onPressed: () async {
+              final changed = await Navigator.of(context).push<bool>(
+                MaterialPageRoute(
+                  builder: (_) =>
+                      PropertyFormPage(store: store, existing: file),
+                ),
+              );
+              if (changed == true && context.mounted) {
+                Navigator.of(context).pop(true);
+              }
+            },
+          ),
+          IconButton(
+            icon: const Icon(Icons.delete_outline),
+            tooltip: 'حذف',
+            onPressed: () async {
+              final confirmed = await confirmDelete(context, 'حذف فایل');
+              if (!confirmed) return;
+              await store.deleteProperty(file, '');
+              if (context.mounted) Navigator.of(context).pop(true);
+            },
+          ),
+        ],
+      ),
+      body: ListView(
+        padding: const EdgeInsets.all(ParadiseSpacing.pagePadding),
+        children: [
+          if (photos.isNotEmpty)
+            SizedBox(
+              height: 220,
+              child: PageView.builder(
+                itemCount: photos.length,
+                itemBuilder: (context, i) {
+                  final source = photos[i];
+                  final image = source.startsWith('http')
+                      ? Image.network(source, fit: BoxFit.cover)
+                      : Image.file(File(source), fit: BoxFit.cover);
+                  return GestureDetector(
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => PhotoViewerPage(
+                          photos: photos,
+                          initialIndex: i,
+                        ),
+                      ),
+                    ),
+                    child: ClipRRect(
+                      borderRadius: const BorderRadius.all(
+                        Radius.circular(ParadiseRadii.card),
+                      ),
+                      child: image,
+                    ),
+                  );
+                },
+              ),
+            ),
+          const SizedBox(height: ParadiseSpacing.md),
+          ParadiseCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${preview['city']}، ${preview['province']}',
+                  style: ParadiseTypography.title,
+                ),
+                const SizedBox(height: ParadiseSpacing.sm),
+                phase5InfoRow('نوع ملک', _typeLabels[file.type]!),
+                phase5InfoRow(
+                  'فروش / اجاره',
+                  file.purpose == 'sale' ? 'فروش' : 'اجاره',
+                ),
+                if (file.areaSqm != null)
+                  phase5InfoRow(
+                    'متراژ',
+                    '${toFaDigits('${file.areaSqm}')} متر مربع',
+                  ),
+                if (file.rooms != null)
+                  phase5InfoRow(
+                    'اتاق',
+                    toFaDigits('${file.rooms}'),
+                  ),
+                if (file.totalPriceRial != null)
+                  phase5InfoRow(
+                    'قیمت',
+                    formatTomanWithUnit(file.totalPriceRial!),
+                  ),
+                if (file.pricePerMetreRial != null)
+                  phase5InfoRow(
+                    'قیمت هر متر',
+                    formatTomanWithUnit(file.pricePerMetreRial!),
+                  ),
+                if (file.monthlyRentRial != null)
+                  phase5InfoRow(
+                    'اجاره ماهانه',
+                    formatTomanWithUnit(file.monthlyRentRial!),
+                  ),
+                if (file.description.isNotEmpty) ...[
+                  const SizedBox(height: ParadiseSpacing.sm),
+                  Text(file.description),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(height: ParadiseSpacing.sm),
+          const Text(
+            'این نما همان چیزی است که مشتری می‌بیند؛ نام مالک، کد فایل، آدرس و مختصات در آن نیست.',
+            style: ParadiseTypography.caption,
+          ),
+        ],
+      ),
+    );
+  }
+}
