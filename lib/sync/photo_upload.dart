@@ -1,0 +1,292 @@
+// Property photo upload (R-017, old R-040, D-030).
+//
+// Photos picked on the phone are stored on the device first and
+// upload to the private Supabase Storage bucket `property-photos`
+// when the device is online (old R-040: a photo added offline stays
+// on the phone and uploads when back online). The upload never goes
+// through a public Storage policy and never uses the service key in
+// the app: it calls the `photo-upload` Edge Function with the anon
+// key, which validates the image (JPEG/PNG/WebP by magic bytes,
+// max 5 MB) and writes it with the service_role key (D-012).
+//
+// The queue is durable in SharedPreferences under
+// [PhotoUploadQueue.storageKey], following the PersistentOutbox
+// pattern (D-019): a photo queued offline survives a restart and
+// an in-place upgrade. An entry leaves the queue only after the
+// function confirms the upload and the property row records the
+// storage reference; a failure stays queued for a later retry.
+//
+// A stored photo is referenced as `property-photos/<property uuid>/
+// <file uuid>.<ext>` (bucket + object path). The app keeps that
+// reference in PropertyFile.photoUrls and resolves it to a
+// short-lived signed URL for display through the `photo-url` Edge
+// Function ([PhotoService.signedUrl], cached in memory for the
+// session). The reference itself never expires; only the signed
+// display URL does, and it is re-resolved on the next view.
+library;
+
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:paradise/phase5/phase5_models.dart';
+import 'package:paradise/phase5/phase5_store.dart';
+import 'package:paradise/supabase/edge_functions.dart';
+import 'package:paradise/sync/sync_payloads.dart';
+
+/// One photo waiting to upload: its property and its local file.
+class PendingPhotoUpload {
+  const PendingPhotoUpload({
+    required this.propertyId,
+    required this.localPath,
+  });
+
+  final String propertyId;
+  final String localPath;
+
+  Map<String, dynamic> toJson() {
+    return {'propertyId': propertyId, 'localPath': localPath};
+  }
+
+  factory PendingPhotoUpload.fromJson(Map<String, dynamic> json) {
+    return PendingPhotoUpload(
+      propertyId: json['propertyId'] as String? ?? '',
+      localPath: json['localPath'] as String? ?? '',
+    );
+  }
+
+  @override
+  bool operator ==(Object other) {
+    return other is PendingPhotoUpload &&
+        other.propertyId == propertyId &&
+        other.localPath == localPath;
+  }
+
+  @override
+  int get hashCode => Object.hash(propertyId, localPath);
+}
+
+/// The durable photo upload queue. Follows the PersistentOutbox
+/// pattern: one JSON string in SharedPreferences, loaded once in
+/// main(), in-memory until then.
+class PhotoUploadQueue {
+  PhotoUploadQueue({SharedPreferences? prefs}) : _prefs = prefs {
+    _load();
+  }
+
+  static const String storageKey = 'photo_upload_queue_v1';
+
+  static const int storageVersion = 1;
+
+  static PhotoUploadQueue? _instance;
+
+  static PhotoUploadQueue get instance =>
+      _instance ??= PhotoUploadQueue();
+
+  static Future<void> init() async {
+    final prefs = await SharedPreferences.getInstance();
+    _instance = PhotoUploadQueue(prefs: prefs);
+  }
+
+  final SharedPreferences? _prefs;
+  final List<PendingPhotoUpload> _pending = [];
+
+  List<PendingPhotoUpload> get pending =>
+      List.unmodifiable(_pending);
+
+  int get pendingCount => _pending.length;
+
+  void _load() {
+    final prefs = _prefs;
+    if (prefs == null) return;
+    try {
+      final raw = prefs.getString(storageKey);
+      if (raw == null || raw.isEmpty) return;
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map<String, dynamic>) return;
+      if (decoded['version'] != storageVersion) return;
+      final items = decoded['items'];
+      if (items is! List) return;
+      for (final item in items) {
+        if (item is! Map<String, dynamic>) continue;
+        try {
+          final pending = PendingPhotoUpload.fromJson(item);
+          if (pending.propertyId.isNotEmpty &&
+              pending.localPath.isNotEmpty &&
+              !_pending.contains(pending)) {
+            _pending.add(pending);
+          }
+        } catch (_) {
+          continue;
+        }
+      }
+    } catch (_) {
+      return;
+    }
+  }
+
+  void _save() {
+    final prefs = _prefs;
+    if (prefs == null) return;
+    try {
+      final raw = jsonEncode({
+        'version': storageVersion,
+        'items': _pending.map((p) => p.toJson()).toList(),
+      });
+      unawaited(prefs.setString(storageKey, raw));
+    } catch (_) {
+      // In-memory queue keeps working; the next change retries.
+    }
+  }
+
+  /// Queues a local photo for upload. A duplicate (same property
+  /// and path) is ignored.
+  void enqueue(String propertyId, String localPath) {
+    final pending = PendingPhotoUpload(
+      propertyId: propertyId,
+      localPath: localPath,
+    );
+    if (_pending.contains(pending)) return;
+    _pending.add(pending);
+    _save();
+  }
+
+  /// Queues every local photo of a property that is not already
+  /// uploaded (a photo whose local path has no matching storage
+  /// reference in [photoUrls] yet).
+  void enqueueForProperty(PropertyFile file) {
+    final uploaded = file.photoUrls.toSet();
+    for (final path in file.photoPaths) {
+      if (uploaded.contains(path)) continue;
+      enqueue(file.id, path);
+    }
+  }
+
+  void remove(PendingPhotoUpload pending) {
+    _pending.remove(pending);
+    _save();
+  }
+}
+
+/// What one drain run did, for tests and for the sync log.
+class PhotoDrainResult {
+  const PhotoDrainResult({this.uploaded = 0, this.failed = 0});
+
+  final int uploaded;
+  final int failed;
+}
+
+/// Uploads queued property photos through the `photo-upload` Edge
+/// Function and resolves storage references to signed display URLs
+/// through the `photo-url` Edge Function.
+class PhotoService {
+  PhotoService({
+    EdgeFunctionInvoker? invoke,
+    Future<List<int>> Function(String path)? readBytes,
+  }) : _invoke = invoke ?? invokeEdgeFunction,
+       _readBytes =
+           readBytes ?? ((path) => File(path).readAsBytes());
+
+  final EdgeFunctionInvoker _invoke;
+  final Future<List<int>> Function(String path) _readBytes;
+
+  /// Signed display URLs, cached in memory for the session. A
+  /// signed URL lives about an hour; the cache is per launch, so a
+  /// stale entry is re-resolved on the next launch at the latest.
+  final Map<String, String> _signedUrlCache = {};
+
+  /// The shared photo service (one in-memory signed-URL cache).
+  static final PhotoService instance = PhotoService();
+
+  /// True when [value] is a storage reference (bucket + object
+  /// path), as opposed to a local file path or an http(s) URL.
+  static bool isStorageReference(String value) {
+    return value.startsWith('property-photos/');
+  }
+
+  /// Uploads one local photo for a property. Returns the storage
+  /// reference (`property-photos/<property uuid>/<file uuid>.<ext>`)
+  /// on success. Throws on validation failure, a missing file, or
+  /// a server rejection — the caller keeps the photo queued. The
+  /// property id is sent as its stable sync uuid, so the function
+  /// can check the property exists on the server.
+  Future<String> uploadPhoto({
+    required String propertyId,
+    required String localPath,
+  }) async {
+    final bytes = await _readBytes(localPath);
+    if (!isSupportedImageBytes(bytes)) {
+      throw Exception('Photo is not a supported image (JPEG/PNG/WebP)');
+    }
+    final fileName = localPath.split('/').last;
+    final result = await _invoke('photo-upload', {
+      'property_id': syncUuidForLocalId(propertyId),
+      'filename': fileName,
+      'content_base64': base64Encode(bytes),
+    });
+    final ref = result['ref'];
+    if (ref is! String || ref.isEmpty) {
+      throw Exception('photo-upload returned no storage reference');
+    }
+    return ref;
+  }
+
+  /// Resolves a storage reference to a short-lived signed URL for
+  /// display. Results are cached in memory for the session. Throws
+  /// when the function rejects the request.
+  Future<String> signedUrl(String ref) async {
+    final cached = _signedUrlCache[ref];
+    if (cached != null) return cached;
+    final result = await _invoke('photo-url', {'ref': ref});
+    final url = result['url'];
+    if (url is! String || url.isEmpty) {
+      throw Exception('photo-url returned no URL');
+    }
+    _signedUrlCache[ref] = url;
+    return url;
+  }
+
+  /// Uploads every queued photo, oldest first. On success the
+  /// property row records the storage reference (through the store,
+  /// which also enqueues the property for sync) and the entry
+  /// leaves the queue. On failure the entry stays queued for a
+  /// later retry. Never throws.
+  Future<PhotoDrainResult> drainQueue({
+    required PhotoUploadQueue queue,
+    required Phase5Store store,
+  }) async {
+    var uploaded = 0;
+    var failed = 0;
+    for (final pending in List.of(queue.pending)) {
+      try {
+        final ref = await uploadPhoto(
+          propertyId: pending.propertyId,
+          localPath: pending.localPath,
+        );
+        final properties = await store.loadProperties();
+        final index = properties.indexWhere(
+          (p) => p.id == pending.propertyId,
+        );
+        if (index >= 0) {
+          final file = properties[index];
+          if (!file.photoUrls.contains(ref)) {
+            await store.upsertProperty(
+              file.copyWith(
+                photoUrls: [...file.photoUrls, ref],
+                updatedAtMillis:
+                    DateTime.now().millisecondsSinceEpoch,
+              ),
+            );
+          }
+        }
+        queue.remove(pending);
+        uploaded++;
+      } catch (_) {
+        failed++;
+      }
+    }
+    return PhotoDrainResult(uploaded: uploaded, failed: failed);
+  }
+}
