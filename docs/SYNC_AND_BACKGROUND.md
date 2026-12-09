@@ -43,19 +43,39 @@ Planned, not built yet. The platform work needed is:
 
 ## 3. Permission gate (R-021)
 
-The app asks for SMS permission and must NOT start working until the
-owner has granted ALL permissions, because it is very important that
-the app is always active.
+The app must NOT start working until the owner has granted ALL
+permissions, because it is very important that the app is always
+active. The required permissions, in the exact order the owner set,
+are:
+
+1. Notifications
+2. SMS (`READ_SMS` + `RECEIVE_SMS`)
+3. Ignore battery optimization (`REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`,
+   so the background service is not killed)
+4. Auto start (manufacturer auto-start / allow background start, for
+   example Xiaomi, Oppo, Vivo, Huawei)
 
 - The gate lives at the app entry point (`lib/main.dart`): the home
   screen is `PermissionGate`, and `BankAccountsPage` is only mounted
-  after the gate passes.
-- Required permissions on Android: SMS (`Permission.sms`, which covers
-  both `READ_SMS` and `RECEIVE_SMS`) and notifications
-  (`Permission.notification`, Android 13 and later).
-- On Windows, SMS does not apply, so the gate only checks the
-  permissions that exist on the current platform. It never blocks
-  Windows forever waiting for an Android-only permission.
+  after the gate passes. The gate checks all four and requests them
+  one by one in that order, and keeps the app on the permission
+  screen until all are granted.
+- Steps 1-3 are real runtime permissions, checked and requested with
+  `permission_handler`. The Android manifest declares them in
+  `android/AndroidManifest-sms-snippet.xml`, together with
+  `FOREGROUND_SERVICE` and `FOREGROUND_SERVICE_DATA_SYNC` (API 34+)
+  for the background service.
+- Step 4 (auto-start) is different and must not be misrepresented:
+  auto-start has NO runtime permission dialog on Android. It is a
+  manufacturer setting the owner must enable manually in the system
+  settings. The in-app guide says: open the phone settings, go to
+  Apps, open Paradise, and turn on auto-start; the exact path varies
+  by manufacturer. The gate counts auto-start only when the owner
+  confirms they enabled it, and it cannot verify it by code.
+- On Windows, SMS and the Android-only steps do not apply, so the
+  gate only checks the permissions that exist on the current
+  platform. It never blocks Windows forever waiting for an
+  Android-only permission.
 - If a permission is denied, the gate shows a screen that explains why
   it is needed and offers two actions: ask again, or open the system
   settings. No SMS scanning, no sync and no background work starts
