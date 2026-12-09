@@ -1,0 +1,74 @@
+# Offline-first sync, background service and permissions — design note
+
+Status: design only. The outbox model (`lib/sync/sync_outbox.dart`) and the
+permission gate (`lib/permissions/permission_gate.dart`) exist as code.
+The background service (`lib/background/background_service.dart`) is a
+stub marked Planned. The Supabase upload worker is not built yet.
+
+Related requirements: R-008, R-019, R-020, R-021. Decision: D-008.
+
+## 1. Offline-first (R-019)
+
+The app is local-first:
+
+- Every change the user or an SMS makes is written to local storage first.
+  The app works fully offline with no problem.
+- Every local change also creates one entry in the sync outbox
+  (`lib/sync/sync_outbox.dart`). The outbox is the single source of
+  "what has not reached Supabase yet".
+- When the internet connects, the outbox uploads itself to Supabase
+  automatically, oldest entry first. There is no manual sync button.
+- An entry leaves the outbox only after Supabase confirms it. A failed
+  entry stays queued, its attempt count grows, and it is retried later.
+  Nothing is ever deleted from the outbox just because it failed.
+
+## 2. Background service and notifications (R-020)
+
+The app must always run in the background and send notifications to
+the user (for example when a new bank transaction arrives).
+
+Planned, not built yet. The platform work needed is:
+
+- Android: a foreground service (Android 14 needs the
+  `FOREGROUND_SERVICE` manifest permission), the `POST_NOTIFICATIONS`
+  runtime permission, `RECEIVE_BOOT_COMPLETED` so the service restarts
+  after a reboot, and wiring in `MainActivity` / the Android manifest.
+  The old Paradise Kotlin app already did this with a foreground
+  service; the Flutter version must match that behaviour, not copy
+  its code blindly.
+- Windows: the app must start with Windows (autostart) or the user
+  must open it; there is no Android-style background service on
+  Windows. This is still an open design point — do not claim Windows
+  runs in the background until it is built and tested.
+
+## 3. Permission gate (R-021)
+
+The app asks for SMS permission and must NOT start working until the
+owner has granted ALL permissions, because it is very important that
+the app is always active.
+
+- The gate lives at the app entry point (`lib/main.dart`): the home
+  screen is `PermissionGate`, and `BankAccountsPage` is only mounted
+  after the gate passes.
+- Required permissions on Android: SMS (`Permission.sms`, which covers
+  both `READ_SMS` and `RECEIVE_SMS`) and notifications
+  (`Permission.notification`, Android 13 and later).
+- On Windows, SMS does not apply, so the gate only checks the
+  permissions that exist on the current platform. It never blocks
+  Windows forever waiting for an Android-only permission.
+- If a permission is denied, the gate shows a screen that explains why
+  it is needed and offers two actions: ask again, or open the system
+  settings. No SMS scanning, no sync and no background work starts
+  from the gate screen.
+- The gate checks the permissions again every time the app comes back
+  to the foreground, because the owner can revoke a permission in the
+  system settings at any time.
+
+## 4. What is NOT built yet
+
+- The Supabase upload worker (takes outbox entries, uploads them,
+  removes confirmed ones). Blocked on the new Supabase project
+  Paradise-Flutter, which needs a database password from the owner.
+- The Android foreground service and the notification sender.
+- Connectivity listening (detecting when the internet returns).
+- Windows autostart.
