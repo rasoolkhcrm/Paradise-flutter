@@ -25,7 +25,7 @@ Building
 
 - Flutter app skeleton (package name `paradise`, folders lib/sms, lib/accounting, lib/ui, lib/pages, test/, android/)
 - GitHub Actions release workflow (only Windows Portable x64 and Android APK ARMv8, version in filename)
-- Permission gate (R-021): gate code written in lib/main.dart and lib/permissions/permission_gate.dart, not yet compiled (no Flutter SDK on this VM)
+- Permission gate (R-021): gate code written in lib/main.dart and lib/permissions/permission_gate.dart, now checking all four permissions in the owner's order (Notifications, SMS, Ignore battery optimization, Auto start), not yet compiled (no Flutter SDK on this VM)
 - Sync outbox design (R-019): outbox model in lib/sync/sync_outbox.dart, Supabase upload worker not built yet
 - Background service (R-020): stub only in lib/background/background_service.dart, platform work not built yet
 
@@ -44,6 +44,7 @@ Create the new Supabase project Paradise-Flutter (region eu-central-1) — this 
 | Dark-theme hex values in the SMS port are approximations | Dark mode must be verified against the old Paradise styles before shipping | R-010 |
 | Background service not built yet | The app cannot stay alive in the background or send notifications until the Android foreground service is built | R-020 |
 | Sync upload worker not built yet | Outbox entries queue up but nothing uploads to Supabase until the worker and the new Supabase project exist | R-019 |
+| Auto-start cannot be verified by code | It is a manufacturer setting the owner must enable manually; the gate counts it only when the owner confirms it | R-021 |
 
 ## Waiting on the owner
 
@@ -60,5 +61,6 @@ Not runnable yet on this VM: the Flutter SDK is not installed here. Once it is: 
 
 Newest first, one short entry per session.
 
+- 2026-12-10 PØKI: Recorded the owner's exact four-permission list (Notifications, SMS, Ignore battery optimization, Auto start, in that order) in R-021, D-008 and the permission gate; auto-start is a manual manufacturer setting, counted only on the owner's confirmation.
 - 2026-12-10 PØKI: Recorded the owner's new requirements first (R-019 fully offline-first with auto-sync, R-020 background service and notifications, R-021 permission gate), added Phase 3 and D-008, and added the sync outbox design note, background service stub and permission gate in main.dart.
 - 2026-12-10 PØKI: Set up the documentation system for Paradise-Flutter and recorded the SMS engine port (104/104 tests passed) in REQUIREMENTS, DECISIONS and ROADMAP.
