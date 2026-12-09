@@ -10,6 +10,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:paradise/phase5/phase5_models.dart';
+import 'package:paradise/sync/photo_upload.dart';
 import 'package:paradise/ui/paradise_format.dart';
 import 'package:paradise/ui/paradise_theme.dart';
 
@@ -149,6 +150,69 @@ Widget phase5Money(int rial, {TextStyle? style}) {
 /// Jalali date chip text for a millis timestamp.
 String phase5Date(int millis) => formatJalaliDateMillis(millis);
 
+/// Shows one property photo from any source (D-030):
+/// - an http(s) URL (a signed display URL) loads directly;
+/// - a storage reference (`property-photos/...`) resolves to a
+///   short-lived signed URL through the `photo-url` Edge Function
+///   (cached in memory for the session);
+/// - an absolute path is a local file on this device;
+/// - anything else falls back to an asset, as before.
+class PropertyPhotoImage extends StatelessWidget {
+  const PropertyPhotoImage({
+    super.key,
+    required this.source,
+    required this.fit,
+  });
+
+  final String source;
+  final BoxFit fit;
+
+  @override
+  Widget build(BuildContext context) {
+    if (source.startsWith('http')) {
+      return Image.network(source, fit: fit);
+    }
+    if (PhotoService.isStorageReference(source)) {
+      return FutureBuilder<String>(
+        future: PhotoService.instance.signedUrl(source),
+        builder: (context, snapshot) {
+          if (snapshot.hasData) {
+            return Image.network(snapshot.data!, fit: fit);
+          }
+          if (snapshot.hasError) {
+            return const Center(
+              child: Icon(Icons.broken_image, size: 48),
+            );
+          }
+          return const Center(
+            child: SizedBox(
+              width: 24,
+              height: 24,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            ),
+          );
+        },
+      );
+    }
+    if (source.startsWith('/')) {
+      return Image.file(
+        File(source),
+        fit: fit,
+        errorBuilder: (context, error, stack) => const Center(
+          child: Icon(Icons.broken_image, size: 48),
+        ),
+      );
+    }
+    return Image.asset(
+      source,
+      fit: fit,
+      errorBuilder: (context, error, stack) => const Center(
+        child: Icon(Icons.broken_image, size: 48),
+      ),
+    );
+  }
+}
+
 /// A full-screen photo viewer with previous/next (old R-162).
 class PhotoViewerPage extends StatefulWidget {
   const PhotoViewerPage({
@@ -199,30 +263,12 @@ class _PhotoViewerPageState extends State<PhotoViewerPage> {
         itemCount: widget.photos.length,
         onPageChanged: (i) => setState(() => _index = i),
         itemBuilder: (context, i) {
-          final source = widget.photos[i];
-          final Widget image;
-          if (source.startsWith('http')) {
-            image = Image.network(source, fit: BoxFit.contain);
-          } else if (source.startsWith('/')) {
-            image = Image.file(
-              File(source),
+          return Center(
+            child: PropertyPhotoImage(
+              source: widget.photos[i],
               fit: BoxFit.contain,
-              errorBuilder: (context, error, stack) => const Center(
-                child:
-                    Icon(Icons.broken_image, color: Colors.white, size: 48),
-              ),
-            );
-          } else {
-            image = Image.asset(
-              source,
-              fit: BoxFit.contain,
-              errorBuilder: (context, error, stack) => const Center(
-                child:
-                    Icon(Icons.broken_image, color: Colors.white, size: 48),
-              ),
-            );
-          }
-          return Center(child: image);
+            ),
+          );
         },
       ),
     );
