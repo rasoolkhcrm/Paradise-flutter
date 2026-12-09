@@ -9,7 +9,7 @@ Updated by: PØKI (Muse)
 
 ## In one line
 
-Released: v0.1.0 is published on GitHub with exactly the two assets (Windows Portable x64 zip and Android APK ARMv8); the sync write path is live (Edge Function sync-ingest deployed and verified end-to-end), GitHub Actions secrets are set, the release signing key and versionCode check are in place, and Flutter 3.50.2 verifies the app on this VM: analyze 0 errors, test 110/110 passed.
+Released: v0.1.1 is published on GitHub with exactly the two assets (Windows Portable x64 zip and Android APK ARMv8). It fixes the v0.1.0 hang the owner reported: the app now opens offline immediately after the permission gate (no loading screen, no waiting for Supabase at startup) and connects to Supabase in the background with retry; the sync write path is live (Edge Function sync-ingest deployed and verified end-to-end), GitHub Actions secrets are set, the release signing key and versionCode check are in place, and Flutter 3.50.2 verifies the app on this VM: analyze 0 errors, test 113/113 passed.
 
 ## Current phase
 
@@ -35,6 +35,7 @@ Building
 - Flutter re-verified after all of the above on 2026-12-10: `flutter analyze --no-fatal-infos` 0 errors and 0 warnings, `flutter test` 110/110 passed (104 SMS/ledger tests + 6 new local-schema migration tests)
 
 - First release v0.1.0 (R-026): PUBLISHED 2026-12-10 — release https://github.com/rasoolkhcrm/Paradise-flutter/releases/tag/v0.1.0 with exactly two assets: paradise-0.1.0-windows-portable-x64.zip (12,631,087 bytes) and paradise-0.1.0-android-armv8.apk (18,982,513 bytes). Workflow run 48410573541: all three jobs succeeded (build-windows, build-android, release). The first attempt (run 48409376146) failed in the Windows job at "Set up Flutter" (`unzip: command not found`); fixed by adding Git usr/bin to PATH, tag recreated at the fixed commit.
+- Offline-open fix released as v0.1.1 (R-028, D-015): the owner reported on v0.1.0 that after confirming auto-start the app showed only a bare loading spinner forever. Cause verified in code: SupabaseBootstrap awaited Supabase.initialize() with no timeout and it hung on a slow/blocked network. The app now opens offline immediately (bootstrap shows the child on the first frame, no loading screen, no await at startup) and connects to Supabase in the background with retry backoff (5s, 15s, 30s, 60s, 120s) until it connects, then uploads the sync outbox; the retry timer is cancelled on dispose. SupabaseService keeps 8-second timeouts, the permission check has a 10-second timeout, the SMS re-scan has an 8-second timeout, and the duplicate "Open settings" button on the gate screen was removed. 3 new widget tests prove the child shows immediately with a hanging initialize and that a failing initialize is retried until it connects. Release v0.1.1 (pubspec 0.1.1+2, versionCode 2) published 2026-12-10 — see the release URL and workflow run in the session log.
 
 ## In progress
 
@@ -44,7 +45,7 @@ Building
 
 ## Next step (one clear action)
 
-Install the v0.1.0 APK over any previous install (or the Windows zip over the previous folder) to confirm the in-place upgrade works, then start the next phase: PIN authentication (R-014).
+Install the v0.1.1 APK over the v0.1.0 install (no uninstall) to confirm the hang is gone and the in-place upgrade works, then start the next phase: PIN authentication (R-014).
 
 ## Known problems and risks
 
@@ -58,6 +59,7 @@ Install the v0.1.0 APK over any previous install (or the Windows zip over the pr
 | Release signing key and passwords exist only as GitHub Actions secrets (and one local 0600 keystore file, gitignored) | If the secrets were deleted, no new APK could be signed with the same key and Android would refuse updates; never rotate the key (D-014) | R-027 |
 | First release build succeeded 2026-12-10 (run 48410573541) | Both builds and the release job passed; the two assets are published | R-005, R-026 |
 | Dastkhat font file not bundled yet | The app falls back to a default font until the font file is added | R-010 |
+| BUG (owner report 2026-12-10, v0.1.0): after confirming auto-start in the permission gate, the app showed only a bare loading spinner forever. Cause verified in code: `SupabaseBootstrap` awaited `Supabase.initialize()` with no timeout, and it can hang indefinitely on a slow/blocked network. FIXED in v0.1.1 (D-015): the app opens offline immediately with no loading screen and connects in the background with retry backoff (5s–120s), plus 8-second service timeouts, a 10-second permission-check timeout, an 8-second SMS re-scan timeout, and the duplicate settings button removed | Fixed in v0.1.1 — install it over v0.1.0 (no uninstall) to confirm on the phone | R-019, R-021, R-028 |
 | Dark-theme hex values in the SMS port are approximations | Dark mode must be verified against the old Paradise styles before shipping | R-010 |
 | Background service not built yet | The app cannot stay alive in the background or send notifications until the Android foreground service is built | R-020 |
 | Auto-start cannot be verified by code | It is a manufacturer setting the owner must enable manually; the gate counts it only when the owner confirms it | R-021 |
@@ -70,7 +72,7 @@ Questions or approvals I need to give before work can continue.
 
 ## How to run / test right now
 
-Flutter SDK 3.50.2 is installed on this VM at ~/flutter (run it with `TAR_OPTIONS="--no-same-owner"` set, because the shell runs as root). `flutter analyze --no-fatal-infos` (0 errors, 0 warnings), `flutter test` (110/110 passed), then `flutter run -d windows` or `flutter run -d android` (Android needs the Android SDK, not installed here). Pure Dart logic tests: `dart test test/` with the Dart SDK at ~/dart-sdk-full.
+Flutter SDK 3.50.2 is installed on this VM at ~/flutter (run it with `TAR_OPTIONS="--no-same-owner"` set, because the shell runs as root). `flutter analyze --no-fatal-infos` (0 errors, 0 warnings), `flutter test` (113/113 passed, including 3 new Supabase bootstrap timeout/retry tests), then `flutter run -d windows` or `flutter run -d android` (Android needs the Android SDK, not installed here). Pure Dart logic tests: `dart test test/` with the Dart SDK at ~/dart-sdk-full.
 
 ## Session log
 
