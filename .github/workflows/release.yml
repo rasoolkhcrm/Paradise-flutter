@@ -2,7 +2,15 @@
 #
 # CHANGING THIS WORKFLOW NEEDS OWNER APPROVAL per AGENTS.md
 # (section 5). This initial version was approved by the owner in
-# chat on 2026-12-10 (see DECISIONS.md D-006).
+# chat on 2026-12-10 (see DECISIONS.md D-006). The 2026-12-10 update
+# (Supabase --dart-define values from Actions secrets, Flutter
+# 3.50.2, Android/Windows runners, release signing key and the
+# versionCode check) was approved by the owner in chat on 2026-12-10
+# ("continue", see DECISIONS.md D-013 and D-014).
+#
+# Supabase values come from the SUPABASE_URL and SUPABASE_ANON_KEY
+# Actions secrets and are passed as --dart-define values. The secrets
+# are never printed and never committed; the repo is public (D-011).
 #
 # Runs only when a version tag (v*) is pushed. It builds exactly two
 # release assets — a Windows portable zip and an Android ARMv8 APK —
@@ -26,14 +34,27 @@ jobs:
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.27.0'
+          flutter-version: '3.50.2'
           channel: stable
 
       - name: Install dependencies
         run: flutter pub get
 
+      - name: Read version from pubspec.yaml
+        shell: pwsh
+        run: |
+          $line = (Get-Content pubspec.yaml | Where-Object { $_ -match '^version:' }) -replace 'version:\s*',''
+          $name, $code = $line -split '\+'
+          "VERSION_NAME=$name" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "VERSION_CODE=$code" | Out-File -FilePath $env:GITHUB_ENV -Append
+          $tagVersion = $env:GITHUB_REF_NAME -replace '^v', ''
+          if ($name -ne $tagVersion) {
+            Write-Error "pubspec version $name does not match tag $tagVersion"
+            exit 1
+          }
+
       - name: Build Windows (release)
-        run: flutter build windows --release
+        run: flutter build windows --release --build-name=${{ env.VERSION_NAME }} --build-number=${{ env.VERSION_CODE }} --dart-define=SUPABASE_URL=${{ secrets.SUPABASE_URL }} --dart-define=SUPABASE_ANON_KEY=${{ secrets.SUPABASE_ANON_KEY }}
 
       - name: Package portable zip
         shell: pwsh
@@ -54,18 +75,58 @@ jobs:
     steps:
       - name: Check out
         uses: actions/checkout@v4
+        with:
+          # Full history: the versionCode check below compares with the
+          # previous release tag.
+          fetch-depth: 0
+
+      - name: Check versionCode increased vs previous tag
+        run: |
+          set -e
+          current_name=$(grep '^version:' pubspec.yaml | sed 's/version: *//')
+          current_code="${current_name##*+}"
+          current_ver="${current_name%%+*}"
+          echo "VERSION_NAME=$current_ver" >> "$GITHUB_ENV"
+          echo "VERSION_CODE=$current_code" >> "$GITHUB_ENV"
+          tag_version="${GITHUB_REF_NAME#v}"
+          if [ "$current_ver" != "$tag_version" ]; then
+            echo "pubspec version $current_ver does not match tag $tag_version"
+            exit 1
+          fi
+          prev_tag=$(git tag --sort=-v:refname | grep -v "^${GITHUB_REF_NAME}$" | head -n 1 || true)
+          if [ -z "$prev_tag" ]; then
+            echo "No previous tag; first release, versionCode $current_code accepted."
+            exit 0
+          fi
+          prev_name=$(git show "$prev_tag:pubspec.yaml" | grep '^version:' | sed 's/version: *//')
+          prev_code="${prev_name##*+}"
+          echo "Previous tag $prev_tag had versionCode $prev_code; this release has $current_code."
+          if [ "$current_code" -le "$prev_code" ]; then
+            echo "versionCode did not increase vs $prev_tag ($prev_code -> $current_code). Bump the build number in pubspec.yaml (R-027)."
+            exit 1
+          fi
+
+      - name: Restore release keystore
+        run: |
+          echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 -d > android/app/paradise-release.keystore
+          cat > android/key.properties <<EOF
+          storePassword=${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          keyPassword=${{ secrets.ANDROID_KEY_PASSWORD }}
+          keyAlias=${{ secrets.ANDROID_KEY_ALIAS }}
+          storeFile=paradise-release.keystore
+          EOF
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.27.0'
+          flutter-version: '3.50.2'
           channel: stable
 
       - name: Install dependencies
         run: flutter pub get
 
       - name: Build Android APK (release, ARMv8 only)
-        run: flutter build apk --release --target-platform android-arm64
+        run: flutter build apk --release --target-platform android-arm64 --build-name=${{ env.VERSION_NAME }} --build-number=${{ env.VERSION_CODE }} --dart-define=SUPABASE_URL=${{ secrets.SUPABASE_URL }} --dart-define=SUPABASE_ANON_KEY=${{ secrets.SUPABASE_ANON_KEY }}
 
       - name: Rename APK
         run: |
