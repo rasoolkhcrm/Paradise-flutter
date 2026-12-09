@@ -18,16 +18,17 @@ The single owner of Paradise: a real estate manager who tracks properties, trans
 
 ## Current status
 
-The live status is in `STATUS.md`. In one line: Building — documentation system done, SMS engine logic ported and tested, Flutter skeleton and release workflow in progress.
+The live status is in `STATUS.md`. In one line: Building — documentation system done, SMS engine logic ported and tested, Supabase project and core schema created, Supabase wired into the app, Flutter compile in progress.
 
 ## How to run it
 
 You need the Flutter SDK installed. (Note: the Flutter SDK was not installed on the VM used to set up this project, so the app has not been built or run yet.)
 
 1. Install the Flutter SDK and make sure `flutter doctor` reports no blocking problems.
-2. Run `flutter pub get` to install dependencies.
-3. Run `flutter run` to start the app. Use `flutter run -d windows` on Windows or `flutter run -d android` on Android.
-4. To run the pure Dart logic tests only (no Flutter SDK needed beyond the Dart SDK): `dart test test/`.
+2. Copy `.env.example` to `.env` and fill in the real Supabase URL and anon key of the Paradise-Flutter project. Never commit the real `.env` file. In CI, the same two values come from the GitHub Actions secrets `SUPABASE_URL` and `SUPABASE_ANON_KEY` as `--dart-define` values.
+3. Run `flutter pub get` to install dependencies.
+4. Run `flutter run` to start the app. Use `flutter run -d windows` on Windows or `flutter run -d android` on Android.
+5. To run the pure Dart logic tests only (no Flutter SDK needed beyond the Dart SDK): `dart test test/`.
 
 ## Project structure
 
@@ -45,8 +46,13 @@ Paradise-flutter/
 ├── lib/             Dart source code
 │   ├── sms/         SMS parsing and bank detection
 │   ├── accounting/  Ledger, accounts and money rules
+│   ├── supabase/    Supabase client, bootstrap after the permission gate, outbox upload
+│   ├── sync/        Sync outbox queue model
+│   ├── background/  Background service (stub)
+│   ├── permissions/ Permission gate (four permissions, in order)
 │   ├── ui/          Theme, formatting and shared widgets
 │   └── pages/       App screens
+├── supabase/migrations/  Database migrations for the new Paradise-Flutter project
 ├── test/            Dart tests (SMS engine, ledger)
 ├── android/         Android app code, including the SMS channel
 └── .github/workflows/  GitHub Actions release workflow
