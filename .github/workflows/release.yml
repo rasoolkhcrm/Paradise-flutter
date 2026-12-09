@@ -31,6 +31,23 @@ jobs:
       - name: Check out
         uses: actions/checkout@v4
 
+      - name: Make unzip available
+        # flutter-action's setup script unzips the 1.74 GB Flutter SDK
+        # with `unzip`, but the Git Bash on windows-latest runners does
+        # not have it on PATH. Git for Windows ships unzip.exe in its
+        # usr/bin folder, so add that folder to PATH first. Without
+        # this step the run fails with "unzip: command not found"
+        # (exit 127) — seen on the first v0.1.0 run, 2026-12-10.
+        shell: pwsh
+        run: |
+          $gitUsrBin = 'C:\Program Files\Git\usr\bin'
+          if (Test-Path "$gitUsrBin\unzip.exe") {
+            $gitUsrBin | Out-File -FilePath $env:GITHUB_PATH -Append
+          } else {
+            Write-Error "unzip.exe not found in $gitUsrBin"
+            exit 1
+          }
+
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:
