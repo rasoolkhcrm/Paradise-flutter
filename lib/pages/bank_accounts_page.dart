@@ -101,6 +101,8 @@ import '../sms/sms_service.dart';
 import '../ui/paradise_format.dart';
 import '../ui/paradise_theme.dart';
 import '../ui/widgets/paradise_widgets.dart';
+import 'package:paradise/pages/settings_page.dart';
+
 import 'account_history_page.dart';
 
 /// Result of the minimal Paradise reason sheet (R-088/R-118).
@@ -988,7 +990,24 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
     return Directionality(
       textDirection: isFa ? TextDirection.rtl : TextDirection.ltr,
       child: Scaffold(
-        appBar: AppBar(title: const Text('حساب‌های بانکی'), centerTitle: true),
+        appBar: AppBar(
+          title: const Text('حساب‌های بانکی'),
+          centerTitle: true,
+          actions: [
+            // Settings (R-014): PIN change lives there.
+            IconButton(
+              icon: const Icon(Icons.settings_outlined),
+              tooltip: 'تنظیمات',
+              onPressed: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => const SettingsPage(),
+                  ),
+                );
+              },
+            ),
+          ],
+        ),
         body: _buildBody(),
       ),
     );
