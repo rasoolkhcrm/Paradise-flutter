@@ -3,9 +3,14 @@
 // All Phase 5 records live on the device in SharedPreferences JSON
 // lists, through the same [LedgerBackend] seam the ledger uses, so
 // the store is unit-tested with [MemoryLedgerBackend] and the app
-// works fully offline. Every write also belongs in the sync outbox
-// (Phase 6 wires the new entities into sync-ingest; until then the
-// records are local-only and the store says so in its docs).
+// works fully offline. Every write is also handed to the sync outbox
+// through the optional [Phase5Store.onSyncEnqueue] hook (R-017,
+// D-029): the caller upserts the entry into the shared outbox and
+// notifies the upload scheduler, so the change uploads
+// automatically when online and waits in the durable queue when
+// offline. A delete enqueues two entries — the trash audit row and
+// the removal of the server row — so the other device sees the
+// deletion too.
 //
 // Deletion rule (old R-047): nothing is deleted outright. A delete
 // moves the record into the trash list with its data and a reason;
@@ -15,11 +20,38 @@ library;
 
 import 'package:paradise/accounting/storage.dart';
 import 'package:paradise/phase5/phase5_models.dart';
+import 'package:paradise/sync/phase5_sync.dart';
+import 'package:paradise/sync/sync_outbox.dart';
 
 class Phase5Store {
-  Phase5Store(this.backend);
+  /// [onSyncEnqueue] is called with the outbox entry for every
+  /// successful local change (R-017, D-029): the caller upserts the
+  /// entry into the shared sync outbox and notifies the upload
+  /// scheduler, so the change uploads automatically when online and
+  /// waits in the durable queue when offline. Null in tests and
+  /// anywhere sync is not wired; the store works fully offline
+  /// either way. The hook never throws into the store: a failing
+  /// hook is swallowed, so a sync problem can never lose a local
+  /// write (the next snapshot re-enqueue rebuilds the queue).
+  Phase5Store(this.backend, {this.onSyncEnqueue});
 
   final LedgerBackend backend;
+  final void Function(OutboxEntry entry)? onSyncEnqueue;
+
+  /// Hands one entry to the sync hook. Never throws.
+  void _enqueue(OutboxEntry entry) {
+    try {
+      onSyncEnqueue?.call(entry);
+    } catch (_) {
+      // A sync problem must never lose a local write.
+    }
+  }
+
+  void _enqueueAll(List<OutboxEntry> entries) {
+    for (final entry in entries) {
+      _enqueue(entry);
+    }
+  }
 
   static const String propertiesKey = 'phase5_properties';
   static const String peopleKey = 'phase5_people';
@@ -63,7 +95,9 @@ class Phase5Store {
     } else {
       files.add(file);
     }
-    return saveProperties(files);
+    final saved = await saveProperties(files);
+    if (saved) _enqueue(propertySyncEntry(file));
+    return saved;
   }
 
   // -- people ----------------------------------------------------------
@@ -84,7 +118,9 @@ class Phase5Store {
     } else {
       people.add(person);
     }
-    return savePeople(people);
+    final saved = await savePeople(people);
+    if (saved) _enqueue(personSyncEntry(person));
+    return saved;
   }
 
   // -- deals -----------------------------------------------------------
@@ -105,7 +141,9 @@ class Phase5Store {
     } else {
       deals.add(deal);
     }
-    return saveDeals(deals);
+    final saved = await saveDeals(deals);
+    if (saved) _enqueue(dealSyncEntry(deal));
+    return saved;
   }
 
   // -- obligations ------------------------------------------------------
@@ -129,7 +167,9 @@ class Phase5Store {
     } else {
       obligations.add(obligation);
     }
-    return saveObligations(obligations);
+    final saved = await saveObligations(obligations);
+    if (saved) _enqueue(obligationSyncEntry(obligation));
+    return saved;
   }
 
   // -- personal assets --------------------------------------------------
@@ -150,7 +190,9 @@ class Phase5Store {
     } else {
       assets.add(asset);
     }
-    return saveAssets(assets);
+    final saved = await saveAssets(assets);
+    if (saved) _enqueue(personalAssetSyncEntry(asset));
+    return saved;
   }
 
   // -- journal ----------------------------------------------------------
@@ -169,7 +211,9 @@ class Phase5Store {
     if (!entry.isBalanced) return false;
     final entries = await loadJournal();
     entries.add(entry);
-    return saveJournal(entries);
+    final saved = await saveJournal(entries);
+    if (saved) _enqueue(journalEntrySyncEntry(entry));
+    return saved;
   }
 
   // -- reminders --------------------------------------------------------
@@ -203,67 +247,114 @@ class Phase5Store {
     return _save(trashKey, trash.map((t) => t.toJson()).toList());
   }
 
-  Future<bool> moveToTrash(
+  /// Moves a record into trash and returns the created trash
+  /// record, or null when the trash could not be saved.
+  Future<TrashRecord?> moveToTrash(
     String kind,
     String entityId,
     Map<String, dynamic> data,
     String reason,
   ) async {
     final trash = await loadTrash();
-    trash.add(
-      TrashRecord(
-        id: newPhase5Id('trash'),
-        kind: kind,
-        entityId: entityId,
-        data: data,
-        deletedAtMillis: DateTime.now().millisecondsSinceEpoch,
-        reason: reason,
-      ),
+    final record = TrashRecord(
+      id: newPhase5Id('trash'),
+      kind: kind,
+      entityId: entityId,
+      data: data,
+      deletedAtMillis: DateTime.now().millisecondsSinceEpoch,
+      reason: reason,
     );
-    return saveTrash(trash);
+    trash.add(record);
+    if (!await saveTrash(trash)) return null;
+    return record;
   }
 
   /// Deletes a property by moving it to trash (never outright).
+  /// The deletion syncs as two outbox entries: the trash audit row
+  /// and the removal of the server row (D-029).
   Future<bool> deleteProperty(PropertyFile file, String reason) async {
     final files = await loadProperties();
     files.removeWhere((f) => f.id == file.id);
     if (!await saveProperties(files)) return false;
-    return moveToTrash('property', file.id, file.toJson(), reason);
+    final record = await moveToTrash(
+      'property',
+      file.id,
+      file.toJson(),
+      reason,
+    );
+    if (record == null) return false;
+    _enqueueAll(deleteEntriesForTrash(record));
+    return true;
   }
 
   Future<bool> deletePerson(Person person, String reason) async {
     final people = await loadPeople();
     people.removeWhere((p) => p.id == person.id);
     if (!await savePeople(people)) return false;
-    return moveToTrash('person', person.id, person.toJson(), reason);
+    final record = await moveToTrash(
+      'person',
+      person.id,
+      person.toJson(),
+      reason,
+    );
+    if (record == null) return false;
+    _enqueueAll(deleteEntriesForTrash(record));
+    return true;
   }
 
   Future<bool> deleteDeal(Deal deal, String reason) async {
     final deals = await loadDeals();
     deals.removeWhere((d) => d.id == deal.id);
     if (!await saveDeals(deals)) return false;
-    return moveToTrash('deal', deal.id, deal.toJson(), reason);
+    final record = await moveToTrash('deal', deal.id, deal.toJson(), reason);
+    if (record == null) return false;
+    _enqueueAll(deleteEntriesForTrash(record));
+    return true;
   }
 
   Future<bool> deleteObligation(Obligation obligation, String reason) async {
     final obligations = await loadObligations();
     obligations.removeWhere((o) => o.id == obligation.id);
     if (!await saveObligations(obligations)) return false;
-    return moveToTrash('obligation', obligation.id, obligation.toJson(), reason);
+    final record = await moveToTrash(
+      'obligation',
+      obligation.id,
+      obligation.toJson(),
+      reason,
+    );
+    if (record == null) return false;
+    _enqueueAll(deleteEntriesForTrash(record));
+    return true;
   }
 
   Future<bool> deleteAsset(PersonalAsset asset, String reason) async {
     final assets = await loadAssets();
     assets.removeWhere((a) => a.id == asset.id);
     if (!await saveAssets(assets)) return false;
-    return moveToTrash('asset', asset.id, asset.toJson(), reason);
+    final record = await moveToTrash(
+      'asset',
+      asset.id,
+      asset.toJson(),
+      reason,
+    );
+    if (record == null) return false;
+    _enqueueAll(deleteEntriesForTrash(record));
+    return true;
   }
 
   Future<bool> deleteJournalEntry(JournalEntry entry, String reason) async {
     final entries = await loadJournal();
     entries.removeWhere((e) => e.id == entry.id);
     if (!await saveJournal(entries)) return false;
-    return moveToTrash('journal', entry.id, entry.toJson(), reason);
+    final record = await moveToTrash(
+      'journal',
+      entry.id,
+      entry.toJson(),
+      reason,
+    );
+    if (record == null) return false;
+    _enqueueAll(deleteEntriesForTrash(record));
+    return true;
   }
 
   /// Restores a trashed record into its list and removes it from
@@ -299,6 +390,10 @@ class Phase5Store {
         break;
     }
     if (!restored) return false;
+    // A restore syncs too: the upsert above already enqueued the
+    // record through the store hook; only the removal of the
+    // server trash row is left to enqueue (D-029).
+    _enqueue(deleteSyncEntry('phase5_trash', record.id));
     trash.removeAt(index);
     return saveTrash(trash);
   }
@@ -310,7 +405,8 @@ class Phase5Store {
   }
 
   /// Permanently purges trash older than one month (old R-047).
-  /// Returns how many records were purged.
+  /// Returns how many records were purged. Purged rows also leave
+  /// the server trash table, through delete entries (D-029).
   Future<int> purgeExpired({int? nowMillis}) async {
     final now = nowMillis ?? DateTime.now().millisecondsSinceEpoch;
     final trash = await loadTrash();
@@ -319,7 +415,13 @@ class Phase5Store {
         .toList();
     final purged = trash.length - kept.length;
     if (purged > 0) {
+      final purgedRecords = trash
+          .where((t) => trashIsPurgeable(t.deletedAtMillis, now))
+          .toList();
       await saveTrash(kept);
+      for (final record in purgedRecords) {
+        _enqueue(deleteSyncEntry('phase5_trash', record.id));
+      }
     }
     return purged;
   }
