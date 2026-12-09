@@ -204,3 +204,51 @@ This file records the important technical and design decisions, with the reasons
 - Reason: A foreground service is the Android-sanctioned way to stay alive; the owner needs the app always active so no bank SMS is missed. Building a background Flutter engine (a second engine, plugin registration, background isolate lifecycle) is a bigger step with its own failure modes, and the inbox re-scan already guarantees no SMS is ever lost — so the service ships now with the limit stated, instead of the app having no background presence at all.
 - Alternatives considered: flutter_foreground_task plugin (rejected: a dependency for what ~150 lines of Kotlin do directly, with the same engine limitation); a background Flutter engine in this phase (rejected: bigger scope, and the re-scan already covers the loss case); no service, only the re-scan (rejected: the owner asked for the app to always run in the background).
 - Related requirements: R-020, R-021
+
+### D-023: Phase 5 sync write path — sync-ingest extended, payload builders ready, app sync wiring is Phase 6
+- Date: 2026-12-10
+- Status: Active
+- Decision: The sync-ingest Edge Function (D-012) now also accepts the Phase 5 entities — property, person, deal, obligation, personal_asset, journal_entry, trash_record — upserted by id in dependency order after the same strict whole-request validation. A journal entry must be a balanced double-entry (debits equal credits, both positive, every line one-sided) and a deal's property_id / an obligation's or journal entry's deal_id must exist in the database or the same batch, or the whole request is rejected with 400. Migration `20261210000003_phase5.sql` created the seven tables (RLS enabled, no permissive policies) and was applied to the new project only; sync-ingest v3 was deployed and verified end-to-end (valid property + balanced journal applied 2; unbalanced journal 400; deal with unknown property 400; test rows deleted, tables empty again). The Dart payload builders (`lib/sync/phase5_payloads.dart`) produce the exact shapes the function accepts, with stable uuids (D-019) and ISO-8601 UTC dates. The app itself does NOT yet enqueue Phase 5 rows into the sync outbox — that wiring is Phase 6 (R-017); until then Phase 5 records are local-only and the app's docs say so.
+- Reason: The tables and the write path must exist before Phase 6 can sync them, and validating them now proves the shapes; wiring the outbox in this phase would have doubled its scope. Local-first is the honest interim state.
+- Alternatives considered: Permissive RLS policies so the client writes directly (rejected: same reason as D-010/D-012); a second Edge Function for Phase 5 (rejected: one write path is easier to audit than two).
+- Related requirements: R-015, R-016, R-017, R-023
+
+### D-024: Property location by coordinates fields, not a full map SDK
+- Date: 2026-12-10
+- Status: Active
+- Decision: A property's location is stored as latitude/longitude typed into two optional coordinate fields in the form. No map library (flutter_map / google_maps_flutter) is bundled and no online tile service is used. The form says so plainly. The old requirement (old R-041: pick by tapping a point on a map) is therefore only partly rebuilt: the coordinates are stored the same way, but the tap-on-map picker is not.
+- Reason: A map SDK would add a heavy dependency and an online tile service to an offline-first app, for a field the owner rarely needs on the phone; coordinates cover the data model and a picker can be added later without a migration.
+- Alternatives considered: flutter_map with OpenStreetMap tiles (rejected for now: online tiles + a new dependency for one optional field); a "pick on map" web view (rejected: same online dependency).
+- Related requirements: old R-041, R-015
+
+### D-025: Live TGJU prices from the call1.tgju.org feed, best-effort with purchase-price fallback
+- Date: 2026-12-10
+- Status: Active
+- Decision: Live prices for dollar, gold (geram18) and coins (sekee/sekeb/nim/rob) come from the TGJU JSON feed at https://call1.tgju.org/ajax.json — the same feed tgju.org itself loads. The fetch has an 8-second timeout; any failure returns null and the asset value falls back to its stored purchase price, so the app still works fully offline. Prices are stored verbatim from the provider with source ("TGJU") and retrieval time, never recomputed or substituted (old R-006). The feed is undocumented: if TGJU changes it, the fetch fails loudly (null) and the fallback applies.
+- Reason: TGJU publishes no documented public API; the ajax.json feed is the feed the site itself uses and was verified live on 2026-12-10 (dollar, geram18, sekee, sekeb, nim, rob all present with Rial prices and timestamps). A third-party wrapper API would add a dependency on a service the owner does not control.
+- Alternatives considered: The api.tgju.org v1 endpoint (rejected: it returned 500 from this VM); a third-party TGJU wrapper (rejected: extra dependency, same data).
+- Related requirements: old R-036, R-067, R-006
+
+### D-026: Dastkhat font bundled (Regular + Bold, SIL OFL 1.1, v1.220)
+- Date: 2026-12-10
+- Status: Active
+- Decision: The Dastkhat font file is now bundled: `assets/fonts/Dastkhat-Regular.ttf` and `Dastkhat-Bold.ttf` from the dastyar-io/dastkhat-font release v1.220, with its `OFL.txt` licence beside them, wired into pubspec.yaml under the `Dastkhat` family (the theme already named that family). Only the two static weights are bundled, not the 35 MB full release.
+- Reason: The old app used Dastkhat (old R-210) and the theme already referenced the family name with a platform fallback; bundling the real files finally makes the font load.
+- Alternatives considered: The variable font file (rejected: Flutter's variable-font weight handling is limited; two static weights are predictable); leaving the fallback (rejected: the owner asked for Dastkhat).
+- Related requirements: R-010, old R-210
+
+### D-027: Property photos stay on the device for now; Storage upload is Phase 6
+- Date: 2026-12-10
+- Status: Active
+- Decision: Property photos are picked with image_picker, checked by magic bytes (JPEG/PNG/WebP only, old R-136), copied into the app-data directory and shown in a full-screen viewer. They are NOT yet uploaded to Supabase Storage. The private bucket `property-photos` was created in the new project, but Storage objects are RLS-protected and the anon key cannot write them: an upload needs a service_role write path (an Edge Function endpoint or signed upload URLs), which is Phase 6 work. The old rule (old R-040: a photo added offline stays on the phone and uploads when back online) is therefore half done — the offline half works, the upload half does not yet.
+- Reason: Shipping a client-side upload with the anon key would need a permissive Storage policy, which the project forbids (D-010/D-012). The correct path is a server-side one, and it belongs with the Phase 6 sync work.
+- Alternatives considered: A public Storage policy for the bucket (rejected: anyone with the anon key could write to it); uploading with the anon key and an open policy (rejected for the same reason).
+- Related requirements: old R-040, R-015, R-017
+
+### D-028: Home shell with five bottom-navigation tabs
+- Date: 2026-12-10
+- Status: Active
+- Decision: After the PIN, the app opens on `HomeShell` (lib/pages/home_shell.dart): five bottom-navigation tabs — Home (dashboard) / Assets / Files / Obligations / More (old R-201). Property files live only in the Files tab (old R-205). The bank accounts page is reached from the Assets tab; people, deals, accounting/reports, trash and settings live under More. The dashboard is the new home: total wealth hero, per-account balances, latest deposit/withdrawal, assets summary, recent activity, needs-action and reminders cards (old R-030, R-174, R-196, R-167). No asset-value trend chart (old R-203: removed entirely) and only the hero keeps the brand gradient (old R-204).
+- Reason: The old app's five-tab navigation is the structure the owner already approved; the previous home (bank accounts page alone) had no dashboard at all.
+- Alternatives considered: Keep the bank accounts page as home (rejected: no dashboard, no navigation to the new modules).
+- Related requirements: R-015, R-016, old R-201, R-205
