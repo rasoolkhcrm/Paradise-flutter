@@ -18,7 +18,7 @@ The single owner of Paradise: a real estate manager who tracks properties, trans
 
 ## Current status
 
-The live status is in `STATUS.md`. In one line: Building — documentation system done, SMS engine logic ported and tested, Supabase project and core schema created, Supabase wired into the app, Phase 3 (persistent sync outbox, automatic upload trigger, background service, notifications) done, Phase 4 (PIN authentication) done, Phase 5 (Properties / Transactions / Accounting) done, Phase 6 (Sync + Sharing) done, v0.2.0 in release, v0.3.0 next.
+The live status is in `STATUS.md`. In one line: Building — documentation system done, SMS engine logic ported and tested, Supabase project and core schema created, Supabase wired into the app, Phase 3 (persistent sync outbox, automatic upload trigger, background service, notifications) done, Phase 4 (PIN authentication) done, Phase 5 (Properties / Transactions / Accounting) done, Phase 6 (Sync + Sharing) done, v0.3.0 in release.
 
 ## How to run it
 
