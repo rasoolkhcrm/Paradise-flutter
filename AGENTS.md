@@ -103,10 +103,17 @@ Before the session ends, or when I say I'm stopping or switching assistants:
 - Folder layout:
   - `lib/sms/` — SMS parsing and bank detection (pure Dart, no Flutter imports)
   - `lib/accounting/` — ledger, bank accounts, money rules (pure Dart)
+  - `lib/supabase/` — Supabase client, bootstrap after the permission gate, outbox upload
+  - `lib/sync/` — sync outbox queue model (pure Dart)
+  - `lib/background/` — background service (stub, Planned)
+  - `lib/permissions/` — permission gate (four permissions, in order)
   - `lib/ui/` — theme, money/date formatting, shared widgets
   - `lib/pages/` — app screens
+  - `supabase/migrations/` — database migrations for the new Paradise-Flutter project only
   - `test/` — Dart tests for the pure logic
   - `android/` — Android app code, including the native SMS channel (`paradise/android/sms`)
+- Supabase rule: the project URL and anon key live only in the local `.env` file or in `--dart-define` values (GitHub Actions secrets in CI). Never commit a real key. Row Level Security is on for every table and there are no permissive policies — do not add a public policy to make an upload work (see D-010).
+- Public repo rule (D-011): the repo is PUBLIC, so no real secret may ever be committed — no anon key, service key, DB password or token. Check every file for secrets before every push; only `.env.example` with fake values may be committed.
 - How to run: `flutter pub get`, then `flutter run -d windows` on Windows or `flutter run -d android` on Android.
 - How to test: `dart test test/` for pure Dart logic (SMS parser, ledger, formatting). `flutter test` for widget tests. Note: `flutter test` needs a Flutter SDK, which was not installed on the setup VM.
 - Money rule (binding): store all money as Rial, as a whole number (bigint in the database). 1 Toman = 10 Rial. Display money in Toman, dividing by 10 and truncating toward zero — never round. Display values must never feed back into calculations.
