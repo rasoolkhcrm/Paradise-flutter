@@ -38,11 +38,11 @@ Goal: The app works fully offline, syncs itself when online, stays alive in the 
 - [x] Record the requirements (R-019, R-020, R-021) and the design decision (D-008)
 - [x] Design note for the sync outbox and background service (docs/SYNC_AND_BACKGROUND.md)
 - [x] Permission gate in the app entry point: no SMS scanning or sync starts before all required permissions are granted (R-021)
-- [ ] Sync outbox: local writes queue up offline and upload automatically on reconnect, with no manual sync button (R-019, R-008) — write path deployed and verified end-to-end 2026-12-10 (Edge Function sync-ingest, D-012); the automatic upload trigger and the persistent on-disk outbox are still missing (the queue is still in-memory)
+- [x] Sync outbox: local writes queue up offline and upload automatically on reconnect, with no manual sync button (R-019, R-008) — write path deployed and verified end-to-end 2026-12-10 (Edge Function sync-ingest, D-012); persistent on-disk outbox (SharedPreferences, survives restart and upgrade) and automatic upload trigger (on connect, on connectivity regain, on local change while online) built 2026-12-10 (D-019); payloads built by the real Dart builders verified live end-to-end the same day (applied 2, re-send skipped, invalid 400, test rows deleted); `flutter analyze --no-fatal-infos` 0 errors, `flutter test` 158/158 passed
 - [x] App opens offline immediately and connects in the background with retry (R-028, D-015) — fixed 2026-12-10 in v0.1.1: bootstrap shows the child on the first frame with no loading screen, background connect retries with backoff (5s, 15s, 30s, 60s, 120s) until it connects and then uploads the outbox; 3 new widget tests prove it
 - [x] Auto-start confirmation persists across restarts (R-030, D-017) — fixed 2026-12-10 in v0.1.2: stored in SharedPreferences under `autostart_confirmed`; 2 new widget tests prove a persisted confirmation opens the app at once; the gate body is scrollable now (the fixed Column overflowed by 29 px on a short screen)
-- [ ] Background/foreground service on Android so the app always runs and sends notifications (R-020)
-- [ ] Notifications for new bank transactions and sync problems (R-020)
+- [x] Background/foreground service on Android so the app always runs and sends notifications (R-020) — built 2026-12-10 (D-021): native foreground service with persistent notification, START_STICKY, boot restart, started only after the permission gate passes. Honest limit: it keeps the process alive but hosts no background Flutter engine yet — SMS received while the process is dead are applied by the inbox re-scan, never lost
+- [x] Notifications for new bank transactions and sync problems (R-020) — built 2026-12-10 (D-020): bank name + direction only, never an amount; sync-problem notification when an entry reaches 3 failed attempts
 
 ### Phase 4: Auth / PIN
 Goal: The app opens only with the owner's PIN.
@@ -71,6 +71,7 @@ Goal: First release of Paradise-Flutter.
 - [x] Release v0.1.0 with only two artifacts: Windows Portable x64 and Android APK ARMv8 (R-005, R-026) — published 2026-12-10, run 48410573541
 - [x] Release v0.1.1 with only two artifacts: Windows Portable x64 and Android APK ARMv8 (R-005, R-028) — fixes the post-permission-gate hang; versionCode 2 (pubspec 0.1.1+2); published 2026-12-10, run 48414979429
 - [x] Release v0.1.2 with only two artifacts: Windows Portable x64 and Android APK ARMv8 (R-005, R-029, R-030) — fixes the empty bank accounts page on a fresh install (automatic sender discovery) and the gate asking for auto-start on every launch (persisted confirmation); versionCode 3 (pubspec 0.1.2+3); published 2026-12-10, run 48418631794
+- [ ] Release v0.1.3 with only two artifacts: Windows Portable x64 and Android APK ARMv8 (R-005, R-019, R-020) — Phase 3: persistent sync outbox, automatic upload trigger, background/foreground service and notifications; versionCode 4 (pubspec 0.1.3+4)
 
 ## Ideas parking lot
 
