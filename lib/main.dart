@@ -12,6 +12,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
+import 'package:paradise/auth/pin_lock.dart';
 import 'package:paradise/notifications/paradise_notifications.dart';
 import 'package:paradise/pages/bank_accounts_page.dart';
 import 'package:paradise/permissions/permission_gate.dart';
@@ -80,16 +81,23 @@ class ParadiseApp extends StatelessWidget {
       // Permission gate (R-021, D-008): the app must NOT start working
       // until the owner has granted ALL permissions. BankAccountsPage
       // — and its SMS scanning — is only mounted after the gate passes.
-      // Supabase is initialized inside the gate (D-009), so no sync
-      // ever starts before all permissions are granted. The shared
-      // persistent outbox is handed to the bootstrap, so the queued
-      // changes upload at the first opportunity after the background
-      // connect succeeds (R-019). Not const: the shared outbox is
-      // read at build time, after main() loaded it.
+      // PIN lock (R-014, D-022): after the gate, the owner sets or
+      // enters the PIN before anything else mounts. Supabase is
+      // initialized inside the gate (D-009), so no sync ever starts
+      // before all permissions are granted — and no sync, SMS scan
+      // or background service starts before the PIN is entered,
+      // because SupabaseBootstrap and the service start live behind
+      // the PIN lock. The shared persistent outbox is handed to the
+      // bootstrap, so the queued changes upload at the first
+      // opportunity after the background connect succeeds (R-019).
+      // Not const: the shared outbox is read at build time, after
+      // main() loaded it.
       home: PermissionGate(
-        child: SupabaseBootstrap(
-          outbox: _sharedOutbox,
-          child: const BankAccountsPage(),
+        child: PinLock(
+          child: SupabaseBootstrap(
+            outbox: _sharedOutbox,
+            child: const BankAccountsPage(),
+          ),
         ),
       ),
     );
