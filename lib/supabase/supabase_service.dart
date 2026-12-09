@@ -23,6 +23,7 @@
 // supabase/functions/sync-ingest/README.md and
 // supabase/migrations/20261210000002_rls_and_sync.sql.
 
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_dotenv/flutter_dotenv.dart';
@@ -67,15 +68,26 @@ class SupabaseService {
   /// initializes Supabase. Returns false instead of throwing when
   /// there is no internet or no key, so the app keeps working
   /// offline (R-019). The caller must check the return value.
+  ///
+  /// Timeout (R-028, D-015): both the `.env` load and
+  /// `Supabase.initialize()` are wrapped in 8-second timeouts.
+  /// `Supabase.initialize()` (GoTrue session restore) can hang
+  /// indefinitely on a slow or blocked network — the owner saw
+  /// exactly that on v0.1.0, a bare spinner forever after the
+  /// permission gate. A timeout returns false like any other
+  /// failure, so the app opens offline instead of hanging.
   Future<bool> initialize() async {
     if (_initialized) {
       return true;
     }
     try {
-      await dotenv.load(fileName: '.env');
+      await dotenv
+          .load(fileName: '.env')
+          .timeout(const Duration(seconds: 8));
     } catch (_) {
-      // No local .env file (for example on CI): fall back to
-      // --dart-define values. Missing keys are handled below.
+      // No local .env file (for example on CI), or the load timed
+      // out: fall back to --dart-define values. Missing keys are
+      // handled below.
     }
     final url = _setting('SUPABASE_URL') ?? paradiseSupabaseUrl;
     final anonKey = _setting('SUPABASE_ANON_KEY');
@@ -83,7 +95,8 @@ class SupabaseService {
       return false;
     }
     try {
-      await Supabase.initialize(url: url, anonKey: anonKey);
+      await Supabase.initialize(url: url, anonKey: anonKey)
+          .timeout(const Duration(seconds: 8));
     } catch (_) {
       return false;
     }
