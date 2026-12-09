@@ -23,6 +23,11 @@ dependencies:
   crypto: ^3.0.0
   permission_handler: ^11.0.0
   shared_preferences: ^2.2.0
+  # Supabase backend (R-006, R-019, D-009). The project URL and anon
+  # key come from the local .env file or --dart-define, never from
+  # committed code — see lib/supabase/supabase_service.dart.
+  supabase_flutter: ^2.0.0
+  flutter_dotenv: ^5.0.0
 
 dev_dependencies:
   flutter_test:
@@ -35,10 +40,6 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
-  fonts:
-    # Dastkhat is Paradise's font (see the web app's index.html).
-    # The font file itself is not in this bundle yet — add it under
-    # assets/fonts/ and uncomment the block below before shipping.
     # - family: Dastkhat
     #   fonts:
     #     - asset: assets/fonts/Dastkhat.ttf
