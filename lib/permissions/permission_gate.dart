@@ -37,8 +37,14 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:permission_handler/permission_handler.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../sms/sms_service.dart';
+
+/// SharedPreferences key for the owner's auto-start confirmation
+/// (R-030, D-017). Auto-start has no system state the app can query,
+/// so the confirmation itself is the stored state.
+const String autoStartConfirmedKey = 'autostart_confirmed';
 
 /// The four required permission steps, in the owner's order.
 enum PermissionStep {
@@ -85,14 +91,29 @@ class _PermissionGateState extends State<PermissionGate>
 
   /// The owner confirmed they enabled auto-start manually. Auto-start
   /// cannot be checked by code, so this confirmation is the only
-  /// signal for step 4. It is kept in memory for this app launch.
+  /// signal for step 4. It is PERSISTED in SharedPreferences
+  /// (R-030, D-017) and loaded before the first check, so a confirmed
+  /// auto-start stays confirmed across restarts and upgrades.
   bool _autoStartConfirmed = false;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _check();
+    _init();
+  }
+
+  /// Loads the persisted auto-start confirmation, then checks the
+  /// four steps. A failed load keeps the in-memory default (false),
+  /// so the owner is asked once more instead of the app crashing.
+  Future<void> _init() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      _autoStartConfirmed = prefs.getBool(autoStartConfirmedKey) ?? false;
+    } catch (_) {
+      // Keep the default; the gate asks again.
+    }
+    await _check();
   }
 
   @override
@@ -126,8 +147,7 @@ class _PermissionGateState extends State<PermissionGate>
     final smsGranted = await _sms.isPermissionGranted;
     bool batteryGranted;
     try {
-      batteryGranted =
-          await Permission.ignoreBatteryOptimizations.isGranted;
+      batteryGranted = await Permission.ignoreBatteryOptimizations.isGranted;
     } catch (_) {
       batteryGranted = true;
     }
@@ -188,8 +208,7 @@ class _PermissionGateState extends State<PermissionGate>
     await _check();
   }
 
-  bool get _allGranted =>
-      _steps != null && _steps!.every((granted) => granted);
+  bool get _allGranted => _steps != null && _steps!.every((granted) => granted);
 
   @override
   Widget build(BuildContext context) {
@@ -204,57 +223,74 @@ class _PermissionGateState extends State<PermissionGate>
     }
     final nextIndex = steps.indexWhere((granted) => !granted);
     final nextStep = PermissionStep.values[nextIndex];
+    // Scrollable (R-030 fix): the gate content is taller than a
+    // short screen, and a fixed Column overflowed by 29 px on the
+    // 800x600 test viewport — the overflow failed the widget test
+    // and would clip the buttons on a small phone. Scrolling keeps
+    // every step and button reachable on any screen height.
     return Scaffold(
-      body: Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Text(
-                'مجوزهای لازم',
-                style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
-              ),
-              const SizedBox(height: 16),
-              const Text(
-                'برای اینکه پارادایس همیشه فعال بماند و هیچ پیامک بانکی را از دست ندهد، باید همه مجوزها را بدهید. تا وقتی همه مجوزها داده نشوند، برنامه شروع به کار نمی‌کند.',
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 24),
-              ...PermissionStep.values.map((step) {
-                final granted = steps[step.index];
-                return ListTile(
-                  leading: Icon(
-                    granted ? Icons.check_circle : Icons.circle_outlined,
-                  ),
-                  title: Text(_stepLabels[step]!),
-                );
-              }),
-              if (nextStep == PermissionStep.autoStart) ...[
-                const SizedBox(height: 8),
+      body: SingleChildScrollView(
+        child: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
                 const Text(
-                  'شروع خودکار را خودتان در تنظیمات گوشی فعال کنید: تنظیمات گوشی، برنامه‌ها، پارادایس، شروع خودکار را روشن کنید. در گوشی‌های شیائومی، اوپو، ویوو و هواوی مسیر دقیق ممکن است فرق کند.',
+                  'مجوزهای لازم',
+                  style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 16),
+                const Text(
+                  'برای اینکه پارادایس همیشه فعال بماند و هیچ پیامک بانکی را از دست ندهد، باید همه مجوزها را بدهید. تا وقتی همه مجوزها داده نشوند، برنامه شروع به کار نمی‌کند.',
                   textAlign: TextAlign.center,
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 24),
+                ...PermissionStep.values.map((step) {
+                  final granted = steps[step.index];
+                  return ListTile(
+                    leading: Icon(
+                      granted ? Icons.check_circle : Icons.circle_outlined,
+                    ),
+                    title: Text(_stepLabels[step]!),
+                  );
+                }),
+                if (nextStep == PermissionStep.autoStart) ...[
+                  const SizedBox(height: 8),
+                  const Text(
+                    'شروع خودکار را خودتان در تنظیمات گوشی فعال کنید: تنظیمات گوشی، برنامه‌ها، پارادایس، شروع خودکار را روشن کنید. در گوشی‌های شیائومی، اوپو، ویوو و هواوی مسیر دقیق ممکن است فرق کند.',
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 12),
+                  FilledButton(
+                    onPressed: () async {
+                      // Persist first (R-030, D-017): the gate must not
+                      // ask again on the next launch. A failed write
+                      // still counts for this launch, so the owner is
+                      // never blocked by a storage error.
+                      try {
+                        final prefs = await SharedPreferences.getInstance();
+                        await prefs.setBool(autoStartConfirmedKey, true);
+                      } catch (_) {
+                        // Keep going with the in-memory confirmation.
+                      }
+                      setState(() => _autoStartConfirmed = true);
+                      await _check();
+                    },
+                    child: const Text('شروع خودکار را فعال کردم'),
+                  ),
+                  const SizedBox(height: 12),
+                ],
                 FilledButton(
-                  onPressed: () async {
-                    setState(() => _autoStartConfirmed = true);
-                    await _check();
-                  },
-                  child: const Text('شروع خودکار را فعال کردم'),
+                  onPressed: _requestNext,
+                  child: Text(
+                    nextStep == PermissionStep.autoStart
+                        ? 'باز کردن تنظیمات'
+                        : 'اعطای مجوز بعدی',
+                  ),
                 ),
-                const SizedBox(height: 12),
               ],
-              FilledButton(
-                onPressed: _requestNext,
-                child: Text(
-                  nextStep == PermissionStep.autoStart
-                      ? 'باز کردن تنظیمات'
-                      : 'اعطای مجوز بعدی',
-                ),
-              ),
-            ],
+            ),
           ),
         ),
       ),
