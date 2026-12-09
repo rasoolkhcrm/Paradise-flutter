@@ -38,6 +38,7 @@ Goal: The app works fully offline, syncs itself when online, stays alive in the 
 - [x] Design note for the sync outbox and background service (docs/SYNC_AND_BACKGROUND.md)
 - [x] Permission gate in the app entry point: no SMS scanning or sync starts before all required permissions are granted (R-021)
 - [ ] Sync outbox: local writes queue up offline and upload automatically on reconnect, with no manual sync button (R-019, R-008) — write path deployed and verified end-to-end 2026-12-10 (Edge Function sync-ingest, D-012); the automatic upload trigger and the persistent on-disk outbox are still missing (the queue is still in-memory)
+- [x] App opens offline immediately and connects in the background with retry (R-028, D-015) — fixed 2026-12-10 in v0.1.1: bootstrap shows the child on the first frame with no loading screen, background connect retries with backoff (5s, 15s, 30s, 60s, 120s) until it connects and then uploads the outbox; 3 new widget tests prove it
 - [ ] Background/foreground service on Android so the app always runs and sends notifications (R-020)
 - [ ] Notifications for new bank transactions and sync problems (R-020)
 
@@ -66,6 +67,7 @@ Goal: First release of Paradise-Flutter.
 
 - [ ] Full test pass on Android and Windows (R-003) — v0.1.0 built and published, but not yet installed and tried on a real phone and PC
 - [x] Release v0.1.0 with only two artifacts: Windows Portable x64 and Android APK ARMv8 (R-005, R-026) — published 2026-12-10, run 48410573541
+- [ ] Release v0.1.1 with only two artifacts: Windows Portable x64 and Android APK ARMv8 (R-005, R-028) — fixes the post-permission-gate hang; versionCode 2 (pubspec 0.1.1+2)
 
 ## Ideas parking lot
 
