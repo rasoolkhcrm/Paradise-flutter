@@ -1,4 +1,4 @@
-// Supabase wiring for Paradise-Flutter (R-006, R-008, R-019, D-009).
+// Supabase wiring for Paradise-Flutter (R-006, R-008, R-019, D-009, D-012).
 //
 // Minimal working wiring, not a full app:
 // - Loads the project URL and anon key from the local `.env` file
@@ -10,13 +10,18 @@
 //   service only uploads outbox entries when the internet is up; a
 //   failed upload stays queued and is retried later (D-008).
 //
-// Security note: Row Level Security is enabled on every table in the
-// new Paradise-Flutter project and there are deliberately NO permissive
-// policies yet, so an anon-key upload is currently rejected by the
-// database and the entry stays queued. That is the secure default.
-// Authenticated policies (or an Edge Function write path) are a later
-// phase; do NOT "fix" this by adding a public policy. See
-// supabase/migrations/20261210000001_core_schema.sql and STATUS.md.
+// Security note (D-012): Row Level Security is enabled on every table
+// in the new Paradise-Flutter project and there are deliberately NO
+// permissive policies, so the anon key cannot read or write the
+// tables directly. The ONLY write path is the `sync-ingest` Edge
+// Function: the app calls it with the anon key, the function
+// validates every entry strictly, and writes with the service_role
+// key (which Supabase injects into the function runtime and which
+// bypasses RLS). The service_role key never appears in this app.
+// Authenticated policies and owner PIN/auth are a later phase; do
+// NOT "fix" a rejected upload by adding a public policy. See
+// supabase/functions/sync-ingest/README.md and
+// supabase/migrations/20261210000002_rls_and_sync.sql.
 
 import 'dart:convert';
 
@@ -86,9 +91,14 @@ class SupabaseService {
     return true;
   }
 
-  /// Uploads every queued outbox entry to the `sync_outbox` table,
-  /// oldest first. An entry is removed from the local queue only
-  /// after Supabase confirms it. A failed entry stays queued with a
+  /// Uploads every queued outbox entry through the `sync-ingest`
+  /// Edge Function, oldest first. The function validates each entry
+  /// and writes it with the service_role key (D-012); the app itself
+  /// never writes to the tables directly, because RLS with no
+  /// permissive policies rejects anon-key writes by design.
+  /// An entry is removed from the local queue only after the
+  /// function confirms it (applied, or skipped because a re-sent SMS
+  /// was already stored). A failed entry stays queued with a
   /// growing attempt count (see lib/sync/sync_outbox.dart).
   ///
   /// Returns the number of entries confirmed in this run.
@@ -104,17 +114,40 @@ class SupabaseService {
       }
       try {
         final payload = jsonDecode(entry.payloadJson);
-        await client.from('sync_outbox').insert({
-          'entity': entry.entity,
-          'entity_id': entry.entityId,
-          'payload': payload,
-          'status': 'pending',
-        });
+        final response = await client.functions.invoke(
+          'sync-ingest',
+          body: {
+            'entries': [
+              {
+                'entity': entry.entity,
+                'entity_id': entry.entityId,
+                'payload': payload,
+              },
+            ],
+          },
+        );
+        // The function answers {applied, skipped, errors}. A single
+        // valid entry is either applied (1) or skipped (1, because
+        // its sms_hash was already stored); anything else means the
+        // entry was not confirmed and must stay queued.
+        final data = response.data;
+        final applied = data is Map ? data['applied'] : null;
+        final skipped = data is Map ? data['skipped'] : null;
+        if (response.status != 200 ||
+            applied is! int ||
+            skipped is! int ||
+            applied + skipped < 1) {
+          throw Exception(
+            'sync-ingest did not confirm the entry '
+            '(status ${response.status})',
+          );
+        }
         outbox.removeConfirmed(entry.id);
         confirmed++;
       } catch (e) {
-        // Offline, RLS rejection, or any other failure: keep the
-        // entry queued for a later retry. Never delete on failure.
+        // Offline, function rejection (400/401/500), or any other
+        // failure: keep the entry queued for a later retry. Never
+        // delete on failure.
         outbox.markFailed(entry.id, e.toString());
         return confirmed;
       }
