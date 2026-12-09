@@ -6,11 +6,27 @@
 // after the gate passes. No SMS scanning, no sync and no background
 // work starts from the gate screen.
 //
-// Required permissions on Android: SMS (Permission.sms, which covers
-// both READ_SMS and RECEIVE_SMS) and notifications
-// (Permission.notification, Android 13 and later). On Windows, SMS
-// does not apply, so the gate only checks the permissions that exist
-// on the current platform and never blocks Windows forever.
+// The required permissions, in the exact order the owner set, are:
+//   1. Notifications
+//   2. SMS (READ_SMS + RECEIVE_SMS)
+//   3. Ignore battery optimization (REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+//      so the background service is not killed)
+//   4. Auto start (manufacturer auto-start / allow background start,
+//      for example Xiaomi, Oppo, Vivo, Huawei)
+//
+// The gate checks all four and requests them one by one in that order,
+// and keeps the app on the permission screen until all are granted.
+// Steps 1-3 are real runtime permissions, checked and requested with
+// permission_handler. Step 4 is different and must not be
+// misrepresented: auto-start has NO runtime permission dialog on
+// Android. It is a manufacturer setting the owner must enable manually
+// in the system settings. The gate therefore shows a short in-app
+// guide for it and only counts it as done when the owner confirms
+// they enabled it. The gate cannot verify auto-start by code.
+//
+// On Windows, SMS and the Android-only steps do not apply, so the gate
+// only checks the permissions that exist on the current platform and
+// never blocks Windows forever.
 //
 // TODO: the Persian strings on the gate screen must move into locale
 // files (locales/fa.json) when the translation files exist, as
@@ -21,6 +37,22 @@ import 'package:flutter/material.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import '../sms/sms_service.dart';
+
+/// The four required permission steps, in the owner's order.
+enum PermissionStep {
+  notifications,
+  sms,
+  ignoreBatteryOptimizations,
+  autoStart,
+}
+
+/// Persian label for each step, shown on the gate screen.
+const Map<PermissionStep, String> _stepLabels = {
+  PermissionStep.notifications: 'اعلان‌ها',
+  PermissionStep.sms: 'پیامک',
+  PermissionStep.ignoreBatteryOptimizations: 'نادیده گرفتن بهینه‌سازی باتری',
+  PermissionStep.autoStart: 'شروع خودکار',
+};
 
 /// Shows [child] only after all required permissions are granted.
 class PermissionGate extends StatefulWidget {
@@ -45,8 +77,14 @@ class _PermissionGateState extends State<PermissionGate>
     with WidgetsBindingObserver {
   late final SmsService _sms = widget.smsService ?? SmsService();
 
+  /// Granted state per step, in [PermissionStep] order.
   /// Null while the first check is running.
-  bool? _allGranted;
+  List<bool>? _steps;
+
+  /// The owner confirmed they enabled auto-start manually. Auto-start
+  /// cannot be checked by code, so this confirmation is the only
+  /// signal for step 4. It is kept in memory for this app launch.
+  bool _autoStartConfirmed = false;
 
   @override
   void initState() {
@@ -70,52 +108,87 @@ class _PermissionGateState extends State<PermissionGate>
     }
   }
 
-  /// True when every permission that applies on this platform is granted.
-  Future<bool> _areAllGranted() async {
+  /// Checks all four steps in order. Steps that do not apply on the
+  /// current platform count as granted.
+  Future<List<bool>> _checkSteps() async {
     if (!_sms.supportsSms) {
-      // Windows: there is no SMS permission to grant.
-      return true;
+      // Windows: there are no Android permissions to grant.
+      return [true, true, true, true];
+    }
+    bool notificationGranted;
+    try {
+      notificationGranted = await Permission.notification.isGranted;
+    } catch (_) {
+      notificationGranted = true;
     }
     final smsGranted = await _sms.isPermissionGranted;
-    if (!smsGranted) {
-      return false;
-    }
+    bool batteryGranted;
     try {
-      return await Permission.notification.isGranted;
+      batteryGranted =
+          await Permission.ignoreBatteryOptimizations.isGranted;
     } catch (_) {
-      // Platforms without a notification permission count as granted.
-      return true;
+      batteryGranted = true;
     }
+    return [
+      notificationGranted,
+      smsGranted,
+      batteryGranted,
+      _autoStartConfirmed,
+    ];
   }
 
   Future<void> _check() async {
-    final granted = await _areAllGranted();
+    final steps = await _checkSteps();
     if (mounted) {
-      setState(() => _allGranted = granted);
+      setState(() => _steps = steps);
     }
   }
 
-  Future<void> _requestAll() async {
-    await _sms.requestPermission();
-    try {
-      await Permission.notification.request();
-    } catch (_) {
-      // Best effort only; the re-check below decides the outcome.
+  /// Requests the first step that is not granted yet, in order.
+  /// Step 4 (auto-start) has no runtime dialog: requesting it only
+  /// opens the system settings, and the owner confirms it by hand.
+  Future<void> _requestNext() async {
+    final steps = _steps;
+    if (steps == null) {
+      return;
+    }
+    final next = steps.indexWhere((granted) => !granted);
+    if (next == -1) {
+      return;
+    }
+    switch (PermissionStep.values[next]) {
+      case PermissionStep.notifications:
+        try {
+          await Permission.notification.request();
+        } catch (_) {}
+      case PermissionStep.sms:
+        await _sms.requestPermission();
+      case PermissionStep.ignoreBatteryOptimizations:
+        try {
+          await Permission.ignoreBatteryOptimizations.request();
+        } catch (_) {}
+      case PermissionStep.autoStart:
+        await _sms.openSettings();
     }
     await _check();
   }
 
+  bool get _allGranted =>
+      _steps != null && _steps!.every((granted) => granted);
+
   @override
   Widget build(BuildContext context) {
-    final granted = _allGranted;
-    if (granted == null) {
+    final steps = _steps;
+    if (steps == null) {
       return const Scaffold(
         body: Center(child: CircularProgressIndicator()),
       );
     }
-    if (granted) {
+    if (_allGranted) {
       return widget.child;
     }
+    final nextIndex = steps.indexWhere((granted) => !granted);
+    final nextStep = PermissionStep.values[nextIndex];
     return Scaffold(
       body: Center(
         child: Padding(
@@ -133,9 +206,38 @@ class _PermissionGateState extends State<PermissionGate>
                 textAlign: TextAlign.center,
               ),
               const SizedBox(height: 24),
+              ...PermissionStep.values.map((step) {
+                final granted = steps[step.index];
+                return ListTile(
+                  leading: Icon(
+                    granted ? Icons.check_circle : Icons.circle_outlined,
+                  ),
+                  title: Text(_stepLabels[step]!),
+                );
+              }),
+              if (nextStep == PermissionStep.autoStart) ...[
+                const SizedBox(height: 8),
+                const Text(
+                  'شروع خودکار را خودتان در تنظیمات گوشی فعال کنید: تنظیمات گوشی، برنامه‌ها، پارادایس، شروع خودکار را روشن کنید. در گوشی‌های شیائومی، اوپو، ویوو و هواوی مسیر دقیق ممکن است فرق کند.',
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 12),
+                FilledButton(
+                  onPressed: () async {
+                    setState(() => _autoStartConfirmed = true);
+                    await _check();
+                  },
+                  child: const Text('شروع خودکار را فعال کردم'),
+                ),
+                const SizedBox(height: 12),
+              ],
               FilledButton(
-                onPressed: _requestAll,
-                child: const Text('اعطای مجوزها'),
+                onPressed: _requestNext,
+                child: Text(
+                  nextStep == PermissionStep.autoStart
+                      ? 'باز کردن تنظیمات'
+                      : 'اعطای مجوز بعدی',
+                ),
               ),
               const SizedBox(height: 12),
               TextButton(
