@@ -23,9 +23,11 @@
 //
 // Behaviour:
 // - Accepts POST { entries: [{ entity, entity_id, payload }] }.
-// - entity must be 'bank_account', 'transaction', or one of the
+// - entity must be 'bank_account', 'transaction', one of the
 //   Phase 5 entities: 'property', 'person', 'deal', 'obligation',
-//   'personal_asset', 'journal_entry', 'trash_record' (D-023).
+//   'personal_asset', 'journal_entry', 'trash_record' (D-023), or
+//   'delete' (D-029): removes a server row from a Phase 5 table,
+//   so a deletion on one device reaches the other one.
 //   Phase 5 entities are upserted by id after the same strict
 //   whole-request validation; a journal entry must also be a
 //   balanced double-entry (debits equal credits).
@@ -86,6 +88,19 @@ const JOURNAL_ENTRY_KEYS = [
 ] as const;
 const TRASH_RECORD_KEYS = [
   "id", "kind", "entity_id", "data", "deleted_at", "reason",
+] as const;
+const DELETE_KEYS = ["table", "id"] as const;
+/// Tables a delete entry may remove. Only Phase 5 tables: ledger
+/// rows (bank accounts, transactions) are never deleted locally,
+/// so they are not here (D-029).
+const DELETE_TABLES = [
+  "properties",
+  "people",
+  "deals",
+  "obligations",
+  "personal_assets",
+  "journal_entries",
+  "phase5_trash",
 ] as const;
 const TRANSACTION_KEYS = [
   "id",
@@ -351,6 +366,20 @@ function validateTrashRecord(payload: JsonObject, where: string): string | null 
   return null;
 }
 
+/// A delete entry removes one server row: payload {table, id}.
+/// The table must be a Phase 5 table and the id must be the same
+/// uuid as the entry's entity_id, so a mistyped entry can never
+/// delete the wrong row (D-029).
+function validateDelete(payload: JsonObject, where: string): string | null {
+  const keyError = checkKeys(payload, DELETE_KEYS, where);
+  if (keyError) return keyError;
+  if (!(DELETE_TABLES as readonly string[]).includes(payload.table as string)) {
+    return `${where}: table must be one of ${DELETE_TABLES.join(", ")}`;
+  }
+  if (!isUuid(payload.id)) return `${where}: id must be a uuid`;
+  return null;
+}
+
 serve(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { status: 204 });
@@ -420,6 +449,7 @@ serve(async (req: Request) => {
   const personalAssets: JsonObject[] = [];
   const journalEntries: JsonObject[] = [];
   const trashRecords: JsonObject[] = [];
+  const deletes: JsonObject[] = [];
   const validators: Record<string, (payload: JsonObject, where: string) => string | null> = {
     bank_account: validateBankAccount,
     transaction: validateTransaction,
@@ -430,6 +460,7 @@ serve(async (req: Request) => {
     personal_asset: validatePersonalAsset,
     journal_entry: validateJournalEntry,
     trash_record: validateTrashRecord,
+    delete: validateDelete,
   };
   const buckets: Record<string, JsonObject[]> = {
     bank_account: bankAccounts,
@@ -441,6 +472,7 @@ serve(async (req: Request) => {
     personal_asset: personalAssets,
     journal_entry: journalEntries,
     trash_record: trashRecords,
+    delete: deletes,
   };
   entries.forEach((entry, index) => {
     const where = `entries[${index}]`;
@@ -461,6 +493,12 @@ serve(async (req: Request) => {
     }
     if (!isRecord(entry.payload)) {
       errors.push(`${where}: payload must be an object`);
+      return;
+    }
+    // A delete entry's payload id must be the entry's entity_id,
+    // so a mistyped entry can never delete the wrong row.
+    if (entry.entity === "delete" && entry.payload.id !== entry.entity_id) {
+      errors.push(`${where}: delete payload id must equal entity_id`);
       return;
     }
     const error = validator(entry.payload, where);
@@ -593,6 +631,25 @@ serve(async (req: Request) => {
       });
     }
     applied += data?.length ?? 0;
+  }
+
+  // Deletes run last, after the upserts: a batch that upserts and
+  // then deletes the same row ends deleted, never resurrected.
+  // Deleting a missing row is not an error (the row is already
+  // gone), so it still counts as applied.
+  for (const row of deletes) {
+    const { error } = await supabase
+      .from(row.table as string)
+      .delete()
+      .eq("id", row.id as string);
+    if (error) {
+      return jsonResponse(500, {
+        applied,
+        skipped: 0,
+        errors: [`failed to delete ${row.table}: ${error.message}`],
+      });
+    }
+    applied += 1;
   }
 
   if (transactions.length > 0) {
