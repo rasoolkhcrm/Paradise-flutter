@@ -1,9 +1,24 @@
-<!-- SMS permissions for the Paradise SMS engine.
+<!-- Permissions for the Paradise SMS engine and background service.
      Source: Locket SMS Engine v0.15.0, android/AndroidManifest-sms-snippet.xml
-     (unchanged apart from the comment). Add these inside <manifest> in
-     AndroidManifest.xml. READ_SMS lets the app re-scan the inbox;
-     RECEIVE_SMS lets the live incoming-SMS receiver deliver messages
-     while the app is open. Both are requested together through the
-     permission_handler SMS permission group (see lib/sms/sms_service.dart). -->
+     (extended for Paradise). Add these inside <manifest> in
+     AndroidManifest.xml.
+     - READ_SMS lets the app re-scan the inbox; RECEIVE_SMS lets the
+       live incoming-SMS receiver deliver messages while the app is
+       open. Both are requested together through the permission_handler
+       SMS permission group (see lib/sms/sms_service.dart).
+     - POST_NOTIFICATIONS (Android 13+) lets the app send
+       notifications to the user.
+     - REQUEST_IGNORE_BATTERY_OPTIMIZATIONS lets the app ask Android
+       not to kill the background service to save battery.
+     - FOREGROUND_SERVICE (and FOREGROUND_SERVICE_DATA_SYNC on API 34+)
+       lets the app run a foreground service in the background.
+     Auto-start is NOT a manifest permission: it is a manufacturer
+     setting (Xiaomi, Oppo, Vivo, Huawei) the owner must enable
+     manually in the system settings. See the in-app guide in
+     lib/permissions/permission_gate.dart. -->
 <uses-permission android:name="android.permission.READ_SMS"/>
 <uses-permission android:name="android.permission.RECEIVE_SMS"/>
+<uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+<uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
+<uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+<uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
