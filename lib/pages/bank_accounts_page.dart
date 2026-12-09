@@ -69,7 +69,7 @@ import 'package:flutter/material.dart';
 import '../accounting/accounting_models.dart';
 import '../accounting/ledger_store.dart';
 import '../accounting/shared_preferences_store.dart';
-import '../sms/bank_detector.dart';
+import '../sms/bank_detector.dart' hide isFaLocale;
 import '../sms/sms_models.dart';
 import '../sms/sms_parser.dart';
 import '../sms/sms_service.dart';
