@@ -22,8 +22,9 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-import '../sync/sync_outbox.dart';
-import 'supabase_service.dart';
+import 'package:paradise/sync/sync_outbox.dart';
+import 'package:paradise/sync/sync_scheduler.dart';
+import 'package:paradise/supabase/supabase_service.dart';
 
 /// Default retry delays between background connect attempts.
 /// The first attempt runs immediately when the widget mounts.
@@ -43,6 +44,7 @@ class SupabaseBootstrap extends StatefulWidget {
     required this.child,
     this.initialize,
     this.outbox,
+    this.uploadOutbox,
     this.onConnected,
     this.retryDelays = defaultConnectRetryDelays,
   });
@@ -55,10 +57,17 @@ class SupabaseBootstrap extends StatefulWidget {
   /// the retry path with a fake that fails and then succeeds.
   final Future<bool> Function()? initialize;
 
-  /// The sync outbox to upload once the connection succeeds.
-  /// Null until the persistent on-disk outbox is wired in — the
-  /// upload then happens through [SupabaseService.uploadOutbox].
+  /// The sync outbox to upload once the connection succeeds. In the
+  /// app this is the shared [PersistentOutbox], so entries queued
+  /// while offline upload at the first opportunity. Null only in
+  /// tests that do not care about the upload.
   final SyncOutbox? outbox;
+
+  /// Uploads the outbox once the connection succeeds. Defaults to
+  /// [SupabaseService.uploadOutbox]. Injectable so tests can prove
+  /// the upload trigger fires with a fake that records the call,
+  /// without a real Supabase connection.
+  final Future<int> Function(SyncOutbox outbox)? uploadOutbox;
 
   /// Called once, the first time the background connection
   /// succeeds. Used by tests and by future wiring; may be null.
@@ -87,6 +96,18 @@ class _SupabaseBootstrapState extends State<SupabaseBootstrap> {
   @override
   void initState() {
     super.initState();
+    // The automatic upload trigger (R-019): from here on, the
+    // scheduler uploads the outbox whenever connectivity returns and
+    // whenever a local change lands while online. It starts here
+    // because this widget only ever mounts after the permission gate
+    // passes, so no sync starts before all four permissions are
+    // granted (R-021). No-op when main() never configured a
+    // scheduler (widget tests): the retry loop below still uploads
+    // after a successful connect.
+    final scheduler = SyncUploadScheduler.instanceOrNull;
+    if (scheduler != null) {
+      unawaited(scheduler.start());
+    }
     // Fire-and-forget on purpose: nothing here is awaited before
     // the first frame, so startup never waits for Supabase (R-028).
     unawaited(_connectInBackground());
@@ -134,7 +155,10 @@ class _SupabaseBootstrapState extends State<SupabaseBootstrap> {
           // Upload the queued changes now that we are online.
           // Failures stay queued; uploadOutbox never throws.
           try {
-            await SupabaseService.instance.uploadOutbox(outbox);
+            final upload =
+                widget.uploadOutbox ??
+                SupabaseService.instance.uploadOutbox;
+            await upload(outbox);
           } catch (_) {
             // The queue keeps the entries for the next attempt.
           }
