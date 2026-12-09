@@ -47,7 +47,15 @@ final RegExp syncUuidPattern = RegExp(
 /// re-sends idempotent: the server upserts the account by id and
 /// skips the transaction by sms_hash. A random uuid per enqueue would
 /// create a new server row on every retry instead.
+///
+/// An id that is ALREADY a uuid is returned unchanged (D-029): a row
+/// pulled from the server keeps the server uuid as its local id, so
+/// re-enqueueing it after a local edit maps back to the same server
+/// row instead of creating a duplicate.
 String syncUuidForLocalId(String localId) {
+  if (syncUuidPattern.hasMatch(localId)) {
+    return localId;
+  }
   final digest = sha256.convert(utf8.encode(localId)).bytes;
   final bytes = Uint8List.fromList(digest.sublist(0, 16));
   // Version 5 (name-based, SHA-1 family — here SHA-256 truncated,
