@@ -19,7 +19,7 @@
 //    shape out, with every old value still present.
 
 /// The local schema version this build understands and writes.
-const int currentLocalSchemaVersion = 1;
+const int currentLocalSchemaVersion = 2;
 
 /// Reads the stored schema version from a stored document. Documents
 /// written before versioning existed have no version key and count
@@ -59,6 +59,13 @@ Map<String, dynamic> _migrateTo(Map<String, dynamic> data, int to) {
     case 1:
       // Version 1 is the baseline: documents written before versioning
       // existed only gain the version stamp. Nothing is changed.
+      return Map<String, dynamic>.from(data);
+    case 2:
+      // Version 2 (Phase 5, R-015/R-016): the Phase 5 records
+      // (properties, people, deals, obligations, assets, journal,
+      // trash, reminders) live in their own SharedPreferences keys
+      // and need no change to the old documents. Only the version
+      // stamp advances; nothing is removed.
       return Map<String, dynamic>.from(data);
     default:
       throw StateError('No migration step for local schema version $to.');
