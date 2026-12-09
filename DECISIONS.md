@@ -1,0 +1,83 @@
+# DECISIONS.md: Important choices and why they were made
+
+This file records the important technical and design decisions, with the reasons behind them. It helps a later assistant understand a choice instead of questioning it or quietly undoing it. Please add an entry whenever a meaningful choice is made. It's written in English only.
+
+---
+
+## Rules
+
+- Never delete an entry. If a decision changes, mark the old one `Replaced by D-XXX` and add a new entry.
+- Keep entries short: what was decided, why, and what else was considered.
+- Link to the related requirement ID when there is one.
+
+## Entry template
+
+```
+### D-XXX: [Short title]
+- Date: YYYY-MM-DD
+- Status: Active / Replaced by D-YYY
+- Decision: [What was decided]
+- Reason: [Why]
+- Alternatives considered: [Other options and why they weren't chosen]
+- Related requirements: [R-XXX, ...]
+```
+
+---
+
+## Decisions
+
+### D-001: All project content is written in English only
+- Date: 2026-12-10
+- Status: Active
+- Decision: Project files, code comments and commit messages are in English. Requested app translations live only in translation files.
+- Reason: It keeps the project consistent and easy for any AI assistant or tool I use to read.
+- Alternatives considered: Mixed languages (rejected because it causes confusion between assistants).
+- Related requirements: R-000
+
+### D-002: Rewrite Paradise in Dart/Flutter
+- Date: 2026-12-10
+- Status: Active
+- Decision: Rebuild Paradise as a new Dart/Flutter app (Paradise-Flutter) for Android and Windows, instead of continuing the old React web app.
+- Reason: One code base for both Android and Windows; Flutter gives a native-feeling app on the phone, which is where bank SMS is read.
+- Alternatives considered: Keep the React web app and add a separate Android app (rejected: two code bases to maintain); React Native (rejected: the owner chose Flutter).
+- Related requirements: R-001, R-003
+
+### D-003: New repo and new Supabase project; old project untouched
+- Date: 2026-12-10
+- Status: Active
+- Decision: All new work goes into the new private GitHub repo rasoolkhcrm/Paradise-flutter (branch main) and a new Supabase project named Paradise-Flutter (region eu-central-1). The old repo rasoolkhcrm/Paradise and the old Supabase project stay untouched.
+- Reason: The live Paradise app must keep working while the rewrite is built; a clean start avoids breaking production data.
+- Alternatives considered: Rewrite inside the old repo and project (rejected: too risky for the live app).
+- Related requirements: R-006, R-007, R-018
+
+### D-004: Money stored as Rial, displayed as Toman truncated toward zero
+- Date: 2026-12-10
+- Status: Active
+- Decision: All money is stored as whole Rial (bigint in the database). 1 Toman = 10 Rial. Money shown on screen is divided by 10 and truncated toward zero — never rounded. Display values never feed back into calculations.
+- Reason: Storing Rial keeps every amount exact; storing Toman would lose the Rial remainder (for example a balance of 21,775,398 Rial). Truncation matches the old Paradise rule.
+- Alternatives considered: Store Toman and divide at parse time (rejected: loses the remainder, as the Locket engine did).
+- Related requirements: R-013
+
+### D-005: SMS engine simplified from the Locket engine
+- Date: 2026-12-10
+- Status: Active
+- Decision: Port the SMS parsing, bank detection and ledger logic from the Locket SMS Engine v0.15.0, keeping the logic verbatim, but rewrite the UI with Paradise components, rename the native channel to `paradise/android/sms`, and store Rial instead of Toman.
+- Reason: The Locket engine's parsing and ledger logic was already tested; only its storage choice and design system did not fit Paradise.
+- Alternatives considered: Write a new parser from scratch (rejected: more work, more risk, and the SMS Pack samples already proved the ported logic).
+- Related requirements: R-002, R-011, R-012, R-013
+
+### D-006: Releases contain only two artifacts
+- Date: 2026-12-10
+- Status: Active
+- Decision: GitHub Actions releases publish ONLY Windows Portable x64 and Android APK ARMv8, with the version in the filename. No other artifacts.
+- Reason: The owner uses exactly these two: a portable Windows app (no installer) and an Android phone app. Fewer artifacts means fewer mistakes.
+- Alternatives considered: Add a Windows installer or an Android App Bundle (rejected: the owner did not ask for them).
+- Related requirements: R-005
+
+### D-007: Windows cannot read SMS; Android is the SMS source
+- Date: 2026-12-10
+- Status: Active
+- Decision: SMS reading and bank detection stay on Android. Windows sees the same data through Supabase sync; the Android phone remains the SMS source.
+- Reason: Windows has no access to phone SMS. Syncing through Supabase is the only way Windows can see bank transactions.
+- Alternatives considered: Read SMS on Windows some other way (rejected: not possible without the phone).
+- Related requirements: R-011, R-017
