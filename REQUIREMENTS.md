@@ -1,0 +1,89 @@
+# REQUIREMENTS.md: Everything the owner has asked for
+
+This is my request book. Everything I ask for goes here: structure, appearance, behavior, rules, and every later change. It's the one place to check "what does the owner want?", so nothing I've said should be missing from it. It's written in English only. If I speak another language, my meaning is translated into clear English when it's recorded.
+
+Last updated: 2026-12-10
+
+---
+
+## How to edit this file
+
+1. **Write it down first, build second.** Record each new request here before starting the work.
+2. **Summarize, don't reinterpret.** Keep my meaning, be brief but complete, and ask if you're unsure.
+3. **Never delete a row.** If I change my mind, set the old row to `Superseded` or `Cancelled` and add a new row. Delete a row only if I clearly say so.
+4. **IDs are permanent.** Use `R-001`, `R-002`, ... Never reuse or renumber them.
+5. **Point out conflicts** with existing requirements and ask me which one wins.
+6. **Only I can set `Verified`.**
+
+## Status values
+
+| Status | Meaning |
+|---|---|
+| `Planned` | Written down, work not started |
+| `In progress` | Work has started |
+| `Done` | Built and working, waiting for me to check |
+| `Verified` | I've confirmed it's correct |
+| `Cancelled` | I no longer want it |
+| `Superseded` | Replaced by a newer requirement (name the new ID) |
+
+---
+
+## 1. Goal and scope
+
+| ID | Requirement | Status | Date | Notes |
+|---|---|---|---|---|
+| R-001 | Rewrite Paradise (formerly MIZAN) in Dart/Flutter as a new app, Paradise-Flutter. | In progress | 2026-12-10 | Docs done; SMS logic ported; Flutter compile not yet done |
+| R-002 | Port the SMS engine (bank SMS parsing, bank detection, ledger) from the Locket SMS Engine into Paradise-Flutter. | Done | 2026-12-10 | Logic ported; 104/104 Dart tests passed. Flutter compile not yet done |
+| R-003 | The app runs on Android and Windows. | Planned | 2026-12-10 | |
+| R-004 | The app is Persian-first and offline-first, for a single owner. | Planned | 2026-12-10 | |
+
+## 2. Structure and architecture
+
+| ID | Requirement | Status | Date | Notes |
+|---|---|---|---|---|
+| R-005 | Releases are built by GitHub Actions with ONLY two artifacts: Windows Portable x64 and Android APK ARMv8, with the version in the filename. No other artifacts. | Planned | 2026-12-10 | Initial release workflow is owner-approved (D-006) |
+| R-006 | Use a NEW Supabase project named Paradise-Flutter, region eu-central-1. The old Paradise Supabase project must stay untouched. | Planned | 2026-12-10 | Project not created yet; needs a database password from the owner |
+| R-007 | Use a NEW private GitHub repo rasoolkhcrm/Paradise-flutter, branch main. The old Paradise repo must stay untouched. | Planned | 2026-12-10 | Repo exists (empty); code not pushed yet |
+| R-008 | The app works offline first with local storage on the device, and syncs through Supabase when online. | Planned | 2026-12-10 | Local store replaces the SMS port's temporary SharedPreferences seam |
+
+## 3. Appearance and user interface
+
+| ID | Requirement | Status | Date | Notes |
+|---|---|---|---|---|
+| R-009 | Persian right-to-left (RTL) interface, Jalali dates, and Persian digits. | Planned | 2026-12-10 | Follow docs/PERSIAN_RTL.md |
+| R-010 | Design follows the old Paradise palette R-207: dark emerald and antique gold on warm stone neutrals, no blue. Dastkhat font. | Planned | 2026-12-10 | Dark-theme hex values in the SMS port are approximations; verify before shipping. Dastkhat font file not bundled yet |
+
+## 4. Features and behavior
+
+| ID | Requirement | Status | Date | Notes |
+|---|---|---|---|---|
+| R-011 | Android reads bank SMS through the native channel `paradise/android/sms` and applies them to the ledger. | Planned | 2026-12-10 | Channel code ported; not yet wired into the app |
+| R-012 | The bank is detected from the SMS body (message text) alone. The sender may be empty and must never be required. | Planned | 2026-12-10 | Verified on 39 SMS Pack samples with empty sender |
+| R-013 | Money is stored as Rial (whole numbers, bigint in the database). Money is displayed as Toman, truncated toward zero, never rounded. 1 Toman = 10 Rial. | Planned | 2026-12-10 | Binding rule; see AGENTS.md section 10 |
+| R-014 | PIN authentication to open the app (as in the old Paradise). | Planned | 2026-12-10 | |
+| R-015 | Properties module: manage real estate properties. | Planned | 2026-12-10 | |
+| R-016 | Transactions and accounting modules: record, list and report income, expenses and transfers. | Planned | 2026-12-10 | |
+| R-017 | Sync and sharing: the Android phone is the SMS source; Windows sees the same data through Supabase sync. Public sharing as in the old Paradise. | Planned | 2026-12-10 | Windows cannot read SMS itself (D-007) |
+
+## 5. General rules and constraints
+
+| ID | Requirement | Status | Date | Notes |
+|---|---|---|---|---|
+| R-000 | Project documents, code and commit messages are in English. Requested app translations live only in translation files. | Verified | 2026-12-10 | Applies to all files |
+| R-018 | The old Paradise project (GitHub repo rasoolkhcrm/Paradise and its Supabase project) stays untouched. All new work goes into Paradise-Flutter only. | Planned | 2026-12-10 | |
+
+---
+
+## Change log
+
+Every change of mind goes here, newest first, like this:
+`YYYY-MM-DD: R-XXX (old request) replaced by R-YYY (new request). Reason: ...`
+
+- [none yet]
+
+## Open questions for the owner
+
+Things the assistant isn't sure about and needs to ask me before recording or building.
+
+- Database password for the new Supabase project Paradise-Flutter (needed to create it).
+- Confirm the Kotlin package name `com.paradise.paradise` for the Android SMS channel, or give the correct one.
