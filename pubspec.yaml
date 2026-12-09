@@ -9,7 +9,12 @@
 name: paradise
 description: Paradise SMS engine — Locket logic, Paradise Rial storage and UI.
 publish_to: none
-version: 1.0.0
+# Version: versionName+versionCode. versionName comes from the release
+# tag (v0.1.0 -> 0.1.0) and versionCode MUST increase by +1 on every
+# release (R-027): the release workflow fails the build if it does not.
+# Never lower the build number — Android refuses to install an update
+# with a versionCode equal to or lower than the installed one.
+version: 0.1.0+1
 
 environment:
   sdk: ^3.4.0
@@ -28,6 +33,10 @@ dependencies:
   # committed code — see lib/supabase/supabase_service.dart.
   supabase_flutter: ^2.0.0
   flutter_dotenv: ^5.0.0
+  # User data location (R-027): resolves the per-user data directory
+  # outside the app folder, so a Windows Portable update never wipes
+  # local data — see lib/storage/paradise_paths.dart.
+  path_provider: ^2.1.0
 
 dev_dependencies:
   flutter_test:
