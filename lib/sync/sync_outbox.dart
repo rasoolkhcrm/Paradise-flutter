@@ -9,8 +9,10 @@
 //
 // This file is the queue model only. It is pure Dart with no Flutter
 // or Supabase imports, so it can be unit-tested with `dart test`.
-// The Supabase upload worker is NOT built yet — see
-// docs/SYNC_AND_BACKGROUND.md. Do not add network calls to this file.
+// The durable store is [PersistentOutbox] in persistent_outbox.dart,
+// which keeps this same queue in SharedPreferences so entries survive
+// an app restart; the upload worker is
+// [SupabaseService.uploadOutbox]. Do not add network calls to this file.
 
 /// One local change waiting to be uploaded.
 class OutboxEntry {
@@ -24,13 +26,18 @@ class OutboxEntry {
     this.lastError,
   });
 
-  /// Unique id of the entry (for example a UUID or a local row id).
+  /// Unique id of the entry inside the local queue (for example
+  /// 'sync-tx-doc-<hash>'). Never sent to Supabase.
   final String id;
 
-  /// What kind of record changed, for example 'transaction' or 'account'.
+  /// What kind of record changed: 'bank_account' or 'transaction'.
+  /// Must match the entity names the sync-ingest Edge Function
+  /// accepts (see lib/sync/sync_payloads.dart).
   final String entity;
 
-  /// Id of the changed record.
+  /// Id of the changed record, as a UUID (see
+  /// [syncUuidForLocalId] in sync_payloads.dart). The Edge Function
+  /// requires entity_id to be a uuid.
   final String entityId;
 
   /// The change itself, as JSON. The worker sends this to Supabase.
@@ -56,16 +63,65 @@ class OutboxEntry {
       lastError: error,
     );
   }
+
+  /// Serialises the entry for the durable store. The stored JSON is
+  /// the queue's on-disk form (see PersistentOutbox).
+  Map<String, dynamic> toJson() {
+    return {
+      'id': id,
+      'entity': entity,
+      'entityId': entityId,
+      'payloadJson': payloadJson,
+      'createdAtMillis': createdAtMillis,
+      'attempts': attempts,
+      if (lastError != null) 'lastError': lastError,
+    };
+  }
+
+  /// Reads one entry back. Throws [FormatException] when a required
+  /// field is missing or has the wrong type, so the durable store can
+  /// skip that one corrupt row and keep the rest.
+  factory OutboxEntry.fromJson(Map<String, dynamic> json) {
+    final id = json['id'];
+    final entity = json['entity'];
+    final entityId = json['entityId'];
+    final payloadJson = json['payloadJson'];
+    final createdAtMillis = json['createdAtMillis'];
+    final attempts = json['attempts'];
+    final lastError = json['lastError'];
+    if (id is! String ||
+        entity is! String ||
+        entityId is! String ||
+        payloadJson is! String ||
+        createdAtMillis is! int ||
+        (attempts != null && attempts is! int) ||
+        (lastError != null && lastError is! String)) {
+      throw const FormatException('Invalid outbox entry JSON');
+    }
+    return OutboxEntry(
+      id: id,
+      entity: entity,
+      entityId: entityId,
+      payloadJson: payloadJson,
+      createdAtMillis: createdAtMillis,
+      attempts: attempts ?? 0,
+      lastError: lastError,
+    );
+  }
 }
 
-/// An in-memory first-in-first-out queue of [OutboxEntry] values.
+/// A first-in-first-out queue of [OutboxEntry] values.
 //
-// The in-memory queue is the skeleton only. The real outbox must be
-// stored on disk (with the local store) so entries survive an app
-// restart — a memory-only queue would lose unsynced changes. That
-// persistent store is Planned, together with the upload worker.
+// The in-memory queue is the model. The durable store
+// ([PersistentOutbox]) extends this class and saves every change to
+// SharedPreferences, so entries survive an app restart and an
+// in-place upgrade. The upload worker removes entries only after
+// Supabase confirms them; failures stay queued.
 class SyncOutbox {
   final List<OutboxEntry> _entries = [];
+
+  /// All queued entries, oldest first. Read-only view.
+  List<OutboxEntry> get entries => List.unmodifiable(_entries);
 
   /// Adds an entry to the end of the queue. Duplicate ids are ignored
   /// so the same change is never uploaded twice.
@@ -74,6 +130,42 @@ class SyncOutbox {
       return;
     }
     _entries.add(entry);
+  }
+
+  /// Adds [entry], or replaces the existing entry for the same record
+  /// (same [OutboxEntry.entity] and [OutboxEntry.entityId]) when the
+  /// payload changed. A bank account's balance changes with every SMS,
+  /// but there must still be only one queued entry per account, always
+  /// carrying the newest balance — otherwise the queue would grow one
+  /// entry per SMS and upload stale balances first. A replace keeps the
+  /// original queue position and creation time, but resets the attempt
+  /// count: the new payload deserves a fresh retry, and the old
+  /// failures belonged to the old payload.
+  ///
+  /// Returns true when the queue changed (a new entry, or a replaced
+  /// payload). Returns false when an entry for the same record with
+  /// the identical payload is already queued, so callers that
+  /// re-enqueue a whole ledger snapshot on every re-scan do not
+  /// rewrite the durable store for nothing.
+  bool upsert(OutboxEntry entry) {
+    final index = _entries.indexWhere(
+      (e) => e.entity == entry.entity && e.entityId == entry.entityId,
+    );
+    if (index == -1) {
+      _entries.add(entry);
+      return true;
+    }
+    if (_entries[index].payloadJson == entry.payloadJson) {
+      return false;
+    }
+    _entries[index] = OutboxEntry(
+      id: entry.id,
+      entity: entry.entity,
+      entityId: entry.entityId,
+      payloadJson: entry.payloadJson,
+      createdAtMillis: _entries[index].createdAtMillis,
+    );
+    return true;
   }
 
   /// The oldest entry that has not been uploaded yet, or null.
