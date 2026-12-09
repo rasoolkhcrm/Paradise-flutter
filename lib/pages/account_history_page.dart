@@ -48,7 +48,7 @@ import 'package:flutter/material.dart';
 import '../accounting/accounting_models.dart';
 import '../accounting/ledger_store.dart';
 import '../accounting/shared_preferences_store.dart';
-import '../sms/bank_detector.dart';
+import '../sms/bank_detector.dart' hide isFaLocale;
 import '../ui/paradise_format.dart';
 import '../ui/paradise_theme.dart';
 import '../ui/widgets/paradise_widgets.dart';
