@@ -7,6 +7,7 @@ library;
 
 import 'package:flutter/material.dart';
 import 'package:paradise/accounting/shared_preferences_store.dart';
+import 'package:paradise/notifications/due_alerts.dart';
 import 'package:paradise/phase5/phase5_store.dart';
 import 'package:paradise/pages/assets_page.dart';
 import 'package:paradise/pages/bank_accounts_page.dart';
@@ -16,6 +17,8 @@ import 'package:paradise/pages/obligations_page.dart';
 import 'package:paradise/pages/properties_page.dart';
 import 'package:paradise/sync/persistent_outbox.dart';
 import 'package:paradise/sync/sync_scheduler.dart';
+import 'package:paradise/ui/paradise_motion.dart';
+import 'package:paradise/ui/paradise_ui.dart';
 
 class HomeShell extends StatefulWidget {
   const HomeShell({super.key});
@@ -24,8 +27,21 @@ class HomeShell extends StatefulWidget {
   State<HomeShell> createState() => _HomeShellState();
 }
 
-class _HomeShellState extends State<HomeShell> {
+class _HomeShellState extends State<HomeShell>
+    with SingleTickerProviderStateMixin {
   int _index = 0;
+
+  /// Fades the content on a tab change; the single IndexedStack
+  /// below stays mounted so no tab ever loses its state.
+  late final AnimationController _tabFade = AnimationController(
+    vsync: this,
+    duration: ParadiseMotion.standard,
+    value: 1,
+  );
+
+  /// Obligations needing an alert (old R-104, D-032), shown as
+  /// the badge on the Obligations tab. 0 hides the badge.
+  int _dueBadgeCount = 0;
 
   /// The one shared Phase 5 store. Every local Phase 5 write flows
   /// through it, and the sync hook (R-017, D-029) enqueues each
@@ -40,9 +56,46 @@ class _HomeShellState extends State<HomeShell> {
     },
   );
 
+  @override
+  void initState() {
+    super.initState();
+    _refreshDueBadge();
+  }
+
+  Future<void> _refreshDueBadge() async {
+    final obligations = await _store.loadObligations();
+    if (!mounted) return;
+    setState(() {
+      _dueBadgeCount = dueAlertCandidates(
+        obligations,
+        DateTime.now().millisecondsSinceEpoch,
+      ).length;
+    });
+  }
+
+  @override
+  void dispose() {
+    _tabFade.dispose();
+    super.dispose();
+  }
+
+  void _setIndex(int index) {
+    if (index == _index) return;
+    setState(() => _index = index);
+    // A short fade on the tab change (the old IndexedStack
+    // switched instantly). Skipped entirely when animations are
+    // disabled.
+    if (paradiseAnimationsEnabled(context)) {
+      _tabFade.forward(from: 0);
+    }
+    _refreshDueBadge();
+  }
+
   void _openBankAccounts() {
     Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => BankAccountsPage(phase5Store: _store)),
+      paradisePageRoute(
+        (_) => BankAccountsPage(phase5Store: _store),
+      ),
     );
   }
 
@@ -51,7 +104,7 @@ class _HomeShellState extends State<HomeShell> {
     final pages = [
       DashboardPage(
         store: _store,
-        onOpenTab: (tab) => setState(() => _index = tab),
+        onOpenTab: _setIndex,
         onOpenBankAccounts: _openBankAccounts,
       ),
       AssetsPage(store: _store),
@@ -60,36 +113,42 @@ class _HomeShellState extends State<HomeShell> {
       MorePage(store: _store),
     ];
     return Scaffold(
-      body: IndexedStack(index: _index, children: pages),
-      bottomNavigationBar: BottomNavigationBar(
+      // The tab change fades instead of snapping (the old
+      // IndexedStack switched instantly); the stack itself stays
+      // mounted, so every tab keeps its state and scroll position.
+      body: FadeTransition(
+        opacity: _tabFade,
+        child: IndexedStack(index: _index, children: pages),
+      ),
+      bottomNavigationBar: ParadiseBottomNav(
         currentIndex: _index,
-        type: BottomNavigationBarType.fixed,
-        onTap: (index) => setState(() => _index = index),
-        items: const [
-          BottomNavigationBarItem(
-            icon: Icon(Icons.home_outlined),
-            activeIcon: Icon(Icons.home),
+        onTap: _setIndex,
+        items: [
+          const ParadiseBottomNavItem(
             label: 'خانه',
+            icon: Icons.home_outlined,
+            activeIcon: Icons.home,
           ),
-          BottomNavigationBarItem(
-            icon: Icon(Icons.account_balance_wallet_outlined),
-            activeIcon: Icon(Icons.account_balance_wallet),
+          const ParadiseBottomNavItem(
             label: 'دارایی‌ها',
+            icon: Icons.account_balance_wallet_outlined,
+            activeIcon: Icons.account_balance_wallet,
           ),
-          BottomNavigationBarItem(
-            icon: Icon(Icons.folder_outlined),
-            activeIcon: Icon(Icons.folder),
+          const ParadiseBottomNavItem(
             label: 'فایل‌ها',
+            icon: Icons.folder_outlined,
+            activeIcon: Icons.folder,
           ),
-          BottomNavigationBarItem(
-            icon: Icon(Icons.receipt_long_outlined),
-            activeIcon: Icon(Icons.receipt_long),
+          ParadiseBottomNavItem(
             label: 'تعهدات',
+            icon: Icons.receipt_long_outlined,
+            activeIcon: Icons.receipt_long,
+            badgeCount: _dueBadgeCount,
           ),
-          BottomNavigationBarItem(
-            icon: Icon(Icons.more_horiz),
-            activeIcon: Icon(Icons.more_horiz),
+          const ParadiseBottomNavItem(
             label: 'بیشتر',
+            icon: Icons.more_horiz,
+            activeIcon: Icons.more_horiz,
           ),
         ],
       ),
