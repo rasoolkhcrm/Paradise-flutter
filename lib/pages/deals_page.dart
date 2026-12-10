@@ -15,6 +15,7 @@ library;
 import 'package:flutter/material.dart';
 import 'package:paradise/accounting/ledger_store.dart';
 import 'package:paradise/accounting/shared_preferences_store.dart';
+import 'package:paradise/accounting/transaction_titles.dart';
 import 'package:paradise/phase5/phase5_models.dart';
 import 'package:paradise/phase5/phase5_store.dart';
 import 'package:paradise/ui/paradise_ui.dart';
@@ -581,7 +582,9 @@ class _DealFormPageState extends State<DealFormPage> {
                 subtitle: Text(
                   '${phase5Date(doc.smsDateMillis ?? doc.createdAtMillis)}'
                   '${doc.reason.isNotEmpty ? ' • ${doc.reason}' : ''}'
-                  '${doc.description.isNotEmpty ? ' • ${doc.description}' : ''}',
+                  // R-270: a stored English description key shows
+                  // its Persian title here, like everywhere else.
+                  '${doc.description.isNotEmpty ? ' • ${displayTransactionTitle(doc.description, kind: doc.kind)}' : ''}',
                 ),
                 onTap: () => Navigator.of(context).pop(doc),
               );
