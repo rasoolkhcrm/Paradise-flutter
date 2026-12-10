@@ -66,9 +66,24 @@ class _SettingsPageState extends State<SettingsPage> {
   int _pendingSmsCount = 0;
   int _pendingSyncCount = 0;
 
+  /// Connection diagnostics (R-268): read from
+  /// [SupabaseService] on every load. Honest by construction —
+  /// connected is true only after a real successful initialize,
+  /// the last success is the real time of that connect (Jalali +
+  /// time), and the last error is the real failure kind in plain
+  /// Persian. No amounts, no account numbers anywhere here.
+  bool _connected = false;
+  int? _lastSuccessMillis;
+  String? _lastErrorKind;
+
   @override
   void initState() {
     super.initState();
+    // Live diagnostics (R-268): whenever the connection state
+    // flips or a connect attempt records a new result, reload
+    // the rows so the view is never stale. Removed in dispose().
+    SupabaseService.isConnected.addListener(_loadInfo);
+    SupabaseService.diagnosticsChanged.addListener(_loadInfo);
     _loadInfo();
   }
 
@@ -99,6 +114,11 @@ class _SettingsPageState extends State<SettingsPage> {
             .length;
         _pendingSmsCount = pendingDocs.length + pendingChecks.length;
         _pendingSyncCount = PersistentOutbox.instance.pendingCount;
+        _connected = SupabaseService.isConnected.value;
+        _lastSuccessMillis = SupabaseService
+            .lastSuccessfulConnectAt
+            ?.millisecondsSinceEpoch;
+        _lastErrorKind = SupabaseService.lastErrorKind;
       });
     } catch (_) {
       // Info rows are best-effort: a failing read (no package
@@ -109,6 +129,8 @@ class _SettingsPageState extends State<SettingsPage> {
 
   @override
   void dispose() {
+    SupabaseService.isConnected.removeListener(_loadInfo);
+    SupabaseService.diagnosticsChanged.removeListener(_loadInfo);
     _oldPinController.dispose();
     _newPinController.dispose();
     _confirmController.dispose();
@@ -385,12 +407,29 @@ class _SettingsPageState extends State<SettingsPage> {
             ],
             // Sync (old R-019): the queue uploads by itself when
             // the internet connects; there is no manual button.
+            // Connection diagnostics (R-268): the live status, the
+            // last successful connect (Jalali + time), the last
+            // error in plain Persian, the device registration
+            // state, and the pending outbox count — all honest,
+            // all updating live through the SupabaseService
+            // listeners. No amounts or account numbers here.
             const ParadiseSectionHeader(title: 'همگام‌سازی'),
             const SizedBox(height: ParadiseSpacing.sm),
             ParadiseCard(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  _infoRow(
+                    'وضعیت اتصال',
+                    _connected ? 'متصل' : 'آفلاین',
+                  ),
+                  _infoRow(
+                    'آخرین اتصال موفق',
+                    _lastSuccessMillis == null
+                        ? 'هرگز'
+                        : formatDateTimeMillis(_lastSuccessMillis!, 'fa'),
+                  ),
+                  _infoRow('آخرین خطا', _connectionErrorFa(_lastErrorKind)),
                   _infoRow(
                     'موارد در انتظار ارسال',
                     toFaDigits('$_pendingSyncCount'),
@@ -412,6 +451,19 @@ class _SettingsPageState extends State<SettingsPage> {
       ),
     );
   }
+
+  /// The last connection failure kind, in plain Persian
+  /// (R-268). '—' when there is no recorded failure (the last
+  /// attempt succeeded, or none has run yet).
+  String _connectionErrorFa(String? kind) => switch (kind) {
+    'timeout' =>
+      'اتصال به‌موقع برقرار نشد؛ شبکه کند است یا سرور دیر جواب می‌دهد',
+    'unreachable' =>
+      'سرور در دسترس نیست؛ اینترنت یا فیلترشکن را بررسی کنید',
+    'no_key' => 'کلید اتصال تنظیم نشده است',
+    'failed' => 'اتصال به سرور ناموفق بود',
+    _ => '—',
+  };
 
   Widget _infoRow(String label, String value) {
     final palette = context.paradisePalette;
