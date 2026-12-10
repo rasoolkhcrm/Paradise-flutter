@@ -29,7 +29,7 @@ Goal: Bank SMS reading, bank detection, and the ledger working inside the Flutte
 - [x] Wire the SMS engine into the Flutter app and compile it with `flutter analyze` and `flutter test` (R-002, R-011) — verified 2026-12-10: Flutter 3.50.2, analyze 0 errors and 0 warnings (47 info-level issues), test 110/110 passed
 - [x] Wire the native SMS channel `paradise/android/sms` on Android (R-011) — MainActivity registers ParadiseSmsChannel 2026-12-10; not yet run on a real device
 - [x] Confirm the Kotlin package name for the SMS channel (R-011) — fixed as `com.paradise.paradise` in the manifest and gradle (D-014); changing it later would break Android upgrades
-- [x] Automatic sender discovery: fresh installs create accounts from bank SMS bodies with no manual sender setup; monitored list is a cache, never a filter; visible "Scan SMS" button (R-029, D-016) — fixed 2026-12-10 in v0.1.2: 3 new widget tests prove a Refah SMS and a sender-less Mellat SMS create accounts and an OTP-only inbox creates none
+- [x] Automatic sender discovery: fresh installs create accounts from bank SMS bodies with no manual sender setup; monitored list is a cache, never a filter; visible "Scan SMS" button (R-029, D-016) — fixed 2026-12-10 in v0.1.2: 3 new widget tests prove a Refah SMS and a sender-less Mellat SMS create accounts and an OTP-only inbox creates none. SUPERSEDED 2026-12-10 by R-246 (D-046): confirm-first discovery — the scan only detects candidates and the owner confirms each one; nothing is auto-created any more.
 - [x] Bundle the Dastkhat font and verify the design tokens (R-010) — Dastkhat Regular + Bold bundled in Phase 5 (D-026); design tokens verified in Phase 7 (D-034): dark-theme hex values copied verbatim from the old app, theme mode in Settings
 
 ### Phase 3: Offline-first, background and permissions
@@ -98,6 +98,7 @@ Goal: The Flutter app contains every feature from the old web app (v1.0.0), with
 - [ ] Full test pass on Android and Windows on real devices (R-003) — releases built and published, but not yet installed and tried on a real phone and PC
 - [x] Release v1.0.0 with only two artifacts: Windows Portable x64 and Android APK ARMv8 (R-005) — published 2026-12-10, run 48446331730, versionCode 8 (pubspec 1.0.0+8); first attempt (run 48445107116) failed on the Windows unzip step, fixed (see D-013), tag recreated at the fixed commit
 - [x] Release v1.1.0 TEST release (R-245, D-045) — published 2026-12-10 at the owner's explicit request so he can test on his real phone; run 48554675434, versionCode 9 (pubspec 1.1.0+9), exactly two assets. Honestly a test release: parity audit V2 still shows 11 In progress + 2 Planned.
+- [ ] Release v1.2.0 (R-251, D-046..D-049) — explicitly authorised by the owner 2026-12-10: confirm-first account discovery, Assets two-section redesign, only post-install transactions need a reason, chevron removal, premium notification; pubspec 1.2.0+10, versionCode 10, exactly two assets. Honestly a test release: parity audit V2 still shows 11 In progress + 2 Planned.
 
 ## Ideas parking lot
 
