@@ -41,6 +41,10 @@ class _ObligationsPageState extends State<ObligationsPage>
   String _query = '';
   final _searchController = TextEditingController();
 
+  /// Sort order (old R-178): nearest due first, latest due first,
+  /// or by remaining amount.
+  String _sort = 'dueSoon';
+
   @override
   void initState() {
     super.initState();
@@ -85,7 +89,19 @@ class _ObligationsPageState extends State<ObligationsPage>
       }
       return true;
     }).toList()
-      ..sort((a, b) => a.dueDateMillis.compareTo(b.dueDateMillis));
+      ..sort((a, b) {
+        switch (_sort) {
+          case 'dueLate':
+            return b.dueDateMillis.compareTo(a.dueDateMillis);
+          case 'amountHigh':
+            return b.remainingRial.compareTo(a.remainingRial);
+          case 'amountLow':
+            return a.remainingRial.compareTo(b.remainingRial);
+          case 'dueSoon':
+          default:
+            return a.dueDateMillis.compareTo(b.dueDateMillis);
+        }
+      });
   }
 
   Future<void> _addObligation() async {
@@ -124,7 +140,7 @@ class _ObligationsPageState extends State<ObligationsPage>
                         );
                         if (picked != null) setDialogState(() => due = picked);
                       },
-                      child: const Text('تغییر'),
+                      child: Text('تغییر'),
                     ),
                   ],
                 ),
@@ -134,11 +150,11 @@ class _ObligationsPageState extends State<ObligationsPage>
           actions: [
             TextButton(
               onPressed: () => Navigator.of(context).pop(false),
-              child: const Text('انصراف'),
+              child: Text('انصراف'),
             ),
             FilledButton(
               onPressed: () => Navigator.of(context).pop(true),
-              child: const Text('ذخیره'),
+              child: Text('ذخیره'),
             ),
           ],
         ),
@@ -172,7 +188,7 @@ class _ObligationsPageState extends State<ObligationsPage>
     final saved = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('تسویه'),
+        title: Text('تسویه'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -185,20 +201,20 @@ class _ObligationsPageState extends State<ObligationsPage>
               controller: amountController,
               keyboardType: TextInputType.number,
             ),
-            const Text(
+            Text(
               'تسویهٔ کامل، تعهد را «تسویه‌شده» می‌کند؛ تسویهٔ جزئی مانده را زنده نگه می‌دارد.',
-              style: ParadiseTypography.caption,
+              style: ParadiseTypography.caption(context.paradisePalette),
             ),
           ],
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('انصراف'),
+            child: Text('انصراف'),
           ),
           FilledButton(
             onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('ثبت تسویه'),
+            child: Text('ثبت تسویه'),
           ),
         ],
       ),
@@ -240,7 +256,16 @@ class _ObligationsPageState extends State<ObligationsPage>
     }).length;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('تعهدات'),
+        title: Text('تعهدات'),
+        actions: [
+          // Add button in the tabs row (old R-213): creates an
+          // obligation of the current tab's kind.
+          IconButton(
+            icon: const Icon(Icons.add),
+            tooltip: 'جدید',
+            onPressed: _addObligation,
+          ),
+        ],
         bottom: TabBar(
           controller: _tabs,
           onTap: (_) => setState(() {}),
@@ -302,6 +327,32 @@ class _ObligationsPageState extends State<ObligationsPage>
                       ),
                       const SizedBox(width: ParadiseSpacing.sm),
                       DropdownButton<String>(
+                        value: _sort,
+                        underline: const SizedBox.shrink(),
+                        items: const [
+                          DropdownMenuItem(
+                            value: 'dueSoon',
+                            child: Text('نزدیک‌ترین سررسید'),
+                          ),
+                          DropdownMenuItem(
+                            value: 'dueLate',
+                            child: Text('دورترین سررسید'),
+                          ),
+                          DropdownMenuItem(
+                            value: 'amountHigh',
+                            child: Text('مانده بیشتر'),
+                          ),
+                          DropdownMenuItem(
+                            value: 'amountLow',
+                            child: Text('مانده کمتر'),
+                          ),
+                        ],
+                        onChanged: (v) {
+                          if (v != null) setState(() => _sort = v);
+                        },
+                      ),
+                      const SizedBox(width: ParadiseSpacing.sm),
+                      DropdownButton<String>(
                         value: _statusFilter,
                         underline: const SizedBox.shrink(),
                         items: const [
@@ -337,7 +388,7 @@ class _ObligationsPageState extends State<ObligationsPage>
             ),
       floatingActionButton: FloatingActionButton(
         onPressed: _addObligation,
-        child: const Icon(Icons.add),
+        child: Icon(Icons.add),
       ),
     );
   }
@@ -345,8 +396,8 @@ class _ObligationsPageState extends State<ObligationsPage>
   Widget _summaryCell(String label, String value) {
     return Column(
       children: [
-        Text(value, style: ParadiseTypography.balanceSmall),
-        Text(label, style: ParadiseTypography.caption),
+        Text(value, style: ParadiseTypography.balanceSmall(context.paradisePalette)),
+        Text(label, style: ParadiseTypography.caption(context.paradisePalette)),
       ],
     );
   }
@@ -380,12 +431,12 @@ class _ObligationsPageState extends State<ObligationsPage>
                     Expanded(
                       child: Text(
                         obligation.title,
-                        style: ParadiseTypography.cardTitle,
+                        style: ParadiseTypography.cardTitle(context.paradisePalette),
                       ),
                     ),
                     Text(
                       formatTomanWithUnit(obligation.amountRial),
-                      style: ParadiseTypography.balanceSmall,
+                      style: ParadiseTypography.balanceSmall(context.paradisePalette),
                     ),
                   ],
                 ),
@@ -393,17 +444,17 @@ class _ObligationsPageState extends State<ObligationsPage>
                 Text(
                   'سررسید: ${phase5Date(obligation.dueDateMillis)}'
                   '${obligation.personName.isNotEmpty ? ' • ${obligation.personName}' : ''}',
-                  style: ParadiseTypography.caption,
+                  style: ParadiseTypography.caption(context.paradisePalette),
                 ),
                 Text(
                   obligation.isSettled
                       ? 'تسویه‌شده'
                       : 'مانده: ${formatTomanWithUnit(obligation.remainingRial)}'
                           '${overdue ? ' • سررسیدگذشته' : ''}',
-                  style: ParadiseTypography.body.copyWith(
+                  style: ParadiseTypography.body(context.paradisePalette).copyWith(
                     color: overdue
-                        ? ParadiseColors.danger
-                        : ParadiseColors.text,
+                        ? context.paradisePalette.danger
+                        : context.paradisePalette.text,
                   ),
                 ),
                 const SizedBox(height: ParadiseSpacing.sm),
@@ -412,7 +463,7 @@ class _ObligationsPageState extends State<ObligationsPage>
                     if (!obligation.isSettled)
                       FilledButton(
                         onPressed: () => _settle(obligation),
-                        child: const Text('تسویه'),
+                        child: Text('تسویه'),
                       ),
                     const SizedBox(width: ParadiseSpacing.sm),
                     if (!obligation.isSettled &&
@@ -428,11 +479,11 @@ class _ObligationsPageState extends State<ObligationsPage>
                           );
                           await _load();
                         },
-                        child: const Text('برگشت خورد'),
+                        child: Text('برگشت خورد'),
                       ),
                     const Spacer(),
                     IconButton(
-                      icon: const Icon(Icons.delete_outline),
+                      icon: Icon(Icons.delete_outline),
                       onPressed: () async {
                         final confirmed =
                             await confirmDelete(context, 'حذف تعهد');
