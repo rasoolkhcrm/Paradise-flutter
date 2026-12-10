@@ -10,6 +10,16 @@ set(BINARY_NAME "paradise")
 # versions of CMake.
 cmake_policy(VERSION 3.14...3.25)
 
+# The local_auth_windows plugin (2.0.2) still compiles with the
+# deprecated /await <experimental/coroutine> headers. MSVC 14.52
+# (VS 18, the windows-latest runner image since the v1.3.1 build
+# failed on it, 2026-12-10) hard-errors them with STL1011. This is
+# the compiler's own escape hatch (the static assertion tells the
+# build to define it); directory-scoped, so every plugin
+# subdirectory included below inherits it. Remove when
+# local_auth_windows ships C++20 <coroutine>.
+add_compile_definitions(_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS)
+
 # Define build configuration option.
 get_property(IS_MULTICONFIG GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
 if(IS_MULTICONFIG)
