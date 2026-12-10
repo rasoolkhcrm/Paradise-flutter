@@ -136,6 +136,14 @@ class _DashboardPageState extends State<DashboardPage> {
 
   int get _totalWealthRial => _bankTotalRial + _assetsTotalRial;
 
+  /// Last update of a bank account card (old R-175): the newer of
+  /// the newest applied SMS date and the last account edit.
+  static int _accountLastUpdateMillis(BankAccount account) {
+    final sms = account.lastSmsDateMillis ?? 0;
+    final edited = account.updatedAtMillis;
+    return sms > edited ? sms : edited;
+  }
+
   List<LedgerDocument> get _transactions {
     final docs = _documents.where((d) => d.kind == 'transaction').toList();
     docs.sort((a, b) => (b.smsDateMillis ?? b.createdAtMillis)
@@ -194,8 +202,14 @@ class _DashboardPageState extends State<DashboardPage> {
       );
     }
     final txs = _transactions;
-    final latestIn = txs.where((d) => d.amountRial > 0).firstOrNull;
-    final latestOut = txs.where((d) => d.amountRial < 0).firstOrNull;
+    // Own transfers are neither income nor expense (R-010, R-118),
+    // so the latest deposit/withdrawal skip them.
+    final latestIn = txs
+        .where((d) => d.amountRial > 0 && !d.isOwnTransfer)
+        .firstOrNull;
+    final latestOut = txs
+        .where((d) => d.amountRial < 0 && !d.isOwnTransfer)
+        .firstOrNull;
     final needsAction = _needsAction;
     final dueCount = dueAlertCandidates(
       _obligations,
@@ -425,6 +439,17 @@ class _DashboardPageState extends State<DashboardPage> {
                                   context.paradisePalette,
                                 ),
                               ),
+                              // Last update (old R-175): the newer
+                              // of the newest applied SMS date and
+                              // the last account edit. Hidden when
+                              // neither exists.
+                              if (_accountLastUpdateMillis(account) > 0)
+                                Text(
+                                  'آخرین به‌روزرسانی: ${formatDateTimeMillis(_accountLastUpdateMillis(account), 'fa')}',
+                                  style: ParadiseTypography.caption(
+                                    context.paradisePalette,
+                                  ),
+                                ),
                             ],
                           ),
                         ),
