@@ -1,0 +1,491 @@
+// Wipe-all-data confirmation page.
+//
+// Three steps, in order, and no shortcuts: the owner must see
+// exactly what will be deleted (step 1), explicitly confirm with
+// a checkbox (step 2), and enter the PIN (step 3). The wipe itself
+// runs only through [DataWipe.wipeAll], which re-checks the PIN,
+// the online state and the server confirmation before deleting
+// anything — so a failure at any step deletes nothing and the
+// owner can retry or go back.
+//
+// After a successful wipe the page shows a success screen with a
+// "close the app" button: the next launch is a fresh setup that
+// asks for a new PIN. The PIN is entered here only, in an
+// obscured numeric field, and is never stored or shown in plain
+// text. Counts are counts only — no account or card number ever
+// appears on this page.
+library;
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import 'package:paradise/auth/pin_auth.dart';
+import 'package:paradise/auth/pin_store.dart';
+import 'package:paradise/supabase/edge_functions.dart';
+import 'package:paradise/sync/data_wipe.dart';
+import 'package:paradise/ui/paradise_ui.dart';
+
+/// The three confirmation steps, in order.
+enum _WipeStep { warning, confirm, pin }
+
+class DataWipePage extends StatefulWidget {
+  const DataWipePage({super.key, this.wipe});
+
+  /// Injectable for tests. Defaults to the real wipe: the owner's
+  /// PIN store, the real Edge Function invoker, the real online
+  /// check and the real SharedPreferences.
+  final DataWipe? wipe;
+
+  @override
+  State<DataWipePage> createState() => _DataWipePageState();
+}
+
+class _DataWipePageState extends State<DataWipePage> {
+  late final DataWipe _wipe =
+      widget.wipe ??
+      DataWipe(
+        pinAuth: PinAuth(store: SharedPreferencesPinStore()),
+        invoke: invokeEdgeFunction,
+      );
+
+  _WipeStep _step = _WipeStep.warning;
+  LocalDataCounts? _counts;
+  bool _countsLoading = true;
+  bool _confirmed = false;
+  final _pinController = TextEditingController();
+  int? _expectedPinLength;
+  bool _busy = false;
+  bool _succeeded = false;
+  ServerDeletedCounts? _serverDeleted;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _pinController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    final counts = await _wipe.countLocalData();
+    final expectedLength = await _wipe.expectedPinLength();
+    if (!mounted) return;
+    setState(() {
+      _counts = counts;
+      _expectedPinLength = expectedLength;
+      _countsLoading = false;
+    });
+  }
+
+  /// Auto-submit the moment the typed PIN reaches the set PIN
+  /// length, like the lock screen does. With no length known
+  /// (legacy record) the owner submits with the keyboard action.
+  void _onPinChanged(String value) {
+    final expected = _expectedPinLength;
+    if (expected != null && value.length >= expected && !_busy) {
+      _submitPin();
+    }
+  }
+
+  Future<void> _submitPin() async {
+    if (_busy) return;
+    final pin = _pinController.text;
+    if (pin.isEmpty) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    final result = await _wipe.wipeAll(pin: pin);
+    if (!mounted) return;
+    if (result.succeeded) {
+      setState(() {
+        _busy = false;
+        _succeeded = true;
+        _serverDeleted = result.serverDeleted;
+      });
+      return;
+    }
+    _pinController.clear();
+    setState(() {
+      _busy = false;
+      _error = switch (result.outcome) {
+        WipeOutcome.wrongPin =>
+          result.remainingAttempts > 0
+              ? 'رمز اشتباه است. ${toFaDigits('${result.remainingAttempts}')} تلاش باقی مانده است.'
+              : 'رمز اشتباه است.',
+        WipeOutcome.locked =>
+          'رمز قفل شده است؛ ${toFaDigits('${result.retryAfterSeconds}')} ثانیه دیگر دوباره تلاش کنید.',
+        WipeOutcome.offline =>
+          'دستگاه آفلاین است. برای پاک کردن اطلاعات باید به اینترنت وصل باشید؛ هیچ اطلاعاتی پاک نشده است.',
+        WipeOutcome.serverFailed =>
+          'پاک کردن اطلاعات از سرور ممکن نشد؛ هیچ اطلاعاتی پاک نشده است. دوباره تلاش کنید.',
+        WipeOutcome.invalidPin => 'رمز باید ۴ تا ۸ رقم باشد.',
+        WipeOutcome.pinNotSet =>
+          'روی این دستگاه رمزی تنظیم نشده است؛ چیزی برای پاک کردن نیست.',
+        WipeOutcome.success => null,
+      };
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.paradisePalette;
+    if (_succeeded) {
+      return Scaffold(
+        appBar: const ParadiseAppBar(title: 'پاک کردن همهٔ اطلاعات'),
+        body: ListView(
+          padding: ParadiseSafeZone.pageInsets(context),
+          children: [
+            ParadiseCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(
+                    Icons.check_circle_outlined,
+                    color: palette.primary,
+                    size: ParadiseIconSizes.xl,
+                  ),
+                  const SizedBox(height: ParadiseSpacing.md),
+                  Text(
+                    'همهٔ اطلاعات پاک شد',
+                    style: ParadiseTypography.title(palette),
+                  ),
+                  const SizedBox(height: ParadiseSpacing.sm),
+                  Text(
+                    'همهٔ اطلاعات هم از این دستگاه و هم از سوپابیس پاک شد.',
+                    style: ParadiseTypography.body(palette),
+                  ),
+                  if (_serverDeleted != null &&
+                      _serverDeleted!.total > 0)
+                    Padding(
+                      padding: const EdgeInsetsDirectional.only(
+                        top: ParadiseSpacing.sm,
+                      ),
+                      child: Text(
+                        '${toFaDigits('${_serverDeleted!.total}')} مورد از سرور پاک شد.',
+                        style: ParadiseTypography.caption(palette),
+                      ),
+                    ),
+                  const SizedBox(height: ParadiseSpacing.sm),
+                  Text(
+                    'با بستن برنامه، دفعهٔ بعد راه‌اندازی تازه شروع می‌شود و باید رمز جدید تعیین کنید.',
+                    style: ParadiseTypography.caption(palette),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: ParadiseSpacing.lg),
+            ParadiseButton(
+              label: 'بستن برنامه',
+              icon: Icons.close_outlined,
+              fullWidth: true,
+              onPressed: () => SystemNavigator.pop(),
+            ),
+          ],
+        ),
+      );
+    }
+    return Scaffold(
+      appBar: const ParadiseAppBar(title: 'پاک کردن همهٔ اطلاعات'),
+      body: ListView(
+        padding: ParadiseSafeZone.pageInsets(context),
+        children: [
+          _stepHeader(palette),
+          const SizedBox(height: ParadiseSpacing.lg),
+          switch (_step) {
+            _WipeStep.warning => _warningStep(palette),
+            _WipeStep.confirm => _confirmStep(palette),
+            _WipeStep.pin => _pinStep(palette),
+          },
+        ],
+      ),
+    );
+  }
+
+  Widget _stepHeader(ParadisePalette palette) {
+    final stepNumber = switch (_step) {
+      _WipeStep.warning => 1,
+      _WipeStep.confirm => 2,
+      _WipeStep.pin => 3,
+    };
+    final stepTitle = switch (_step) {
+      _WipeStep.warning => 'چه چیزی پاک می‌شود',
+      _WipeStep.confirm => 'تأیید نهایی',
+      _WipeStep.pin => 'وارد کردن رمز',
+    };
+    return Row(
+      children: [
+        Container(
+          width: ParadiseIconSizes.xl,
+          height: ParadiseIconSizes.xl,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: palette.dangerSoft,
+            shape: BoxShape.circle,
+          ),
+          child: Text(
+            toFaDigits('$stepNumber'),
+            style: ParadiseTypography.cardTitle(
+              palette,
+            ).copyWith(color: palette.danger),
+          ),
+        ),
+        const SizedBox(width: ParadiseSpacing.md),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'مرحله ${toFaDigits('$stepNumber')} از ۳',
+                style: ParadiseTypography.caption(palette),
+              ),
+              Text(
+                stepTitle,
+                style: ParadiseTypography.cardTitle(palette),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _warningStep(ParadisePalette palette) {
+    final counts = _counts;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ParadiseCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(
+                    Icons.warning_amber_outlined,
+                    color: palette.danger,
+                    size: ParadiseIconSizes.lg,
+                  ),
+                  const SizedBox(width: ParadiseSpacing.md),
+                  Expanded(
+                    child: Text(
+                      'این کار غیرقابل بازگشت است',
+                      style: ParadiseTypography.cardTitle(
+                        palette,
+                      ).copyWith(color: palette.danger),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: ParadiseSpacing.sm),
+              Text(
+                'همهٔ اطلاعات زیر هم از این دستگاه و هم از سوپابیس پاک می‌شود و دیگر قابل بازیابی نیست.',
+                style: ParadiseTypography.body(palette),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: ParadiseSpacing.lg),
+        if (_countsLoading)
+          const ParadiseSkeletonList()
+        else if (counts != null)
+          ParadiseCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'مواردی که پاک می‌شود',
+                  style: ParadiseTypography.cardTitle(palette),
+                ),
+                const SizedBox(height: ParadiseSpacing.md),
+                for (final row in _countRows(counts))
+                  if (row.$2 > 0) ...[
+                    _countRow(palette, row.$1, row.$2),
+                    const SizedBox(height: ParadiseSpacing.sm),
+                  ],
+                if (counts.isEmpty)
+                  Text(
+                    'در حال حاضر هیچ اطلاعات کاری روی این دستگاه نیست.',
+                    style: ParadiseTypography.body(palette),
+                  ),
+                const SizedBox(height: ParadiseSpacing.sm),
+                Text(
+                  'همچنین عکس‌های فایل‌های ملکی، صف همگام‌سازی، رمز دستگاه و خود رمز (PIN) پاک می‌شود. تنظیمات شما — حالت نمایش، تأیید شروع خودکار و مدت نگهداری عکس‌ها — باقی می‌ماند.',
+                  style: ParadiseTypography.caption(palette),
+                ),
+              ],
+            ),
+          ),
+        const SizedBox(height: ParadiseSpacing.lg),
+        ParadiseButton(
+          label: 'ادامه',
+          fullWidth: true,
+          onPressed: _countsLoading
+              ? null
+              : () => setState(() => _step = _WipeStep.confirm),
+        ),
+        const SizedBox(height: ParadiseSpacing.sm),
+        ParadiseTextButton(
+          label: 'انصراف',
+          onPressed: () => Navigator.of(context).pop(),
+        ),
+      ],
+    );
+  }
+
+  /// (label, count) rows for the warning sheet. Counts only —
+  /// never a card number, account number or name.
+  List<(String, int)> _countRows(LocalDataCounts counts) {
+    return [
+      ('حساب بانکی', counts.bankAccounts),
+      ('تراکنش', counts.transactions),
+      ('فایل ملکی', counts.properties),
+      ('شخص', counts.people),
+      ('معامله', counts.deals),
+      ('تعهد', counts.obligations),
+      ('دارایی شخصی', counts.personalAssets),
+      ('تراکنش دفتر', counts.journalEntries),
+      ('یادآور', counts.reminders),
+      ('مورد در سطل زباله', counts.trashRecords),
+      ('مورد در صف همگام‌سازی', counts.queuedOutboxEntries),
+      ('حساب بانکی کشف‌شده', counts.discoveredAccounts),
+      ('عکس در صف بارگذاری', counts.pendingPhotoUploads),
+      ('فایل عکس', counts.photoFiles),
+      ('رکورد سابقهٔ قیمت', counts.priceHistoryEntries),
+      ('پیامک پردازش‌شده', counts.processedSms),
+      ('تراکنش بدون دلیل', counts.pendingReasons),
+      ('بررسی ماندهٔ در انتظار', counts.pendingBalanceChecks),
+      ('هشدار سررسید ثبت‌شده', counts.dueAlerts),
+    ];
+  }
+
+  Widget _countRow(ParadisePalette palette, String label, int count) {
+    return Row(
+      children: [
+        Expanded(
+          child: Text(label, style: ParadiseTypography.body(palette)),
+        ),
+        Text(
+          toFaDigits('$count'),
+          style: ParadiseTypography.label(
+            palette,
+          ).copyWith(color: palette.danger),
+        ),
+      ],
+    );
+  }
+
+  Widget _confirmStep(ParadisePalette palette) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ParadiseCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'آخرین تأیید',
+                style: ParadiseTypography.cardTitle(palette),
+              ),
+              const SizedBox(height: ParadiseSpacing.sm),
+              Text(
+                'با ادامه، همهٔ اطلاعات از دستگاه و سوپابیس پاک می‌شود و این کار قابل بازگشت نیست.',
+                style: ParadiseTypography.body(palette),
+              ),
+              const SizedBox(height: ParadiseSpacing.md),
+              InkWell(
+                onTap: () => setState(() => _confirmed = !_confirmed),
+                child: Row(
+                  children: [
+                    Checkbox(
+                      value: _confirmed,
+                      activeColor: palette.danger,
+                      onChanged: (value) => setState(
+                        () => _confirmed = value ?? false,
+                      ),
+                    ),
+                    const SizedBox(width: ParadiseSpacing.sm),
+                    Expanded(
+                      child: Text(
+                        'می‌دانم همهٔ اطلاعات پاک می‌شود',
+                        style: ParadiseTypography.body(palette),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: ParadiseSpacing.lg),
+        ParadiseButton(
+          label: 'پاک کردن',
+          icon: Icons.delete_outline,
+          variant: ParadiseButtonVariant.danger,
+          fullWidth: true,
+          onPressed: _confirmed
+              ? () => setState(() => _step = _WipeStep.pin)
+              : null,
+        ),
+        const SizedBox(height: ParadiseSpacing.sm),
+        ParadiseTextButton(
+          label: 'بازگشت',
+          onPressed: () => setState(() => _step = _WipeStep.warning),
+        ),
+      ],
+    );
+  }
+
+  Widget _pinStep(ParadisePalette palette) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ParadiseCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'رمز خود را وارد کنید',
+                style: ParadiseTypography.cardTitle(palette),
+              ),
+              const SizedBox(height: ParadiseSpacing.sm),
+              Text(
+                'برای پاک کردن همهٔ اطلاعات، رمز (PIN) خود را وارد کنید.',
+                style: ParadiseTypography.body(palette),
+              ),
+              const SizedBox(height: ParadiseSpacing.md),
+              ParadiseTextField(
+                controller: _pinController,
+                label: 'رمز (PIN)',
+                keyboardType: TextInputType.number,
+                obscureText: true,
+                normalizeDigits: true,
+                textInputAction: TextInputAction.done,
+                enabled: !_busy,
+                errorText: _error,
+                onChanged: _onPinChanged,
+                onSubmitted: (_) => _submitPin(),
+              ),
+              if (_busy) ...[
+                const SizedBox(height: ParadiseSpacing.md),
+                const LinearProgressIndicator(),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: ParadiseSpacing.lg),
+        ParadiseTextButton(
+          label: 'بازگشت',
+          onPressed: _busy
+              ? null
+              : () => setState(() => _step = _WipeStep.confirm),
+        ),
+      ],
+    );
+  }
+}
