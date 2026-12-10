@@ -24,6 +24,7 @@
 // are stored the same way and shown on the detail page.
 library;
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -34,6 +35,7 @@ import 'package:paradise/phase5/phase5_models.dart';
 import 'package:paradise/phase5/phase5_store.dart';
 import 'package:paradise/pages/share_page.dart';
 import 'package:paradise/sync/photo_upload.dart';
+import 'package:paradise/sync/share_links.dart';
 import 'package:paradise/ui/paradise_ui.dart';
 import 'package:paradise/pages/phase5_helpers.dart';
 import 'package:path_provider/path_provider.dart';
@@ -47,6 +49,67 @@ const Map<String, String> _typeLabels = {
   'garden': 'باغ',
   'other': 'سایر',
 };
+
+/// Land-kind labels (old R-091), shown on the card subtitle.
+const Map<String, String> _landKindLabels = {
+  'residential': 'مسکونی',
+  'commercial': 'تجاری',
+  'agricultural': 'کشاورزی',
+  'garden': 'باغ',
+};
+
+/// Apartment-scope labels (old R-091), shown on the card subtitle.
+const Map<String, String> _apartmentScopeLabels = {
+  'residential': 'مسکونی',
+  'commercial': 'تجاری',
+  'office': 'اداری',
+};
+
+/// Per-kind card icon with its own colour (old R-131): every kind
+/// differs, not only land. The photo still wins when one exists —
+/// this icon is only the no-photo fallback.
+({IconData icon, Color color, Color softBg}) _kindIcon(
+  String type,
+  ParadisePalette palette,
+) {
+  return switch (type) {
+    'apartment' => (
+        icon: Icons.apartment_outlined,
+        color: palette.primary,
+        softBg: palette.primarySoft,
+      ),
+    'house' => (
+        icon: Icons.house_outlined,
+        color: palette.gold,
+        softBg: palette.goldSoft,
+      ),
+    'land' => (
+        icon: Icons.landscape_outlined,
+        color: palette.warning,
+        softBg: palette.warningSoft,
+      ),
+    'shop' => (
+        icon: Icons.store_outlined,
+        color: palette.danger,
+        softBg: palette.dangerSoft,
+      ),
+    'office' => (
+        icon: Icons.business_outlined,
+        color: palette.info,
+        softBg: palette.infoSoft,
+      ),
+    'garden' => (
+        icon: Icons.park_outlined,
+        color: palette.success,
+        softBg: palette.successSoft,
+      ),
+    _ => (
+        icon: Icons.category_outlined,
+        color: palette.textSecondary,
+        softBg: palette.surface2,
+      ),
+  };
+}
 
 /// Status tag role per property status. The tag carries the label
 /// as text, never colour alone.
@@ -82,6 +145,16 @@ class _PropertiesPageState extends State<PropertiesPage> {
   String _tab = 'all';
   String _query = '';
   String _sort = 'newest';
+
+  /// Type and status filters (old R-176): 'all' or one of the
+  /// property types / statuses.
+  String _typeFilter = 'all';
+  String _statusFilter = 'all';
+
+  /// Local ids of files with at least one usable share link (old
+  /// R-176): loaded best-effort after the list, so an offline
+  /// device just shows no tag instead of an error.
+  Set<String> _sharedIds = {};
   bool _loading = true;
   final _searchController = TextEditingController();
 
@@ -104,10 +177,35 @@ class _PropertiesPageState extends State<PropertiesPage> {
       _files = files;
       _loading = false;
     });
+    // Share-link status loads after the list paints; one
+    // best-effort lookup per file, failures silently skipped.
+    unawaited(_loadSharedIds(files));
+  }
+
+  Future<void> _loadSharedIds(List<PropertyFile> files) async {
+    final shared = <String>{};
+    for (final file in files) {
+      try {
+        final links = await ShareLinkService().listLinks(file.id);
+        if (links.any((link) => link.isUsable)) {
+          shared.add(file.id);
+        }
+      } catch (_) {
+        // Offline or sharing unconfigured: no tag, never an error.
+      }
+    }
+    if (!mounted) return;
+    setState(() => _sharedIds = shared);
   }
 
   List<PropertyFile> get _visible {
-    final filtered = filterProperties(_files, _tab, _query);
+    final filtered = filterProperties(
+      _files,
+      _tab,
+      _query,
+      type: _typeFilter,
+      status: _statusFilter,
+    );
     return sortProperties(filtered, _sort);
   }
 
@@ -200,6 +298,76 @@ class _PropertiesPageState extends State<PropertiesPage> {
               ],
             ),
           ),
+          // Type filter (old R-176).
+          Padding(
+            padding: const EdgeInsetsDirectional.symmetric(
+              horizontal: ParadiseSpacing.pagePadding,
+            ),
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  Padding(
+                    padding: const EdgeInsetsDirectional.only(
+                      end: ParadiseSpacing.sm,
+                    ),
+                    child: ParadiseChip(
+                      label: 'همه نوع‌ها',
+                      selected: _typeFilter == 'all',
+                      onSelected: (_) =>
+                          setState(() => _typeFilter = 'all'),
+                    ),
+                  ),
+                  for (final entry in _typeLabels.entries)
+                    Padding(
+                      padding: const EdgeInsetsDirectional.only(
+                        end: ParadiseSpacing.sm,
+                      ),
+                      child: ParadiseChip(
+                        label: entry.value,
+                        selected: _typeFilter == entry.key,
+                        onSelected: (_) =>
+                            setState(() => _typeFilter = entry.key),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          // Status filter (old R-176).
+          Padding(
+            padding: const EdgeInsetsDirectional.fromSTEB(
+              ParadiseSpacing.pagePadding,
+              ParadiseSpacing.sm,
+              ParadiseSpacing.pagePadding,
+              0,
+            ),
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  for (final status in [
+                    ('all', 'همه وضعیت‌ها'),
+                    ('available', 'فعال'),
+                    ('sold', 'فروخته‌شده'),
+                    ('rented', 'اجاره‌داده‌شده'),
+                    ('archived', 'بایگانی'),
+                  ])
+                    Padding(
+                      padding: const EdgeInsetsDirectional.only(
+                        end: ParadiseSpacing.sm,
+                      ),
+                      child: ParadiseChip(
+                        label: status.$2,
+                        selected: _statusFilter == status.$1,
+                        onSelected: (_) =>
+                            setState(() => _statusFilter = status.$1),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
           Expanded(
             child: _loading
                 ? const Padding(
@@ -232,6 +400,18 @@ class _PropertiesPageState extends State<PropertiesPage> {
                                 : file.photoUrls.isNotEmpty
                                     ? file.photoUrls.first
                                     : null;
+                            // Land kind / apartment scope on the
+                            // subtitle (old R-091).
+                            final refinement = file.type == 'land'
+                                ? _landKindLabels[file.landKind]
+                                : file.type == 'apartment'
+                                    ? _apartmentScopeLabels[
+                                        file.apartmentScope]
+                                    : null;
+                            final kindIcon = _kindIcon(
+                              file.type,
+                              context.paradisePalette,
+                            );
                             return ParadiseStaggeredEntrance(
                               index: index,
                               child: Padding(
@@ -263,16 +443,10 @@ class _PropertiesPageState extends State<PropertiesPage> {
                                         )
                                       else
                                         CircleAvatar(
-                                          backgroundColor: context
-                                              .paradisePalette
-                                              .primarySoft,
+                                          backgroundColor: kindIcon.softBg,
                                           child: Icon(
-                                            file.type == 'land'
-                                                ? Icons.landscape_outlined
-                                                : Icons.home_outlined,
-                                            color: context
-                                                .paradisePalette
-                                                .primary,
+                                            kindIcon.icon,
+                                            color: kindIcon.color,
                                           ),
                                         ),
                                       const SizedBox(
@@ -304,6 +478,25 @@ class _PropertiesPageState extends State<PropertiesPage> {
                                                   width:
                                                       ParadiseSpacing.sm,
                                                 ),
+                                                // Shared-link tag (old
+                                                // R-176): shown only
+                                                // when an active link
+                                                // exists, nothing when
+                                                // not.
+                                                if (_sharedIds.contains(
+                                                  file.id,
+                                                )) ...[
+                                                  const ParadiseTag(
+                                                    label:
+                                                        'اشتراک‌گذاری‌شده',
+                                                    role: ParadiseTagRole
+                                                        .info,
+                                                  ),
+                                                  const SizedBox(
+                                                    width:
+                                                        ParadiseSpacing.sm,
+                                                  ),
+                                                ],
                                                 ParadiseTag(
                                                   label:
                                                       _statusLabel(
@@ -319,7 +512,13 @@ class _PropertiesPageState extends State<PropertiesPage> {
                                               height: ParadiseSpacing.xs,
                                             ),
                                             Text(
-                                              '${file.city} • ${_typeLabels[file.type]} • ${toFaDigits(file.code)}',
+                                              [
+                                                file.city,
+                                                _typeLabels[file.type]!,
+                                                if (refinement != null)
+                                                  refinement,
+                                                toFaDigits(file.code),
+                                              ].join(' • '),
                                               style: ParadiseTypography
                                                   .caption(
                                                 context.paradisePalette,
