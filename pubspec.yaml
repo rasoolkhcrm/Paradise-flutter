@@ -14,7 +14,7 @@ publish_to: none
 # release (R-027): the release workflow fails the build if it does not.
 # Never lower the build number — Android refuses to install an update
 # with a versionCode equal to or lower than the installed one.
-version: 0.3.0+7
+version: 1.0.0+8
 
 environment:
   sdk: ^3.4.0
@@ -39,6 +39,20 @@ dependencies:
   path_provider: ^2.1.0
   connectivity_plus: ^7.3.2
   image_picker: ^1.2.4
+  # Excel export for the reports (old R-170, R-180): the `excel`
+  # package writes real .xlsx files with no native code, so the
+  # export works on Android and Windows alike.
+  excel: ^4.0.6
+  # App version display in Settings (old R-122).
+  package_info_plus: ^8.0.0
+  # Start with Windows (old R-021 auto-start on Windows): creates
+  # the Startup-folder entry for the portable app.
+  launch_at_startup: ^0.3.0
+  # Map picker for property locations (old R-041): OpenStreetMap
+  # tiles, tap to place the pin; coordinates fields stay as the
+  # offline fallback.
+  flutter_map: ^8.0.0
+  latlong2: ^0.9.0
 
 dev_dependencies:
   flutter_test:
@@ -48,6 +62,8 @@ dev_dependencies:
   # test/group/expect API.
   test: ^1.25.0
   flutter_lints: ^4.0.0
+  # The Excel round-trip test reads the raw xlsx zip.
+  archive: ^3.6.1
 
 flutter:
   uses-material-design: true
