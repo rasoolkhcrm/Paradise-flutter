@@ -364,8 +364,13 @@ class _AssetsPageState extends State<AssetsPage> {
               ],
             )
           : ListView(
-              padding: const EdgeInsetsDirectional.all(
+              // Bottom padding clears the floating action button
+              // (R-209): the last asset must not slide under it.
+              padding: const EdgeInsetsDirectional.fromSTEB(
                 ParadiseSpacing.pagePadding,
+                ParadiseSpacing.pagePadding,
+                ParadiseSpacing.pagePadding,
+                ParadiseSpacing.pagePadding + ParadiseSpacing.fabClearance,
               ),
               children: [
                 ParadiseStaggeredEntrance(
