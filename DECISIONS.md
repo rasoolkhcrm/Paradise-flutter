@@ -117,10 +117,8 @@ This file records the important technical and design decisions, with the reasons
 
 ### D-012: Edge Function sync-ingest is the only write path; anon stays closed
 - Date: 2026-12-10
-- Status: Active
-- Decision: The `sync-ingest` Edge Function (`supabase/functions/sync-ingest/index.ts`) is the ONLY write path into the financial tables (`bank_accounts`, `transactions`). The Flutter app calls it with the anon key via `client.functions.invoke('sync-ingest', ...)`; the function validates every entry strictly (whole request rejected with 400 on any invalid entry, nothing partially applied), upserts `bank_accounts` by id, and inserts `transactions` with `onConflict: 'sms_hash'` ignore so a re-sent SMS is skipped, never duplicated. RLS stays enabled on all three tables with deliberately NO permissive policies, so the anon key can neither read nor write them directly. The service_role key is read only from the Edge Function runtime environment (`SUPABASE_SERVICE_ROLE_KEY`, injected automatically by Supabase); it is never hard-coded, never committed, and never appears in the app. Migration `20261210000002_rls_and_sync.sql` adds the `balance_rial >= 0` and `amount_rial <> 0` check constraints and documents the closed-RLS rule. PIN / authenticated access is still missing and remains a later phase.
-- Reason: Direct client writes were rejected by RLS by design (D-010); the app needs a write path that does not open the tables to anyone holding the anon key. A validating Edge Function with the service_role key keeps the tables closed while letting the app sync.
-- Alternatives considered: Permissive "allow all" policies so the client could write directly (rejected: it would expose financial data to anyone with the anon key); setting `SUPABASE_SERVICE_ROLE_KEY` as a custom project secret (rejected by the platform: the `SUPABASE_` prefix is reserved and the Management API returns 400 — Supabase injects the key into Edge Functions automatically, so no custom secret is needed).
+- Status: Replaced by D-033
+- Decision: (see D-033 — the write path is unchanged; only the authentication changed: every protected function now requires a device proof derived from the owner's PIN, so the anon JWT alone is no longer enough.)
 - Related requirements: R-006, R-008, R-013, R-019, R-023
 
 ### D-013: Release workflow passes Supabase values and builds on Flutter 3.50.2
@@ -195,6 +193,7 @@ This file records the important technical and design decisions, with the reasons
 - Reason: The owner is the only user and the phone holds his bank data; the app must not open to anyone who picks up the phone. PBKDF2 with 100,000 iterations and a fresh salt matches the old app's proven pin-auth construction, and a growing lockout stops guessing without permanently locking the owner out of his own app. Putting the PIN between the gate and everything else keeps the R-021 rule true and extends it: nothing — not even the background service — runs before the owner proves it is him.
 - Alternatives considered: Server-side PIN via an Edge Function like the old app (rejected for this phase: the old pin-auth issues a Supabase Auth session for the owner's email, and this app has no Auth user yet — wiring that is a later step; the local PIN is the lock the owner asked for now); a fixed 30-second lockout that never grows (rejected: the task asks for a growing lockout on repeated failure); biometrics instead of a PIN (rejected: the owner asked for a PIN, as in the old app); storing the PIN obfuscated or encrypted with a device key (rejected: a salted slow hash is the standard for a short PIN and needs no key management).
 - Honest limit: this PIN locks the app ON THE DEVICE. It does not yet authenticate the sync-ingest calls to Supabase — those still use the anon key (D-012). Anyone holding the anon key can still call the function; the strict payload validation still applies, but there is no per-owner server authentication yet. Server-side PIN authentication is a later step.
+- 2026-12-10 update (Phase 7, D-033): the limit above is CLOSED — the PIN now also authenticates sync calls server-side (the device sync key is derived from the PIN and every protected Edge Function verifies an HMAC proof of it). The local lock above is unchanged.
 - Related requirements: R-014, R-021, R-020, old R-211
 
 ### D-021: Android foreground service keeps the process alive; no background Flutter engine yet
@@ -202,6 +201,7 @@ This file records the important technical and design decisions, with the reasons
 - Status: Active
 - Decision: The background service is a native Android foreground service (`ParadiseForegroundService`, `ParadiseBackgroundChannel`, `ParadiseBootReceiver`, under `android/app/src/main/kotlin/com/paradise/paradise/`), started from Dart (`BackgroundService.start()`) only after the permission gate passes, with a persistent ongoing notification ("Paradise is running — bank SMS are monitored"), START_STICKY so Android recreates it if killed, type dataSync (declared in the manifest, with the FOREGROUND_SERVICE_DATA_SYNC permission), and a BOOT_COMPLETED receiver (RECEIVE_BOOT_COMPLETED permission) that restarts it after a reboot. It respects the ignore-battery-optimisation and auto-start permissions the gate already required: with those granted, Android leaves the service alone. Every Dart call is best-effort and never throws; on Windows start is a no-op. Honest limit: the service keeps the app process alive so the existing in-app SMS listener keeps running, but it does NOT host its own background Flutter engine. If Android kills the process anyway, or before the first launch after a reboot, SMS received in the meantime are NOT lost — the bank accounts page re-scans the whole inbox when it opens and applies every missed message, and the snapshot re-enqueues them for sync. A background engine that applies SMS while the UI is destroyed is a later step, not this one.
 - Reason: A foreground service is the Android-sanctioned way to stay alive; the owner needs the app always active so no bank SMS is missed. Building a background Flutter engine (a second engine, plugin registration, background isolate lifecycle) is a bigger step with its own failure modes, and the inbox re-scan already guarantees no SMS is ever lost — so the service ships now with the limit stated, instead of the app having no background presence at all.
+- 2026-12-10 update (Phase 7, D-037): the background Flutter engine IS now built (D-037) — the receiver starts it when the UI is dead. It is compile-verified only (no Android SDK on this VM); the inbox re-scan remains the fallback.
 - Alternatives considered: flutter_foreground_task plugin (rejected: a dependency for what ~150 lines of Kotlin do directly, with the same engine limitation); a background Flutter engine in this phase (rejected: bigger scope, and the re-scan already covers the loss case); no service, only the re-scan (rejected: the owner asked for the app to always run in the background).
 - Related requirements: R-020, R-021
 
@@ -218,6 +218,7 @@ This file records the important technical and design decisions, with the reasons
 - Status: Active
 - Decision: A property's location is stored as latitude/longitude typed into two optional coordinate fields in the form. No map library (flutter_map / google_maps_flutter) is bundled and no online tile service is used. The form says so plainly. The old requirement (old R-041: pick by tapping a point on a map) is therefore only partly rebuilt: the coordinates are stored the same way, but the tap-on-map picker is not.
 - Reason: A map SDK would add a heavy dependency and an online tile service to an offline-first app, for a field the owner rarely needs on the phone; coordinates cover the data model and a picker can be added later without a migration.
+- 2026-12-10 update (Phase 7, D-036): partly superseded — the tap-on-map picker IS now built (flutter_map + OpenStreetMap, D-036). The manual coordinate fields stay as the offline fallback, so the "no manual entry" clause of old R-085 is deliberately not followed.
 - Alternatives considered: flutter_map with OpenStreetMap tiles (rejected for now: online tiles + a new dependency for one optional field); a "pick on map" web view (rejected: same online dependency).
 - Related requirements: old R-041, R-015
 
@@ -284,3 +285,70 @@ This file records the important technical and design decisions, with the reasons
 - Reason: The rule existed but nothing told the owner (STATUS.md honest gap). A badge alone is silent when the app is closed; a notification alone with no badge leaves nothing to tap. Once-per-day dedup stops the dashboard from spamming on every open while keeping the reminder alive.
 - Alternatives considered: One notification per due (rejected: several dues at once would spam the lock screen); notifying on every dashboard open (rejected: the same due would notify ten times a day); a scheduled daily notification (rejected: the notification channel is fire-and-forget text, D-020, with no scheduler — the dashboard check is the trigger).
 - Related requirements: R-017, old R-104, old R-154, old R-148
+
+### D-033: Server-side device PIN authentication for every protected Edge Function (replaces D-012)
+- Date: 2026-12-10
+- Status: Active
+- Decision: Every protected Edge Function (`sync-ingest` v5, `sync-pull` v2, `photo-upload` v2, `photo-url` v2, `share-links` v2) now requires a device proof in addition to the anon JWT. The device sync key is derived on the device from the owner's PIN: PBKDF2-SHA256, fixed salt `paradise-sync-v1`, 100,000 iterations, 32 bytes, hex (`lib/supabase/device_auth.dart`, `deriveSyncKeyHex`). A new `device_auth` table (migration `20261210000005_device_auth.sql`, RLS on, no policies) stores one row (`id='primary'`) with the key the device registered. The first registration happens through a new `pin-register` Edge Function (verify_jwt true): it accepts a 64-hex key when no row exists; when a row exists it requires a rotation proof signed with the OLD key. Every protected call sends headers `X-Sync-Timestamp` (unix seconds) + `X-Sync-Proof` (lowercase hex HMAC-SHA256 of `timestamp + "\n" + raw request body`, keyed by the sync key); the shared verifier (`supabase/functions/_shared/device_auth.ts`) checks the timestamp is within ±300 seconds, the proof in constant time, counts failures, and locks the device for 5 minutes after 5 failed proofs. The app signs every call centrally: `DeviceAuth.signedCall()` in `edge_functions.dart`, and `SupabaseService.ensureDeviceRegistered()` (best-effort, retries on the next upload) before the first sync upload. Changing the PIN in Settings derives a new key, keeps the old one as the previous key for the rotation proof, and re-registers. `public-share` stays public (token-based, untouched). Verified live end-to-end 2026-12-10 (no proof 401, wrong proof 401, register 200, correct proof 200 applied 1, sync-pull with proof returns the snapshot including `holder_name`, rotation works, lockout works; test device row and test rows deleted afterwards, tables empty).
+- Reason: D-012 left the write path trusting any caller holding the anon key. The PIN already proves the owner on the device (D-022); deriving a device key from it gives the server the same proof without ever sending the PIN itself, and without adding a Supabase Auth user or an email/password flow.
+- Alternatives considered: Supabase Auth email/password (rejected: the app is PIN-only by the owner's order, old R-211); a random device key stored on the device (rejected: a PIN change would not invalidate it, and the key would survive a PIN change that should rotate access); a shared static secret in the app (rejected: the repo is public — a static secret in the code is public).
+- Known limitations: the first registration is authenticated only by the anon JWT — anyone holding the anon key could register first and block the owner (they gain nothing else; the remedy is deleting the `device_auth` row in the Supabase dashboard and re-registering). A reinstall with a NEW PIN needs the same remedy (no previous key on the fresh device, so rotation is impossible). Lockout is 5 minutes after 5 failed proofs.
+- Related requirements: R-014, R-019, old R-211, old R-052
+
+### D-034: Dark theme with the verified old-app tokens
+- Date: 2026-12-10
+- Status: Active
+- Decision: The dark theme is now enabled and uses the exact tokens copied read-only from the old Paradise web app's stylesheet (`src/styles/index.css`, `.dark` block): background #0c110d, surface #141a15, surface-2 #1b231c, surface-3 #29312a, text #e4eae0, text-2 #a7b5a1, text-3 #93a48e, primary #79d2ac, primary-text #052a1e, brand-gold #d9a93c, and the full semantic set (success/danger/warning/info/violet + soft variants). All theme access goes through `ParadisePalette` (`lib/ui/paradise_theme.dart`) with a `BuildContext.paradisePalette` extension; the theme mode (system / light / dark, default system) is persisted in SharedPreferences (`lib/ui/theme_mode_store.dart`) and chosen in Settings. Bank cards take their own bank's brand gradient (`bankCardGradients`, 12 pairs from the old app, old R-206) with parent-bank mapping (Blu→Saman, Vipad→Pasargad, Bankino→Middle East, old R-076). `test/theme_mode_test.dart` asserts the exact token values.
+- Reason: The dark theme shipped as approximations in Phase 5 and was never enabled. The old tokens were the source of truth, so copying them verbatim (not re-approximating) closes the gap.
+- Alternatives considered: Keep the approximations (rejected: the audit found them wrong); a new palette designed from scratch (rejected: the owner already approved the old palette).
+- Related requirements: old R-053, R-207, R-209, R-206, R-076
+
+### D-035: Excel export for the three reports
+- Date: 2026-12-10
+- Status: Active
+- Decision: Each report (commissions, cash flow, dues) has an "اکسل" export button that writes a real .xlsx file (`lib/reports/excel_export.dart`, `excel` package) into the app support directory under `exports/`, and tells the owner the file name. Amounts are in Toman truncated toward zero (the same rule as the screen), dates are Jalali text. The period selector covers this month / last month / fiscal year (Farvardin 1 to next Farvardin 1) / custom month. `test/excel_export_test.dart` covers all three builders.
+- Reason: Old R-170/R-180 asked for Excel export per report; the reports existed since Phase 5 but only on screen.
+- Alternatives considered: CSV export (rejected: the owner asked for Excel); PDF export (rejected: the old app exported Excel, and spreadsheets are what the owner opens).
+- Related requirements: old R-170, R-180
+
+### D-036: Tap-on-map property location picker (OpenStreetMap)
+- Date: 2026-12-10
+- Status: Active
+- Decision: The property form has a "choose on map" button that opens a map page (`lib/pages/map_picker_page.dart`, `flutter_map` + OpenStreetMap tiles, default center Sarein 38.1556, 48.0714): tap to place a pin, confirm to fill the latitude/longitude fields. The manual coordinate fields stay as the offline fallback, and a banner on the map page says so. This partly supersedes D-024 (which said no map library).
+- Reason: Old R-041 asked for tap-on-map; coordinates fields alone were only half the requirement.
+- Alternatives considered: Google Maps (rejected: needs an API key and a Google account; OpenStreetMap needs neither); keeping coordinates-only (rejected: the audit marked R-041 incomplete).
+- Related requirements: old R-041, old R-085
+
+### D-037: Background Flutter engine for SMS while the process is dead
+- Date: 2026-12-10
+- Status: Active
+- Decision: A background Flutter engine now exists. `ParadiseSmsReceiver` (manifest receiver for `SMS_RECEIVED`, exported with `BROADCAST_SMS`) skips when the UI is alive (`MainActivity.uiAlive`) or RECEIVE_SMS is not granted; otherwise it prefers starting the foreground service's `ACTION_PROCESS_SMS` path, and falls back to `BackgroundSmsEngine.start()` directly when Android 12+ refuses a foreground-service start from a dead process (with `goAsync()` + a 35-second wait). `BackgroundSmsEngine` creates one `FlutterEngine`, registers plugins including the SMS channel, executes the `smsBackgroundMain` entry point (which runs `backgroundSmsMain()` and then notifies native over the `paradise/android/background` channel), and destroys the engine after 60 seconds or on completion. The inbox re-scan remains the fallback if the engine never runs.
+- Reason: D-021's honest limit was that SMS while the process was dead were only applied by the re-scan. The engine closes that gap; the re-scan stays because it is the only guarantee if the engine fails.
+- Alternatives considered: Keep re-scan only (rejected: the audit flagged D-021 as an open limit); WorkManager (rejected: SMS_RECEIVED is a broadcast, not a deferrable job).
+- Known limitation: compile-verified only — no Android SDK on this VM, so the first real-device run is still the owner's check.
+- Related requirements: R-020, old R-051
+
+### D-038: Windows autostart
+- Date: 2026-12-10
+- Status: Active
+- Decision: Windows autostart is a Settings toggle (Windows only) backed by `launch_at_startup` (`lib/background/windows_autostart.dart`): the choice is stored in SharedPreferences (`windows_autostart`) and re-applied at startup (`applyOnStart`), so an upgrade does not lose it. On Android/Linux the setting is hidden and the OS call is skipped. `test/windows_autostart_test.dart` covers it with a fake backend.
+- Reason: The owner asked for the app to always run in the background; on Windows that means starting with the system. There was no design for it before Phase 7.
+- Alternatives considered: A registry edit by hand (rejected: the `launch_at_startup` package does exactly this, maintained and tested).
+- Related requirements: R-020, old R-021
+
+### D-039: Bank SMS review page and the SMS-to-deal/obligation link
+- Date: 2026-12-10
+- Status: Active
+- Decision: The Bank SMS review page (`lib/pages/bank_sms_page.dart`) has three tabs (needs review / recorded / rejected), groups rows by Jalali day with per-day in/out sums, and opens a shared reason sheet (`lib/pages/reason_sheet.dart`) on tap. The sheet offers the reason (field + top-5 chips + own-transfer chip), a commission link (money-in only: creates a draft deal with an SMS-sourced receipt carrying the SMS transaction id), an obligation link (open cheques/installments/debts sorted by due date), and reject (removes the document from the pending list). `LedgerDocument` carries `dealId` and `rejected`; `CommissionReceipt` carries `transactionId`. Reached from the Assets page card and the Bank Accounts page header. `test/sms_link_flow_test.dart` covers the flow 8/8.
+- Reason: Old R-102/R-128/R-154/R-166/R-179/R-186 asked for the review page and the link targets; the reason sheet existed only as a minimal inline sheet on the bank accounts page.
+- Alternatives considered: Keep the review at the bottom of the bank accounts page (rejected: old R-166 moved it to its own page, and the page was already crowded).
+- Known limitation: the reverse flow (deal form picks an unlinked commission transaction) is NOT built (old R-102, partial).
+- Related requirements: old R-102, R-128, R-154, R-166, R-179, R-186
+
+### D-040: Photo cleanup tool and append-only price history
+- Date: 2026-12-10
+- Status: Active
+- Decision: The photo cleanup tool (`lib/pages/photo_cleanup_page.dart`, `lib/storage/photo_cleanup.dart`) lists files in the `paradise_photos` directory, shows which are orphans (not referenced by ANY property, active/sold/trashed), matching by file NAME so a reinstall or moved folder cannot false-orphan a photo, and deletes only on a two-step confirm, each file independently, reporting the deleted count. Price history (`lib/phase5/price_history.dart`) is append-only in SharedPreferences (`tgju_price_history_v1`, capped at 30 entries, newest first), recorded on every successful TGJU fetch and shown as the last 5 entries on the Assets page. `test/cleanup_price_history_test.dart` covers both.
+- Reason: Old R-013/R-014 (cleanup with dry-run, never delete active listings) and old R-005 (append-only valuations) were still Planned.
+- Alternatives considered: Automatic cleanup on a schedule (rejected: the old rule says cleanup is disabled by default with dry-run first — the tool is on-demand with a preview instead).
+- Related requirements: old R-013, R-014, R-005
