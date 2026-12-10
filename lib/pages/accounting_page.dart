@@ -13,6 +13,7 @@ library;
 import 'package:flutter/material.dart';
 import 'package:paradise/phase5/phase5_models.dart';
 import 'package:paradise/phase5/phase5_store.dart';
+import 'package:paradise/reports/excel_export.dart';
 import 'package:paradise/ui/paradise_format.dart';
 import 'package:paradise/ui/paradise_theme.dart';
 import 'package:paradise/ui/widgets/paradise_widgets.dart';
@@ -34,9 +35,112 @@ class _AccountingPageState extends State<AccountingPage>
   List<Deal> _deals = [];
   List<Obligation> _obligations = [];
   bool _loading = true;
+  // Selected period for the reports (old R-170): this month, last
+  // month, the current Jalali fiscal year (Farvardin 1 to Esfand
+  // 29/30), or a custom month picked with the stepper. The cash
+  // flow report follows the period; commissions are cumulative and
+  // dues are a snapshot, as on screen.
+  String _periodKind = 'month';
   // Selected Jalali month for the reports (old R-170).
   late int _reportJy;
   late int _reportJm;
+
+  /// Start (inclusive) and end (exclusive) epoch millis of the
+  /// selected period, plus its Persian label.
+  ({int startMillis, int endMillis, String label}) get _reportRange {
+    final now = jalaliFromMillis(DateTime.now().millisecondsSinceEpoch);
+    switch (_periodKind) {
+      case 'lastMonth':
+        var jy = now.jy;
+        var jm = now.jm - 1;
+        if (jm < 1) {
+          jm = 12;
+          jy -= 1;
+        }
+        final range = jalaliMonthRange(jy, jm);
+        return (
+          startMillis: range.startMillis,
+          endMillis: range.endMillis,
+          label: '${jalaliMonthNamesFa[jm - 1]} ${toFaDigits('$jy')}',
+        );
+      case 'fiscalYear':
+        final start = jalaliToMillis(now.jy, 1, 1);
+        final end = jalaliToMillis(now.jy + 1, 1, 1);
+        return (
+          startMillis: start,
+          endMillis: end,
+          label: 'سال مالی ${toFaDigits('${now.jy}')}',
+        );
+      case 'custom':
+        final range = jalaliMonthRange(_reportJy, _reportJm);
+        return (
+          startMillis: range.startMillis,
+          endMillis: range.endMillis,
+          label:
+              '${jalaliMonthNamesFa[_reportJm - 1]} ${toFaDigits('$_reportJy')}',
+        );
+      case 'month':
+      default:
+        final range = jalaliMonthRange(now.jy, now.jm);
+        return (
+          startMillis: range.startMillis,
+          endMillis: range.endMillis,
+          label: '${jalaliMonthNamesFa[now.jm - 1]} ${toFaDigits('${now.jy}')}',
+        );
+    }
+  }
+
+  /// Exports one report to an Excel file (old R-170, R-180) and
+  /// tells the owner where it was saved.
+  Future<void> _exportReport(String which) async {
+    final range = _reportRange;
+    // Latin file stamp (Jalali year-month), so the name is safe on
+    // every filesystem; the Persian period label lives inside the
+    // file.
+    final now = jalaliFromMillis(DateTime.now().millisecondsSinceEpoch);
+    final stamp = _periodKind == 'fiscalYear'
+        ? 'fy-${now.jy}'
+        : _periodKind == 'custom'
+            ? '${_reportJy}-${_reportJm.toString().padLeft(2, '0')}'
+            : '${now.jy}-${now.jm.toString().padLeft(2, '0')}';
+    try {
+      final List<int> bytes;
+      final String fileName;
+      switch (which) {
+        case 'commissions':
+          bytes = buildCommissionExcel(
+            deals: _deals,
+            periodLabel: range.label,
+          );
+          fileName = 'paradise-commissions-$stamp.xlsx';
+        case 'cashflow':
+          bytes = buildCashFlowExcel(
+            entries: _entries,
+            startMillis: range.startMillis,
+            endMillis: range.endMillis,
+            periodLabel: range.label,
+          );
+          fileName = 'paradise-cashflow-$stamp.xlsx';
+        case 'dues':
+        default:
+          bytes = buildDuesExcel(
+            obligations: _obligations,
+            periodLabel: range.label,
+          );
+          fileName = 'paradise-dues-$stamp.xlsx';
+      }
+      final file = await saveReportExcel(fileName: fileName, bytes: bytes);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('فایل اکسل ذخیره شد: ${file.path}')),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('ذخیرهٔ فایل اکسل ناموفق بود.')),
+      );
+    }
+  }
 
   @override
   void initState() {
@@ -95,7 +199,7 @@ class _AccountingPageState extends State<AccountingPage>
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, setDialogState) => AlertDialog(
-          title: const Text('تراکنش جدید'),
+          title: Text('تراکنش جدید'),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -129,9 +233,9 @@ class _AccountingPageState extends State<AccountingPage>
                     controller: kind == 'income' ? toController : fromController,
                   ),
                 if (kind == 'transfer')
-                  const Text(
+                  Text(
                     'انتقال بین حساب‌های خودم نه درآمد است و نه هزینه.',
-                    style: ParadiseTypography.caption,
+                    style: ParadiseTypography.caption(context.paradisePalette),
                   ),
               ],
             ),
@@ -139,11 +243,11 @@ class _AccountingPageState extends State<AccountingPage>
           actions: [
             TextButton(
               onPressed: () => Navigator.of(context).pop(false),
-              child: const Text('انصراف'),
+              child: Text('انصراف'),
             ),
             FilledButton(
               onPressed: () => Navigator.of(context).pop(true),
-              child: const Text('ثبت'),
+              child: Text('ثبت'),
             ),
           ],
         ),
@@ -201,7 +305,7 @@ class _AccountingPageState extends State<AccountingPage>
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('حسابداری'),
+        title: Text('حسابداری'),
         bottom: TabBar(
           controller: _tabs,
           tabs: const [
@@ -221,7 +325,7 @@ class _AccountingPageState extends State<AccountingPage>
             ),
       floatingActionButton: FloatingActionButton(
         onPressed: _addEntry,
-        child: const Icon(Icons.add),
+        child: Icon(Icons.add),
       ),
     );
   }
@@ -254,10 +358,10 @@ class _AccountingPageState extends State<AccountingPage>
                           ? Icons.arrow_upward
                           : Icons.swap_horiz_outlined,
                   color: entry.kind == 'income'
-                      ? ParadiseColors.success
+                      ? context.paradisePalette.success
                       : entry.kind == 'expense'
-                          ? ParadiseColors.danger
-                          : ParadiseColors.textSecondary,
+                          ? context.paradisePalette.danger
+                          : context.paradisePalette.textSecondary,
                 ),
                 const SizedBox(width: ParadiseSpacing.sm),
                 Expanded(
@@ -265,17 +369,17 @@ class _AccountingPageState extends State<AccountingPage>
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(entry.description,
-                          style: ParadiseTypography.cardTitle),
+                          style: ParadiseTypography.cardTitle(context.paradisePalette)),
                       Text(
                         '${entry.kind == 'income' ? 'درآمد' : entry.kind == 'expense' ? 'هزینه' : 'انتقال'} • ${phase5Date(entry.dateMillis)}',
-                        style: ParadiseTypography.caption,
+                        style: ParadiseTypography.caption(context.paradisePalette),
                       ),
                     ],
                   ),
                 ),
                 Text(formatTomanWithUnit(amount)),
                 IconButton(
-                  icon: const Icon(Icons.delete_outline),
+                  icon: Icon(Icons.delete_outline),
                   onPressed: () async {
                     final confirmed =
                         await confirmDelete(context, 'حذف تراکنش');
@@ -293,37 +397,91 @@ class _AccountingPageState extends State<AccountingPage>
   }
 
   Widget _reports() {
-    final range = jalaliMonthRange(_reportJy, _reportJm);
-    final flow = cashFlowReport(_entries, range.startMillis, range.endMillis);
+    final range = _reportRange;
+    final flow = cashFlowReport(
+      _entries,
+      range.startMillis,
+      range.endMillis,
+    );
     final commission = commissionReport(_deals);
     final now = DateTime.now().millisecondsSinceEpoch;
     final dues = upcomingDues(_obligations, now);
-    final monthName = jalaliMonthNamesFa[_reportJm - 1];
     return ListView(
       padding: const EdgeInsets.all(ParadiseSpacing.pagePadding),
       children: [
-        // One shared changeable period (old R-180).
+        // One shared changeable period (old R-180): this month /
+        // last month / fiscal year / a custom month.
         ParadiseCard(
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          child: Column(
             children: [
-              IconButton(
-                icon: const Icon(Icons.chevron_right),
-                onPressed: () => _shiftMonth(1),
+              DropdownButtonFormField<String>(
+                value: _periodKind,
+                decoration: const InputDecoration(labelText: 'دورهٔ گزارش'),
+                items: const [
+                  DropdownMenuItem(value: 'month', child: Text('ماه جاری')),
+                  DropdownMenuItem(
+                    value: 'lastMonth',
+                    child: Text('ماه گذشته'),
+                  ),
+                  DropdownMenuItem(
+                    value: 'fiscalYear',
+                    child: Text('سال مالی جاری'),
+                  ),
+                  DropdownMenuItem(
+                    value: 'custom',
+                    child: Text('ماه دلخواه'),
+                  ),
+                ],
+                onChanged: (v) {
+                  if (v != null) setState(() => _periodKind = v);
+                },
               ),
+              if (_periodKind == 'custom') ...[
+                const SizedBox(height: ParadiseSpacing.sm),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    IconButton(
+                      icon: Icon(Icons.chevron_right),
+                      onPressed: () => _shiftMonth(1),
+                    ),
+                    Text(
+                      '${jalaliMonthNamesFa[_reportJm - 1]} ${toFaDigits('$_reportJy')}',
+                      style: ParadiseTypography.title(context.paradisePalette),
+                    ),
+                    IconButton(
+                      icon: Icon(Icons.chevron_left),
+                      onPressed: () => _shiftMonth(-1),
+                    ),
+                  ],
+                ),
+              ] else ...[
+                const SizedBox(height: ParadiseSpacing.sm),
+                Text(
+                  range.label,
+                  style: ParadiseTypography.title(context.paradisePalette),
+                ),
+              ],
+              const SizedBox(height: ParadiseSpacing.sm),
               Text(
-                '$monthName ${toFaDigits('$_reportJy')}',
-                style: ParadiseTypography.title,
-              ),
-              IconButton(
-                icon: const Icon(Icons.chevron_left),
-                onPressed: () => _shiftMonth(-1),
+                'گزارش جریان نقد برای همین دوره است؛ کمیسیون‌ها مجموع کل و سررسیدها وضعیت امروز است.',
+                style: ParadiseTypography.caption(context.paradisePalette),
               ),
             ],
           ),
         ),
         const SizedBox(height: ParadiseSpacing.cardGap),
-        const ParadiseSectionHeader(title: 'گزارش کمیسیون‌ها'),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            const ParadiseSectionHeader(title: 'گزارش کمیسیون‌ها'),
+            TextButton.icon(
+              icon: Icon(Icons.file_download_outlined),
+              label: const Text('اکسل'),
+              onPressed: () => _exportReport('commissions'),
+            ),
+          ],
+        ),
         const SizedBox(height: ParadiseSpacing.sm),
         ParadiseCard(
           child: Column(
@@ -351,7 +509,17 @@ class _AccountingPageState extends State<AccountingPage>
           ),
         ),
         const SizedBox(height: ParadiseSpacing.cardGap),
-        const ParadiseSectionHeader(title: 'گزارش جریان نقد'),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            const ParadiseSectionHeader(title: 'گزارش جریان نقد'),
+            TextButton.icon(
+              icon: Icon(Icons.file_download_outlined),
+              label: const Text('اکسل'),
+              onPressed: () => _exportReport('cashflow'),
+            ),
+          ],
+        ),
         const SizedBox(height: ParadiseSpacing.sm),
         ParadiseCard(
           child: Column(
@@ -360,22 +528,32 @@ class _AccountingPageState extends State<AccountingPage>
               phase5InfoRow('درآمد', formatTomanWithUnit(flow.incomeRial)),
               phase5InfoRow('هزینه', formatTomanWithUnit(flow.expenseRial)),
               phase5InfoRow('خالص', formatTomanWithUnit(flow.netRial)),
-              const Text(
+              Text(
                 'انتقال بین حساب‌های خودم در درآمد و هزینه حساب نمی‌شود.',
-                style: ParadiseTypography.caption,
+                style: ParadiseTypography.caption(context.paradisePalette),
               ),
             ],
           ),
         ),
         const SizedBox(height: ParadiseSpacing.cardGap),
-        const ParadiseSectionHeader(title: 'گزارش سررسیدها'),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            const ParadiseSectionHeader(title: 'گزارش سررسیدها'),
+            TextButton.icon(
+              icon: Icon(Icons.file_download_outlined),
+              label: const Text('اکسل'),
+              onPressed: () => _exportReport('dues'),
+            ),
+          ],
+        ),
         const SizedBox(height: ParadiseSpacing.sm),
         ParadiseCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               if (dues.isEmpty)
-                const Text('تعهد بازی نیست.')
+                Text('تعهد بازی نیست.')
               else
                 for (final due in dues.take(20))
                   phase5InfoRow(
