@@ -40,6 +40,40 @@ class _DealsPageState extends State<DealsPage> {
   List<PropertyFile> _properties = [];
   bool _loading = true;
 
+  /// List filters and sort (old R-177): kind and status narrow the
+  /// list; sort orders it by date or commission.
+  String _kindFilter = 'all';
+  String _statusFilter = 'all';
+  String _sort = 'newest';
+
+  List<Deal> get _visibleDeals {
+    final visible = _deals.where((deal) {
+      if (_kindFilter != 'all' && deal.kind != _kindFilter) {
+        return false;
+      }
+      if (_statusFilter != 'all' && deal.status != _statusFilter) {
+        return false;
+      }
+      return true;
+    }).toList();
+    switch (_sort) {
+      case 'oldest':
+        visible.sort((a, b) => a.createdAtMillis.compareTo(b.createdAtMillis));
+      case 'commissionHigh':
+        visible.sort(
+          (a, b) => b.totalCommissionRial.compareTo(a.totalCommissionRial),
+        );
+      case 'commissionLow':
+        visible.sort(
+          (a, b) => a.totalCommissionRial.compareTo(b.totalCommissionRial),
+        );
+      case 'newest':
+      default:
+        visible.sort((a, b) => b.createdAtMillis.compareTo(a.createdAtMillis));
+    }
+    return visible;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -87,23 +121,97 @@ class _DealsPageState extends State<DealsPage> {
 
   @override
   Widget build(BuildContext context) {
+    final visible = _visibleDeals;
     return Scaffold(
-      appBar: AppBar(title: const Text('معامله‌ها')),
+      appBar: AppBar(title: Text('معامله‌ها')),
       body: _loading
           ? const Center(child: ParadiseSkeletonList())
-          : _deals.isEmpty
-              ? const Center(
-                  child: ParadiseEmptyState(
-                    icon: Icons.handshake_outlined,
-                    title: 'معامله‌ای نیست',
-                    message: 'با دکمهٔ + یک معاملهٔ جدید ثبت کنید.',
+          : Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: ParadiseSpacing.pagePadding,
+                    vertical: ParadiseSpacing.sm,
                   ),
-                )
-              : ListView.builder(
-                  padding: const EdgeInsets.all(ParadiseSpacing.pagePadding),
-                  itemCount: _deals.length,
-                  itemBuilder: (context, index) {
-                    final deal = _deals[index];
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: DropdownButton<String>(
+                          value: _kindFilter,
+                          isExpanded: true,
+                          items: const [
+                            DropdownMenuItem(value: 'all', child: Text('همه نوع‌ها')),
+                            DropdownMenuItem(value: 'buy', child: Text('خرید')),
+                            DropdownMenuItem(value: 'sell', child: Text('فروش')),
+                            DropdownMenuItem(value: 'rent', child: Text('اجاره')),
+                          ],
+                          onChanged: (value) {
+                            if (value != null) {
+                              setState(() => _kindFilter = value);
+                            }
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: ParadiseSpacing.sm),
+                      Expanded(
+                        child: DropdownButton<String>(
+                          value: _statusFilter,
+                          isExpanded: true,
+                          items: const [
+                            DropdownMenuItem(value: 'all', child: Text('همه وضعیت‌ها')),
+                            DropdownMenuItem(value: 'draft', child: Text('پیش‌نویس')),
+                            DropdownMenuItem(value: 'active', child: Text('فعال')),
+                            DropdownMenuItem(value: 'completed', child: Text('تکمیل‌شده')),
+                            DropdownMenuItem(value: 'cancelled', child: Text('لغوشده')),
+                          ],
+                          onChanged: (value) {
+                            if (value != null) {
+                              setState(() => _statusFilter = value);
+                            }
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: ParadiseSpacing.sm),
+                      Expanded(
+                        child: DropdownButton<String>(
+                          value: _sort,
+                          isExpanded: true,
+                          items: const [
+                            DropdownMenuItem(value: 'newest', child: Text('جدیدترین')),
+                            DropdownMenuItem(value: 'oldest', child: Text('قدیمی‌ترین')),
+                            DropdownMenuItem(value: 'commissionHigh', child: Text('کمیسیون بیشتر')),
+                            DropdownMenuItem(value: 'commissionLow', child: Text('کمیسیون کمتر')),
+                          ],
+                          onChanged: (value) {
+                            if (value != null) {
+                              setState(() => _sort = value);
+                            }
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Expanded(
+                  child: visible.isEmpty
+                      ? Center(
+                          child: ParadiseEmptyState(
+                            icon: Icons.handshake_outlined,
+                            title: _deals.isEmpty
+                                ? 'معامله‌ای نیست'
+                                : 'معامله‌ای با این فیلتر نیست',
+                            message: _deals.isEmpty
+                                ? 'با دکمهٔ + یک معاملهٔ جدید ثبت کنید.'
+                                : null,
+                          ),
+                        )
+                      : ListView.builder(
+                          padding: const EdgeInsets.all(
+                            ParadiseSpacing.pagePadding,
+                          ),
+                          itemCount: visible.length,
+                          itemBuilder: (context, index) {
+                            final deal = visible[index];
                     final received = deal.totalCommissionRial == 0
                         ? 1.0
                         : deal.receivedCommissionRial /
@@ -125,9 +233,9 @@ class _DealsPageState extends State<DealsPage> {
                                 children: [
                                   CircularProgressIndicator(
                                     value: received.clamp(0, 1).toDouble(),
-                                    color: ParadiseColors.primary,
+                                    color: context.paradisePalette.primary,
                                     backgroundColor:
-                                        ParadiseColors.surface2,
+                                        context.paradisePalette.surface2,
                                     strokeWidth: 6,
                                   ),
                                   Text(
@@ -146,15 +254,15 @@ class _DealsPageState extends State<DealsPage> {
                                 children: [
                                   Text(
                                     '${_kindLabels[deal.kind] ?? deal.kind} — فایل ${toFaDigits(deal.propertyCode)}',
-                                    style: ParadiseTypography.cardTitle,
+                                    style: ParadiseTypography.cardTitle(context.paradisePalette),
                                   ),
                                   Text(
                                     'قیمت نهایی: ${formatTomanWithUnit(deal.finalPriceRial)}',
-                                    style: ParadiseTypography.body,
+                                    style: ParadiseTypography.body(context.paradisePalette),
                                   ),
                                   Text(
                                     'کمیسیون: دریافتی ${formatTomanWithUnit(deal.receivedCommissionRial)} از ${formatTomanWithUnit(deal.totalCommissionRial)}',
-                                    style: ParadiseTypography.caption,
+                                    style: ParadiseTypography.caption(context.paradisePalette),
                                   ),
                                   Text(
                                     deal.status == 'completed'
@@ -164,7 +272,7 @@ class _DealsPageState extends State<DealsPage> {
                                             : deal.status == 'draft'
                                                 ? 'پیش‌نویس'
                                                 : 'فعال',
-                                    style: ParadiseTypography.caption,
+                                    style: ParadiseTypography.caption(context.paradisePalette),
                                   ),
                                 ],
                               ),
@@ -175,9 +283,12 @@ class _DealsPageState extends State<DealsPage> {
                     );
                   },
                 ),
+                ),
+              ],
+            ),
       floatingActionButton: FloatingActionButton(
         onPressed: _openForm,
-        child: const Icon(Icons.add),
+        child: Icon(Icons.add),
       ),
     );
   }
@@ -270,7 +381,7 @@ class _DealFormPageState extends State<DealFormPage> {
             totalCommissionRial: commission,
           ).commissionSplit();
     return Scaffold(
-      appBar: AppBar(title: const Text('معاملهٔ جدید')),
+      appBar: AppBar(title: Text('معاملهٔ جدید')),
       body: ListView(
         padding: const EdgeInsets.all(ParadiseSpacing.pagePadding),
         children: [
@@ -319,7 +430,7 @@ class _DealFormPageState extends State<DealFormPage> {
             commission == null
                 ? 'سهم هر طرف پس از وارد کردن کمیسیون نمایش داده می‌شود.'
                 : 'تقسیم خودکار: ${formatTomanWithUnit(firstHalf)} + ${formatTomanWithUnit(secondHalf)}',
-            style: ParadiseTypography.caption,
+            style: ParadiseTypography.caption(context.paradisePalette),
           ),
           const SizedBox(height: ParadiseSpacing.md),
           phase5Field(label: 'نام خریدار', controller: _buyer),
@@ -327,7 +438,7 @@ class _DealFormPageState extends State<DealFormPage> {
           phase5Field(label: 'یادداشت', controller: _notes, maxLines: 3),
           Text(
             'فایل «${property.title.isEmpty ? property.type : property.title}» پس از تکمیل معامله بایگانی می‌شود.',
-            style: ParadiseTypography.caption,
+            style: ParadiseTypography.caption(context.paradisePalette),
           ),
           const SizedBox(height: ParadiseSpacing.lg),
           ParadisePrimaryButton(
@@ -369,7 +480,7 @@ class _DealDetailPageState extends State<DealDetailPage> {
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, setDialogState) => AlertDialog(
-          title: const Text('ثبت دریافت کمیسیون'),
+          title: Text('ثبت دریافت کمیسیون'),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -391,18 +502,18 @@ class _DealDetailPageState extends State<DealDetailPage> {
               ),
               Text(
                 'ماندهٔ کمیسیون: ${formatTomanWithUnit(_deal.remainingCommissionRial)}',
-                style: ParadiseTypography.caption,
+                style: ParadiseTypography.caption(context.paradisePalette),
               ),
             ],
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.of(context).pop(false),
-              child: const Text('انصراف'),
+              child: Text('انصراف'),
             ),
             FilledButton(
               onPressed: () => Navigator.of(context).pop(true),
-              child: const Text('ثبت'),
+              child: Text('ثبت'),
             ),
           ],
         ),
@@ -447,7 +558,7 @@ class _DealDetailPageState extends State<DealDetailPage> {
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, setDialogState) => AlertDialog(
-          title: const Text('زمان‌بندی ماندهٔ کمیسیون'),
+          title: Text('زمان‌بندی ماندهٔ کمیسیون'),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -474,7 +585,7 @@ class _DealDetailPageState extends State<DealDetailPage> {
                       );
                       if (picked != null) setDialogState(() => due = picked);
                     },
-                    child: const Text('تغییر'),
+                    child: Text('تغییر'),
                   ),
                 ],
               ),
@@ -483,11 +594,11 @@ class _DealDetailPageState extends State<DealDetailPage> {
           actions: [
             TextButton(
               onPressed: () => Navigator.of(context).pop(false),
-              child: const Text('انصراف'),
+              child: Text('انصراف'),
             ),
             FilledButton(
               onPressed: () => Navigator.of(context).pop(true),
-              child: const Text('ثبت'),
+              child: Text('ثبت'),
             ),
           ],
         ),
@@ -560,7 +671,7 @@ class _DealDetailPageState extends State<DealDetailPage> {
         title: Text('${_kindLabels[_deal.kind] ?? _deal.kind} — فایل ${toFaDigits(_deal.propertyCode)}'),
         actions: [
           IconButton(
-            icon: const Icon(Icons.delete_outline),
+            icon: Icon(Icons.delete_outline),
             onPressed: () async {
               final confirmed = await confirmDelete(context, 'حذف معامله');
               if (!confirmed) return;
@@ -639,27 +750,27 @@ class _DealDetailPageState extends State<DealDetailPage> {
             if (_deal.remainingCommissionRial > 0)
               OutlinedButton.icon(
                 onPressed: _scheduleRemainder,
-                icon: const Icon(Icons.schedule_outlined),
-                label: const Text('مانده را به‌صورت چک / قسط زمان‌بندی کن'),
+                icon: Icon(Icons.schedule_outlined),
+                label: Text('مانده را به‌صورت چک / قسط زمان‌بندی کن'),
               ),
             const SizedBox(height: ParadiseSpacing.sm),
             FilledButton.icon(
               onPressed: _deal.canComplete ? _complete : null,
-              icon: const Icon(Icons.check_circle_outline),
-              label: const Text('تکمیل معامله و بایگانی فایل'),
+              icon: Icon(Icons.check_circle_outline),
+              label: Text('تکمیل معامله و بایگانی فایل'),
             ),
             if (!_deal.canComplete)
-              const Padding(
+              Padding(
                 padding: EdgeInsets.only(top: ParadiseSpacing.sm),
                 child: Text(
                   'تکمیل فقط وقتی ممکن است که کمیسیون کامل دریافت شده باشد.',
-                  style: ParadiseTypography.caption,
+                  style: ParadiseTypography.caption(context.paradisePalette),
                 ),
               ),
             const SizedBox(height: ParadiseSpacing.sm),
             TextButton(
               onPressed: _cancel,
-              child: const Text('لغو معامله (بازگرداندن فایل)'),
+              child: Text('لغو معامله (بازگرداندن فایل)'),
             ),
           ] else
             ParadiseBanner(
