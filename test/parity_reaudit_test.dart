@@ -14,9 +14,11 @@ import 'package:paradise/notifications/due_alerts.dart';
 import 'package:paradise/pages/assets_page.dart';
 import 'package:paradise/pages/bank_sms_page.dart';
 import 'package:paradise/pages/dashboard_page.dart';
+import 'package:paradise/pages/home_shell.dart';
 import 'package:paradise/pages/obligations_page.dart';
 import 'package:paradise/pages/people_page.dart';
 import 'package:paradise/pages/phase5_helpers.dart';
+import 'package:paradise/pages/properties_page.dart';
 import 'package:paradise/phase5/phase5_models.dart';
 import 'package:paradise/phase5/phase5_store.dart';
 import 'package:paradise/phase5/price_history.dart';
@@ -551,6 +553,81 @@ void main() {
       // asset's name.
       expect(find.text('طلای ۱۸ عیار'), findsWidgets);
       expect(find.text('۱,۰۰۰,۰۰۰ تومان'), findsOneWidget);
+    });
+  });
+
+  group('R-212f tab tap scrolls the page to the top', () {
+    Future<Phase5Store> _seedProperties(int count) async {
+      SharedPreferences.setMockInitialValues({});
+      final store = Phase5Store(JsonStore());
+      await store.saveProperties([
+        for (var i = 0; i < count; i++)
+          PropertyFile(
+            id: 'prop-$i',
+            code: '10000$i',
+            type: 'apartment',
+            purpose: 'sale',
+            title: 'ملک $i',
+            totalPriceRial: 1000000000,
+            createdAtMillis: DateTime.now().millisecondsSinceEpoch,
+          ),
+      ]);
+      return store;
+    }
+
+    testWidgets('properties page scrolls to top on the signal', (tester) async {
+      final store = await _seedProperties(20);
+      final signal = ValueNotifier<int>(0);
+      await tester.pumpWidget(
+        _wrap(PropertiesPage(store: store, scrollToTopSignal: signal)),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      final list = find.byType(ListView).first;
+      await tester.drag(list, const Offset(0, -600));
+      await tester.pump();
+      final offsetBefore =
+          tester.widget<ListView>(list).controller?.offset ?? 0;
+      expect(offsetBefore, greaterThan(0));
+      signal.value++;
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(
+        tester.widget<ListView>(list).controller?.offset ?? -1,
+        0,
+      );
+    });
+
+    testWidgets('re-tapping the current home-shell tab scrolls to top',
+        (tester) async {
+      await _seedProperties(20);
+      await tester.pumpWidget(
+        const MaterialApp(
+          locale: Locale('fa'),
+          home: HomeShell(),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.text('فایل‌ها').first);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('فایل‌های ملکی'), findsOneWidget);
+      // Scroll the files list down…
+      final lists = tester.widgetList<ListView>(find.byType(ListView));
+      final scrolled = lists
+          .where((l) => l.controller != null && l.controller!.hasClients)
+          .toList();
+      expect(scrolled, isNotEmpty);
+      await tester.drag(find.text('ملک 0'), const Offset(0, -600));
+      await tester.pump();
+      final offsetBefore = scrolled.first.controller?.offset ?? 0;
+      expect(offsetBefore, greaterThan(0));
+      // …then re-tap the same tab: the list returns to the top.
+      await tester.tap(find.text('فایل‌ها').first);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(scrolled.first.controller?.offset ?? -1, 0);
     });
   });
 }
