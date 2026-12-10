@@ -126,6 +126,10 @@ class _AssetsPageState extends State<AssetsPage> {
           ? ''
           : (existing!.estimatedSalePriceRial! ~/ 10).toString(),
     );
+    // Purchase date (old R-004): editable, not always "now".
+    DateTime purchaseAt = existing?.purchaseAtMillis == null
+        ? DateTime.now()
+        : DateTime.fromMillisecondsSinceEpoch(existing!.purchaseAtMillis!);
     final saved = await showParadiseSheet<bool>(
       context: context,
       title: existing == null ? 'دارایی جدید' : 'ویرایش دارایی',
@@ -160,8 +164,7 @@ class _AssetsPageState extends State<AssetsPage> {
                       ),
                     )
                     .toList(),
-                onChanged: (v) =>
-                    setDialogState(() => coinKey = v ?? 'sekee'),
+                onChanged: (v) => setDialogState(() => coinKey = v ?? 'sekee'),
               ),
             if (kind == 'coin') const SizedBox(height: ParadiseSpacing.md),
             ParadiseTextField(
@@ -196,6 +199,30 @@ class _AssetsPageState extends State<AssetsPage> {
               keyboardType: TextInputType.number,
               normalizeDigits: true,
             ),
+            const SizedBox(height: ParadiseSpacing.md),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'تاریخ خرید: ${phase5Date(purchaseAt.millisecondsSinceEpoch)}',
+                  ),
+                ),
+                ParadiseTextButton(
+                  label: 'تغییر',
+                  onPressed: () async {
+                    final picked = await showDatePicker(
+                      context: context,
+                      initialDate: purchaseAt,
+                      firstDate: DateTime(2000),
+                      lastDate: DateTime.now(),
+                    );
+                    if (picked != null) {
+                      setDialogState(() => purchaseAt = picked);
+                    }
+                  },
+                ),
+              ],
+            ),
             // A personal real-estate asset asks for an estimated
             // sale price in addition to the purchase price,
             // informational only, feeding no totals (old R-119).
@@ -212,8 +239,7 @@ class _AssetsPageState extends State<AssetsPage> {
             // (old R-066) — but only when the quantity really
             // changed (old R-238).
             if (existing != null &&
-                amountController.text.trim() !=
-                    existing.amount.toString()) ...[
+                amountController.text.trim() != existing.amount.toString()) ...[
               const SizedBox(height: ParadiseSpacing.md),
               ParadiseTextField(
                 controller: reasonController,
@@ -247,8 +273,7 @@ class _AssetsPageState extends State<AssetsPage> {
       );
       return;
     }
-    final quantityChanged =
-        existing != null && amount != existing.amount;
+    final quantityChanged = existing != null && amount != existing.amount;
     if (quantityChanged && reasonController.text.trim().isEmpty) {
       if (!mounted) return;
       showParadiseSnackBar(
@@ -265,10 +290,10 @@ class _AssetsPageState extends State<AssetsPage> {
         : priceController.text.trim().isEmpty
             ? null
             : parseTomanInput(priceController.text);
-    final estimatedSalePrice = kind == 'other' &&
-            salePriceController.text.trim().isNotEmpty
-        ? parseTomanInput(salePriceController.text)
-        : existing?.estimatedSalePriceRial;
+    final estimatedSalePrice =
+        kind == 'other' && salePriceController.text.trim().isNotEmpty
+            ? parseTomanInput(salePriceController.text)
+            : existing?.estimatedSalePriceRial;
     // Cash is entered in Toman and stored as Rial per unit of 1.
     final now = DateTime.now().millisecondsSinceEpoch;
     final rateKey = kind == 'gold'
@@ -298,7 +323,7 @@ class _AssetsPageState extends State<AssetsPage> {
                             : '')
             : unitController.text.trim(),
         purchasePriceRial: purchasePrice,
-        purchaseAtMillis: existing?.purchaseAtMillis ?? now,
+        purchaseAtMillis: purchaseAt.millisecondsSinceEpoch,
         rateKey: rateKey,
         lastQuantityChangeReason: quantityChanged
             ? reasonController.text.trim()
@@ -475,8 +500,7 @@ class _AssetsPageState extends State<AssetsPage> {
                         ),
                         child: ParadiseCard(
                           child: Row(
-                            mainAxisAlignment:
-                                MainAxisAlignment.spaceBetween,
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
                               Text(
                                 phase5Date(
@@ -529,8 +553,7 @@ class _AssetsPageState extends State<AssetsPage> {
                             children: [
                               Expanded(
                                 child: Column(
-                                  crossAxisAlignment:
-                                      CrossAxisAlignment.start,
+                                  crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     Text(
                                       _assets[i].name,
@@ -572,15 +595,13 @@ class _AssetsPageState extends State<AssetsPage> {
                                     // the full column and the value
                                     // keeps its full size.
                                     ParadiseBalanceText(
-                                      amountRial:
-                                          _assets[i].currentValueRial(
-                                                _prices?.priceRialFor(
-                                                  _assets[i].rateKey,
-                                                ),
-                                              ) ??
-                                              _assets[i]
-                                                  .purchaseValueRial() ??
-                                              0,
+                                      amountRial: _assets[i].currentValueRial(
+                                            _prices?.priceRialFor(
+                                              _assets[i].rateKey,
+                                            ),
+                                          ) ??
+                                          _assets[i].purchaseValueRial() ??
+                                          0,
                                     ),
                                   ],
                                 ),
