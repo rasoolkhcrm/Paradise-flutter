@@ -12,9 +12,7 @@ library;
 import 'package:flutter/material.dart';
 import 'package:paradise/phase5/phase5_models.dart';
 import 'package:paradise/phase5/phase5_store.dart';
-import 'package:paradise/ui/paradise_format.dart';
-import 'package:paradise/ui/paradise_theme.dart';
-import 'package:paradise/ui/widgets/paradise_widgets.dart';
+import 'package:paradise/ui/paradise_ui.dart';
 import 'package:paradise/pages/phase5_helpers.dart';
 
 const Map<String, String> _kindLabels = {
@@ -22,6 +20,8 @@ const Map<String, String> _kindLabels = {
   'installment': 'قسط',
   'debt': 'بدهی',
 };
+
+const List<String> _kinds = ['cheque', 'installment', 'debt'];
 
 class ObligationsPage extends StatefulWidget {
   const ObligationsPage({super.key, required this.store});
@@ -35,6 +35,7 @@ class ObligationsPage extends StatefulWidget {
 class _ObligationsPageState extends State<ObligationsPage>
     with SingleTickerProviderStateMixin {
   late final TabController _tabs;
+  int _tabIndex = 0;
   List<Obligation> _obligations = [];
   bool _loading = true;
   String _statusFilter = 'all';
@@ -49,6 +50,13 @@ class _ObligationsPageState extends State<ObligationsPage>
   void initState() {
     super.initState();
     _tabs = TabController(length: 3, vsync: this);
+    _tabs.addListener(() {
+      // The bottom action follows the visible tab; TabBarView
+      // swipes settle the index, taps animate to it.
+      if (_tabs.index != _tabIndex) {
+        setState(() => _tabIndex = _tabs.index);
+      }
+    });
     _load();
   }
 
@@ -68,9 +76,7 @@ class _ObligationsPageState extends State<ObligationsPage>
     });
   }
 
-  String get _currentKind {
-    return ['cheque', 'installment', 'debt'][_tabs.index];
-  }
+  String get _currentKind => _kinds[_tabIndex];
 
   List<Obligation> _visible(String kind) {
     final now = DateTime.now().millisecondsSinceEpoch;
@@ -110,26 +116,42 @@ class _ObligationsPageState extends State<ObligationsPage>
     final personController = TextEditingController();
     final amountController = TextEditingController();
     DateTime due = DateTime.now().add(const Duration(days: 30));
-    final saved = await showDialog<bool>(
+    final saved = await showParadiseDialog<bool>(
       context: context,
       builder: (context) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          title: Text('${_kindLabels[kind]} جدید'),
+        builder: (context, setDialogState) => ParadiseDialog(
+          title: '${_kindLabels[kind]} جدید',
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                phase5Field(label: 'عنوان', controller: titleController),
-                phase5Field(label: 'طرف حساب', controller: personController),
-                phase5Field(
+                ParadiseTextField(
+                  label: 'عنوان',
+                  controller: titleController,
+                ),
+                const SizedBox(height: ParadiseSpacing.md),
+                ParadiseTextField(
+                  label: 'طرف حساب',
+                  controller: personController,
+                ),
+                const SizedBox(height: ParadiseSpacing.md),
+                ParadiseTextField(
                   label: 'مبلغ (تومان)',
                   controller: amountController,
                   keyboardType: TextInputType.number,
+                  normalizeDigits: true,
                 ),
+                const SizedBox(height: ParadiseSpacing.md),
                 Row(
                   children: [
-                    Text('سررسید: ${phase5Date(due.millisecondsSinceEpoch)}'),
-                    TextButton(
+                    Expanded(
+                      child: Text(
+                        'سررسید: ${phase5Date(due.millisecondsSinceEpoch)}',
+                      ),
+                    ),
+                    ParadiseTextButton(
+                      label: 'تغییر',
                       onPressed: () async {
                         final picked = await showDatePicker(
                           context: context,
@@ -140,7 +162,6 @@ class _ObligationsPageState extends State<ObligationsPage>
                         );
                         if (picked != null) setDialogState(() => due = picked);
                       },
-                      child: Text('تغییر'),
                     ),
                   ],
                 ),
@@ -148,13 +169,14 @@ class _ObligationsPageState extends State<ObligationsPage>
             ),
           ),
           actions: [
-            TextButton(
+            ParadiseButton(
+              label: 'انصراف',
+              variant: ParadiseButtonVariant.secondary,
               onPressed: () => Navigator.of(context).pop(false),
-              child: Text('انصراف'),
             ),
-            FilledButton(
+            ParadiseButton(
+              label: 'ذخیره',
               onPressed: () => Navigator.of(context).pop(true),
-              child: Text('ذخیره'),
             ),
           ],
         ),
@@ -185,22 +207,36 @@ class _ObligationsPageState extends State<ObligationsPage>
     final amountController = TextEditingController(
       text: (obligation.remainingRial ~/ 10).toString(),
     );
-    final saved = await showDialog<bool>(
+    final saved = await showParadiseDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text('تسویه'),
+      builder: (context) => ParadiseDialog(
+        title: 'تسویه',
         content: Column(
           mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(
-              'مانده: ${formatTomanWithUnit(obligation.remainingRial)}',
+            Row(
+              children: [
+                Text(
+                  'مانده: ',
+                  style: ParadiseTypography.caption(
+                    context.paradisePalette,
+                  ),
+                ),
+                ParadiseBalanceText(
+                  amountRial: obligation.remainingRial,
+                  style: ParadiseTypography.body(context.paradisePalette),
+                ),
+              ],
             ),
             const SizedBox(height: ParadiseSpacing.md),
-            phase5Field(
+            ParadiseTextField(
               label: 'مبلغ تسویه (تومان)',
               controller: amountController,
               keyboardType: TextInputType.number,
+              normalizeDigits: true,
             ),
+            const SizedBox(height: ParadiseSpacing.sm),
             Text(
               'تسویهٔ کامل، تعهد را «تسویه‌شده» می‌کند؛ تسویهٔ جزئی مانده را زنده نگه می‌دارد.',
               style: ParadiseTypography.caption(context.paradisePalette),
@@ -208,13 +244,14 @@ class _ObligationsPageState extends State<ObligationsPage>
           ],
         ),
         actions: [
-          TextButton(
+          ParadiseButton(
+            label: 'انصراف',
+            variant: ParadiseButtonVariant.secondary,
             onPressed: () => Navigator.of(context).pop(false),
-            child: Text('انصراف'),
           ),
-          FilledButton(
+          ParadiseButton(
+            label: 'ثبت تسویه',
             onPressed: () => Navigator.of(context).pop(true),
-            child: Text('ثبت تسویه'),
           ),
         ],
       ),
@@ -231,16 +268,17 @@ class _ObligationsPageState extends State<ObligationsPage>
       await _load();
     } on ArgumentError {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('مبلغ تسویه بیشتر از مانده است.'),
-        ),
+      showParadiseSnackBar(
+        context,
+        'مبلغ تسویه بیشتر از مانده است.',
+        isError: true,
       );
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final palette = context.paradisePalette;
     final now = DateTime.now().millisecondsSinceEpoch;
     final upcoming = upcomingDues(_obligations, now);
     final overdueCount = _obligations
@@ -254,21 +292,13 @@ class _ObligationsPageState extends State<ObligationsPage>
           due.month == today.month &&
           due.day == today.day;
     }).length;
+    final totalRemaining =
+        upcoming.fold(0, (s, o) => s + o.remainingRial);
     return Scaffold(
-      appBar: AppBar(
-        title: Text('تعهدات'),
-        actions: [
-          // Add button in the tabs row (old R-213): creates an
-          // obligation of the current tab's kind.
-          IconButton(
-            icon: const Icon(Icons.add),
-            tooltip: 'جدید',
-            onPressed: _addObligation,
-          ),
-        ],
+      appBar: ParadiseAppBar(
+        title: 'تعهدات',
         bottom: TabBar(
           controller: _tabs,
-          onTap: (_) => setState(() {}),
           tabs: const [
             Tab(text: 'چک‌ها'),
             Tab(text: 'اقساط'),
@@ -277,128 +307,160 @@ class _ObligationsPageState extends State<ObligationsPage>
         ),
       ),
       body: _loading
-          ? const Center(child: ParadiseSkeletonList())
+          ? const Padding(
+              padding: EdgeInsets.all(ParadiseSpacing.pagePadding),
+              child: ParadiseSkeletonList(itemCount: 5),
+            )
           : Column(
               children: [
-                // Shared upcoming-dues overview (old R-165, R-178).
+                // Shared upcoming-dues overview (old R-165, R-178):
+                // one primary number (total remaining) on the hero,
+                // with the counts as chips below it.
                 Padding(
-                  padding: const EdgeInsets.all(ParadiseSpacing.pagePadding),
-                  child: ParadiseCard(
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceAround,
+                  padding: const EdgeInsets.all(
+                    ParadiseSpacing.pagePadding,
+                  ),
+                  child: ParadiseHeroCard(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        _summaryCell('امروز', toFaDigits('$dueTodayCount')),
-                        _summaryCell('سررسیدگذشته', toFaDigits('$overdueCount')),
-                        _summaryCell(
-                          'در راه',
-                          toFaDigits('${upcoming.length}'),
-                        ),
-                        _summaryCell(
-                          'ماندهٔ کل',
-                          formatToman(
-                            upcoming.fold(
-                              0,
-                              (s, o) => s + o.remainingRial,
-                            ),
+                        Text(
+                          'ماندهٔ کل سررسیدها',
+                          style: ParadiseTypography.caption(palette)
+                              .copyWith(
+                            color: ParadiseColors.onPrimary,
                           ),
+                        ),
+                        const SizedBox(height: ParadiseSpacing.xs),
+                        ParadiseCountUpMoney(
+                          amountRial: totalRemaining,
+                          style: ParadiseTypography.moneyLarge(palette)
+                              .copyWith(
+                            color: ParadiseColors.onPrimary,
+                          ),
+                          withUnit: true,
+                        ),
+                        const SizedBox(height: ParadiseSpacing.md),
+                        Wrap(
+                          spacing: ParadiseSpacing.sm,
+                          runSpacing: ParadiseSpacing.sm,
+                          children: [
+                            ParadiseStatChip(
+                              label: 'امروز',
+                              value: toFaDigits('$dueTodayCount'),
+                            ),
+                            ParadiseStatChip(
+                              label: 'سررسیدگذشته',
+                              value: toFaDigits('$overdueCount'),
+                              danger: overdueCount > 0,
+                            ),
+                            ParadiseStatChip(
+                              label: 'در راه',
+                              value: toFaDigits('${upcoming.length}'),
+                            ),
+                          ],
                         ),
                       ],
                     ),
                   ),
                 ),
                 Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  padding: const EdgeInsetsDirectional.symmetric(
+                    horizontal: ParadiseSpacing.pagePadding,
+                  ),
+                  child: ParadiseSearchField(
+                    controller: _searchController,
+                    hint: 'جستجو…',
+                    semanticLabel: 'جستجو در تعهدات',
+                    onChanged: (v) => setState(() => _query = v),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsetsDirectional.symmetric(
+                    horizontal: ParadiseSpacing.pagePadding,
+                    vertical: ParadiseSpacing.sm,
+                  ),
                   child: Row(
                     children: [
                       Expanded(
-                        child: TextField(
-                          controller: _searchController,
-                          onChanged: (v) => setState(() => _query = v),
-                          decoration: const InputDecoration(
-                            hintText: 'جستجو…',
-                            prefixIcon: Icon(Icons.search),
-                            border: OutlineInputBorder(
-                              borderRadius: BorderRadius.all(
-                                Radius.circular(ParadiseRadii.small),
-                              ),
+                        child: DropdownButton<String>(
+                          value: _sort,
+                          isExpanded: true,
+                          underline: const SizedBox.shrink(),
+                          items: const [
+                            DropdownMenuItem(
+                              value: 'dueSoon',
+                              child: Text('نزدیک‌ترین سررسید'),
                             ),
-                          ),
+                            DropdownMenuItem(
+                              value: 'dueLate',
+                              child: Text('دورترین سررسید'),
+                            ),
+                            DropdownMenuItem(
+                              value: 'amountHigh',
+                              child: Text('مانده بیشتر'),
+                            ),
+                            DropdownMenuItem(
+                              value: 'amountLow',
+                              child: Text('مانده کمتر'),
+                            ),
+                          ],
+                          onChanged: (v) {
+                            if (v != null) setState(() => _sort = v);
+                          },
                         ),
                       ),
                       const SizedBox(width: ParadiseSpacing.sm),
-                      DropdownButton<String>(
-                        value: _sort,
-                        underline: const SizedBox.shrink(),
-                        items: const [
-                          DropdownMenuItem(
-                            value: 'dueSoon',
-                            child: Text('نزدیک‌ترین سررسید'),
-                          ),
-                          DropdownMenuItem(
-                            value: 'dueLate',
-                            child: Text('دورترین سررسید'),
-                          ),
-                          DropdownMenuItem(
-                            value: 'amountHigh',
-                            child: Text('مانده بیشتر'),
-                          ),
-                          DropdownMenuItem(
-                            value: 'amountLow',
-                            child: Text('مانده کمتر'),
-                          ),
-                        ],
-                        onChanged: (v) {
-                          if (v != null) setState(() => _sort = v);
-                        },
-                      ),
-                      const SizedBox(width: ParadiseSpacing.sm),
-                      DropdownButton<String>(
-                        value: _statusFilter,
-                        underline: const SizedBox.shrink(),
-                        items: const [
-                          DropdownMenuItem(value: 'all', child: Text('همه')),
-                          DropdownMenuItem(value: 'open', child: Text('باز')),
-                          DropdownMenuItem(
-                            value: 'overdue',
-                            child: Text('سررسیدگذشته'),
-                          ),
-                          DropdownMenuItem(
-                            value: 'settled',
-                            child: Text('تسویه‌شده'),
-                          ),
-                        ],
-                        onChanged: (v) {
-                          if (v != null) setState(() => _statusFilter = v);
-                        },
+                      Expanded(
+                        child: DropdownButton<String>(
+                          value: _statusFilter,
+                          isExpanded: true,
+                          underline: const SizedBox.shrink(),
+                          items: const [
+                            DropdownMenuItem(value: 'all', child: Text('همه')),
+                            DropdownMenuItem(value: 'open', child: Text('باز')),
+                            DropdownMenuItem(
+                              value: 'overdue',
+                              child: Text('سررسیدگذشته'),
+                            ),
+                            DropdownMenuItem(
+                              value: 'settled',
+                              child: Text('تسویه‌شده'),
+                            ),
+                          ],
+                          onChanged: (v) {
+                            if (v != null) {
+                              setState(() => _statusFilter = v);
+                            }
+                          },
+                        ),
                       ),
                     ],
                   ),
                 ),
-                const SizedBox(height: ParadiseSpacing.sm),
                 Expanded(
                   child: TabBarView(
                     controller: _tabs,
                     children: [
-                      for (final kind in ['cheque', 'installment', 'debt'])
-                        _obligationList(kind),
+                      for (final kind in _kinds) _obligationList(kind),
                     ],
                   ),
                 ),
               ],
             ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: _addObligation,
-        child: Icon(Icons.add),
+      // Thumb-reachable primary action pinned to the bottom; it
+      // creates an obligation of the current tab's kind (old R-213).
+      bottomNavigationBar: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(ParadiseSpacing.pagePadding),
+          child: ParadiseButton(
+            label: '${_kindLabels[_currentKind]} جدید',
+            icon: Icons.add,
+            onPressed: _addObligation,
+            fullWidth: true,
+          ),
+        ),
       ),
-    );
-  }
-
-  Widget _summaryCell(String label, String value) {
-    return Column(
-      children: [
-        Text(value, style: ParadiseTypography.balanceSmall(context.paradisePalette)),
-        Text(label, style: ParadiseTypography.caption(context.paradisePalette)),
-      ],
     );
   }
 
@@ -410,6 +472,8 @@ class _ObligationsPageState extends State<ObligationsPage>
           icon: Icons.receipt_long_outlined,
           title: 'موردی نیست',
           message: 'با دکمهٔ + یک ${_kindLabels[kind]} جدید بسازید.',
+          actionLabel: '${_kindLabels[kind]} جدید',
+          onAction: _addObligation,
         ),
       );
     }
@@ -419,83 +483,122 @@ class _ObligationsPageState extends State<ObligationsPage>
       itemCount: items.length,
       itemBuilder: (context, index) {
         final obligation = items[index];
-        final overdue = !obligation.isSettled && obligation.dueDateMillis < now;
-        return Padding(
-          padding: const EdgeInsets.only(bottom: ParadiseSpacing.sm),
-          child: ParadiseCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        obligation.title,
-                        style: ParadiseTypography.cardTitle(context.paradisePalette),
+        final overdue =
+            !obligation.isSettled && obligation.dueDateMillis < now;
+        final palette = context.paradisePalette;
+        return ParadiseStaggeredEntrance(
+          index: index,
+          child: Padding(
+            padding: const EdgeInsets.only(
+              bottom: ParadiseSpacing.cardGap,
+            ),
+            child: ParadiseCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Text(
+                          obligation.title,
+                          style: ParadiseTypography.cardTitle(palette),
+                        ),
                       ),
-                    ),
-                    Text(
-                      formatTomanWithUnit(obligation.amountRial),
-                      style: ParadiseTypography.balanceSmall(context.paradisePalette),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  'سررسید: ${phase5Date(obligation.dueDateMillis)}'
-                  '${obligation.personName.isNotEmpty ? ' • ${obligation.personName}' : ''}',
-                  style: ParadiseTypography.caption(context.paradisePalette),
-                ),
-                Text(
-                  obligation.isSettled
-                      ? 'تسویه‌شده'
-                      : 'مانده: ${formatTomanWithUnit(obligation.remainingRial)}'
-                          '${overdue ? ' • سررسیدگذشته' : ''}',
-                  style: ParadiseTypography.body(context.paradisePalette).copyWith(
-                    color: overdue
-                        ? context.paradisePalette.danger
-                        : context.paradisePalette.text,
+                      const SizedBox(width: ParadiseSpacing.sm),
+                      ParadiseTag(
+                        label: obligation.isSettled
+                            ? 'تسویه‌شده'
+                            : overdue
+                                ? 'سررسیدگذشته'
+                                : 'باز',
+                        role: obligation.isSettled
+                            ? ParadiseTagRole.success
+                            : overdue
+                                ? ParadiseTagRole.danger
+                                : ParadiseTagRole.primary,
+                      ),
+                    ],
                   ),
-                ),
-                const SizedBox(height: ParadiseSpacing.sm),
-                Row(
-                  children: [
-                    if (!obligation.isSettled)
-                      FilledButton(
-                        onPressed: () => _settle(obligation),
-                        child: Text('تسویه'),
+                  const SizedBox(height: ParadiseSpacing.xs),
+                  Row(
+                    children: [
+                      Text(
+                        'مبلغ: ',
+                        style: ParadiseTypography.caption(palette),
                       ),
-                    const SizedBox(width: ParadiseSpacing.sm),
-                    if (!obligation.isSettled &&
-                        obligation.kind == 'cheque')
-                      OutlinedButton(
+                      ParadiseBalanceText(
+                        amountRial: obligation.amountRial,
+                        style: ParadiseTypography.body(palette),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: ParadiseSpacing.xs),
+                  Text(
+                    'سررسید: ${phase5Date(obligation.dueDateMillis)}'
+                    '${obligation.personName.isNotEmpty ? ' • ${obligation.personName}' : ''}',
+                    style: ParadiseTypography.caption(palette),
+                  ),
+                  const SizedBox(height: ParadiseSpacing.xs),
+                  Row(
+                    children: [
+                      Text(
+                        'مانده: ',
+                        style: ParadiseTypography.caption(palette),
+                      ),
+                      ParadiseBalanceText(
+                        amountRial: obligation.remainingRial,
+                        style: ParadiseTypography.body(palette).copyWith(
+                          color: overdue
+                              ? palette.danger
+                              : palette.text,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: ParadiseSpacing.md),
+                  Row(
+                    children: [
+                      if (!obligation.isSettled)
+                        ParadiseButton(
+                          label: 'تسویه',
+                          onPressed: () => _settle(obligation),
+                        ),
+                      if (!obligation.isSettled)
+                        const SizedBox(width: ParadiseSpacing.sm),
+                      if (!obligation.isSettled &&
+                          obligation.kind == 'cheque')
+                        ParadiseButton(
+                          label: 'برگشت خورد',
+                          variant: ParadiseButtonVariant.secondary,
+                          onPressed: () async {
+                            await widget.store.upsertObligation(
+                              obligation.copyWith(
+                                status: 'bounced',
+                                updatedAtMillis:
+                                    DateTime.now().millisecondsSinceEpoch,
+                              ),
+                            );
+                            await _load();
+                          },
+                        ),
+                      const Spacer(),
+                      ParadiseIconButton(
+                        icon: Icons.delete_outline,
+                        tooltip: 'حذف تعهد',
                         onPressed: () async {
-                          await widget.store.upsertObligation(
-                            obligation.copyWith(
-                              status: 'bounced',
-                              updatedAtMillis:
-                                  DateTime.now().millisecondsSinceEpoch,
-                            ),
-                          );
+                          final confirmed =
+                              await confirmDelete(context, 'حذف تعهد');
+                          if (!confirmed) return;
+                          await widget.store
+                              .deleteObligation(obligation, '');
                           await _load();
                         },
-                        child: Text('برگشت خورد'),
                       ),
-                    const Spacer(),
-                    IconButton(
-                      icon: Icon(Icons.delete_outline),
-                      onPressed: () async {
-                        final confirmed =
-                            await confirmDelete(context, 'حذف تعهد');
-                        if (!confirmed) return;
-                        await widget.store
-                            .deleteObligation(obligation, '');
-                        await _load();
-                      },
-                    ),
-                  ],
-                ),
-              ],
+                    ],
+                  ),
+                ],
+              ),
             ),
           ),
         );
