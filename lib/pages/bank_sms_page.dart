@@ -19,7 +19,12 @@ import 'package:paradise/ui/paradise_ui.dart';
 
 /// The Bank SMS review queue, in three views.
 class BankSmsPage extends StatefulWidget {
-  const BankSmsPage({super.key, this.ledger, this.phase5Store});
+  const BankSmsPage({
+    super.key,
+    this.ledger,
+    this.phase5Store,
+    this.initialTab = 0,
+  });
 
   /// Injectable for tests; defaults to the real store.
   final LedgerStore? ledger;
@@ -27,6 +32,11 @@ class BankSmsPage extends StatefulWidget {
   /// When present, the reason sheet offers the classification
   /// links (old R-102, R-128, R-154).
   final Phase5Store? phase5Store;
+
+  /// Which view opens first: 0 needs review, 1 recorded,
+  /// 2 rejected. The dashboard needs-action card opens 0 (R-184);
+  /// the notification deep-link (R-244) opens 0 too.
+  final int initialTab;
 
   @override
   State<BankSmsPage> createState() => _BankSmsPageState();
@@ -44,7 +54,11 @@ class _BankSmsPageState extends State<BankSmsPage>
   @override
   void initState() {
     super.initState();
-    _tabs = TabController(length: 3, vsync: this);
+    _tabs = TabController(
+      length: 3,
+      vsync: this,
+      initialIndex: widget.initialTab.clamp(0, 2),
+    );
     _load();
   }
 
@@ -184,6 +198,12 @@ class _BankSmsPageState extends State<BankSmsPage>
         var inRial = 0;
         var outRial = 0;
         for (final doc in dayDocs) {
+          // Own transfers are neither income nor expense (R-010,
+          // R-118): money that only moved between the owner's own
+          // accounts must not inflate the day's in/out totals.
+          if (doc.isOwnTransfer) {
+            continue;
+          }
           if (doc.amountRial >= 0) {
             inRial += doc.amountRial;
           } else {
