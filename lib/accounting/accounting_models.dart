@@ -59,6 +59,7 @@ class BankAccount {
     required this.accountNumber,
     required this.iban,
     required this.balanceRial,
+    this.holderName = '',
     this.expiry = '',
     this.id = '',
     this.sender = '',
@@ -75,6 +76,12 @@ class BankAccount {
   final String accountNumber;
   final String iban;
   final int balanceRial;
+
+  /// Account holder name (old R-072): the label is "account holder
+  /// name", not "account name". Empty when never entered; editable
+  /// from the account detail page (old R-068) and synced to the
+  /// server as holder_name (migration 20261210000006).
+  final String holderName;
 
   /// Card expiry date as MM/YY, empty when not entered. Stored in
   /// Latin digits; displayed localized like every other number (R-064).
@@ -116,6 +123,7 @@ class BankAccount {
       // Rial; `balanceRial` wins when both keys are present. New rows
       // write `balanceRial` only (see toJson).
       balanceRial: _rialFromJson(json, 'balanceRial', 'balanceToman'),
+      holderName: json['holderName'] as String? ?? '',
       expiry: json['expiry'] as String? ?? '',
       id: json['id'] as String? ?? '',
       sender: json['sender'] as String? ?? '',
@@ -139,6 +147,7 @@ class BankAccount {
       'accountNumber': accountNumber,
       'iban': iban,
       'balanceRial': balanceRial,
+      'holderName': holderName,
       'expiry': expiry,
       'id': id,
       'sender': sender,
@@ -160,6 +169,7 @@ class BankAccount {
     String? cardNumber,
     String? accountNumber,
     String? iban,
+    String? holderName,
     String? expiry,
     String? id,
     String? sender,
@@ -177,6 +187,7 @@ class BankAccount {
       accountNumber: accountNumber ?? this.accountNumber,
       iban: iban ?? this.iban,
       balanceRial: balanceRial,
+      holderName: holderName ?? this.holderName,
       expiry: expiry ?? this.expiry,
       id: id ?? this.id,
       sender: sender ?? this.sender,
