@@ -97,6 +97,7 @@ Goal: The Flutter app contains every feature from the old web app (v1.0.0), with
 - [x] Background Flutter engine for SMS while the process is dead (D-021 limit) — built 2026-12-10 (D-037): receiver + engine, compile-verified only; inbox re-scan remains the fallback
 - [ ] Full test pass on Android and Windows on real devices (R-003) — releases built and published, but not yet installed and tried on a real phone and PC
 - [x] Release v1.0.0 with only two artifacts: Windows Portable x64 and Android APK ARMv8 (R-005) — published 2026-12-10, run 48446331730, versionCode 8 (pubspec 1.0.0+8); first attempt (run 48445107116) failed on the Windows unzip step, fixed (see D-013), tag recreated at the fixed commit
+- [ ] Release v1.1.0 TEST release (R-245, D-045) — owner explicitly asked for a test build on 2026-12-10 so he can test on his real phone; pubspec 1.1.0+9, versionCode 9. Honestly a test release: parity audit V2 still shows 11 In progress + 2 Planned.
 
 ## Ideas parking lot
 
