@@ -27,13 +27,48 @@ const Map<String, String> _trashKindLabels = {
   'journal': 'تراکنش',
 };
 
-class MorePage extends StatelessWidget {
-  const MorePage({super.key, required this.store});
+class MorePage extends StatefulWidget {
+  const MorePage({super.key, required this.store, this.scrollToTopSignal});
 
   final Phase5Store store;
 
+  /// Bumped by the home shell whenever its tab is tapped (R-212f):
+  /// the page scrolls its list to the top.
+  final ValueNotifier<int>? scrollToTopSignal;
+
+  @override
+  State<MorePage> createState() => _MorePageState();
+}
+
+class _MorePageState extends State<MorePage> {
+  final _scroll = ScrollController();
+
+  @override
+  void initState() {
+    super.initState();
+    widget.scrollToTopSignal?.addListener(_scrollToTop);
+  }
+
+  @override
+  void dispose() {
+    widget.scrollToTopSignal?.removeListener(_scrollToTop);
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  /// Scrolls the page to the top (R-212f).
+  void _scrollToTop() {
+    if (!_scroll.hasClients) return;
+    _scroll.animateTo(
+      0,
+      duration: ParadiseMotion.fast,
+      curve: ParadiseMotion.easeOut,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final store = widget.store;
     final entries = [
       (
         Icons.people_outlined,
@@ -69,6 +104,7 @@ class MorePage extends StatelessWidget {
     return Scaffold(
       appBar: const ParadiseAppBar(title: 'بیشتر'),
       body: ListView.builder(
+        controller: _scroll,
         padding: const EdgeInsetsDirectional.all(
           ParadiseSpacing.pagePadding,
         ),
@@ -168,7 +204,8 @@ class _TrashPageState extends State<TrashPage> {
   String _titleOf(TrashRecord record) {
     final data = record.data;
     final name = data['title'] ?? data['name'] ?? data['propertyCode'] ?? '';
-    return '${_trashKindLabels[record.kind] ?? record.kind} ${name is String ? name : ''}'.trim();
+    return '${_trashKindLabels[record.kind] ?? record.kind} ${name is String ? name : ''}'
+        .trim();
   }
 
   @override
