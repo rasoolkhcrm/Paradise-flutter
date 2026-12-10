@@ -11,14 +11,12 @@
 // engine when the work is done (see ParadiseForegroundService).
 library;
 
-import 'package:paradise/accounting/accounting_models.dart';
 import 'package:paradise/accounting/ledger_store.dart';
 import 'package:paradise/accounting/shared_preferences_store.dart';
 import 'package:paradise/notifications/service_notification_refresher.dart';
-import 'package:paradise/sms/bank_detector.dart' hide isFaLocale;
+import 'package:paradise/sms/account_discovery.dart';
 import 'package:paradise/sms/sms_checkpoint.dart';
 import 'package:paradise/sms/sms_models.dart';
-import 'package:paradise/sms/sms_parser.dart';
 import 'package:paradise/sms/sms_service.dart';
 import 'package:paradise/sms/sms_sweep.dart';
 
@@ -33,6 +31,18 @@ Future<int> backgroundSmsMain({SmsService? smsService}) async {
     }
     if (!await sms.isPermissionGranted) {
       return 0;
+    }
+    // R-248: the install moment is recorded (and any historical
+    // pending reasons pruned) before anything is applied, so a
+    // transaction from an SMS that predates the install never asks
+    // for a reason. Best-effort: the apply below must not depend
+    // on it.
+    try {
+      final ledger = LedgerStore(backend: JsonStore());
+      await ledger.recordInstallMomentIfAbsent();
+      await ledger.pruneHistoricalPendingReasons();
+    } catch (_) {
+      // The moment is recorded again on the next launch or scan.
     }
     // Checkpoint-driven sweep (R-123): pages the inbox until the
     // last scan's checkpoint instead of stopping after the newest
@@ -59,12 +69,13 @@ Future<int> backgroundSmsMain({SmsService? smsService}) async {
   }
 }
 
-/// Applies already-read inbox messages to the ledger (old R-029,
-/// D-016): oldest first, body-only bank detection, OTP/ad ignored,
-/// accounts created automatically from the first real bank SMS.
-/// The same rules as the in-app re-scan in BankAccountsPage, so
-/// both paths behave the same. Returns how many messages changed
-/// an account.
+/// Applies already-read inbox messages to the ledger (R-246):
+/// oldest first, body-only bank detection, OTP/ad ignored, and —
+/// since confirm-first discovery — a message for an unknown
+/// account is recorded as a discovered candidate instead of
+/// creating the account. The same shared path as the in-app
+/// re-scan in BankAccountsPage, so both paths behave the same.
+/// Returns how many messages changed an account.
 Future<int> applyInboxToLedger(List<SmsRecord> inbox) async {
   final ledger = LedgerStore(backend: JsonStore());
   var changed = 0;
@@ -84,66 +95,20 @@ Future<int> applyInboxToLedger(List<SmsRecord> inbox) async {
 
 /// Applies one SMS to its account through the ledger. Returns true
 /// when the account balance may have changed. OTP and advertising
-/// messages are ignored; a message for an unknown account creates
-/// the account from the message body alone (automatic discovery,
-/// old R-029, D-016); a message that is neither a transaction nor
-/// a balance statement changes nothing.
+/// messages are ignored; a message for an unknown account is
+/// recorded as a discovered candidate (R-246) — no account is
+/// created and no transaction is booked until the owner confirms
+/// it on the discovery review page; a message that is neither a
+/// transaction nor a balance statement changes nothing.
 Future<bool> applySmsToLedger(
   LedgerStore ledger,
   SmsRecord message,
 ) async {
-  if (isOtpOrAd(message.body)) {
-    return false;
-  }
-  var account = await ledger.findAccountForSms(
-    sender: message.sender,
-    body: message.body,
+  final result = await applyOrDiscover(
+    ledger: ledger,
+    discovery: AccountDiscoveryStore(),
+    message: message,
   );
-  if (account == null) {
-    account = await _maybeCreateAccount(ledger, message);
-  }
-  if (account == null) {
-    return false;
-  }
-  final transaction = parseTransaction(message.body);
-  final balance = parseBalance(message.body);
-  if (transaction == null && balance == null) {
-    return false;
-  }
-  final before = account.balanceRial;
-  final updated = await ledger.applyBankSms(
-    account: account,
-    sender: message.sender,
-    body: message.body,
-    smsDateMillis: message.dateMillis,
-    parsedAmount: transaction?.amount,
-    statedBalance: balance,
-  );
-  return updated.balanceRial != before;
-}
-
-Future<BankAccount?> _maybeCreateAccount(
-  LedgerStore ledger,
-  SmsRecord message,
-) async {
-  final bank = detectBank(message.sender, message.body);
-  if (bank == null) {
-    return null;
-  }
-  final transaction = parseTransaction(message.body);
-  final balance = parseBalance(message.body);
-  if (transaction == null && balance == null) {
-    return null;
-  }
-  final clue = extractAccountClue(message.body);
-  final isCard = clue != null && clue.length == 16;
-  return ledger.createAccountFromSender(
-    sender: message.sender,
-    bankName: bank.englishName,
-    clue: clue,
-    cardNumber: isCard ? clue : null,
-    accountNumber: isCard ? null : clue,
-    openingBalance: balance ?? 0,
-    smsDateMillis: message.dateMillis,
-  );
+  return result.outcome == SmsApplyOutcome.applied &&
+      result.balanceChanged;
 }
