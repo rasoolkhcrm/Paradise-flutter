@@ -127,8 +127,14 @@ class _PeoplePageState extends State<PeoplePage> {
                   ),
                 )
               : ListView.builder(
-                  padding: const EdgeInsetsDirectional.all(
+                  // Bottom padding clears the floating action
+                  // button (R-209): the last person must not slide
+                  // under it.
+                  padding: const EdgeInsetsDirectional.fromSTEB(
                     ParadiseSpacing.pagePadding,
+                    ParadiseSpacing.pagePadding,
+                    ParadiseSpacing.pagePadding,
+                    ParadiseSpacing.pagePadding + ParadiseSpacing.fabClearance,
                   ),
                   itemCount: _people.length,
                   itemBuilder: (context, index) {
