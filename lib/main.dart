@@ -186,7 +186,7 @@ class _ParadiseAppState extends State<ParadiseApp> {
       builder: (context, themeMode, _) => MaterialApp(
         title: 'Paradise',
         locale: const Locale('fa'),
-        supportedLocales: const [Locale('fa'), Locale('en')],
+        supportedLocales: const [Locale('fa')],
         localizationsDelegates: const [
           GlobalMaterialLocalizations.delegate,
           GlobalCupertinoLocalizations.delegate,
