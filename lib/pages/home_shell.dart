@@ -34,7 +34,7 @@ class HomeShell extends StatefulWidget {
 }
 
 class _HomeShellState extends State<HomeShell>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   int _index = 0;
 
   /// Fades the content on a tab change; the single IndexedStack
@@ -65,6 +65,7 @@ class _HomeShellState extends State<HomeShell>
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _refreshDueBadge();
     if (widget.openBankSmsReview) {
       // Notification tap (R-244): open the review page once the
@@ -92,7 +93,20 @@ class _HomeShellState extends State<HomeShell>
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // The due bell badge (old R-104, R-148) must stay live while
+    // the app sits on another tab: a due that becomes due while
+    // the app is in the background only shows after the owner
+    // returns, so refresh the badge every time the app comes back
+    // to the foreground.
+    if (state == AppLifecycleState.resumed) {
+      _refreshDueBadge();
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _tabFade.dispose();
     super.dispose();
   }
