@@ -21,6 +21,7 @@ export 'package:paradise/ui/widgets/paradise_dialog.dart';
 export 'package:paradise/ui/widgets/paradise_empty_state.dart';
 export 'package:paradise/ui/widgets/paradise_error_state.dart';
 export 'package:paradise/ui/widgets/paradise_money_text.dart';
+export 'package:paradise/ui/widgets/paradise_rate_card.dart';
 export 'package:paradise/ui/widgets/paradise_search_field.dart';
 export 'package:paradise/ui/widgets/paradise_section_header.dart';
 export 'package:paradise/ui/widgets/paradise_sheet.dart';
