@@ -11,6 +11,7 @@ import 'package:paradise/pages/properties_page.dart';
 import 'package:paradise/phase5/phase5_models.dart';
 import 'package:paradise/phase5/phase5_store.dart';
 import 'package:paradise/accounting/storage.dart';
+import 'package:paradise/ui/widgets/paradise_card.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 PropertyFile _file({
@@ -202,11 +203,28 @@ void main() {
       await tester.pumpAndSettle();
       // Both visible before filtering; the summary shows the
       // settled chip (R-178) and the monthly total chip (R-165).
-      expect(find.text('تسویه‌شده'), findsOneWidget);
+      // Scoped to the hero: since R-273 the status filter is a
+      // visible chip row, so 'تسویه‌شده' also appears there.
+      expect(
+        find.descendant(
+          of: find.byType(ParadiseHeroCard),
+          matching: find.text('تسویه‌شده'),
+        ),
+        findsOneWidget,
+      );
       expect(find.text('ماندهٔ این ماه'), findsOneWidget);
       await tester.tap(find.text('امروز').last);
       await tester.pumpAndSettle();
-      expect(find.text('test'), findsOneWidget);
+      // Only today's obligation is left in the list. Scoped to
+      // the card: since R-273 the hero also names the nearest due,
+      // so the title appears there too.
+      expect(
+        find.descendant(
+          of: find.byType(ParadiseCard),
+          matching: find.text('test'),
+        ),
+        findsOneWidget,
+      );
     });
   });
 
