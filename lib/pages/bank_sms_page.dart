@@ -15,9 +15,7 @@ import 'package:paradise/accounting/ledger_store.dart';
 import 'package:paradise/accounting/shared_preferences_store.dart';
 import 'package:paradise/pages/reason_sheet.dart';
 import 'package:paradise/phase5/phase5_store.dart';
-import 'package:paradise/ui/paradise_format.dart';
-import 'package:paradise/ui/paradise_theme.dart';
-import 'package:paradise/ui/widgets/paradise_widgets.dart';
+import 'package:paradise/ui/paradise_ui.dart';
 
 /// The Bank SMS review queue, in three views.
 class BankSmsPage extends StatefulWidget {
@@ -128,21 +126,35 @@ class _BankSmsPageState extends State<BankSmsPage>
 
   @override
   Widget build(BuildContext context) {
+    final palette = context.paradisePalette;
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('پیامک‌های بانکی'),
-        centerTitle: true,
+      appBar: ParadiseAppBar(
+        title: 'پیامک‌های بانکی',
         bottom: TabBar(
           controller: _tabs,
+          labelColor: palette.primary,
+          unselectedLabelColor: palette.textSecondary,
+          indicatorColor: palette.primary,
           tabs: [
-            Tab(text: 'نیازمند بررسی (${toFaDigits('${_needsReview.length}')})'),
+            Tab(
+                text:
+                    'نیازمند بررسی (${toFaDigits('${_needsReview.length}')})'),
             Tab(text: 'ثبت‌شده (${toFaDigits('${_recorded.length}')})'),
             Tab(text: 'ردشده (${toFaDigits('${_rejected.length}')})'),
           ],
         ),
       ),
       body: _loading
-          ? const Center(child: ParadiseSkeletonList())
+          // Skeleton mirroring the grouped list (one day card +
+          // rows) instead of a bare spinner.
+          ? ListView(
+              padding: const EdgeInsets.all(ParadiseSpacing.pagePadding),
+              children: const [
+                ParadiseSkeletonCard(),
+                SizedBox(height: ParadiseSpacing.cardGap),
+                ParadiseSkeletonList(itemCount: 4),
+              ],
+            )
           : TabBarView(
               controller: _tabs,
               children: [
@@ -186,26 +198,50 @@ class _BankSmsPageState extends State<BankSmsPage>
                 top: ParadiseSpacing.md,
                 bottom: ParadiseSpacing.sm,
               ),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
                     day,
-                    style: ParadiseTypography.title(context.paradisePalette),
+                    style: ParadiseTypography.heading(
+                      context.paradisePalette,
+                    ),
                   ),
-                  Text(
-                    'ورودی ${formatToman(inRial)} • خروجی ${formatToman(outRial)}',
-                    style: ParadiseTypography.caption(context.paradisePalette),
+                  const SizedBox(height: ParadiseSpacing.sm),
+                  Wrap(
+                    spacing: ParadiseSpacing.sm,
+                    runSpacing: ParadiseSpacing.sm,
+                    children: [
+                      ParadiseStatChip(
+                        label: 'ورودی',
+                        value: formatToman(inRial),
+                        icon: Icons.arrow_downward,
+                        isMoney: true,
+                        success: true,
+                      ),
+                      ParadiseStatChip(
+                        label: 'خروجی',
+                        value: formatToman(outRial),
+                        icon: Icons.arrow_upward,
+                        isMoney: true,
+                        danger: true,
+                      ),
+                    ],
                   ),
                 ],
               ),
             ),
-            for (final doc in dayDocs)
-              ParadiseTransactionRow(
-                doc: doc,
-                accountLabel: '',
-                locale: 'fa',
-                onTap: () => _openReason(doc),
+            for (final (docIndex, doc) in dayDocs.indexed)
+              ParadiseStaggeredEntrance(
+                // Capped so a long list never waits seconds for
+                // a row scrolled into view to appear.
+                index: (groupIndex * 4 + docIndex) % 8,
+                child: ParadiseTransactionRow(
+                  doc: doc,
+                  accountLabel: '',
+                  locale: 'fa',
+                  onTap: () => _openReason(doc),
+                ),
               ),
           ],
         );
