@@ -371,9 +371,9 @@ class _PhotoCleanupPageState extends State<PhotoCleanupPage> {
                             child: ParadiseCard(
                               child: Row(
                                 children: [
-                                  Icon(
-                                    Icons.image_outlined,
-                                    color: palette.textSecondary,
+                                  const ParadiseIconTile(
+                                    icon: Icons.image_outlined,
+                                    tone: ParadiseTileTone.neutral,
                                   ),
                                   const SizedBox(width: ParadiseSpacing.md),
                                   Expanded(
@@ -442,9 +442,9 @@ class _PhotoCleanupPageState extends State<PhotoCleanupPage> {
                         child: ParadiseCard(
                           child: Row(
                             children: [
-                              Icon(
-                                Icons.image_outlined,
-                                color: palette.textSecondary,
+                              const ParadiseIconTile(
+                                icon: Icons.image_outlined,
+                                tone: ParadiseTileTone.neutral,
                               ),
                               const SizedBox(width: ParadiseSpacing.md),
                               Expanded(

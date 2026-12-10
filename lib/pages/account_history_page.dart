@@ -293,15 +293,15 @@ class _AccountHistoryPageState extends State<AccountHistoryPage> {
     }
   }
 
-  IconData _kindIcon(String kind) {
+  (IconData, ParadiseTileTone) _kindIcon(String kind) {
     switch (kind) {
       case 'opening':
-        return Icons.flag_outlined;
+        return (Icons.flag_outlined, ParadiseTileTone.gold);
       case 'adjustment':
-        return Icons.tune;
+        return (Icons.tune, ParadiseTileTone.info);
       case 'transaction':
       default:
-        return Icons.receipt_long_outlined;
+        return (Icons.receipt_long_outlined, ParadiseTileTone.primary);
     }
   }
 
@@ -380,21 +380,12 @@ class _AccountHistoryPageState extends State<AccountHistoryPage> {
                                     child: ParadiseCard(
                                       child: Row(
                                         children: [
-                                          Container(
-                                            width: 44,
-                                            height: 44,
-                                            decoration: BoxDecoration(
-                                              color: context
-                                                  .paradisePalette.primarySoft,
-                                              shape: BoxShape.circle,
-                                            ),
-                                            alignment: Alignment.center,
-                                            child: Icon(
-                                              Icons.account_balance,
-                                              color: context
-                                                  .paradisePalette.primary,
-                                              size: 22,
-                                            ),
+                                          // The shared tile motif
+                                          // (rounded square, not a
+                                          // circle) opens the header.
+                                          const ParadiseIconTile(
+                                            icon: Icons.account_balance,
+                                            size: 44,
                                           ),
                                           const SizedBox(
                                               width: ParadiseSpacing.md),
@@ -596,21 +587,14 @@ class _AccountHistoryPageState extends State<AccountHistoryPage> {
                                             crossAxisAlignment:
                                                 CrossAxisAlignment.start,
                                             children: [
-                                              Container(
-                                                width: 40,
-                                                height: 40,
-                                                decoration: BoxDecoration(
-                                                  color: context.paradisePalette
-                                                      .primarySoft,
-                                                  shape: BoxShape.circle,
-                                                ),
-                                                alignment: Alignment.center,
-                                                child: Icon(
-                                                  _kindIcon(doc.kind),
-                                                  color: context
-                                                      .paradisePalette.primary,
-                                                  size: 20,
-                                                ),
+                                              // Kind tile: rounded square
+                                              // in the kind's tone — same
+                                              // motif as every list row.
+                                              ParadiseIconTile(
+                                                icon:
+                                                    _kindIcon(doc.kind).$1,
+                                                tone:
+                                                    _kindIcon(doc.kind).$2,
                                               ),
                                               const SizedBox(
                                                   width: ParadiseSpacing.md),

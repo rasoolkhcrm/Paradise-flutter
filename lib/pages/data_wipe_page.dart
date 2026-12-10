@@ -145,10 +145,10 @@ class _DataWipePageState extends State<DataWipePage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Icon(
-                    Icons.check_circle_outlined,
-                    color: palette.primary,
-                    size: ParadiseIconSizes.xl,
+                  const ParadiseIconTile(
+                    icon: Icons.check_circle_outlined,
+                    tone: ParadiseTileTone.success,
+                    size: 56,
                   ),
                   const SizedBox(height: ParadiseSpacing.md),
                   Text(
@@ -266,10 +266,9 @@ class _DataWipePageState extends State<DataWipePage> {
             children: [
               Row(
                 children: [
-                  Icon(
-                    Icons.warning_amber_outlined,
-                    color: palette.danger,
-                    size: ParadiseIconSizes.lg,
+                  const ParadiseIconTile(
+                    icon: Icons.warning_amber_outlined,
+                    tone: ParadiseTileTone.danger,
                   ),
                   const SizedBox(width: ParadiseSpacing.md),
                   Expanded(
