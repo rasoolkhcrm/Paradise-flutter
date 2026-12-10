@@ -95,6 +95,20 @@ class _DashboardPageState extends State<DashboardPage> {
   }
 
   Future<void> _load() async {
+    // R-256: record the install moment once and prune historical
+    // pending reasons BEFORE counting them. The Dashboard is the
+    // first screen at every launch, and it used to count the raw
+    // pending list — so the 81 historical entries from v1.1.0's
+    // auto-scan were re-pushed to the notification on every launch
+    // even though v1.2.0's prune existed (it only ran when the
+    // standalone BankAccountsPage opened). Best-effort: a failure
+    // here must never block the dashboard.
+    try {
+      await _ledger.recordInstallMomentIfAbsent();
+      await _ledger.pruneHistoricalPendingReasons();
+    } catch (_) {
+      // The count below is then the unpruned set, as before.
+    }
     final accounts = await _ledger.loadAccounts();
     final documents = await _ledger.loadDocuments();
     final properties = await widget.store.loadProperties();
@@ -276,7 +290,7 @@ class _DashboardPageState extends State<DashboardPage> {
       // rows) instead of a bare spinner on a blank screen.
       return ListView(
         controller: _scroll,
-        padding: const EdgeInsets.all(ParadiseSpacing.pagePadding),
+        padding: ParadiseSafeZone.pageInsets(context),
         children: const [
           ParadiseSkeletonHero(),
           SizedBox(height: ParadiseSpacing.cardGap),
@@ -315,7 +329,7 @@ class _DashboardPageState extends State<DashboardPage> {
       onRefresh: _load,
       child: ListView(
         controller: _scroll,
-        padding: const EdgeInsets.all(ParadiseSpacing.pagePadding),
+        padding: ParadiseSafeZone.pageInsets(context),
         children: [
           // Bell (old R-104, old R-154, D-032; old R-167): dues
           // coming up. The badge counts obligations needing an
@@ -473,24 +487,8 @@ class _DashboardPageState extends State<DashboardPage> {
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.center,
                       children: [
-                        Container(
-                          width: 44,
-                          height: 44,
-                          decoration: BoxDecoration(
-                            color: context.paradisePalette.primarySoft,
-                            shape: BoxShape.circle,
-                          ),
-                          alignment: Alignment.center,
-                          child: Text(
-                            bankAvatarInitial(account.bankName),
-                            style: ParadiseTypography.cardTitle(
-                              context.paradisePalette,
-                            ).copyWith(
-                              color: context.paradisePalette.primary,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: ParadiseSpacing.md),
+                        // No letter badge (R-254): the bank NAME
+                        // in text is the identifier.
                         Expanded(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
