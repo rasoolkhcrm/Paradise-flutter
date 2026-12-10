@@ -42,7 +42,7 @@ class _HomeShellState extends State<HomeShell> {
 
   void _openBankAccounts() {
     Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => const BankAccountsPage()),
+      MaterialPageRoute(builder: (_) => BankAccountsPage(phase5Store: _store)),
     );
   }
 
