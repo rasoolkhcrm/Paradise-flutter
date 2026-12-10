@@ -12,8 +12,7 @@ library;
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
-import 'package:paradise/ui/paradise_format.dart';
-import 'package:paradise/ui/paradise_theme.dart';
+import 'package:paradise/ui/paradise_ui.dart';
 
 /// Sarein, Ardabil — the app's default city (old R-085).
 const double sareinLatitude = 38.1556;
@@ -48,22 +47,16 @@ class _MapPickerPageState extends State<MapPickerPage> {
     final center = _picked ??
         const LatLng(sareinLatitude, sareinLongitude);
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('انتخاب موقعیت روی نقشه'),
-        centerTitle: true,
-      ),
+      appBar: const ParadiseAppBar(title: 'انتخاب موقعیت روی نقشه'),
       body: Column(
         children: [
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(ParadiseSpacing.md),
-            color: palette.primarySoft,
-            child: Text(
-              _picked == null
+          Padding(
+            padding: const EdgeInsets.all(ParadiseSpacing.pagePadding),
+            child: ParadiseBanner(
+              message: _picked == null
                   ? 'روی نقشه بزنید تا موقعیت ملک مشخص شود. برای نمایش نقشه اینترنت لازم است؛ بدون اینترنت، مختصات را در فرم وارد کنید.'
                   : 'موقعیت انتخاب‌شده: ${toFaDigits(_picked!.latitude.toStringAsFixed(5))} ، ${toFaDigits(_picked!.longitude.toStringAsFixed(5))}',
-              style: ParadiseTypography.body(context.paradisePalette),
-              textAlign: TextAlign.center,
+              isWarning: false,
             ),
           ),
           Expanded(
@@ -86,12 +79,12 @@ class _MapPickerPageState extends State<MapPickerPage> {
                     markers: [
                       Marker(
                         point: _picked!,
-                        width: 48,
-                        height: 48,
-                        child: const Icon(
+                        width: ParadiseTargets.min,
+                        height: ParadiseTargets.min,
+                        child: Icon(
                           Icons.location_on,
-                          color: Colors.red,
-                          size: 44,
+                          color: palette.danger,
+                          size: ParadiseIconSizes.xl,
                         ),
                       ),
                     ],
@@ -112,18 +105,19 @@ class _MapPickerPageState extends State<MapPickerPage> {
               child: Row(
                 children: [
                   Expanded(
-                    child: OutlinedButton(
+                    child: ParadiseButton(
+                      label: 'انصراف',
+                      variant: ParadiseButtonVariant.secondary,
                       onPressed: () => Navigator.of(context).pop(),
-                      child: const Text('انصراف'),
                     ),
                   ),
                   const SizedBox(width: ParadiseSpacing.md),
                   Expanded(
-                    child: FilledButton(
+                    child: ParadiseButton(
+                      label: 'تأیید موقعیت',
                       onPressed: _picked == null
                           ? null
                           : () => Navigator.of(context).pop(_picked),
-                      child: const Text('تأیید موقعیت'),
                     ),
                   ),
                 ],
