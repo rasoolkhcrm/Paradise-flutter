@@ -431,4 +431,65 @@ void main() {
       expect(needsTop, lessThan(quickTop));
     });
   });
+
+  group('R-196 hero chips show this Jalali month income/expense', () {
+    testWidgets('chips come from the journal, transfers excluded',
+        (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final store = Phase5Store(JsonStore());
+      await store.saveJournal([
+        JournalEntry.income(
+          id: 'jr-in',
+          dateMillis: now,
+          description: 'کمیسیون',
+          amountRial: 540000000,
+          toAccount: 'بانک تجارت',
+        ),
+        JournalEntry.expense(
+          id: 'jr-out',
+          dateMillis: now,
+          description: 'آگهی',
+          amountRial: 50000000,
+          fromAccount: 'بانک تجارت',
+        ),
+        JournalEntry.transfer(
+          id: 'jr-tr',
+          dateMillis: now,
+          description: 'انتقال',
+          amountRial: 1000000000,
+          fromAccount: 'بانک تجارت',
+          toAccount: 'بانک ملی',
+        ),
+        JournalEntry.income(
+          id: 'jr-old',
+          dateMillis: now - 40 * 86400000,
+          description: 'کمیسیون ماه قبل',
+          amountRial: 999000000,
+          toAccount: 'بانک تجارت',
+        ),
+      ]);
+      await tester.pumpWidget(
+        _wrap(
+          DashboardPage(
+            store: store,
+            onOpenTab: (_) {},
+            onOpenBankAccounts: () {},
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text('درآمد این ماه'), findsOneWidget);
+      expect(find.text('هزینهٔ این ماه'), findsOneWidget);
+      // 540,000,000 Rial = 54,000,000 Toman; 50,000,000 Rial =
+      // 5,000,000 Toman. Last month's income and the transfer
+      // must not leak in.
+      expect(find.text('۵۴,۰۰۰,۰۰۰'), findsOneWidget);
+      expect(find.text('۵,۰۰۰,۰۰۰'), findsOneWidget);
+      expect(find.text('۹۹,۹۰۰,۰۰۰'), findsNothing);
+      expect(find.text('بانک‌ها'), findsNothing);
+      expect(find.text('دارایی‌های شخصی'), findsNothing);
+    });
+  });
 }
