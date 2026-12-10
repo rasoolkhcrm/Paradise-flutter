@@ -5,7 +5,9 @@
 // data the phone uploaded — properties, deals, transactions and
 // balances (R-017). The Flutter app calls this function with the
 // anon key (verify_jwt true); the function reads the tables with
-// the service_role key (D-012). RLS is enabled on every table with
+// the service_role key (D-012). Device authentication (D-033):
+// the caller must also prove it knows the device sync key with the
+// X-Sync-Timestamp / X-Sync-Proof headers. RLS is enabled on every table with
 // deliberately NO permissive policies, so the anon key cannot read
 // them directly.
 //
@@ -25,6 +27,7 @@
 
 import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { verifyDeviceAuth } from "../_shared/device_auth.ts";
 
 const TABLES = [
   "bank_accounts",
@@ -81,6 +84,17 @@ serve(async (req: Request) => {
   const supabase = createClient(supabaseUrl, serviceRoleKey, {
     auth: { persistSession: false, autoRefreshToken: false },
   });
+
+  // Device authentication (D-033): the proof is computed over the
+  // exact raw body bytes. This function takes no input, so the body
+  // is the empty object the app sends.
+  const rawBody = await req.text();
+  const deviceCheck = await verifyDeviceAuth(req, supabase, rawBody);
+  if (!deviceCheck.ok) {
+    return jsonResponse(401, {
+      errors: [deviceCheck.error ?? "device authentication failed"],
+    });
+  }
 
   const snapshot: JsonObject = {};
   for (const table of TABLES) {
