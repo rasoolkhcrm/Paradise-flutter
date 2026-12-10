@@ -39,11 +39,16 @@ class DashboardPage extends StatefulWidget {
     required this.store,
     required this.onOpenTab,
     required this.onOpenBankAccounts,
+    this.scrollToTopSignal,
   });
 
   final Phase5Store store;
   final void Function(int tabIndex) onOpenTab;
   final VoidCallback onOpenBankAccounts;
+
+  /// Bumped by the home shell whenever its tab is tapped (R-212f):
+  /// the page scrolls its list to the top.
+  final ValueNotifier<int>? scrollToTopSignal;
 
   @override
   State<DashboardPage> createState() => _DashboardPageState();
@@ -51,6 +56,7 @@ class DashboardPage extends StatefulWidget {
 
 class _DashboardPageState extends State<DashboardPage> {
   final _ledger = LedgerStore(backend: JsonStore());
+  final _scroll = ScrollController();
   List<BankAccount> _accounts = [];
   List<LedgerDocument> _documents = [];
   List<PropertyFile> _properties = [];
@@ -67,7 +73,25 @@ class _DashboardPageState extends State<DashboardPage> {
   @override
   void initState() {
     super.initState();
+    widget.scrollToTopSignal?.addListener(_scrollToTop);
     _load();
+  }
+
+  @override
+  void dispose() {
+    widget.scrollToTopSignal?.removeListener(_scrollToTop);
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  /// Scrolls the page to the top (R-212f).
+  void _scrollToTop() {
+    if (!_scroll.hasClients) return;
+    _scroll.animateTo(
+      0,
+      duration: ParadiseMotion.fast,
+      curve: ParadiseMotion.easeOut,
+    );
   }
 
   Future<void> _load() async {
@@ -231,6 +255,7 @@ class _DashboardPageState extends State<DashboardPage> {
       // Skeleton mirroring the real layout (hero, one card, list
       // rows) instead of a bare spinner on a blank screen.
       return ListView(
+        controller: _scroll,
         padding: const EdgeInsets.all(ParadiseSpacing.pagePadding),
         children: const [
           ParadiseSkeletonHero(),
@@ -269,6 +294,7 @@ class _DashboardPageState extends State<DashboardPage> {
     return RefreshIndicator(
       onRefresh: _load,
       child: ListView(
+        controller: _scroll,
         padding: const EdgeInsets.all(ParadiseSpacing.pagePadding),
         children: [
           // Bell (old R-104, old R-154, D-032; old R-167): dues
