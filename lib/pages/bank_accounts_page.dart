@@ -15,19 +15,22 @@
 // current parser; tapping a transaction row opens the reason sheet
 // (R-088/R-118) and the reason is shown on the row (R-088).
 //
-// AUTOMATIC DISCOVERY (R-029, D-016): the re-scan sweeps the inbox
-// down to the durable checkpoint (R-123) and detects the bank from
-// each message BODY alone — the sender is never a filter and never
-// required. When a real bank transaction arrives for an account that
-// does not exist yet, the account is created from that message on
-// the spot (see `_maybeCreateAccountFromSms`); the sender is then
-// recorded as a discovered sender, but the monitored-senders list
-// is only a cache for live listening, never a gate. This replaces the old monitored-
-// senders gate, which left a fresh install empty forever: the list
-// started empty and nothing in the app ever filled it, because the
-// DetectedSendersPage that used to confirm senders by hand does not
-// exist in this app. OTP and advertising messages never create an
-// account or a transaction.
+// CONFIRM-FIRST DISCOVERY (R-246, D-046): the re-scan sweeps the
+// inbox down to the durable checkpoint (R-123) and detects the bank
+// from each message BODY alone — the sender is never a filter and
+// never required. When a real bank transaction arrives for an
+// account that does not exist yet, NO account is created: the
+// message is recorded as a discovered candidate (see
+// lib/sms/account_discovery.dart) and shown on the discovery
+// review page, where the owner picks which accounts to add. Only
+// a confirmed account is created, with its stored transactions
+// applied then. This replaces automatic creation (old R-029,
+// D-016): v1.1.0 created every discovered account by itself, which
+// the owner did not want. The sender is recorded as a discovered
+// sender only when an account is confirmed, but the
+// monitored-senders list is only a cache for live listening, never
+// a gate. OTP and advertising messages never create an account, a
+// candidate, or a transaction.
 //
 // WHAT CHANGED:
 // - UI rewrite: ONLY Paradise widgets/theme (ParadiseCard,
@@ -98,6 +101,7 @@ import 'package:paradise/sync/sync_scheduler.dart';
 import '../accounting/accounting_models.dart';
 import '../accounting/ledger_store.dart';
 import '../accounting/shared_preferences_store.dart';
+import '../sms/account_discovery.dart';
 import '../sms/bank_detector.dart' hide isFaLocale;
 import '../sms/sms_checkpoint.dart';
 import '../sms/sms_models.dart';
@@ -109,6 +113,7 @@ import 'package:paradise/pages/reason_sheet.dart';
 import 'package:paradise/pages/settings_page.dart';
 import 'package:paradise/phase5/phase5_store.dart';
 
+import 'account_discovery_page.dart';
 import 'account_history_page.dart';
 import 'bank_sms_page.dart';
 
@@ -157,8 +162,15 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
   // wiring per the SMS engine notes: the SharedPreferences-backed
   // JsonStore. No ledger logic changed.
   final LedgerStore _ledger = LedgerStore(backend: JsonStore());
+  final AccountDiscoveryStore _discovery = AccountDiscoveryStore();
   late final SmsService _sms = widget.smsService ?? SmsService();
   List<BankAccount> _accounts = [];
+
+  /// Discovered accounts still waiting for the owner's decision
+  /// (R-246): the banner count. Skipped candidates are not
+  /// counted here — they live on the review page under
+  /// "discovered, not added".
+  int _pendingCandidates = 0;
   int _pageIndex = 0;
   // The controller lets the dots jump to a page; it is created once
   // here and disposed with the page. viewportFraction < 1 shows a
@@ -296,8 +308,36 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
     super.dispose();
   }
 
+  /// Loads the pending-candidate count for the discovery banner.
+  Future<void> _loadDiscoveryCount() async {
+    try {
+      final candidates = await _discovery.load();
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _pendingCandidates = candidates
+            .where((c) => c.status == DiscoveryStatus.pending)
+            .length;
+      });
+    } catch (_) {
+      // No banner; the review page still shows the candidates.
+    }
+  }
+
   Future<void> _load() async {
     try {
+      // R-248: record the install moment once (first launch after
+      // the gate and the PIN) and prune historical pending reasons,
+      // before anything is scanned — so a transaction from an SMS
+      // that predates the install never asks for a reason.
+      // Best-effort: a failure here must never block the page.
+      try {
+        await _ledger.recordInstallMomentIfAbsent();
+        await _ledger.pruneHistoricalPendingReasons();
+      } catch (_) {
+        // The moment is recorded again on the next load or scan.
+      }
       final accounts = await _ledger.loadAccounts();
       if (mounted) {
         setState(() {
@@ -327,6 +367,7 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
       }
       await _loadTransactions();
       await _loadPendingReasons();
+      await _loadDiscoveryCount();
     } catch (_) {
       // Corrupt stored data throws; never show an empty list as if
       // the owner had no accounts.
@@ -364,6 +405,7 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
       }
       await _loadTransactions();
       await _loadPendingReasons();
+      await _loadDiscoveryCount();
     } catch (_) {
       if (mounted) {
         showParadiseSnackBar(
@@ -503,6 +545,11 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
     } catch (_) {
       return;
     }
+    // A live SMS for an unknown account only became a discovered
+    // candidate (R-246): no transaction was booked and nothing
+    // notifies, but the discovery banner must refresh so the owner
+    // sees the new candidate.
+    await _loadDiscoveryCount();
     if (!changed || !mounted) {
       return;
     }
@@ -537,9 +584,10 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
     }
   }
 
-  /// Applies one SMS to its account through the ledger. Returns true
-  /// when the account balance may have changed. The SMS is routed by
-  /// its account clue (R-036), so one sender with two accounts no
+  /// Applies one SMS through the shared confirm-first path
+  /// ([applyOrDiscover], R-246). Returns true when an existing
+  /// account's balance may have changed. The SMS is routed by its
+  /// account clue (R-036), so one sender with two accounts no
   /// longer sends every message to the first account; applications
   /// are serialised inside the ledger store, so a live SMS racing a
   /// re-scan cannot lose a transaction.
@@ -547,10 +595,10 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
   /// Amounts and balances here are Rial (parseTransaction and
   /// parseBalance return Rial); display converts them to Toman.
   ///
-  /// AUTOMATIC DISCOVERY (R-029, D-016): when the message belongs to
-  /// an account that does not exist yet, the account is created from
-  /// the message itself (see `_maybeCreateAccountFromSms`) instead of
-  /// dropping the message. The sender is never a filter.
+  /// A message for an unknown account is recorded as a discovered
+  /// candidate instead of creating the account: no account is
+  /// created and no transaction is booked until the owner confirms
+  /// it on the discovery review page. The sender is never a filter.
   ///
   /// SYNC (R-019, D-019): when [enqueueSync] is true (live incoming
   /// SMS), a changed apply also enqueues the account and its new
@@ -562,46 +610,18 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
     SmsRecord message, {
     bool enqueueSync = true,
   }) async {
-    if (isOtpOrAd(message.body)) {
-      return false;
-    }
-    var account = await _ledger.findAccountForSms(
-      sender: message.sender,
-      body: message.body,
-    );
-    // A live SMS that creates a new account must reload the page
-    // even when the balance ends up unchanged (the opening balance
-    // already equals the stated balance, so the apply below moves
-    // nothing) — otherwise the new card would not appear until the
-    // next load.
-    var created = false;
-    if (account == null) {
-      account = await _maybeCreateAccountFromSms(message);
-      created = account != null;
-    }
-    if (account == null) {
-      return false;
-    }
-    final transaction = parseTransaction(message.body);
-    final balance = parseBalance(message.body);
-    if (transaction == null && balance == null) {
-      return false;
-    }
-    final before = account.balanceRial;
-    final updated = await _ledger.applyBankSms(
-      account: account,
-      sender: message.sender,
-      body: message.body,
-      smsDateMillis: message.dateMillis,
-      parsedAmount: transaction?.amount,
-      statedBalance: balance,
+    final result = await applyOrDiscover(
+      ledger: _ledger,
+      discovery: _discovery,
+      message: message,
     );
     // The transaction notification for a live SMS is raised by
     // _onIncomingSms, not here: the re-scan also applies messages,
     // and old messages must never notify (R-020, D-020).
-    final changed = created || updated.balanceRial != before;
-    if (changed && enqueueSync) {
-      await _enqueueSyncFor(account: updated, message: message);
+    final changed =
+        result.outcome == SmsApplyOutcome.applied && result.balanceChanged;
+    if (changed && enqueueSync && result.account != null) {
+      await _enqueueSyncFor(account: result.account!, message: message);
     }
     return changed;
   }
@@ -682,70 +702,28 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
     }
   }
 
-  /// Creates the account for a bank SMS that belongs to no known
-  /// account yet (R-029, D-016): automatic sender discovery.
-  ///
-  /// The bank comes from the message BODY alone
-  /// ([detectBank] with the sender as a hint only — it may be empty);
-  /// the account clue comes from the body ([extractAccountClue]: a
-  /// 16-digit number is the card number, anything else is the account
-  /// number); the opening balance is the stated balance when the
-  /// message states one, else 0 — the apply that follows corrects
-  /// the balance through the ledger's bank-wins rule, and
-  /// `_reconcileBalances` (R-144) corrects it from a later balance
-  /// SMS. Returns null when the message is not a real bank
-  /// transaction: no bank detected, or neither an amount nor a
-  /// balance parses (a welcome message, for example). OTP and
-  /// advertising messages are rejected before this is called and
-  /// never reach it.
-  ///
-  /// The sender is recorded as a discovered sender when a bank is
-  /// detected from its body, so the monitored-senders list keeps
-  /// working as a cache for live listening — but it is never used
-  /// as a filter anywhere in this file.
-  Future<BankAccount?> _maybeCreateAccountFromSms(
-    SmsRecord message,
-  ) async {
-    final bank = detectBank(message.sender, message.body);
-    if (bank == null) {
-      return null;
-    }
-    final transaction = parseTransaction(message.body);
-    final balance = parseBalance(message.body);
-    if (transaction == null && balance == null) {
-      return null;
-    }
-    final clue = extractAccountClue(message.body);
-    final isCard = clue != null && clue.length == 16;
-    final account = await _ledger.createAccountFromSender(
-      sender: message.sender,
-      bankName: bank.englishName,
-      clue: clue,
-      cardNumber: isCard ? clue : null,
-      accountNumber: isCard ? null : clue,
-      openingBalance: balance ?? 0,
-      smsDateMillis: message.dateMillis,
+  /// Opens the discovery review page (R-246): the owner picks
+  /// which discovered accounts to add. Reloads afterwards, so a
+  /// confirmed account's card appears at once.
+  Future<void> _openDiscoveryReview() async {
+    await Navigator.of(context).push(
+      paradisePageRoute((_) => const AccountDiscoveryPage()),
     );
-    await _recordDiscoveredSender(message.sender);
-    return account;
-  }
-
-  /// Records a sender whose messages detected a bank, so the
-  /// monitored-senders list reflects what the app discovered.
-  /// Best-effort: a failed write only loses the cache entry, never
-  /// the account or the transaction — the list is never a gate.
-  Future<void> _recordDiscoveredSender(String sender) async {
-    if (sender.isEmpty) {
+    if (!mounted) {
       return;
     }
-    try {
-      final monitored = await _ledger.loadMonitoredSenders();
-      if (!monitored.contains(sender)) {
-        await _ledger.saveMonitoredSenders([...monitored, sender]);
-      }
-    } catch (_) {
-      // The cache write failed; discovery already happened.
+    await _load();
+  }
+
+  /// Scans the inbox, then opens the discovery review flow
+  /// (R-246): the "بررسی پیامک" button's job is to find
+  /// candidates AND show them to the owner for confirmation.
+  Future<void> _scanThenOpenReview() async {
+    await _refresh();
+    if (!mounted) {
+      return;
     }
+    await _openDiscoveryReview();
   }
 
   /// Opens the permission flow for the SMS-permission banner.
@@ -971,18 +949,34 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
             ParadiseEmptyState(
               icon: Icons.account_balance,
               title: 'حساب بانکی ثبت نشده است',
-              // Accounts are found only in bank SMS (R-029, D-016):
-              // the action below scans the inbox now.
+              // Accounts are found only in bank SMS (R-246, D-046):
+              // the action below scans the inbox and shows the
+              // discovered accounts for the owner to confirm —
+              // nothing is added without his confirmation.
               message: _sms.supportsSms
-                  ? 'حساب‌ها فقط از راه پیامک بانکی شناسایی می‌شوند؛ دکمه «بررسی پیامک» زیر را بزنید تا پیامک‌های گوشی بررسی شوند.'
+                  ? 'حساب‌ها فقط از راه پیامک بانکی شناسایی می‌شوند؛ دکمه «بررسی پیامک» زیر را بزنید تا پیامک‌های گوشی بررسی شوند و حساب‌های پیدا شده را خودتان انتخاب کنید.'
                   : 'خواندن پیامک در این دستگاه در دسترس نیست.',
               actionLabel: _sms.supportsSms ? 'بررسی پیامک' : null,
               onAction: _sms.supportsSms
                   ? () {
-                      _refresh();
+                      _scanThenOpenReview();
                     }
                   : null,
             ),
+            if (_pendingCandidates > 0) ...[
+              const SizedBox(height: ParadiseSpacing.lg),
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: ParadiseSpacing.pagePadding,
+                ),
+                child: ParadiseBanner(
+                  message:
+                      '${toFaDigits('$_pendingCandidates')} حساب بانکی جدید پیدا شد؛ برای اضافه کردن، بررسی کنید.',
+                  actionLabel: 'مشاهده',
+                  onAction: _openDiscoveryReview,
+                ),
+              ),
+            ],
             if (_sms.supportsSms && !_permissionGranted) ...[
               const SizedBox(height: ParadiseSpacing.lg),
               Padding(
@@ -1025,10 +1019,11 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
         const SizedBox(height: ParadiseSpacing.md),
         ParadiseBanner(message: _loadError!),
       ],
-      // The scan button (R-029): re-scans the inbox on demand.
-      // Pull-to-refresh does the same thing; the button is the
-      // visible affordance, and its loading spinner is the
-      // feedback while a scan runs.
+      // The scan button (R-246): re-scans the inbox on demand and
+      // opens the discovery review flow, where the owner confirms
+      // which discovered accounts to add. Pull-to-refresh only
+      // re-scans; the button is the visible affordance, and its
+      // loading spinner is the feedback while a scan runs.
       if (_sms.supportsSms) ...[
         const SizedBox(height: ParadiseSpacing.md),
         ParadiseButton(
@@ -1037,8 +1032,17 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
           loading: _scanning,
           fullWidth: true,
           onPressed: () {
-            _refresh();
+            _scanThenOpenReview();
           },
+        ),
+      ],
+      if (_pendingCandidates > 0) ...[
+        const SizedBox(height: ParadiseSpacing.md),
+        ParadiseBanner(
+          message:
+              '${toFaDigits('$_pendingCandidates')} حساب بانکی جدید پیدا شد؛ برای اضافه کردن، بررسی کنید.',
+          actionLabel: 'مشاهده',
+          onAction: _openDiscoveryReview,
         ),
       ],
       if (_sms.supportsSms && !_permissionGranted) ...[
@@ -1134,12 +1138,13 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
         textAlign: TextAlign.center,
       ),
       const SizedBox(height: ParadiseSpacing.xs),
-      // Accounts arrive ONLY through bank SMS, discovered
-      // automatically from the message body (R-029, D-016).
-      // The populated page says so, so the space under the card
-      // is not read as a missing button.
+      // Accounts arrive ONLY through bank SMS, discovered from
+      // the message body and added only after the owner confirms
+      // them on the review page (R-246, D-046). The populated page
+      // says so, so the space under the card is not read as a
+      // missing button.
       Text(
-        'حساب جدید به‌صورت خودکار از روی پیامک بانکی ساخته می‌شود؛ افزودن دستی حساب وجود ندارد.',
+        'حساب جدید فقط پس از تایید شما از روی پیامک بانکی ساخته می‌شود؛ افزودن خودکار و افزودن دستی حساب وجود ندارد.',
         style: ParadiseTypography.caption(context.paradisePalette),
         textAlign: TextAlign.center,
       ),
