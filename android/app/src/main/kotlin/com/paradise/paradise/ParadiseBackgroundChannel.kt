@@ -11,6 +11,11 @@
 //   notification through the service's notification helper.
 //   The title and body come from Dart, which never puts an amount in
 //   either field (R-020, D-020); this side only shows what it gets.
+// - updateServiceNotification {title, body}: replaces the
+//   persistent foreground-service notification's text (R-244).
+// - getLaunchTarget: returns the deep-link target the app was
+//   launched from ('bank_sms' from a notification tap), once,
+//   then clears it (R-244).
 //
 // WIRING: MainActivity (same package) calls
 // `ParadiseBackgroundChannel.register(flutterEngine, this)` inside
@@ -20,6 +25,7 @@
 package com.paradise.paradise
 
 import android.content.Context
+import android.content.Intent
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
@@ -30,6 +36,25 @@ object ParadiseBackgroundChannel {
 
     private var backgroundChannel: MethodChannel? = null
     private var appContext: Context? = null
+
+    /** Deep-link target from the launch intent, if any (R-244):
+     * 'bank_sms' when the owner tapped the persistent
+     * notification or a transaction alert. Read once by Dart
+     * through getLaunchTarget, which clears it. */
+    @Volatile
+    private var pendingLaunchTarget: String? = null
+
+    /** Stashes the launch target from an activity intent, if it
+     * carries one. Called from MainActivity.onCreate/onNewIntent.
+     * An intent without the extra leaves the stored target alone. */
+    fun setLaunchTarget(intent: Intent?) {
+        val target = intent?.getStringExtra(
+            ParadiseForegroundService.EXTRA_OPEN_TARGET
+        )
+        if (target != null) {
+            pendingLaunchTarget = target
+        }
+    }
 
     /**
      * Registers the `paradise/android/background` channel on
@@ -97,6 +122,34 @@ object ParadiseBackgroundChannel {
                             null
                         )
                     }
+                }
+                "updateServiceNotification" -> {
+                    try {
+                        val context = appContext
+                        if (context == null) {
+                            result.success(false)
+                        } else {
+                            ParadiseForegroundService.updateNotification(
+                                context,
+                                call.argument<String>("title") ?: "پارادایس",
+                                call.argument<String>("body") ?: ""
+                            )
+                            result.success(true)
+                        }
+                    } catch (e: Exception) {
+                        result.error(
+                            "notificationUpdateFailed",
+                            e.message ?: "notification update failed",
+                            null
+                        )
+                    }
+                }
+                "getLaunchTarget" -> {
+                    // Read once: a later launch must not re-open
+                    // the same page.
+                    val target = pendingLaunchTarget
+                    pendingLaunchTarget = null
+                    result.success(target)
                 }
                 else -> result.notImplemented()
             }
