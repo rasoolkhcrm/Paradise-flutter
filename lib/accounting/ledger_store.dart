@@ -357,6 +357,29 @@ class PendingBalanceCheck {
 /// Balance rule (R-032, R-037): the balance of an account is the sum of
 /// its ledger documents. It is never written directly. The only writes
 /// are: an 'opening' document when an account is created, a
+/// Unlinked accepted commission transactions (old R-102, reverse
+/// flow): incoming SMS transactions the owner can pick in the deal
+/// form instead of always creating a new draft from an SMS.
+/// "Accepted" means the owner kept it — not rejected and not an own
+/// transfer; "unlinked" means no deal points at it yet ([dealId]
+/// empty). Outgoing, manual, adjustment and already-linked
+/// documents never qualify. Newest first.
+List<LedgerDocument> unlinkedCommissionTransactions(
+  List<LedgerDocument> documents,
+) {
+  final picked = documents.where((d) {
+    return d.kind == 'transaction' &&
+        d.source == 'sms' &&
+        d.amountRial > 0 &&
+        !d.rejected &&
+        !d.isOwnTransfer &&
+        d.dealId.isEmpty;
+  }).toList();
+  int when(LedgerDocument d) => d.smsDateMillis ?? d.createdAtMillis;
+  picked.sort((a, b) => when(b).compareTo(when(a)));
+  return picked;
+}
+
 /// 'transaction' document per bank SMS, a 'transaction' document per
 /// manual entry (R-089), and an 'adjustment' document when the stated
 /// bank balance differs from the ledger sum — the bank balance wins.
@@ -562,6 +585,16 @@ class LedgerStore {
     return own;
   }
 
+  /// Unlinked accepted commission transactions (old R-102, reverse
+  /// flow): incoming SMS transactions the owner can pick in the deal
+  /// form instead of always creating a new draft from an SMS.
+  /// "Accepted" means the owner kept it — not rejected and not an
+  /// own transfer; "unlinked" means no deal points at it yet.
+  /// Newest first.
+  Future<List<LedgerDocument>> loadUnlinkedCommissionTransactions() async {
+    return unlinkedCommissionTransactions(await loadDocuments());
+  }
+
   Future<BankAccount?> findAccountByBankAndClue(
     String bankName,
     String? clue,
@@ -654,9 +687,15 @@ class LedgerStore {
   /// Sets the reason of one document and, optionally, its
   /// own-transfer flag (R-118): the reason sheet's "Own transfer"
   /// chip marks the transaction as money that moved between the
-  /// owner's own accounts, so the report excludes it from the
-  /// in/out totals. The flag rides the same single-document save as
-  /// the reason, so one edit stamps one updatedAtMillis.
+  /// owner's own accounts. The flag itself excludes the document
+  /// from the in/out totals where it is honoured — the bank SMS
+  /// per-day sums and the dashboard's latest deposit/withdrawal —
+  /// and the transaction row shows it separately. The journal
+  /// cash-flow report excludes transfers by journal-entry kind
+  /// ('transfer'), not by this flag, so this comment must not
+  /// claim the report reads it. The flag rides the same
+  /// single-document save as the reason, so one edit stamps one
+  /// updatedAtMillis.
   Future<bool> setDocumentReason(
     String docId,
     String reason, {
