@@ -7,6 +7,7 @@
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:paradise/auth/pin_auth.dart';
 import 'package:paradise/auth/pin_lock.dart';
 import 'package:paradise/pages/settings_page.dart';
@@ -42,6 +43,10 @@ void main() {
 
   setUp(() {
     now = DateTime(2026, 12, 10, 12, 0, 0);
+    // The lock screen stores the derived device sync key (D-033)
+    // and the settings page reads package info and counts at
+    // unlock time, so the plugin storage must exist in tests.
+    SharedPreferences.setMockInitialValues({});
   });
 
   /// The app behind the lock: visible only after an unlock.
@@ -254,6 +259,9 @@ void main() {
       await tester.enterText(fields.at(0), '0000');
       await tester.enterText(fields.at(1), '5678');
       await tester.enterText(fields.at(2), '5678');
+      await tester.ensureVisible(
+        find.widgetWithText(FilledButton, 'تغییر رمز عبور'),
+      );
       await tester.tap(find.widgetWithText(FilledButton, 'تغییر رمز عبور'));
       await tester.pumpAndSettle();
       expect(find.text('رمز قبلی اشتباه است.'), findsOneWidget);
@@ -272,6 +280,9 @@ void main() {
       await tester.enterText(fields.at(0), '1234');
       await tester.enterText(fields.at(1), '5678');
       await tester.enterText(fields.at(2), '5678');
+      await tester.ensureVisible(
+        find.widgetWithText(FilledButton, 'تغییر رمز عبور'),
+      );
       await tester.tap(find.widgetWithText(FilledButton, 'تغییر رمز عبور'));
       await tester.pumpAndSettle();
       expect(
