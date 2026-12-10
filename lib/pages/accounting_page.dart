@@ -35,13 +35,16 @@ class _AccountingPageState extends State<AccountingPage>
   bool _loading = true;
   // Selected period for the reports (old R-170): this month, last
   // month, the current Jalali fiscal year (Farvardin 1 to Esfand
-  // 29/30), or a custom month picked with the stepper. The cash
-  // flow report follows the period; commissions are cumulative and
-  // dues are a snapshot, as on screen.
+  // 29/30), a custom month picked with the stepper, or a custom
+  // from-to date range. The cash flow report follows the period;
+  // commissions are cumulative and dues are a snapshot, as on screen.
   String _periodKind = 'month';
   // Selected Jalali month for the reports (old R-170).
   late int _reportJy;
   late int _reportJm;
+  // Custom from-to range (old R-170), inclusive of both days.
+  DateTime? _customFrom;
+  DateTime? _customTo;
 
   /// Start (inclusive) and end (exclusive) epoch millis of the
   /// selected period, plus its Persian label.
@@ -77,6 +80,22 @@ class _AccountingPageState extends State<AccountingPage>
           label:
               '${jalaliMonthNamesFa[_reportJm - 1]} ${toFaDigits('$_reportJy')}',
         );
+      case 'customRange':
+        // Custom from-to range (old R-170): both days inclusive.
+        final today = DateTime.now();
+        final from = _customFrom ?? today;
+        final to = _customTo ?? today;
+        final start =
+            DateTime(from.year, from.month, from.day).millisecondsSinceEpoch;
+        final end = DateTime(to.year, to.month, to.day)
+                .millisecondsSinceEpoch +
+            24 * 60 * 60 * 1000;
+        return (
+          startMillis: start,
+          endMillis: end,
+          label:
+              '${formatJalaliDateMillis(start)} تا ${formatJalaliDateMillis(end - 1)}',
+        );
       case 'month':
       default:
         final range = jalaliMonthRange(now.jy, now.jm);
@@ -96,11 +115,17 @@ class _AccountingPageState extends State<AccountingPage>
     // every filesystem; the Persian period label lives inside the
     // file.
     final now = jalaliFromMillis(DateTime.now().millisecondsSinceEpoch);
+    String dateStamp(DateTime d) =>
+        '${d.year}${d.month.toString().padLeft(2, '0')}${d.day.toString().padLeft(2, '0')}';
     final stamp = _periodKind == 'fiscalYear'
         ? 'fy-${now.jy}'
         : _periodKind == 'custom'
             ? '${_reportJy}-${_reportJm.toString().padLeft(2, '0')}'
-            : '${now.jy}-${now.jm.toString().padLeft(2, '0')}';
+            : _periodKind == 'customRange' &&
+                    _customFrom != null &&
+                    _customTo != null
+                ? 'range-${dateStamp(_customFrom!)}-${dateStamp(_customTo!)}'
+                : '${now.jy}-${now.jm.toString().padLeft(2, '0')}';
     try {
       final List<int> bytes;
       final String fileName;
@@ -467,6 +492,12 @@ class _AccountingPageState extends State<AccountingPage>
       range.startMillis,
       range.endMillis,
     );
+    // Cash flow per bank account (old R-170).
+    final flowByAccount = cashFlowReportByAccount(
+      _entries,
+      range.startMillis,
+      range.endMillis,
+    );
     final commission = commissionReport(_deals);
     final now = DateTime.now().millisecondsSinceEpoch;
     final dues = upcomingDues(_obligations, now);
@@ -495,12 +526,64 @@ class _AccountingPageState extends State<AccountingPage>
                     value: 'custom',
                     child: Text('ماه دلخواه'),
                   ),
+                  DropdownMenuItem(
+                    value: 'customRange',
+                    child: Text('بازهٔ دلخواه'),
+                  ),
                 ],
                 onChanged: (v) {
                   if (v != null) setState(() => _periodKind = v);
                 },
               ),
-              if (_periodKind == 'custom') ...[
+              if (_periodKind == 'customRange') ...[
+                const SizedBox(height: ParadiseSpacing.sm),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'از: ${_customFrom == null ? '—' : formatJalaliDateMillis(_customFrom!.millisecondsSinceEpoch)}',
+                      ),
+                    ),
+                    ParadiseTextButton(
+                      label: 'تغییر',
+                      onPressed: () async {
+                        final picked = await showDatePicker(
+                          context: context,
+                          initialDate: _customFrom ?? DateTime.now(),
+                          firstDate: DateTime(2000),
+                          lastDate: DateTime.now(),
+                        );
+                        if (picked != null) {
+                          setState(() => _customFrom = picked);
+                        }
+                      },
+                    ),
+                  ],
+                ),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'تا: ${_customTo == null ? '—' : formatJalaliDateMillis(_customTo!.millisecondsSinceEpoch)}',
+                      ),
+                    ),
+                    ParadiseTextButton(
+                      label: 'تغییر',
+                      onPressed: () async {
+                        final picked = await showDatePicker(
+                          context: context,
+                          initialDate: _customTo ?? DateTime.now(),
+                          firstDate: DateTime(2000),
+                          lastDate: DateTime.now(),
+                        );
+                        if (picked != null) {
+                          setState(() => _customTo = picked);
+                        }
+                      },
+                    ),
+                  ],
+                ),
+              ] else if (_periodKind == 'custom') ...[
                 const SizedBox(height: ParadiseSpacing.sm),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -672,6 +755,70 @@ class _AccountingPageState extends State<AccountingPage>
                 'انتقال بین حساب‌های خودم در درآمد و هزینه حساب نمی‌شود.',
                 style: ParadiseTypography.caption(palette),
               ),
+              if (flowByAccount.isNotEmpty) ...[
+                const Divider(),
+                Text(
+                  'به تفکیک حساب',
+                  style: ParadiseTypography.label(palette),
+                ),
+                const SizedBox(height: ParadiseSpacing.xs),
+                for (final account in flowByAccount.entries.toList()
+                  ..sort((a, b) => a.key.compareTo(b.key)))
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 2),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        SizedBox(
+                          width: 110,
+                          child: Text(
+                            account.key,
+                            style: ParadiseTypography.label(palette),
+                          ),
+                        ),
+                        // Income / expense / net as a Wrap, not a
+                        // Row: three money figures do not fit beside
+                        // the 110 px account label on a narrow phone.
+                        Expanded(
+                          child: Wrap(
+                            children: [
+                              Text(
+                                'درآمد ',
+                                style: ParadiseTypography.body(palette),
+                              ),
+                              ParadiseBalanceText(
+                                amountRial: account.value.incomeRial,
+                                style:
+                                    ParadiseTypography.body(palette).copyWith(
+                                  color: palette.success,
+                                ),
+                              ),
+                              Text(
+                                ' • هزینه ',
+                                style: ParadiseTypography.body(palette),
+                              ),
+                              ParadiseBalanceText(
+                                amountRial: account.value.expenseRial,
+                                style:
+                                    ParadiseTypography.body(palette).copyWith(
+                                  color: palette.danger,
+                                ),
+                              ),
+                              Text(
+                                ' • خالص ',
+                                style: ParadiseTypography.body(palette),
+                              ),
+                              ParadiseMoneyText(
+                                amountRial: account.value.netRial,
+                                withUnit: true,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
             ],
           ),
         ),
