@@ -317,6 +317,11 @@ class ParadiseSpacing {
   static const double xxl = 32;
   static const double pagePadding = 16;
   static const double cardGap = 12;
+
+  /// Extra bottom padding for scrollable lists under a floating
+  /// action button (R-209): the 56 dp FAB plus its margin clears
+  /// the last list item instead of covering it.
+  static const double fabClearance = 88;
 }
 
 /// M3 Expressive corner scale (R-197): card radius 14 px at every
