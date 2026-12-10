@@ -24,9 +24,14 @@ const Map<String, String> _kindLabels = {
 const List<String> _kinds = ['cheque', 'installment', 'debt'];
 
 class ObligationsPage extends StatefulWidget {
-  const ObligationsPage({super.key, required this.store});
+  const ObligationsPage(
+      {super.key, required this.store, this.scrollToTopSignal});
 
   final Phase5Store store;
+
+  /// Bumped by the home shell whenever its tab is tapped (R-212f):
+  /// the page scrolls its list to the top.
+  final ValueNotifier<int>? scrollToTopSignal;
 
   @override
   State<ObligationsPage> createState() => _ObligationsPageState();
@@ -35,6 +40,12 @@ class ObligationsPage extends StatefulWidget {
 class _ObligationsPageState extends State<ObligationsPage>
     with SingleTickerProviderStateMixin {
   late final TabController _tabs;
+
+  /// One scroll controller per tab: the TabBarView keeps all
+  /// three lists mounted, so they cannot share one controller.
+  late final Map<String, ScrollController> _scrollControllers = {
+    for (final kind in _kinds) kind: ScrollController(),
+  };
   int _tabIndex = 0;
   List<Obligation> _obligations = [];
   bool _loading = true;
@@ -56,6 +67,7 @@ class _ObligationsPageState extends State<ObligationsPage>
   void initState() {
     super.initState();
     _tabs = TabController(length: 3, vsync: this);
+    widget.scrollToTopSignal?.addListener(_scrollToTop);
     _tabs.addListener(() {
       // The tabs-row add action follows the visible tab;
       // TabBarView swipes settle the index, taps animate to it.
@@ -68,9 +80,24 @@ class _ObligationsPageState extends State<ObligationsPage>
 
   @override
   void dispose() {
+    widget.scrollToTopSignal?.removeListener(_scrollToTop);
     _tabs.dispose();
+    for (final controller in _scrollControllers.values) {
+      controller.dispose();
+    }
     _searchController.dispose();
     super.dispose();
+  }
+
+  /// Scrolls the visible tab's list to the top (R-212f).
+  void _scrollToTop() {
+    final controller = _scrollControllers[_currentKind];
+    if (controller == null || !controller.hasClients) return;
+    controller.animateTo(
+      0,
+      duration: ParadiseMotion.fast,
+      curve: ParadiseMotion.easeOut,
+    );
   }
 
   Future<void> _load() async {
@@ -339,9 +366,8 @@ class _ObligationsPageState extends State<ObligationsPage>
     final palette = context.paradisePalette;
     final now = DateTime.now().millisecondsSinceEpoch;
     final upcoming = upcomingDues(_obligations, now);
-    final overdueCount = _obligations
-        .where((o) => !o.isSettled && o.dueDateMillis < now)
-        .length;
+    final overdueCount =
+        _obligations.where((o) => !o.isSettled && o.dueDateMillis < now).length;
     final dueTodayCount = _obligations.where((o) {
       if (o.isSettled) return false;
       final due = DateTime.fromMillisecondsSinceEpoch(o.dueDateMillis);
@@ -350,15 +376,12 @@ class _ObligationsPageState extends State<ObligationsPage>
           due.month == today.month &&
           due.day == today.day;
     }).length;
-    final totalRemaining =
-        upcoming.fold(0, (s, o) => s + o.remainingRial);
+    final totalRemaining = upcoming.fold(0, (s, o) => s + o.remainingRial);
     // Settled count (old R-178) and the monthly total (old R-165):
     // the remaining balance of open obligations due this Jalali
     // month.
-    final settledCount =
-        _obligations.where((o) => o.isSettled).length;
-    final monthlyRemaining =
-        monthlyObligationsRemaining(_obligations, now);
+    final settledCount = _obligations.where((o) => o.isSettled).length;
+    final monthlyRemaining = monthlyObligationsRemaining(_obligations, now);
     return Scaffold(
       appBar: ParadiseAppBar(
         title: 'تعهدات',
@@ -411,16 +434,15 @@ class _ObligationsPageState extends State<ObligationsPage>
                       children: [
                         Text(
                           'ماندهٔ کل سررسیدها',
-                          style: ParadiseTypography.caption(palette)
-                              .copyWith(
+                          style: ParadiseTypography.caption(palette).copyWith(
                             color: ParadiseColors.onPrimary,
                           ),
                         ),
                         const SizedBox(height: ParadiseSpacing.xs),
                         ParadiseCountUpMoney(
                           amountRial: totalRemaining,
-                          style: ParadiseTypography.moneyLarge(palette)
-                              .copyWith(
+                          style:
+                              ParadiseTypography.moneyLarge(palette).copyWith(
                             color: ParadiseColors.onPrimary,
                           ),
                           withUnit: true,
@@ -650,12 +672,12 @@ class _ObligationsPageState extends State<ObligationsPage>
     }
     final now = DateTime.now().millisecondsSinceEpoch;
     return ListView.builder(
+      controller: _scrollControllers[kind],
       padding: const EdgeInsets.all(ParadiseSpacing.pagePadding),
       itemCount: items.length,
       itemBuilder: (context, index) {
         final obligation = items[index];
-        final overdue =
-            !obligation.isSettled && obligation.dueDateMillis < now;
+        final overdue = !obligation.isSettled && obligation.dueDateMillis < now;
         final palette = context.paradisePalette;
         return ParadiseStaggeredEntrance(
           index: index,
@@ -720,9 +742,7 @@ class _ObligationsPageState extends State<ObligationsPage>
                       ParadiseBalanceText(
                         amountRial: obligation.remainingRial,
                         style: ParadiseTypography.body(palette).copyWith(
-                          color: overdue
-                              ? palette.danger
-                              : palette.text,
+                          color: overdue ? palette.danger : palette.text,
                         ),
                       ),
                     ],
@@ -769,8 +789,7 @@ class _ObligationsPageState extends State<ObligationsPage>
                             Expanded(
                               child: Text(
                                 phase5Date(record.dateMillis),
-                                style:
-                                    ParadiseTypography.caption(palette),
+                                style: ParadiseTypography.caption(palette),
                               ),
                             ),
                             ParadiseBalanceText(
@@ -791,8 +810,7 @@ class _ObligationsPageState extends State<ObligationsPage>
                         ),
                       if (!obligation.isSettled)
                         const SizedBox(width: ParadiseSpacing.sm),
-                      if (!obligation.isSettled &&
-                          obligation.kind == 'cheque')
+                      if (!obligation.isSettled && obligation.kind == 'cheque')
                         ParadiseButton(
                           label: 'برگشت خورد',
                           variant: ParadiseButtonVariant.secondary,
@@ -815,8 +833,7 @@ class _ObligationsPageState extends State<ObligationsPage>
                           final confirmed =
                               await confirmDelete(context, 'حذف تعهد');
                           if (!confirmed) return;
-                          await widget.store
-                              .deleteObligation(obligation, '');
+                          await widget.store.deleteObligation(obligation, '');
                           await _load();
                         },
                       ),
