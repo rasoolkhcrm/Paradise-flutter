@@ -588,25 +588,20 @@ class _AccountingPageState extends State<AccountingPage>
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    // RTL-aware stepper: forward (next month) is
-                    // the direction-aware chevron; previous is the
-                    // same chevron flipped, so it stays correct if
-                    // the locale ever leaves RTL.
-                    IconButton(
-                      icon: const ParadiseForwardChevron(),
-                      tooltip: 'ماه بعد',
+                    // Month stepper (R-249): labelled text buttons
+                    // instead of chevron icons — no arrow mark
+                    // anywhere in the app. In RTL the first child
+                    // sits on the right, so "next month" is first.
+                    ParadiseTextButton(
+                      label: 'ماه بعد',
                       onPressed: () => _shiftMonth(1),
                     ),
                     Text(
                       '${jalaliMonthNamesFa[_reportJm - 1]} ${toFaDigits('$_reportJy')}',
                       style: ParadiseTypography.title(palette),
                     ),
-                    IconButton(
-                      icon: Transform.flip(
-                        flipX: true,
-                        child: const ParadiseForwardChevron(),
-                      ),
-                      tooltip: 'ماه قبل',
+                    ParadiseTextButton(
+                      label: 'ماه قبل',
                       onPressed: () => _shiftMonth(-1),
                     ),
                   ],
