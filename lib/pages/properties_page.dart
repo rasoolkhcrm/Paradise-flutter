@@ -34,9 +34,7 @@ import 'package:paradise/phase5/phase5_models.dart';
 import 'package:paradise/phase5/phase5_store.dart';
 import 'package:paradise/pages/share_page.dart';
 import 'package:paradise/sync/photo_upload.dart';
-import 'package:paradise/ui/paradise_format.dart';
-import 'package:paradise/ui/paradise_theme.dart';
-import 'package:paradise/ui/widgets/paradise_widgets.dart';
+import 'package:paradise/ui/paradise_ui.dart';
 import 'package:paradise/pages/phase5_helpers.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -49,6 +47,26 @@ const Map<String, String> _typeLabels = {
   'garden': 'باغ',
   'other': 'سایر',
 };
+
+/// Status tag role per property status. The tag carries the label
+/// as text, never colour alone.
+ParadiseTagRole _statusRole(String status) {
+  return switch (status) {
+    'available' => ParadiseTagRole.success,
+    'sold' => ParadiseTagRole.gold,
+    'rented' => ParadiseTagRole.info,
+    _ => ParadiseTagRole.primary,
+  };
+}
+
+String _statusLabel(String status) {
+  return switch (status) {
+    'available' => 'فعال',
+    'archived' => 'بایگانی',
+    'sold' => 'فروخته‌شده',
+    _ => 'اجاره‌داده‌شده',
+  };
+}
 
 class PropertiesPage extends StatefulWidget {
   const PropertiesPage({super.key, required this.store});
@@ -95,8 +113,8 @@ class _PropertiesPageState extends State<PropertiesPage> {
 
   Future<void> _openForm([PropertyFile? existing]) async {
     final changed = await Navigator.of(context).push<bool>(
-      MaterialPageRoute(
-        builder: (_) => PropertyFormPage(store: widget.store, existing: existing),
+      paradisePageRoute(
+        (_) => PropertyFormPage(store: widget.store, existing: existing),
       ),
     );
     if (changed == true) await _load();
@@ -104,8 +122,8 @@ class _PropertiesPageState extends State<PropertiesPage> {
 
   Future<void> _openDetail(PropertyFile file) async {
     final changed = await Navigator.of(context).push<bool>(
-      MaterialPageRoute(
-        builder: (_) => PropertyDetailPage(store: widget.store, file: file),
+      paradisePageRoute(
+        (_) => PropertyDetailPage(store: widget.store, file: file),
       ),
     );
     if (changed == true) await _load();
@@ -115,47 +133,57 @@ class _PropertiesPageState extends State<PropertiesPage> {
   Widget build(BuildContext context) {
     final visible = _visible;
     return Scaffold(
-      appBar: AppBar(title: Text('فایل‌های ملکی')),
+      appBar: const ParadiseAppBar(title: 'فایل‌های ملکی'),
       body: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-            child: TextField(
+            padding: const EdgeInsetsDirectional.fromSTEB(
+              ParadiseSpacing.pagePadding,
+              ParadiseSpacing.sm,
+              ParadiseSpacing.pagePadding,
+              0,
+            ),
+            child: ParadiseSearchField(
               controller: _searchController,
+              hint: 'جستجو: عنوان، کد، شهر…',
+              semanticLabel: 'جستجو در فایل‌های ملکی',
               onChanged: (value) => setState(() => _query = value),
-              decoration: const InputDecoration(
-                hintText: 'جستجو: عنوان، کد، شهر…',
-                prefixIcon: Icon(Icons.search),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.all(
-                    Radius.circular(ParadiseRadii.small),
-                  ),
-                ),
-              ),
             ),
           ),
           // Sale/rent tabs directly under the header (old R-096),
           // with the همه segment (old R-176).
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            padding: const EdgeInsetsDirectional.symmetric(
+              horizontal: ParadiseSpacing.pagePadding,
+              vertical: ParadiseSpacing.sm,
+            ),
             child: Row(
               children: [
-                for (final tab in ['all', 'sale', 'rent'])
-                  Padding(
-                    padding: const EdgeInsetsDirectional.only(end: 8),
-                    child: ChoiceChip(
-                      label: Text(
-                        tab == 'all'
-                            ? 'همه'
-                            : tab == 'sale'
-                                ? 'فروش'
-                                : 'اجاره',
-                      ),
-                      selected: _tab == tab,
-                      onSelected: (_) => setState(() => _tab = tab),
+                Expanded(
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        for (final tab in ['all', 'sale', 'rent'])
+                          Padding(
+                            padding: const EdgeInsetsDirectional.only(
+                              end: ParadiseSpacing.sm,
+                            ),
+                            child: ParadiseChip(
+                              label: tab == 'all'
+                                  ? 'همه'
+                                  : tab == 'sale'
+                                      ? 'فروش'
+                                      : 'اجاره',
+                              selected: _tab == tab,
+                              onSelected: (_) =>
+                                  setState(() => _tab = tab),
+                            ),
+                          ),
+                      ],
                     ),
                   ),
-                const Spacer(),
+                ),
                 DropdownButton<String>(
                   value: _sort,
                   underline: const SizedBox.shrink(),
@@ -174,13 +202,18 @@ class _PropertiesPageState extends State<PropertiesPage> {
           ),
           Expanded(
             child: _loading
-                ? const Center(child: ParadiseSkeletonList())
+                ? const Padding(
+                    padding: EdgeInsets.all(ParadiseSpacing.pagePadding),
+                    child: ParadiseSkeletonList(itemCount: 6),
+                  )
                 : visible.isEmpty
-                    ? const Center(
+                    ? Center(
                         child: ParadiseEmptyState(
                           icon: Icons.home_outlined,
                           title: 'فایلی نیست',
                           message: 'با دکمهٔ + یک فایل ملکی جدید بسازید.',
+                          actionLabel: 'فایل جدید',
+                          onAction: () => _openForm(),
                         ),
                       )
                     : RefreshIndicator(
@@ -194,68 +227,155 @@ class _PropertiesPageState extends State<PropertiesPage> {
                           itemCount: visible.length,
                           itemBuilder: (context, index) {
                             final file = visible[index];
-                            return Padding(
-                              padding: const EdgeInsets.only(
-                                bottom: ParadiseSpacing.sm,
-                              ),
-                              child: ParadiseCard(
-                                onTap: () => _openDetail(file),
-                                child: Row(
-                                  children: [
-                                    CircleAvatar(
-                                      backgroundColor:
-                                          context.paradisePalette.primarySoft,
-                                      child: Icon(
-                                        file.type == 'land'
-                                            ? Icons.landscape_outlined
-                                            : Icons.home_outlined,
-                                        color: context.paradisePalette.primary,
+                            final photo = file.photoPaths.isNotEmpty
+                                ? file.photoPaths.first
+                                : file.photoUrls.isNotEmpty
+                                    ? file.photoUrls.first
+                                    : null;
+                            return ParadiseStaggeredEntrance(
+                              index: index,
+                              child: Padding(
+                                padding: const EdgeInsets.only(
+                                  bottom: ParadiseSpacing.cardGap,
+                                ),
+                                child: ParadiseCard(
+                                  onTap: () => _openDetail(file),
+                                  child: Row(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      if (photo != null)
+                                        ClipRRect(
+                                          borderRadius:
+                                              const BorderRadius.all(
+                                            Radius.circular(
+                                              ParadiseRadii.small,
+                                            ),
+                                          ),
+                                          child: SizedBox(
+                                            width: 72,
+                                            height: 72,
+                                            child: PropertyPhotoImage(
+                                              source: photo,
+                                              fit: BoxFit.cover,
+                                            ),
+                                          ),
+                                        )
+                                      else
+                                        CircleAvatar(
+                                          backgroundColor: context
+                                              .paradisePalette
+                                              .primarySoft,
+                                          child: Icon(
+                                            file.type == 'land'
+                                                ? Icons.landscape_outlined
+                                                : Icons.home_outlined,
+                                            color: context
+                                                .paradisePalette
+                                                .primary,
+                                          ),
+                                        ),
+                                      const SizedBox(
+                                        width: ParadiseSpacing.md,
                                       ),
-                                    ),
-                                    const SizedBox(width: ParadiseSpacing.md),
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            file.title.isEmpty
-                                                ? _typeLabels[file.type]!
-                                                : file.title,
-                                            style:
-                                                ParadiseTypography.cardTitle(context.paradisePalette),
-                                          ),
-                                          Text(
-                                            '${file.city} • ${_typeLabels[file.type]} • ${toFaDigits(file.code)}',
-                                            style: ParadiseTypography.caption(context.paradisePalette),
-                                          ),
-                                          if (file.totalPriceRial != null)
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Row(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
+                                              children: [
+                                                Expanded(
+                                                  child: Text(
+                                                    file.title.isEmpty
+                                                        ? _typeLabels[
+                                                            file.type]!
+                                                        : file.title,
+                                                    style: ParadiseTypography
+                                                        .cardTitle(
+                                                      context
+                                                          .paradisePalette,
+                                                    ),
+                                                  ),
+                                                ),
+                                                const SizedBox(
+                                                  width:
+                                                      ParadiseSpacing.sm,
+                                                ),
+                                                ParadiseTag(
+                                                  label:
+                                                      _statusLabel(
+                                                    file.status,
+                                                  ),
+                                                  role: _statusRole(
+                                                    file.status,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                            const SizedBox(
+                                              height: ParadiseSpacing.xs,
+                                            ),
                                             Text(
-                                              formatTomanWithUnit(
-                                                file.totalPriceRial!,
+                                              '${file.city} • ${_typeLabels[file.type]} • ${toFaDigits(file.code)}',
+                                              style: ParadiseTypography
+                                                  .caption(
+                                                context.paradisePalette,
                                               ),
-                                              style: ParadiseTypography.balanceSmall(context.paradisePalette),
                                             ),
-                                          if (file.purpose == 'rent' &&
-                                              file.monthlyRentRial != null)
-                                            Text(
-                                              'اجاره ماهانه: ${formatTomanWithUnit(file.monthlyRentRial!)}',
-                                              style: ParadiseTypography.body(context.paradisePalette),
-                                            ),
-                                        ],
+                                            if (file.totalPriceRial !=
+                                                null) ...[
+                                              const SizedBox(
+                                                height:
+                                                    ParadiseSpacing.xs,
+                                              ),
+                                              ParadiseBalanceText(
+                                                amountRial:
+                                                    file.totalPriceRial!,
+                                              ),
+                                            ],
+                                            if (file.purpose == 'rent' &&
+                                                file.monthlyRentRial !=
+                                                    null) ...[
+                                              const SizedBox(
+                                                height:
+                                                    ParadiseSpacing.xs,
+                                              ),
+                                              // Wrap, not Row: a large
+                                              // monthly rent does not fit
+                                              // beside its label on a narrow
+                                              // phone — same overflow class
+                                              // as the deal rows (see
+                                              // docs/SCREENSHOT_REVIEW.md).
+                                              Wrap(
+                                                children: [
+                                                  Text(
+                                                    'اجاره ماهانه: ',
+                                                    style: ParadiseTypography
+                                                        .caption(
+                                                      context
+                                                          .paradisePalette,
+                                                    ),
+                                                  ),
+                                                  ParadiseBalanceText(
+                                                    amountRial: file
+                                                        .monthlyRentRial!,
+                                                    style: ParadiseTypography
+                                                        .body(
+                                                      context
+                                                          .paradisePalette,
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                            ],
+                                          ],
+                                        ),
                                       ),
-                                    ),
-                                    Text(
-                                      file.status == 'available'
-                                          ? 'فعال'
-                                          : file.status == 'archived'
-                                              ? 'بایگانی'
-                                              : file.status == 'sold'
-                                                  ? 'فروخته‌شده'
-                                                  : 'اجاره‌داده‌شده',
-                                      style: ParadiseTypography.caption(context.paradisePalette),
-                                    ),
-                                  ],
+                                    ],
+                                  ),
                                 ),
                               ),
                             );
@@ -265,9 +385,17 @@ class _PropertiesPageState extends State<PropertiesPage> {
           ),
         ],
       ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: () => _openForm(),
-        child: Icon(Icons.add),
+      // Thumb-reachable primary action pinned to the bottom.
+      bottomNavigationBar: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(ParadiseSpacing.pagePadding),
+          child: ParadiseButton(
+            label: 'فایل جدید',
+            icon: Icons.add,
+            onPressed: () => _openForm(),
+            fullWidth: true,
+          ),
+        ),
       ),
     );
   }
@@ -414,10 +542,10 @@ class _PropertyFormPageState extends State<PropertyFormPage> {
       final bytes = await image.readAsBytes();
       if (!isSupportedImageBytes(bytes)) {
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('فقط عکس‌های JPEG و PNG و WebP پذیرفته می‌شوند.'),
-          ),
+        showParadiseSnackBar(
+          context,
+          'فقط عکس‌های JPEG و PNG و WebP پذیرفته می‌شوند.',
+          isError: true,
         );
         continue;
       }
@@ -476,8 +604,10 @@ class _PropertyFormPageState extends State<PropertyFormPage> {
     );
     final errors = file.validate();
     if (errors.isNotEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('مقدار بعضی فیلدها معتبر نیست.')),
+      showParadiseSnackBar(
+        context,
+        'مقدار بعضی فیلدها معتبر نیست.',
+        isError: true,
       );
       return;
     }
@@ -496,8 +626,8 @@ class _PropertyFormPageState extends State<PropertyFormPage> {
   Widget build(BuildContext context) {
     final isLand = _type == 'land';
     return Scaffold(
-      appBar: AppBar(
-        title: Text(widget.existing == null ? 'فایل جدید' : 'ویرایش فایل'),
+      appBar: ParadiseAppBar(
+        title: widget.existing == null ? 'فایل جدید' : 'ویرایش فایل',
       ),
       body: ListView(
         padding: const EdgeInsets.all(ParadiseSpacing.pagePadding),
@@ -523,41 +653,55 @@ class _PropertyFormPageState extends State<PropertyFormPage> {
             onChanged: (v) => setState(() => _purpose = v ?? 'sale'),
           ),
           const SizedBox(height: ParadiseSpacing.md),
-          phase5Field(label: 'عنوان', controller: _title),
+          ParadiseTextField(label: 'عنوان', controller: _title),
+          const SizedBox(height: ParadiseSpacing.lg),
           const ParadiseSectionHeader(title: 'مشخصات فیزیکی'),
           const SizedBox(height: ParadiseSpacing.sm),
-          phase5Field(
+          ParadiseTextField(
             label: isLand ? 'مساحت زمین (متر مربع)' : 'متراژ (متر مربع)',
             controller: _area,
             keyboardType: TextInputType.number,
+            normalizeDigits: true,
           ),
+          const SizedBox(height: ParadiseSpacing.md),
           if (!isLand) ...[
-            phase5Field(
+            ParadiseTextField(
               label: 'تعداد اتاق',
               controller: _rooms,
               keyboardType: TextInputType.number,
+              normalizeDigits: true,
             ),
-            phase5Field(
+            const SizedBox(height: ParadiseSpacing.md),
+            ParadiseTextField(
               label: 'طبقه',
               controller: _floor,
               keyboardType: TextInputType.number,
+              normalizeDigits: true,
             ),
-            phase5Field(
+            const SizedBox(height: ParadiseSpacing.md),
+            ParadiseTextField(
               label: 'تعداد طبقات ساختمان',
               controller: _totalFloors,
               keyboardType: TextInputType.number,
+              normalizeDigits: true,
             ),
-            phase5Field(
+            const SizedBox(height: ParadiseSpacing.md),
+            ParadiseTextField(
               label: 'واحد در هر طبقه',
               controller: _unitsPerFloor,
               keyboardType: TextInputType.number,
+              normalizeDigits: true,
             ),
-            phase5Field(
+            const SizedBox(height: ParadiseSpacing.md),
+            ParadiseTextField(
               label: 'سال ساخت',
               controller: _yearBuilt,
               keyboardType: TextInputType.number,
+              normalizeDigits: true,
             ),
-            phase5Field(label: 'وضعیت سند', controller: _deedStatus),
+            const SizedBox(height: ParadiseSpacing.md),
+            ParadiseTextField(label: 'وضعیت سند', controller: _deedStatus),
+            const SizedBox(height: ParadiseSpacing.md),
           ],
           if (isLand)
             DropdownButtonFormField<String>(
@@ -579,69 +723,80 @@ class _PropertyFormPageState extends State<PropertyFormPage> {
               onChanged: (v) => setState(() => _apartmentScope = v ?? ''),
             ),
           ],
-          const SizedBox(height: ParadiseSpacing.md),
+          const SizedBox(height: ParadiseSpacing.lg),
           const ParadiseSectionHeader(title: 'مالی'),
           const SizedBox(height: ParadiseSpacing.sm),
           if (_purpose == 'sale') ...[
-            TextField(
+            ParadiseTextField(
+              label: 'قیمت هر متر (تومان)',
               controller: _perMetre,
               keyboardType: TextInputType.number,
+              normalizeDigits: true,
               onChanged: (_) => _onPerMetreChanged(),
-              decoration: const InputDecoration(
-                labelText: 'قیمت هر متر (تومان)',
-                border: OutlineInputBorder(),
-              ),
             ),
             const SizedBox(height: ParadiseSpacing.md),
-            TextField(
+            ParadiseTextField(
+              label: 'قیمت کل (تومان)',
               controller: _totalPrice,
               keyboardType: TextInputType.number,
+              normalizeDigits: true,
               onChanged: (_) => _onTotalChanged(),
-              decoration: const InputDecoration(
-                labelText: 'قیمت کل (تومان)',
-                border: OutlineInputBorder(),
-              ),
             ),
           ] else ...[
-            phase5Field(
+            ParadiseTextField(
               label: 'ودیعه / رهن (تومان)',
               controller: _deposit,
               keyboardType: TextInputType.number,
+              normalizeDigits: true,
             ),
-            phase5Field(
+            const SizedBox(height: ParadiseSpacing.md),
+            ParadiseTextField(
               label: 'اجاره ماهانه (تومان)',
               controller: _monthlyRent,
               keyboardType: TextInputType.number,
+              normalizeDigits: true,
             ),
           ],
-          const SizedBox(height: ParadiseSpacing.md),
+          const SizedBox(height: ParadiseSpacing.lg),
           const ParadiseSectionHeader(title: 'آدرس و موقعیت'),
           const SizedBox(height: ParadiseSpacing.sm),
-          phase5Field(label: 'استان', controller: _province),
-          phase5Field(label: 'شهر', controller: _city),
-          phase5Field(label: 'آدرس', controller: _address, maxLines: 2),
-          phase5Field(
+          ParadiseTextField(label: 'استان', controller: _province),
+          const SizedBox(height: ParadiseSpacing.md),
+          ParadiseTextField(label: 'شهر', controller: _city),
+          const SizedBox(height: ParadiseSpacing.md),
+          ParadiseTextField(
+            label: 'آدرس',
+            controller: _address,
+            maxLines: 2,
+          ),
+          const SizedBox(height: ParadiseSpacing.md),
+          ParadiseTextField(
             label: 'عرض جغرافیایی (اختیاری)',
             controller: _latitude,
             keyboardType: TextInputType.number,
+            normalizeDigits: true,
           ),
-          phase5Field(
+          const SizedBox(height: ParadiseSpacing.md),
+          ParadiseTextField(
             label: 'طول جغرافیایی (اختیاری)',
             controller: _longitude,
             keyboardType: TextInputType.number,
+            normalizeDigits: true,
           ),
-          const SizedBox(height: ParadiseSpacing.sm),
+          const SizedBox(height: ParadiseSpacing.md),
           // Tap-on-map picker (old R-041, R-085): opens the map and
           // fills the two fields above with the picked point. The
           // fields stay as the offline fallback — the map tiles
           // need the internet (D-024).
-          OutlinedButton.icon(
-            icon: Icon(Icons.map_outlined),
-            label: const Text('انتخاب روی نقشه'),
+          ParadiseButton(
+            label: 'انتخاب روی نقشه',
+            icon: Icons.map_outlined,
+            variant: ParadiseButtonVariant.secondary,
+            fullWidth: true,
             onPressed: () async {
               final picked = await Navigator.of(context).push<LatLng>(
-                MaterialPageRoute(
-                  builder: (_) => MapPickerPage(
+                paradisePageRoute(
+                  (_) => MapPickerPage(
                     initialLatitude: _doubleField(_latitude),
                     initialLongitude: _doubleField(_longitude),
                   ),
@@ -659,7 +814,7 @@ class _PropertyFormPageState extends State<PropertyFormPage> {
             'می‌توانید موقعیت را روی نقشه انتخاب کنید یا مختصات را دستی وارد کنید؛ بدون اینترنت، نقشه خالی می‌ماند و مختصات دستی کار می‌کند.',
             style: ParadiseTypography.caption(context.paradisePalette),
           ),
-          const SizedBox(height: ParadiseSpacing.md),
+          const SizedBox(height: ParadiseSpacing.lg),
           const ParadiseSectionHeader(title: 'عکس‌ها'),
           const SizedBox(height: ParadiseSpacing.sm),
           if (_photoPaths.isNotEmpty)
@@ -669,44 +824,57 @@ class _PropertyFormPageState extends State<PropertyFormPage> {
                 scrollDirection: Axis.horizontal,
                 itemCount: _photoPaths.length,
                 itemBuilder: (context, i) => Padding(
-                  padding: const EdgeInsetsDirectional.only(end: 8),
-                  child: GestureDetector(
-                    onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (_) => PhotoViewerPage(
-                          photos: _photoPaths,
-                          initialIndex: i,
+                  padding: const EdgeInsetsDirectional.only(
+                    end: ParadiseSpacing.sm,
+                  ),
+                  child: Semantics(
+                    button: true,
+                    label: 'مشاهدهٔ عکس',
+                    child: GestureDetector(
+                      onTap: () => Navigator.of(context).push(
+                        paradisePageRoute(
+                          (_) => PhotoViewerPage(
+                            photos: _photoPaths,
+                            initialIndex: i,
+                          ),
                         ),
                       ),
-                    ),
-                    child: ClipRRect(
-                      borderRadius: const BorderRadius.all(
-                        Radius.circular(ParadiseRadii.small),
-                      ),
-                      child: Image.file(
-                        File(_photoPaths[i]),
-                        width: 90,
-                        height: 90,
-                        fit: BoxFit.cover,
+                      child: ClipRRect(
+                        borderRadius: const BorderRadius.all(
+                          Radius.circular(ParadiseRadii.small),
+                        ),
+                        child: Image.file(
+                          File(_photoPaths[i]),
+                          width: 90,
+                          height: 90,
+                          fit: BoxFit.cover,
+                        ),
                       ),
                     ),
                   ),
                 ),
               ),
             ),
-          TextButton.icon(
+          const SizedBox(height: ParadiseSpacing.sm),
+          ParadiseButton(
+            label: 'افزودن عکس (JPEG / PNG / WebP)',
+            icon: Icons.add_photo_alternate_outlined,
+            variant: ParadiseButtonVariant.secondary,
+            fullWidth: true,
             onPressed: _pickPhotos,
-            icon: Icon(Icons.add_photo_alternate_outlined),
-            label: Text('افزودن عکس (JPEG / PNG / WebP)'),
           ),
+          const SizedBox(height: ParadiseSpacing.lg),
           const ParadiseSectionHeader(title: 'مالک اصلی'),
           const SizedBox(height: ParadiseSpacing.sm),
-          phase5Field(label: 'نام مالک', controller: _ownerName),
-          phase5Field(
+          ParadiseTextField(label: 'نام مالک', controller: _ownerName),
+          const SizedBox(height: ParadiseSpacing.md),
+          ParadiseTextField(
             label: 'تلفن مالک',
             controller: _ownerPhone,
             keyboardType: TextInputType.phone,
+            normalizeDigits: true,
           ),
+          const SizedBox(height: ParadiseSpacing.lg),
           const ParadiseSectionHeader(title: 'داخلی'),
           const SizedBox(height: ParadiseSpacing.sm),
           DropdownButtonFormField<String>(
@@ -721,15 +889,17 @@ class _PropertyFormPageState extends State<PropertyFormPage> {
             onChanged: (v) => setState(() => _status = v ?? 'available'),
           ),
           const SizedBox(height: ParadiseSpacing.md),
-          phase5Field(
+          ParadiseTextField(
             label: 'توضیحات',
             controller: _description,
             maxLines: 4,
           ),
           const SizedBox(height: ParadiseSpacing.lg),
-          ParadisePrimaryButton(
-            label: _saving ? 'در حال ذخیره…' : 'ذخیرهٔ فایل',
+          ParadiseButton(
+            label: 'ذخیرهٔ فایل',
             onPressed: _save,
+            loading: _saving,
+            fullWidth: true,
           ),
         ],
       ),
@@ -754,30 +924,25 @@ class PropertyDetailPage extends StatelessWidget {
       ...file.photoUrls,
     ];
     return Scaffold(
-      appBar: AppBar(
-        title: Text(
-          file.title.isEmpty ? _typeLabels[file.type]! : file.title,
-        ),
+      appBar: ParadiseAppBar(
+        title: file.title.isEmpty ? _typeLabels[file.type]! : file.title,
         actions: [
-          IconButton(
-            icon: Icon(Icons.share_outlined),
+          ParadiseIconButton(
+            icon: Icons.share_outlined,
             tooltip: 'اشتراک‌گذاری',
             onPressed: () async {
               await Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (_) => SharePage(file: file),
-                ),
+                paradisePageRoute((_) => SharePage(file: file)),
               );
             },
           ),
-          IconButton(
-            icon: Icon(Icons.edit_outlined),
+          ParadiseIconButton(
+            icon: Icons.edit_outlined,
             tooltip: 'ویرایش',
             onPressed: () async {
               final changed = await Navigator.of(context).push<bool>(
-                MaterialPageRoute(
-                  builder: (_) =>
-                      PropertyFormPage(store: store, existing: file),
+                paradisePageRoute(
+                  (_) => PropertyFormPage(store: store, existing: file),
                 ),
               );
               if (changed == true && context.mounted) {
@@ -785,8 +950,8 @@ class PropertyDetailPage extends StatelessWidget {
               }
             },
           ),
-          IconButton(
-            icon: Icon(Icons.delete_outline),
+          ParadiseIconButton(
+            icon: Icons.delete_outline,
             tooltip: 'حذف',
             onPressed: () async {
               final confirmed = await confirmDelete(context, 'حذف فایل');
@@ -801,79 +966,88 @@ class PropertyDetailPage extends StatelessWidget {
         padding: const EdgeInsets.all(ParadiseSpacing.pagePadding),
         children: [
           if (photos.isNotEmpty)
-            SizedBox(
-              height: 220,
-              child: PageView.builder(
-                itemCount: photos.length,
-                itemBuilder: (context, i) {
-                  final source = photos[i];
-                  return GestureDetector(
-                    onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (_) => PhotoViewerPage(
-                          photos: photos,
-                          initialIndex: i,
+            ParadiseStaggeredEntrance(
+              index: 0,
+              child: SizedBox(
+                height: 220,
+                child: PageView.builder(
+                  itemCount: photos.length,
+                  itemBuilder: (context, i) {
+                    final source = photos[i];
+                    return GestureDetector(
+                      onTap: () => Navigator.of(context).push(
+                        paradisePageRoute(
+                          (_) => PhotoViewerPage(
+                            photos: photos,
+                            initialIndex: i,
+                          ),
                         ),
                       ),
-                    ),
-                    child: ClipRRect(
-                      borderRadius: const BorderRadius.all(
-                        Radius.circular(ParadiseRadii.card),
+                      child: ClipRRect(
+                        borderRadius: const BorderRadius.all(
+                          Radius.circular(ParadiseRadii.card),
+                        ),
+                        child: PropertyPhotoImage(
+                          source: source,
+                          fit: BoxFit.cover,
+                        ),
                       ),
-                      child: PropertyPhotoImage(
-                        source: source,
-                        fit: BoxFit.cover,
-                      ),
-                    ),
-                  );
-                },
+                    );
+                  },
+                ),
               ),
             ),
           const SizedBox(height: ParadiseSpacing.md),
-          ParadiseCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  '${preview['city']}، ${preview['province']}',
-                  style: ParadiseTypography.title(context.paradisePalette),
-                ),
-                const SizedBox(height: ParadiseSpacing.sm),
-                phase5InfoRow('نوع ملک', _typeLabels[file.type]!),
-                phase5InfoRow(
-                  'فروش / اجاره',
-                  file.purpose == 'sale' ? 'فروش' : 'اجاره',
-                ),
-                if (file.areaSqm != null)
-                  phase5InfoRow(
-                    'متراژ',
-                    '${toFaDigits('${file.areaSqm}')} متر مربع',
+          ParadiseStaggeredEntrance(
+            index: 1,
+            child: ParadiseCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '${preview['city']}، ${preview['province']}',
+                    style: ParadiseTypography.title(context.paradisePalette),
                   ),
-                if (file.rooms != null)
-                  phase5InfoRow(
-                    'اتاق',
-                    toFaDigits('${file.rooms}'),
-                  ),
-                if (file.totalPriceRial != null)
-                  phase5InfoRow(
-                    'قیمت',
-                    formatTomanWithUnit(file.totalPriceRial!),
-                  ),
-                if (file.pricePerMetreRial != null)
-                  phase5InfoRow(
-                    'قیمت هر متر',
-                    formatTomanWithUnit(file.pricePerMetreRial!),
-                  ),
-                if (file.monthlyRentRial != null)
-                  phase5InfoRow(
-                    'اجاره ماهانه',
-                    formatTomanWithUnit(file.monthlyRentRial!),
-                  ),
-                if (file.description.isNotEmpty) ...[
                   const SizedBox(height: ParadiseSpacing.sm),
-                  Text(file.description),
+                  phase5InfoRow('نوع ملک', _typeLabels[file.type]!),
+                  phase5InfoRow(
+                    'فروش / اجاره',
+                    file.purpose == 'sale' ? 'فروش' : 'اجاره',
+                  ),
+                  if (file.areaSqm != null)
+                    phase5InfoRow(
+                      'متراژ',
+                      '${toFaDigits('${file.areaSqm}')} متر مربع',
+                    ),
+                  if (file.rooms != null)
+                    phase5InfoRow(
+                      'اتاق',
+                      toFaDigits('${file.rooms}'),
+                    ),
+                  if (file.totalPriceRial != null)
+                    _moneyInfoRow(
+                      context,
+                      'قیمت',
+                      file.totalPriceRial!,
+                    ),
+                  if (file.pricePerMetreRial != null)
+                    _moneyInfoRow(
+                      context,
+                      'قیمت هر متر',
+                      file.pricePerMetreRial!,
+                    ),
+                  if (file.monthlyRentRial != null)
+                    _moneyInfoRow(
+                      context,
+                      'اجاره ماهانه',
+                      file.monthlyRentRial!,
+                    ),
+                  if (file.description.isNotEmpty) ...[
+                    const SizedBox(height: ParadiseSpacing.sm),
+                    Text(file.description),
+                  ],
                 ],
-              ],
+              ),
             ),
           ),
           const SizedBox(height: ParadiseSpacing.sm),
@@ -885,4 +1059,40 @@ class PropertyDetailPage extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Label + money row matching the [phase5InfoRow] label width.
+Widget _moneyInfoRow(BuildContext context, String label, int amountRial) {
+  return Padding(
+    padding: const EdgeInsets.symmetric(vertical: 2),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(
+          width: 110,
+          child: Text(
+            label,
+            style: ParadiseTypography.label(context.paradisePalette),
+          ),
+        ),
+        Expanded(
+          // Plain wrapping Text, not ParadiseBalanceText: the
+          // balance widget is single-line with an ellipsis, and a
+          // realistic price (5.4 billion Toman) truncated to
+          // "۵٬۴۰۰٬۰۰۰٬۰۰۰ تو…" beside the 110 px label
+          // (screenshot-pass finding F-012). Money must never be
+          // cut: here the number stays whole on the first line
+          // and the unit word wraps below it. Same string and
+          // style as the balance widget, so the look is unchanged
+          // when the amount fits.
+          child: Text(
+            formatTomanWithUnit(amountRial),
+            style: ParadiseTypography.balanceSmall(
+              context.paradisePalette,
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
 }
