@@ -1,0 +1,235 @@
+// Parity re-audit widget fixes (R-042, R-091, R-103, R-131, R-165,
+// R-170, R-176, R-177, R-178): property filters + card details,
+// deal-card dates, deal-form date + editable draft total,
+// obligations due-range + summary, accounting custom range.
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:paradise/pages/accounting_page.dart';
+import 'package:paradise/pages/deals_page.dart';
+import 'package:paradise/pages/obligations_page.dart';
+import 'package:paradise/pages/properties_page.dart';
+import 'package:paradise/phase5/phase5_models.dart';
+import 'package:paradise/phase5/phase5_store.dart';
+import 'package:paradise/accounting/storage.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+PropertyFile _file({
+  String id = 'p1',
+  String type = 'apartment',
+  String purpose = 'sale',
+  String status = 'available',
+  String landKind = '',
+  String apartmentScope = '',
+  String title = '',
+}) {
+  return PropertyFile(
+    id: id,
+    code: '123456',
+    type: type,
+    purpose: purpose,
+    title: title,
+    landKind: landKind,
+    apartmentScope: apartmentScope,
+    status: status,
+  );
+}
+
+Obligation _obligation({
+  String id = 'o1',
+  String kind = 'cheque',
+  int amountRial = 10000000,
+  int paidRial = 0,
+  required int dueDateMillis,
+  String status = 'pending',
+}) {
+  return Obligation(
+    id: id,
+    kind: kind,
+    title: 'test',
+    amountRial: amountRial,
+    paidRial: paidRial,
+    dueDateMillis: dueDateMillis,
+    status: status,
+  );
+}
+
+void main() {
+  group('R-091 / R-131 / R-176 properties page', () {
+    testWidgets('land kind shows on the card, type filter narrows',
+        (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final store = Phase5Store(MemoryLedgerBackend());
+      await store.upsertProperty(
+        _file(
+          id: 'p-land',
+          type: 'land',
+          landKind: 'agricultural',
+          title: 'زمین کشاورزی',
+        ),
+      );
+      await store.upsertProperty(
+        _file(id: 'p-apt', type: 'apartment', apartmentScope: 'office'),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: const Locale('fa'),
+          home: PropertiesPage(store: store),
+        ),
+      );
+      await tester.pumpAndSettle();
+      // Subtitle carries the land kind (R-091): once in the title
+      // ('زمین کشاورزی') and once in the subtitle.
+      expect(find.textContaining('کشاورزی'), findsNWidgets(2));
+      expect(find.textContaining('اداری'), findsOneWidget);
+      // Type filter (R-176): only the land file stays.
+      await tester.tap(find.text('زمین'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('کشاورزی'), findsNWidgets(2));
+      expect(find.textContaining('اداری'), findsNothing);
+    });
+  });
+
+  group('R-177 deal cards show the date', () {
+    testWidgets('deal card carries a Jalali date', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final store = Phase5Store(MemoryLedgerBackend());
+      await store.upsertDeal(
+        Deal(
+          id: 'd1',
+          propertyId: 'p1',
+          propertyCode: '123456',
+          kind: 'sell',
+          finalPriceRial: 1000000000,
+          totalCommissionRial: 10000000,
+          createdAtMillis:
+              DateTime(2026, 12, 10).millisecondsSinceEpoch,
+        ),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: const Locale('fa'),
+          home: DealsPage(store: store),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('تاریخ:'), findsOneWidget);
+    });
+  });
+
+  group('R-042 / R-103 deal form', () {
+    testWidgets('date picker and editable total on a draft',
+        (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final store = Phase5Store(MemoryLedgerBackend());
+      final property = _file(id: 'p1');
+      final draft = Deal(
+        id: 'd1',
+        propertyId: 'p1',
+        propertyCode: '123456',
+        kind: 'sell',
+        finalPriceRial: 0,
+        totalCommissionRial: 5000000,
+        status: 'draft',
+        receipts: [
+          CommissionReceipt(
+            id: 'r1',
+            amountRial: 5000000,
+            dateMillis: DateTime(2026, 12, 1).millisecondsSinceEpoch,
+            kind: 'bank',
+            transactionId: 'tx1',
+          ),
+        ],
+        createdAtMillis: DateTime(2026, 12, 1).millisecondsSinceEpoch,
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: const Locale('fa'),
+          home: DealFormPage(
+            store: store,
+            properties: [property],
+            existing: draft,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('ویرایش پیش‌نویس معامله'), findsOneWidget);
+      // The draft total is editable (R-103): the field holds the
+      // total in Toman (5000000 Rial = 500000 Toman, Latin digits
+      // in the field, per the money-field rule).
+      expect(find.text('500000'), findsOneWidget);
+      // The deal date is settable (R-042).
+      expect(find.textContaining('تاریخ معامله:'), findsOneWidget);
+      await tester.tap(find.text('تغییر'));
+      await tester.pumpAndSettle();
+      expect(find.byType(DatePickerDialog), findsOneWidget);
+    });
+  });
+
+  group('R-178 obligations page due-range filter', () {
+    testWidgets('today chip narrows the list', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final store = Phase5Store(MemoryLedgerBackend());
+      final today = DateTime.now();
+      await store.upsertObligation(
+        _obligation(
+          id: 'o-today',
+          dueDateMillis: DateTime(
+            today.year,
+            today.month,
+            today.day,
+            12,
+          ).millisecondsSinceEpoch,
+        ),
+      );
+      await store.upsertObligation(
+        _obligation(
+          id: 'o-later',
+          dueDateMillis: DateTime(
+            today.year,
+            today.month,
+            today.day,
+          )
+              .add(const Duration(days: 40))
+              .millisecondsSinceEpoch,
+        ),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: const Locale('fa'),
+          home: ObligationsPage(store: store),
+        ),
+      );
+      await tester.pumpAndSettle();
+      // Both visible before filtering; the summary shows the
+      // settled chip (R-178) and the monthly total chip (R-165).
+      expect(find.text('تسویه‌شده'), findsOneWidget);
+      expect(find.text('ماندهٔ این ماه'), findsOneWidget);
+      await tester.tap(find.text('امروز').last);
+      await tester.pumpAndSettle();
+      expect(find.text('test'), findsOneWidget);
+    });
+  });
+
+  group('R-170 accounting page custom range', () {
+    testWidgets('custom range option shows from/to pickers',
+        (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final store = Phase5Store(MemoryLedgerBackend());
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: const Locale('fa'),
+          home: AccountingPage(store: store),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('گزارش‌ها'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('ماه جاری'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('بازهٔ دلخواه').last);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('از:'), findsOneWidget);
+      expect(find.textContaining('تا:'), findsOneWidget);
+    });
+  });
+}
