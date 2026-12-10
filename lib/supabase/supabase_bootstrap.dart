@@ -151,11 +151,15 @@ class _SupabaseBootstrapState extends State<SupabaseBootstrap> {
   }
 
   /// Connects in the background, retrying with backoff until it
-  /// succeeds. Each attempt is bounded by a 10-second timeout, so
+  /// succeeds. Each attempt is bounded by a 60-second timeout, so
   /// a hung attempt is abandoned and retried instead of blocking
   /// the loop forever; the timeout inside
-  /// [SupabaseService.initialize] (8 seconds) is the first
-  /// defence. Stops when the widget is disposed.
+  /// [SupabaseService.initialize] (30 seconds, after a 10-second
+  /// reachability probe) is the first defence, and the 60-second
+  /// outer cap only guards a probe plus dotenv load that both run
+  /// long (R-268: the old 10-second outer cap cut off a connect
+  /// that needed more time on a slow network). Stops when the
+  /// widget is disposed.
   Future<void> _connectInBackground() async {
     final initialize =
         widget.initialize ?? SupabaseService.instance.initialize;
@@ -163,7 +167,7 @@ class _SupabaseBootstrapState extends State<SupabaseBootstrap> {
     while (!_disposed && !_connected) {
       bool ok = false;
       try {
-        ok = await initialize().timeout(const Duration(seconds: 10));
+        ok = await initialize().timeout(const Duration(seconds: 60));
       } on TimeoutException {
         ok = false;
       } catch (_) {
