@@ -41,6 +41,17 @@ const Map<String, String> _kindLabels = {
   'other': 'سایر',
 };
 
+/// Per-kind leading tile for a personal-asset row (Trigen visual
+/// structure): icon and semantic tone together, so the kind reads
+/// by colour and shape before the label.
+const Map<String, (IconData, ParadiseTileTone)> _kindIcons = {
+  'gold': (Icons.workspace_premium_outlined, ParadiseTileTone.gold),
+  'coin': (Icons.toll_outlined, ParadiseTileTone.gold),
+  'dollar': (Icons.attach_money_outlined, ParadiseTileTone.success),
+  'cash': (Icons.payments_outlined, ParadiseTileTone.primary),
+  'other': (Icons.inventory_2_outlined, ParadiseTileTone.neutral),
+};
+
 const Map<String, String> _coinLabels = {
   'sekee': 'سکهٔ امامی',
   'sekeb': 'سکهٔ بهار آزادی',
@@ -988,6 +999,17 @@ class _AssetsPageState extends State<AssetsPage> {
                 child: ParadiseCard(
                   child: Row(
                     children: [
+                      // The shared tile motif: the asset's kind
+                      // opens the row (Trigen visual structure).
+                      ParadiseIconTile(
+                        icon:
+                            _kindIcons[_assets[i].kind]?.$1 ??
+                                Icons.inventory_2_outlined,
+                        tone:
+                            _kindIcons[_assets[i].kind]?.$2 ??
+                                ParadiseTileTone.neutral,
+                      ),
+                      const SizedBox(width: ParadiseSpacing.md),
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,

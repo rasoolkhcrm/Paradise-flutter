@@ -479,11 +479,31 @@ class _PropertiesPageState extends State<PropertiesPage> {
                                           ),
                                         )
                                       else
-                                        CircleAvatar(
-                                          backgroundColor: kindIcon.softBg,
-                                          child: Icon(
-                                            kindIcon.icon,
-                                            color: kindIcon.color,
+                                        // No-photo fallback: the SAME
+                                        // 72×72 rounded square as the
+                                        // photo, in the kind's soft
+                                        // colour — one silhouette per
+                                        // card (Trigen consistency),
+                                        // never a circle.
+                                        ClipRRect(
+                                          borderRadius: const BorderRadius.all(
+                                            Radius.circular(
+                                              ParadiseRadii.small,
+                                            ),
+                                          ),
+                                          child: SizedBox(
+                                            width: 72,
+                                            height: 72,
+                                            child: ColoredBox(
+                                              color: kindIcon.softBg,
+                                              child: Center(
+                                                child: Icon(
+                                                  kindIcon.icon,
+                                                  color: kindIcon.color,
+                                                  size: 30,
+                                                ),
+                                              ),
+                                            ),
                                           ),
                                         ),
                                       const SizedBox(
