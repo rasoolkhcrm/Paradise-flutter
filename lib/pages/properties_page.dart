@@ -16,16 +16,20 @@
 // viewer with previous/next (old R-162). Deleted files go to trash
 // and purge after one month (old R-047).
 //
-// Location (D-023): coordinates fields, not a full map SDK — a map
-// library would add a heavy dependency and an online tile service
-// to an offline-first app; the coordinates are stored the same way
-// and shown on the detail page. See DECISIONS.md.
+// Location (old R-041, R-085; D-024 partly superseded): the form
+// has latitude/longitude fields AND a tap-to-place map picker
+// (lib/pages/map_picker_page.dart, OpenStreetMap tiles, Sarein
+// default) that fills them; the manual fields stay as the offline
+// fallback, because the tiles need the internet. The coordinates
+// are stored the same way and shown on the detail page.
 library;
 
 import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:latlong2/latlong.dart';
+import 'package:paradise/pages/map_picker_page.dart';
 import 'package:paradise/phase5/phase5_models.dart';
 import 'package:paradise/phase5/phase5_store.dart';
 import 'package:paradise/pages/share_page.dart';
@@ -111,7 +115,7 @@ class _PropertiesPageState extends State<PropertiesPage> {
   Widget build(BuildContext context) {
     final visible = _visible;
     return Scaffold(
-      appBar: AppBar(title: const Text('فایل‌های ملکی')),
+      appBar: AppBar(title: Text('فایل‌های ملکی')),
       body: Column(
         children: [
           Padding(
@@ -200,12 +204,12 @@ class _PropertiesPageState extends State<PropertiesPage> {
                                   children: [
                                     CircleAvatar(
                                       backgroundColor:
-                                          ParadiseColors.primarySoft,
+                                          context.paradisePalette.primarySoft,
                                       child: Icon(
                                         file.type == 'land'
                                             ? Icons.landscape_outlined
                                             : Icons.home_outlined,
-                                        color: ParadiseColors.primary,
+                                        color: context.paradisePalette.primary,
                                       ),
                                     ),
                                     const SizedBox(width: ParadiseSpacing.md),
@@ -219,25 +223,24 @@ class _PropertiesPageState extends State<PropertiesPage> {
                                                 ? _typeLabels[file.type]!
                                                 : file.title,
                                             style:
-                                                ParadiseTypography.cardTitle,
+                                                ParadiseTypography.cardTitle(context.paradisePalette),
                                           ),
                                           Text(
                                             '${file.city} • ${_typeLabels[file.type]} • ${toFaDigits(file.code)}',
-                                            style: ParadiseTypography.caption,
+                                            style: ParadiseTypography.caption(context.paradisePalette),
                                           ),
                                           if (file.totalPriceRial != null)
                                             Text(
                                               formatTomanWithUnit(
                                                 file.totalPriceRial!,
                                               ),
-                                              style: ParadiseTypography
-                                                  .balanceSmall,
+                                              style: ParadiseTypography.balanceSmall(context.paradisePalette),
                                             ),
                                           if (file.purpose == 'rent' &&
                                               file.monthlyRentRial != null)
                                             Text(
                                               'اجاره ماهانه: ${formatTomanWithUnit(file.monthlyRentRial!)}',
-                                              style: ParadiseTypography.body,
+                                              style: ParadiseTypography.body(context.paradisePalette),
                                             ),
                                         ],
                                       ),
@@ -250,7 +253,7 @@ class _PropertiesPageState extends State<PropertiesPage> {
                                               : file.status == 'sold'
                                                   ? 'فروخته‌شده'
                                                   : 'اجاره‌داده‌شده',
-                                      style: ParadiseTypography.caption,
+                                      style: ParadiseTypography.caption(context.paradisePalette),
                                     ),
                                   ],
                                 ),
@@ -264,7 +267,7 @@ class _PropertiesPageState extends State<PropertiesPage> {
       ),
       floatingActionButton: FloatingActionButton(
         onPressed: () => _openForm(),
-        child: const Icon(Icons.add),
+        child: Icon(Icons.add),
       ),
     );
   }
@@ -627,9 +630,34 @@ class _PropertyFormPageState extends State<PropertyFormPage> {
             controller: _longitude,
             keyboardType: TextInputType.number,
           ),
-          const Text(
-            'موقعیت با وارد کردن مختصات ثبت می‌شود؛ نقشهٔ کامل در این نسخه نیست (D-023).',
-            style: ParadiseTypography.caption,
+          const SizedBox(height: ParadiseSpacing.sm),
+          // Tap-on-map picker (old R-041, R-085): opens the map and
+          // fills the two fields above with the picked point. The
+          // fields stay as the offline fallback — the map tiles
+          // need the internet (D-024).
+          OutlinedButton.icon(
+            icon: Icon(Icons.map_outlined),
+            label: const Text('انتخاب روی نقشه'),
+            onPressed: () async {
+              final picked = await Navigator.of(context).push<LatLng>(
+                MaterialPageRoute(
+                  builder: (_) => MapPickerPage(
+                    initialLatitude: _doubleField(_latitude),
+                    initialLongitude: _doubleField(_longitude),
+                  ),
+                ),
+              );
+              if (picked == null || !mounted) return;
+              setState(() {
+                _latitude.text = picked.latitude.toStringAsFixed(6);
+                _longitude.text = picked.longitude.toStringAsFixed(6);
+              });
+            },
+          ),
+          const SizedBox(height: ParadiseSpacing.sm),
+          Text(
+            'می‌توانید موقعیت را روی نقشه انتخاب کنید یا مختصات را دستی وارد کنید؛ بدون اینترنت، نقشه خالی می‌ماند و مختصات دستی کار می‌کند.',
+            style: ParadiseTypography.caption(context.paradisePalette),
           ),
           const SizedBox(height: ParadiseSpacing.md),
           const ParadiseSectionHeader(title: 'عکس‌ها'),
@@ -668,8 +696,8 @@ class _PropertyFormPageState extends State<PropertyFormPage> {
             ),
           TextButton.icon(
             onPressed: _pickPhotos,
-            icon: const Icon(Icons.add_photo_alternate_outlined),
-            label: const Text('افزودن عکس (JPEG / PNG / WebP)'),
+            icon: Icon(Icons.add_photo_alternate_outlined),
+            label: Text('افزودن عکس (JPEG / PNG / WebP)'),
           ),
           const ParadiseSectionHeader(title: 'مالک اصلی'),
           const SizedBox(height: ParadiseSpacing.sm),
@@ -732,7 +760,7 @@ class PropertyDetailPage extends StatelessWidget {
         ),
         actions: [
           IconButton(
-            icon: const Icon(Icons.share_outlined),
+            icon: Icon(Icons.share_outlined),
             tooltip: 'اشتراک‌گذاری',
             onPressed: () async {
               await Navigator.of(context).push(
@@ -743,7 +771,7 @@ class PropertyDetailPage extends StatelessWidget {
             },
           ),
           IconButton(
-            icon: const Icon(Icons.edit_outlined),
+            icon: Icon(Icons.edit_outlined),
             tooltip: 'ویرایش',
             onPressed: () async {
               final changed = await Navigator.of(context).push<bool>(
@@ -758,7 +786,7 @@ class PropertyDetailPage extends StatelessWidget {
             },
           ),
           IconButton(
-            icon: const Icon(Icons.delete_outline),
+            icon: Icon(Icons.delete_outline),
             tooltip: 'حذف',
             onPressed: () async {
               final confirmed = await confirmDelete(context, 'حذف فایل');
@@ -808,7 +836,7 @@ class PropertyDetailPage extends StatelessWidget {
               children: [
                 Text(
                   '${preview['city']}، ${preview['province']}',
-                  style: ParadiseTypography.title,
+                  style: ParadiseTypography.title(context.paradisePalette),
                 ),
                 const SizedBox(height: ParadiseSpacing.sm),
                 phase5InfoRow('نوع ملک', _typeLabels[file.type]!),
@@ -849,9 +877,9 @@ class PropertyDetailPage extends StatelessWidget {
             ),
           ),
           const SizedBox(height: ParadiseSpacing.sm),
-          const Text(
+          Text(
             'این نما همان چیزی است که مشتری می‌بیند؛ نام مالک، کد فایل، آدرس و مختصات در آن نیست.',
-            style: ParadiseTypography.caption,
+            style: ParadiseTypography.caption(context.paradisePalette),
           ),
         ],
       ),
