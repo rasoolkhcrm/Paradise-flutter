@@ -101,9 +101,7 @@ import '../sms/bank_detector.dart' hide isFaLocale;
 import '../sms/sms_models.dart';
 import '../sms/sms_parser.dart';
 import '../sms/sms_service.dart';
-import '../ui/paradise_format.dart';
-import '../ui/paradise_theme.dart';
-import '../ui/widgets/paradise_widgets.dart';
+import '../ui/paradise_ui.dart';
 import 'package:paradise/pages/reason_sheet.dart';
 import 'package:paradise/pages/settings_page.dart';
 import 'package:paradise/phase5/phase5_store.dart';
@@ -356,8 +354,10 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
       await _loadPendingReasons();
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('بررسی پیامک‌ها ناموفق بود')),
+        showParadiseSnackBar(
+          context,
+          'بررسی پیامک‌ها ناموفق بود',
+          isError: true,
         );
       }
     } finally {
@@ -746,18 +746,17 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
   void _openHistory(BankAccount account) {
     Navigator.of(context)
         .push(
-          MaterialPageRoute(
-            builder: (_) =>
-                AccountHistoryPage(account: account, locale: widget.locale),
-          ),
-        )
+      paradisePageRoute(
+        (_) => AccountHistoryPage(account: account, locale: widget.locale),
+      ),
+    )
         .then((_) async {
-          final accounts = await _ledger.loadAccounts();
-          if (mounted) {
-            setState(() => _accounts = accounts);
-          }
-          await _loadTransactions();
-        });
+      final accounts = await _ledger.loadAccounts();
+      if (mounted) {
+        setState(() => _accounts = accounts);
+      }
+      await _loadTransactions();
+    });
   }
 
   Widget _pagerDots() {
@@ -790,11 +789,11 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
             return GestureDetector(
               onTap: () => _pageController.animateToPage(
                 index,
-                duration: const Duration(milliseconds: 300),
-                curve: Curves.easeInOut,
+                duration: ParadiseMotion.standard,
+                curve: ParadiseMotion.easeInOut,
               ),
               child: AnimatedContainer(
-                duration: const Duration(milliseconds: 200),
+                duration: ParadiseMotion.fast,
                 width: active ? 24 : 8,
                 height: 8,
                 margin: const EdgeInsets.symmetric(
@@ -810,7 +809,8 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
             );
           }),
           const SizedBox(width: ParadiseSpacing.md),
-          Text(pageLabel, style: ParadiseTypography.label(context.paradisePalette)),
+          Text(pageLabel,
+              style: ParadiseTypography.label(context.paradisePalette)),
         ],
       ),
     );
@@ -876,20 +876,19 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
     return Directionality(
       textDirection: isFa ? TextDirection.rtl : TextDirection.ltr,
       child: Scaffold(
-        appBar: AppBar(
-          title: Text('حساب‌های بانکی'),
-          centerTitle: true,
+        appBar: ParadiseAppBar(
+          title: 'حساب‌های بانکی',
           actions: [
             // Bank SMS review queue (old R-166): the dedicated
             // review page, reached from here and from Assets.
-            IconButton(
-              icon: Icon(Icons.sms_outlined),
+            ParadiseIconButton(
+              icon: Icons.sms_outlined,
               tooltip: 'پیامک‌های بانکی',
               onPressed: () {
                 Navigator.of(context)
                     .push(
-                      MaterialPageRoute(
-                        builder: (_) => BankSmsPage(
+                      paradisePageRoute(
+                        (_) => BankSmsPage(
                           ledger: _ledger,
                           phase5Store: widget.phase5Store,
                         ),
@@ -899,13 +898,13 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
               },
             ),
             // Settings (R-014): PIN change lives there.
-            IconButton(
-              icon: Icon(Icons.settings_outlined),
+            ParadiseIconButton(
+              icon: Icons.settings_outlined,
               tooltip: 'تنظیمات',
               onPressed: () {
                 Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (_) => SettingsPage(store: widget.phase5Store),
+                  paradisePageRoute(
+                    (_) => SettingsPage(store: widget.phase5Store),
                   ),
                 );
               },
@@ -919,10 +918,15 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
 
   Widget _buildBody() {
     if (_loading) {
-      // Skeleton rows in place of a bare spinner.
-      return Padding(
-        padding: EdgeInsets.all(ParadiseSpacing.pagePadding),
-        child: ParadiseSkeletonList(),
+      // Skeleton mirroring the real layout (bank-card hero +
+      // transaction rows) instead of a bare spinner.
+      return ListView(
+        padding: const EdgeInsets.all(ParadiseSpacing.pagePadding),
+        children: const [
+          ParadiseSkeletonHero(),
+          SizedBox(height: ParadiseSpacing.cardGap),
+          ParadiseSkeletonList(itemCount: 4),
+        ],
       );
     }
     if (_accounts.isEmpty) {
@@ -945,26 +949,17 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
               icon: Icons.account_balance,
               title: 'حساب بانکی ثبت نشده است',
               // Accounts are found only in bank SMS (R-029, D-016):
-              // the button below scans the inbox now.
+              // the action below scans the inbox now.
               message: _sms.supportsSms
                   ? 'حساب‌ها فقط از راه پیامک بانکی شناسایی می‌شوند؛ دکمه «بررسی پیامک» زیر را بزنید تا پیامک‌های گوشی بررسی شوند.'
                   : 'خواندن پیامک در این دستگاه در دسترس نیست.',
+              actionLabel: _sms.supportsSms ? 'بررسی پیامک' : null,
+              onAction: _sms.supportsSms
+                  ? () {
+                      _refresh();
+                    }
+                  : null,
             ),
-            if (_sms.supportsSms) ...[
-              const SizedBox(height: ParadiseSpacing.lg),
-              Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: ParadiseSpacing.pagePadding,
-                ),
-                child: ParadisePrimaryButton(
-                  label: 'بررسی پیامک',
-                  icon: Icons.sms_outlined,
-                  onPressed: () {
-                    _refresh();
-                  },
-                ),
-              ),
-            ],
             if (_sms.supportsSms && !_permissionGranted) ...[
               const SizedBox(height: ParadiseSpacing.lg),
               Padding(
@@ -1009,21 +1004,19 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
       ],
       // The scan button (R-029): re-scans the inbox on demand.
       // Pull-to-refresh does the same thing; the button is the
-      // visible affordance, and the progress bar below is feedback
-      // while a scan runs, not an affordance.
+      // visible affordance, and its loading spinner is the
+      // feedback while a scan runs.
       if (_sms.supportsSms) ...[
         const SizedBox(height: ParadiseSpacing.md),
-        ParadisePrimaryButton(
+        ParadiseButton(
           label: 'بررسی پیامک',
           icon: Icons.sms_outlined,
+          loading: _scanning,
+          fullWidth: true,
           onPressed: () {
             _refresh();
           },
         ),
-      ],
-      if (_scanning) ...[
-        const SizedBox(height: ParadiseSpacing.md),
-        const LinearProgressIndicator(),
       ],
       if (_sms.supportsSms && !_permissionGranted) ...[
         const SizedBox(height: ParadiseSpacing.md),
@@ -1100,9 +1093,10 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
       // on this page. Hidden entirely when no report page is wired
       // in (see the header comment).
       if (widget.onMonthlyReport != null)
-        ParadisePrimaryButton(
+        ParadiseButton(
           label: 'گزارش ماهانه',
           icon: Icons.bar_chart_outlined,
+          fullWidth: true,
           onPressed: widget.onMonthlyReport!,
         ),
       const SizedBox(height: ParadiseSpacing.lg),
@@ -1157,11 +1151,16 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
             // reason / waiting-for-reason detail lines, and the
             // signed Toman amount (via ParadiseMoneyText). Tapping
             // the row opens the reason sheet.
-            return ParadiseTransactionRow(
-              doc: doc,
-              accountLabel: _accountLabel(accountsById[doc.accountId]),
-              locale: widget.locale,
-              onTap: () => _openReasonSheet(doc),
+            return ParadiseStaggeredEntrance(
+              // Capped so a long list never waits seconds for a
+              // row scrolled into view to appear.
+              index: rowIndex % 8,
+              child: ParadiseTransactionRow(
+                doc: doc,
+                accountLabel: _accountLabel(accountsById[doc.accountId]),
+                locale: widget.locale,
+                onTap: () => _openReasonSheet(doc),
+              ),
             );
           }
           return footer[index - header.length - rowCount];
