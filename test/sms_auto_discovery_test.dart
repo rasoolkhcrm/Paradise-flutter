@@ -30,6 +30,8 @@ import 'package:paradise/sms/sms_models.dart';
 import 'package:paradise/sms/sms_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'permission_channel_mock.dart';
+
 /// Fake SMS service: Android behaviour on the host, with a canned
 /// inbox. The sender is the gateway name, not the bank, exactly like
 /// the real messages.
@@ -130,6 +132,17 @@ void main() {
   });
 
   group('auto-start confirmation persists (R-030, D-017)', () {
+    setUp(() {
+      // The gate checks the notification and battery permissions
+      // through the real platform channel: mock it as granted, so
+      // only the auto-start confirmation decides the outcome.
+      // (The gate fails CLOSED since R-021, so an unmocked channel
+      // would block the gate even with auto-start confirmed.)
+      installPermissionMock();
+    });
+
+    tearDown(clearPermissionMock);
+
     testWidgets('a confirmed auto-start opens the app at once', (tester) async {
       SharedPreferences.setMockInitialValues(<String, Object>{
         autoStartConfirmedKey: true,
