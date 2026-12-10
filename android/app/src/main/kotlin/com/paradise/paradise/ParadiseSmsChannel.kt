@@ -64,6 +64,7 @@ object ParadiseSmsChannel {
             when (call.method) {
                 "readSmsInbox" -> readSmsInbox(
                     call.argument<Int>("limit") ?: 500,
+                    (call.argument<Number>("beforeDateMillis"))?.toLong(),
                     result
                 )
                 "startSmsListening" -> startSmsListening(result)
@@ -96,8 +97,21 @@ object ParadiseSmsChannel {
      * Returns a list of maps {sender, body, dateMillis}. Without the
      * READ_SMS permission the empty list is returned — the caller keeps
      * its own "permission needed" flow.
+     *
+     * [beforeDateMillis] pages the read (R-123): when given, only
+     * messages at or before that date are returned, so the Dart
+     * sweep can walk the whole inbox one page at a time. The bound
+     * is inclusive (<=) on purpose: a page boundary that cuts
+     * through messages sharing one millisecond must not lose the
+     * rest of them — the Dart side dedupes the re-read boundary
+     * rows. The argument is read as Number because the Dart codec
+     * encodes small ints as int32 and millis as int64.
      */
-    private fun readSmsInbox(limit: Int, result: MethodChannel.Result) {
+    private fun readSmsInbox(
+        limit: Int,
+        beforeDateMillis: Long?,
+        result: MethodChannel.Result,
+    ) {
         try {
             if (!hasPermission(android.Manifest.permission.READ_SMS)) {
                 result.success(emptyList<Map<String, Any>>())
@@ -109,6 +123,16 @@ object ParadiseSmsChannel {
                     return
                 }
             val rows = mutableListOf<Map<String, Any>>()
+            val selection = if (beforeDateMillis != null) {
+                "${Telephony.Sms.DATE} <= ?"
+            } else {
+                null
+            }
+            val selectionArgs = if (beforeDateMillis != null) {
+                arrayOf(beforeDateMillis.toString())
+            } else {
+                null
+            }
             context.contentResolver.query(
                 Telephony.Sms.Inbox.CONTENT_URI,
                 arrayOf(
@@ -116,8 +140,8 @@ object ParadiseSmsChannel {
                     Telephony.Sms.BODY,
                     Telephony.Sms.DATE
                 ),
-                null,
-                null,
+                selection,
+                selectionArgs,
                 "${Telephony.Sms.DATE} DESC"
             )?.use { cursor ->
                 val senderIndex = cursor.getColumnIndex(Telephony.Sms.ADDRESS)
