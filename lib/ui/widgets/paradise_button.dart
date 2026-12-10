@@ -186,23 +186,8 @@ class ParadiseIconButton extends StatelessWidget {
   }
 }
 
-/// A direction-aware "forward" chevron: points left in RTL and
-/// right in LTR. Plain `Icons.chevron_left` is NOT auto-mirrored,
-/// so it points the wrong way when the locale leaves RTL (see
-/// docs/UI_AUDIT.md). Use this instead of a raw chevron icon.
-class ParadiseForwardChevron extends StatelessWidget {
-  const ParadiseForwardChevron({super.key, this.size, this.color});
-
-  final double? size;
-  final Color? color;
-
-  @override
-  Widget build(BuildContext context) {
-    final isRtl = Directionality.of(context) == TextDirection.rtl;
-    return Icon(
-      isRtl ? Icons.chevron_left : Icons.chevron_right,
-      size: size ?? ParadiseIconSizes.lg,
-      color: color ?? context.paradisePalette.textTertiary,
-    );
-  }
-}
+/// No forward chevron exists in this design system any more
+/// (R-249, D-048): the owner disliked the arrow/triangle mark next
+/// to tabs and rows, so it was removed from the whole app.
+/// Tappable cards need no arrow affordance — the card itself is
+/// the affordance. Do not reintroduce a chevron icon anywhere.
