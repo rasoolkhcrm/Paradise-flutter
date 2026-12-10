@@ -34,9 +34,8 @@ bool dueAlertDue(Obligation obligation, int nowMillis) {
     return false;
   }
   if (obligation.dueDateMillis < nowMillis) return true;
-  final days = obligation.kind == 'cheque'
-      ? chequeAlertDays
-      : obligationDueSoonDays;
+  final days =
+      obligation.kind == 'cheque' ? chequeAlertDays : obligationDueSoonDays;
   return obligation.dueWithin(days, nowMillis);
 }
 
@@ -45,18 +44,36 @@ List<Obligation> dueAlertCandidates(
   List<Obligation> obligations,
   int nowMillis,
 ) {
-  final candidates = obligations
-      .where((o) => dueAlertDue(o, nowMillis))
-      .toList();
+  final candidates =
+      obligations.where((o) => dueAlertDue(o, nowMillis)).toList();
   candidates.sort((a, b) => a.dueDateMillis.compareTo(b.dueDateMillis));
   return candidates;
 }
 
+/// Due reminders (old R-167): not done and due now or earlier.
+/// A reminder due in the future is not due yet.
+int dueReminderCount(List<Reminder> reminders, int nowMillis) {
+  return reminders.where((r) => !r.done && r.dueDateMillis <= nowMillis).length;
+}
+
+/// Bell badge total (old R-167, old R-104): obligation alerts
+/// plus due reminders. The bell counts everything that needs the
+/// owner's attention, not obligations alone.
+int dueBadgeCount(
+  List<Obligation> obligations,
+  List<Reminder> reminders,
+  int nowMillis,
+) {
+  return dueAlertCandidates(obligations, nowMillis).length +
+      dueReminderCount(reminders, nowMillis);
+}
+
 /// Checks dues and notifies once per obligation per day.
 class DueAlertService {
-  DueAlertService({SharedPreferences? prefs, ParadiseNotifications? notifications})
-    : _prefs = prefs,
-      _notifications = notifications ?? ParadiseNotifications.instance {
+  DueAlertService(
+      {SharedPreferences? prefs, ParadiseNotifications? notifications})
+      : _prefs = prefs,
+        _notifications = notifications ?? ParadiseNotifications.instance {
     _load();
   }
 
@@ -65,8 +82,7 @@ class DueAlertService {
 
   static DueAlertService? _instance;
 
-  static DueAlertService get instance =>
-      _instance ??= DueAlertService();
+  static DueAlertService get instance => _instance ??= DueAlertService();
 
   static Future<void> init() async {
     final prefs = await SharedPreferences.getInstance();
@@ -125,9 +141,7 @@ class DueAlertService {
       final now = nowMillis ?? DateTime.now().millisecondsSinceEpoch;
       final candidates = dueAlertCandidates(obligations, now);
       final today = _dayKey(now);
-      final fresh = candidates
-          .where((o) => _notified[o.id] != today)
-          .toList();
+      final fresh = candidates.where((o) => _notified[o.id] != today).toList();
       if (fresh.isEmpty) return 0;
       await _notifications.showDueAlert(
         count: fresh.length,
