@@ -90,6 +90,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:paradise/notifications/paradise_notifications.dart';
+import 'package:paradise/notifications/service_notification_refresher.dart';
 import 'package:paradise/sync/persistent_outbox.dart';
 import 'package:paradise/sync/sync_payloads.dart';
 import 'package:paradise/sync/sync_scheduler.dart';
@@ -231,6 +232,15 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
       setState(() {
         _pendingReasons = pending;
       });
+      // The persistent notification shows this same count as
+      // "N تراکنش جدید" (R-244): refresh it whenever the queue
+      // changes, so the lock-screen text is never stale.
+      // Fire-and-forget: the refresher never throws.
+      unawaited(
+        ServiceNotificationRefresher().refresh(
+          newTransactionCount: pending.length,
+        ),
+      );
     } catch (_) {
       // No banner; the rows still show "waiting for reason".
     }
