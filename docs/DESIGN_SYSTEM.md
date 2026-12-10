@@ -1,0 +1,243 @@
+# Paradise Design System
+
+The authoritative design system for Paradise-Flutter. One import
+covers it: `package:paradise/ui/paradise_ui.dart`. The audit that
+motivated it is `docs/UI_AUDIT.md`. Brand: deep emerald + antique
+gold on warm stone neutrals (R-207). **There is no blue anywhere**
+except the per-bank brand gradients, which stay exactly as they
+are. Persian-first RTL, Dastkhat font, money in Rial stored and
+Toman displayed truncated toward zero.
+
+## Tokens
+
+### Colours — `lib/ui/paradise_theme.dart`
+
+`ParadiseColors` holds the theme-independent constants (brand,
+hero gradient, bank gradients); `ParadisePalette` holds the
+theme-dependent set. Widgets read the current palette through
+`context.paradisePalette` — never hard-code a colour in a page.
+
+| Token | Light | Dark | Use |
+|---|---|---|---|
+| background / surface / surfaceRaised | `#F3F1EA` / `#FAF9F4` / `#FFFFFF` | `#0C110D` / `#141A15` / `#1B231C` | Canvas, cards, raised cards |
+| surface2 / surface3 | `#EBE8DD` / `#DCD8C8` | `#1B231C` / `#29312A` | Skeleton fill, drag handle |
+| border (10% ink) / borderStrong | `#1A18201B` / `#6B7263` | `#1AE9F0E9` / `#8E9C8A` | Hairline, strong border |
+| textHeading / text / textSecondary / textTertiary | `#141B16` / `#232B26` / `#4F5A4C` / `#525E4C` | `#F1F5EE` / `#E4EAE0` / `#A7B5A1` / `#93A48E` | Headings, body, secondary, captions |
+| primary / primaryHover / onPrimary / primarySoft | `#0A5C40` / `#0C6E4C` / white / `#D9EADF` | `#79D2AC` / `#8FDCBB` / `#052A1E` / `#17382A` | Primary actions |
+| brandDeep / brandGold | `#052A1E` / `#D9A93C` | same | Avatar circle (deep text on gold) |
+| heroFrom / heroTo | `#0D6E4B` / `#032A1D` | same | Hero gradient, both themes |
+| gold / goldSoft | `#7A5F0E` / `#F1E7CB` | `#E2BA55` / `#2C2717` | Highlights, brand moments only |
+| success / danger / warning / info (+ soft, + on-) | `#22713F` / `#B3372C` / `#85600A` / `#0E6B7A` | `#8CCFA5` / `#F0A794` / `#E3C87E` / `#8FC9D4` | Financial direction, FIXED |
+
+Financial direction is fixed app-wide and no page may re-map
+it: money in / received = success green, money out / owed /
+overdue = danger red, pending = warning amber, info = deep teal
+(never blue).
+
+**Token change in this system (2026-12-10):** light `gold`
+`#9A7B14` → `#7A5F0E`. The old value measured 3.82:1 on surface
+and 3.26:1 on goldSoft — it failed WCAG AA for normal text.
+The new value keeps the same antique-gold hue with a darker
+value: 5.74:1 on surface, 4.91:1 on goldSoft, 5.35:1 on
+background. Dark gold `#E2BA55` (9.58:1) is unchanged. No other
+token changed: every other token already passed AA (see
+"Contrast" below). The light gold was unused in `lib/` at the
+time, so no screen changed colour.
+
+Two more contrast fixes, both in shared widgets, not tokens:
+bank-card secondary text (holder name, masked number) is now
+pure white instead of white 70% — white 70% measured 3.26–
+3.96:1 on the gradient stops, pure white is 4.99:1 even on the
+lightest stop (Saman). `ParadiseMoneyText` now derives its sign
+and colour from the truncated Toman value: a sub-Toman negative
+(e.g. −5 Rial) shows plain "۰" with no sign, matching
+`formatToman`, instead of "−۰".
+
+### Typography — `ParadiseTypography` (in `paradise_theme.dart`)
+
+Dastkhat, no letter spacing, line heights per
+`docs/PERSIAN_RTL.md` (body ~1.6).
+
+| Style | Size | Weight | Line height | Use |
+|---|---|---|---|---|
+| display | 28 | 700 | 1.3 | Hero numbers, page titles |
+| title | 20 | 700 | 1.4 | Section titles, app bar |
+| heading | 18 | 700 | 1.4 | Page headings |
+| cardTitle | 17 | 700 | 1.5 | Card titles, row titles |
+| body | 15 | 400 | 1.6 | Body text |
+| label | 13 | 600 | 1.5 | Labels, buttons, tags |
+| caption | 12 | 400 | 1.5 | Captions, dates, subtitles |
+| money | 20 | 800 | 1.3 | Signed transaction amounts |
+| moneyLarge | 24 | 800 | 1.3 | Hero balances |
+
+`balanceLarge` / `balanceSmall` are kept as aliases of
+`moneyLarge` / `money` for existing code. Every style takes the
+palette: `ParadiseTypography.body(context.paradisePalette)`.
+
+### Spacing, radii, elevation, borders, icons — `lib/ui/paradise_tokens.dart`
+
+- Spacing (`ParadiseSpacing`): `xs 4`, `sm 8`, `md 12`, `lg 16`,
+  `xl 24`, `xxl 32`; `pagePadding 16`, `cardGap 12`,
+  `hairline 2`. Use these, never literal numbers.
+- Radii (`ParadiseRadii`): `card 14`, `small 8`, `full 999`
+  (pills). Dialogs and sheets use `card` too — the framework
+  default (28) is wrong here.
+- Elevation (`ParadiseElevation`): `none`, `soft` (default card:
+  one low emerald-tinted layer), `medium` (raised card), `strong`
+  (dialogs/sheets), `hero` (gradient cards). Cards keep the
+  hairline border; the shadow only lifts them so they stop
+  looking flat on the warm-stone background.
+- Borders (`ParadiseBorders`): `hairline 1`, `strong 2`, plus
+  `hairlineSide` / `strongSide` / `primarySide` helpers that take
+  the colour from the palette.
+- Icon sizes (`ParadiseIconSizes`): `sm 16`, `md 20`, `lg 24`,
+  `xl 48` (empty-state artwork).
+- Touch targets (`ParadiseTargets.min`): 48 dp. Every tappable
+  control is at least 48 × 48.
+
+### Motion — `ParadiseMotion` (in `paradise_tokens.dart`)
+
+`instant 150 ms`, `fast 200 ms`, `standard 250 ms`,
+`slow 400 ms`, `maxEntrance 500 ms`, `staggerStep 40 ms`;
+curves `easeOut` (entrances), `easeInOut` (state changes),
+`press` (press feedback). No animation in the app runs longer
+than 500 ms. Every motion helper respects
+`MediaQuery.disableAnimations`.
+
+## Components — `lib/ui/widgets/`, one file per component
+
+Import from `package:paradise/ui/widgets/paradise_widgets.dart`
+(the barrel, kept for existing pages) or from
+`package:paradise/ui/paradise_ui.dart` (everything).
+
+| Widget | File | Constructor (key parameters) |
+|---|---|---|
+| `ParadiseButton` | paradise_button.dart | `ParadiseButton({label, onPressed, variant, icon, loading, fullWidth, semanticLabel})` — variants `primary` / `secondary` / `danger`; null `onPressed` disables; `loading` shows a spinner and ignores taps. `ParadiseTextButton({label, onPressed, danger})`. `ParadiseIconButton({icon, onPressed, tooltip, semanticLabel, color})` — 48 dp, labelled. `ParadiseForwardChevron({size, color})` — direction-aware chevron (left in RTL, right in LTR). |
+| `ParadiseCard` | paradise_card.dart | `ParadiseCard({child, padding, onTap, elevation})` — standard shell, soft shadow. `ParadiseGradientCard({child, colors, padding, onTap})` — gradient shell. `ParadiseHeroCard({child, padding, onTap})` — brand hero gradient. `ParadiseBankCard({account, locale, onTap, onRefresh})` — per-bank gradient, masked numbers, eye toggle. |
+| `ParadiseTextField` | paradise_text_field.dart | `ParadiseTextField({controller, label, hint, errorText, keyboardType, obscureText, readOnly, maxLines, prefixIcon, suffixIcon, onChanged, onSubmitted, normalizeDigits, inputFormatters, semanticLabel, enabled})` — 14 px radius, 2 dp primary focus border. `normalizeDigits` converts Persian/Arabic-Indic digits to Latin as typed (`ParadiseDigitInputFormatter`, `paradiseDigitsToLatin`). |
+| `ParadiseSearchField` | paradise_search_field.dart | `ParadiseSearchField({controller, hint, onChanged, onSubmitted, semanticLabel})` — search icon + clear button (appears only with text). |
+| `ParadiseChip` / `ParadiseTag` | paradise_chip.dart | `ParadiseChip({label, selected, onSelected, icon})` — selected = primary soft fill + 2 dp primary border + check icon (never colour alone). `ParadiseTag({label, role, icon})` — roles `primary` / `success` / `danger` / `warning` / `info` / `gold`, text on its soft fill. |
+| `ParadiseSectionHeader` | paradise_section_header.dart | `ParadiseSectionHeader({title, subtitle, actionLabel, onAction})` — title + optional trailing text-button action. |
+| `ParadiseEmptyState` | paradise_empty_state.dart | `ParadiseEmptyState({icon, title, message, actionLabel, onAction})` — icon + one line + one action. |
+| `ParadiseErrorState` | paradise_error_state.dart | `ParadiseErrorState({message, title, retryLabel, onRetry})` — danger icon + message + retry button. |
+| `ParadiseSkeletonList` / `ParadiseSkeletonCard` / `ParadiseSkeletonHero` / `ParadiseSkeletonBox` | paradise_skeleton.dart | `ParadiseSkeletonList({itemCount})` (default 4 rows mirroring the transaction row), `ParadiseSkeletonCard()`, `ParadiseSkeletonHero()` (mirrors the hero card), `ParadiseSkeletonBox({width, height, borderRadius})`. Shimmer placeholders that mirror the real layout. |
+| `ParadiseMoneyText` / `ParadiseBalanceText` | paradise_money_text.dart | `ParadiseMoneyText({amountRial, style, showSign, withUnit})` — signed, explicit +/−, direction colour. `ParadiseBalanceText({amountRial, style})` — unsigned with unit. Both use `formatToman` (Rial → Toman, truncated toward zero). |
+| `ParadiseBadge` | paradise_badge.dart | `ParadiseBadge({count, dot, showZero, semanticLabel})` — hidden at 0, caps at "۹۹+". |
+| `ParadiseAppBar` | paradise_app_bar.dart | `ParadiseAppBar({title, actions, leading, centerTitle, bottom})` — centred title, no elevation. |
+| `ParadiseBottomNav` | paradise_bottom_nav.dart | `ParadiseBottomNav({items, currentIndex, onTap})` — exactly 5 `ParadiseBottomNavItem({label, icon, activeIcon, semanticLabel, badgeCount})`, 48 dp targets, labels always shown. |
+| `ParadiseSheet` / `showParadiseSheet` | paradise_sheet.dart | `showParadiseSheet<T>({context, child, title, isDismissible, enableDrag})` — rounded top, drag handle, scrollable body. |
+| `ParadiseDialog` / `showParadiseDialog` / `showParadiseConfirmDialog` | paradise_dialog.dart | `showParadiseConfirmDialog({context, title, message, confirmLabel, cancelLabel, destructive})` returns `bool?`. `ParadiseDialog({title, content, actions, icon})` — 14 px radius. |
+| `showParadiseSnackBar` | paradise_snackbar.dart | `showParadiseSnackBar(context, message, {actionLabel, onAction, isError, duration})` — floating, 14 px radius, danger styling when `isError`. |
+| `ParadiseTransactionRow` | paradise_transaction_row.dart | `ParadiseTransactionRow({doc, accountLabel, locale, onTap})` — direction icon, Jalali date, detail lines, signed amount; direction by icon + text, never colour alone. |
+| `ParadiseStatChip` | paradise_stat_chip.dart | `ParadiseStatChip({label, value, icon, isMoney, danger, success})` — label + value pill, direction colour role. |
+| `ParadiseBanner` / `ParadisePrimaryButton` | paradise_widgets.dart | Kept for existing pages. `ParadiseBanner({message, actionLabel, onAction, isWarning})`. `ParadisePrimaryButton({label, icon, onPressed})` now delegates to `ParadiseButton` (full width, primary). New code uses `ParadiseButton` directly. |
+
+## Motion — `lib/ui/paradise_motion.dart`
+
+- `paradiseAnimationsEnabled(context)` — false when
+  `MediaQuery.disableAnimations` is set.
+- `paradisePageRoute<T>(builder)` — standard page transition:
+  fade + slide, RTL-aware (new page enters from the left in RTL,
+  from the right in LTR), 250 ms. Use it for every `push`
+  instead of a bare `MaterialPageRoute`.
+- `ParadiseStaggeredEntrance({index, child})` — list entrance:
+  fade + small rise, delayed `index × 40 ms`.
+- `ParadisePressScale({child, onTap, scale})` — 0.97 press
+  scale + light haptic on Android (guarded; any failure is
+  ignored). Used inside `ParadiseCard` taps.
+- `ParadiseCountUpMoney({amountRial, style, loading, withUnit})`
+  — counts the displayed Toman value to the new amount over
+  400 ms. Never animates while `loading` is true; shows the final
+  value immediately when animations are disabled.
+- `ParadiseShimmer({child})` — soft light sweep for skeletons;
+  static when animations are disabled.
+- `ParadiseAnimatedContainer({child, color, borderColor,
+  borderRadius, padding, shadows, duration, onTap})` — theme-aware
+  container whose colour/border/shadow animate on theme change
+  instead of snapping.
+
+## Rules for adding a new screen
+
+1. Import `package:paradise/ui/paradise_ui.dart` (or the
+   component file). Never import `material.dart` colours
+   (`Colors.red`, `Colors.green`, `Colors.white70`) for UI
+   meaning — use the palette.
+2. Layout with `EdgeInsetsDirectional`, `AlignmentDirectional`,
+   `TextAlign.start`, `CrossAxisAlignment.start`. Numbers, money,
+   code and phone numbers go in `Directionality(ltr)`.
+3. Mirror directional icons only: use `ParadiseForwardChevron`
+   for "forward", the framework back button for "back". Never
+   mirror logos, checkmarks, clocks or numbers. `Icons.chevron_left`
+   is NOT auto-mirrored — do not use it raw.
+4. Text: use `ParadiseTypography`, never a literal `fontSize`.
+   No letter spacing. Persian digits via `formatToman` /
+   `toFaDigits`; inputs accept Persian digits and convert with
+   `normalizeDigits: true` where the value is numeric.
+5. Money: always `ParadiseMoneyText` / `ParadiseBalanceText` /
+   `ParadiseCountUpMoney`. Never format money by hand, never
+   round, never feed a display value back into a calculation.
+6. Loading: a skeleton that mirrors the layout
+   (`ParadiseSkeletonList` / `ParadiseSkeletonCard` /
+   `ParadiseSkeletonHero`), never a bare
+   `CircularProgressIndicator` as the whole screen. Errors get
+   `ParadiseErrorState` with retry; empty lists get
+   `ParadiseEmptyState` with one action.
+7. Navigation: `paradisePageRoute` for pushes; dialogs via
+   `showParadiseDialog` / `showParadiseConfirmDialog`; sheets
+   via `showParadiseSheet`; messages via `showParadiseSnackBar`.
+8. Touch targets ≥ 48 dp; every icon-only button gets a
+   `tooltip` and a semantic label (`ParadiseIconButton` does
+   this); every image/icon-only control gets a `Semantics` label.
+9. Direction colours are fixed: in = success, out = danger,
+   pending = warning. Do not invent a new meaning for a colour.
+10. New component? Add one file under `lib/ui/widgets/`, export
+    it from `paradise_widgets.dart`, add a widget test in
+    `test/`, and document it in the table above.
+
+## Contrast (measured, WCAG AA ≥ 4.5:1 normal text)
+
+Computed from the token hex values with the WCAG relative-
+luminance formula (script `/tmp/contrast.py`; the same ratios
+are locked in `test/paradise_tokens_test.dart`).
+
+| Pair | Light | Dark |
+|---|---|---|
+| Body on surface | 13.79:1 | 14.43:1 |
+| Heading on surface | 16.63:1 | 16.02:1 |
+| Secondary / tertiary on surface | 6.87 / 6.50:1 | 8.22 / 6.68:1 |
+| Primary on surface; white on primary | 7.61 / 8.02:1 | 9.78 / 8.57:1 |
+| Success / danger / warning / info on surface | 5.69 / 5.69 / 5.42 / 5.85:1 | 9.75 / 8.97 / 10.80 / 9.65:1 |
+| Direction text on its soft fill | 4.72–4.83:1 | 7.86–8.99:1 |
+| Gold on surface / on goldSoft | **5.74 / 4.91:1** (fixed, was 3.82 / 3.26:1) | 9.58 / 8.08:1 |
+| White on every bank-gradient stop | 4.99–19.30:1 (lightest: Saman from-stop) | same (gradients are theme-independent) |
+| White on hero gradient | 6.27 / 15.52:1 | same |
+| Brand deep `#052A1E` on brand gold `#D9A93C` (avatar) | 7.14:1 | same |
+
+The hairline border measures 1.22:1 — it is decorative only
+(border, not text) and is fine. White on brand gold (2.17:1)
+is never used for text; the avatar uses brand-deep text on the
+gold circle (7.14:1).
+
+## Before/after per screen
+
+Template for the screen-redesign agents. One row per screen;
+fill in only screens you actually changed, with the file and
+what moved to the design system. Do not invent entries.
+
+| Screen (file) | Before | After | Notes |
+|---|---|---|---|
+| Permission gate (`lib/permissions/permission_gate.dart`) | Bare `CircularProgressIndicator` while checking; plain `ListTile` steps with hard-coded `fontSize: 20` title; two `FilledButton`s at the end of a scrolling column | Skeleton (`ParadiseSkeletonCard` + `ParadiseSkeletonList`) while checking; gold-shield brand mark, `ParadiseTypography` title/body, emerald progress bar, one step at a time (granted = green check, current = numbered disc on a soft-emerald `ParadiseAnimatedContainer`, later = muted), staggered step entrances, `ParadiseButton` primary pinned at the bottom + secondary auto-start confirm | Same 4 steps in the same order, same Persian strings, same callbacks and persistence; no new strings. The pinned button keeps the primary action thumb-reachable on a short phone. |
+| PIN lock (`lib/auth/pin_lock.dart`) | Bare spinner while checking; raw `TextField` with hard-coded `fontSize: 24` / `letterSpacing: 8`; error as red `Text` (`Colors.red`); lockout countdown as plain text; `FilledButton` with an inline spinner | Skeleton mirroring the PIN layout while checking; `ParadiseTextField` (obscure, numeric, `normalizeDigits`, 8-digit limit) with the error as its `errorText`; on-screen numeric keypad (64 dp keys, `ParadisePressScale`, types into the same controllers as the fields); lockout countdown as a warning `ParadiseTag`; gold lock brand mark; `ParadiseButton` with `loading`, pinned at the bottom | Same setup/unlock/lockout flow, same strings, same 5-attempt lockout; the keypad targets the last-edited field in setup. No test changes needed — the fields are still `TextField`s underneath. |
+| Dashboard (`lib/pages/dashboard_page.dart`) | Bare `ParadiseSkeletonList` as the whole loading screen; hero built by hand (`Colors.white70` captions — failed AA — and `fontSize: 28/14` literals); red badge built by hand (`Colors.red`); three `OutlinedButton.icon` quick actions; hand-built activity rows; plain-text empty cards; `AlertDialog` + `FilledButton` for a new reminder; `MaterialPageRoute` | Loading mirrors the layout (`ParadiseSkeletonHero` + card + list); `ParadiseHeroCard` with `ParadiseCountUpMoney` (400 ms, never while loading) and pure-white captions; `ParadiseBadge` + `ParadiseIconButton` for the bell; three thumb-sized quick-action tiles (`ParadiseCard`, icon + label); accounts as staggered `ParadiseCard`s with `ParadiseBalanceText` + `ParadiseForwardChevron`; recent activity as `ParadiseTransactionRow`s with the bank + last-4 label; `ParadiseEmptyState`s; reminder dialog via `showParadiseDialog` + `ParadiseDialog` + `ParadiseTextField`; `paradisePageRoute` | Same sections, strings, callbacks and data; hero chips now count up too (BalanceText forces the body text colour, so it cannot sit on the gradient — noted in code). The old activity rows showed no reason lines; the shared row adds the bank/reason lines, as on Bank Accounts. |
+| Bank accounts (`lib/pages/bank_accounts_page.dart`) | Loading was only `ParadiseSkeletonList`; scan button was `ParadisePrimaryButton` with a separate `LinearProgressIndicator`; `AppBar` + raw `IconButton`s; `MaterialPageRoute`s; `ScaffoldMessenger` snackbar; pager dots with literal 200/300 ms durations | Loading mirrors the layout (`ParadiseSkeletonHero` + list); empty state carries the one action (`بررسی پیامک`, same label/callback — still exactly one on the page); scan button is a `ParadiseButton` whose `loading` spinner replaces the progress bar; `ParadiseAppBar` + `ParadiseIconButton`s; `paradisePageRoute`; `showParadiseSnackBar(isError: true)`; dot timings from `ParadiseMotion`; transaction rows staggered (delay capped at 8 steps) | Same pager, dots, banners, flows and strings. `ParadiseBankCard` itself is unchanged. |
+| Account history (`lib/pages/account_history_page.dart`) | No loading state — the empty state flashed while history loaded; load error was a `ParadiseBanner` above the empty state; raw `showModalBottomSheet` + `TextField`s for editing; `ScaffoldMessenger` snackbars; raw `IconButton` copy buttons and edit button; balance via `Text(formatTomanWithUnit(...))` | Skeleton (hero + list) while loading; load error is a `ParadiseErrorState` with retry; edit sheet via `showParadiseSheet` with `ParadiseTextField`s (Persian digits normalised on number fields, LTR Sheba field); `showParadiseSnackBar`; `ParadiseIconButton`s; `ParadiseBalanceText` for the balance; header/details/rows staggered (delay capped) | Same history, details, edit fields, save logic and strings; the balance is still never editable. |
+| Bank SMS review (`lib/pages/bank_sms_page.dart`) | Loading was a centred `ParadiseSkeletonList`; plain `AppBar` + `TabBar`; day header was a title + a single caption line (`ورودی X • خروجی Y`); rows unanimated | Loading mirrors the grouped list (card + rows); `ParadiseAppBar` with palette-coloured `TabBar`; day header uses `ParadiseTypography.heading` plus in/out `ParadiseStatChip`s (green in, red out, money style); rows staggered (delay capped) | Same 3 tabs, same counts, same Jalali-day grouping and per-day sums, same reason-sheet flow. The in/out words and values are unchanged, only laid out as chips. |
+| Home shell (`lib/pages/home_shell.dart`) | Framework `BottomNavigationBar`, instant tab switches, no badge | `ParadiseBottomNav` (5 tabs, same order/labels), 250 ms fade on tab change over one persistent `IndexedStack` (tabs keep state), due-alert count badge on the Obligations tab | `lib/main.dart` needed no change — `HomeShell` was already wired. Badge reuses the dashboard's `dueAlertCandidates` count. |
+| People (`lib/pages/people_page.dart`) | `AppBar` + bare `ParadiseSkeletonList` in a `Center`, empty state with no action, raw `AlertDialog` form, bare `IconButton`s, FAB with no tooltip | `ParadiseAppBar`, padded skeleton list, empty state with a `شخص جدید` action, add/edit as a `showParadiseSheet` with `ParadiseTextField`s (phone normalises digits), `ParadiseIconButton`s with tooltips, staggered rows (capped at 8), FAB with tooltip | All strings, fields and callbacks unchanged. |
+| Personal assets (`lib/pages/assets_page.dart`) | `AppBar`, bare skeleton, total as a plain `phase5InfoRow` in a card, raw `chevron_left` icons, raw `AlertDialog` form, raw `SnackBar`s, empty assets as a plain card text | `ParadiseAppBar` with labelled refresh action, hero/skeleton loading, `ParadiseHeroCard` total with `ParadiseCountUpMoney` (never animated while loading) + live-price source/time line, `ParadiseForwardChevron`, edit as a `showParadiseSheet` (quantity-change reason field now appears live as the amount is typed), `showParadiseSnackBar` errors, `ParadiseEmptyState` with a `دارایی جدید` action, staggered rows/cards (capped at 8), `ParadiseBalanceText` values, labelled edit/delete buttons, `paradisePageRoute` pushes | The quantity-change reason field previously only re-appeared when a dropdown changed; it now appears as soon as the amount differs. Same labels, same validation, same delete-reason flow. |
+| Settings (`lib/pages/settings_page.dart`) | `AppBar`, `EdgeInsets.all(24)` + literal `SizedBox(24/16/8)`, `RadioListTile` theme rows, `FilledButton` with an inline spinner, raw `TextField` PIN fields with `TextStyle(fontSize: 20)`, plain `ListTile` photo-cleanup row, raw `MaterialPageRoute` | `ParadiseAppBar`, token spacing throughout, theme as three `ParadiseChip`s (system/light/dark), info rows grouped in `ParadiseCard`s, photo cleanup as a tappable card with `ParadiseForwardChevron`, PIN fields styled with `ParadiseTypography.moneyLarge` + token radius (letter spacing kept — PINs are Latin digits only), `ParadiseButton` with `loading`, `paradisePageRoute` | PIN-change widget tests still pass unchanged (`FilledButton` finder still matches `ParadiseButton`). |
+| More + Trash (`lib/pages/more_page.dart`) | `AppBar`, menu rows built by a helper with raw `chevron_left`, `MaterialPageRoute` pushes, trash restore as a raw `FilledButton` + raw `SnackBar`, empty trash as a bare column | `ParadiseAppBar`, staggered menu cards with `ParadiseForwardChevron` and `paradisePageRoute`, trash restore as `ParadiseButton` with `showParadiseSnackBar` (error styling when restore fails), skeleton list while loading | Same five entries, same order, same trash behaviour. |
+| Photo cleanup (`lib/pages/photo_cleanup_page.dart`) | `AppBar`, bare skeleton, summary as a plain card, orphan names as plain caption text, raw `AlertDialog` confirm, `ParadisePrimaryButton` delete | `ParadiseAppBar`, hero/skeleton loading, `ParadiseHeroCard` dry-run preview (orphan count as the primary number + total files + size), orphan file names as staggered cards (capped at 8), two-step confirm via `showParadiseConfirmDialog` (destructive), delete as a danger `ParadiseButton` with `loading` | Same dry-run-first flow, same result strings. |
+| Reason sheet (`lib/pages/reason_sheet.dart`) | Raw `showModalBottomSheet` + `AlertDialog` pickers, raw `TextField`, `ActionChip`/`FilterChip`, `OutlinedButton`s, raw `SnackBar`s | `showParadiseSheet` (titled, drag handle, token radius), `ParadiseTextField` (200-char limit kept via formatter), top reasons + own-transfer as `ParadiseChip`s, link actions as secondary `ParadiseButton`s, save as primary `ParadiseButton`, reject/cancel as `ParadiseTextButton`s, pickers as `ParadiseDialog`s, `showParadiseSnackBar` errors | Same return contract, same link/reject logic. |
+| Shared helpers (`lib/pages/phase5_helpers.dart`) | `phase5Field` raw `TextField` (8 px radius), `askDeleteReason` raw `AlertDialog`, `phase5InfoRow` fixed 110 px label, photo loading as a bare spinner, viewer as pure black/white | `phase5Field` delegates to `ParadiseTextField`, `askDeleteReason` is a `ParadiseDialog` (500-char limit kept via formatter), `phase5InfoRow` uses flex instead of a fixed width, photo loading is a `ParadiseSkeletonBox`, viewer uses the brand-deep token with white token-styled title | `confirmDelete` / `readTomanField` were already converted to Paradise components before this pass; they were left as-is. |
+| Motion (`lib/ui/paradise_motion.dart`) | `ParadiseStaggeredEntrance` used an uncancelled `Future.delayed`, leaving a pending timer if the tree was disposed early (failed the home-shell widget test) | The delay is a `Timer` cancelled in `dispose`; behaviour in the app is unchanged | Design-system bug fix, not a screen change. |
