@@ -69,7 +69,9 @@ void main() {
     await tester.pump();
     expect(find.text('۱,۰۰۰,۰۰۰ تومان'), findsOneWidget);
     expect(find.text('آفلاین'), findsOneWidget);
-    expect(find.textContaining('آخرین قیمت شناخته‌شده'), findsOneWidget);
+    // R-271: a stale price is never shown without its time — the
+    // caption names the last known rate and its fetch time.
+    expect(find.textContaining('آخرین نرخ'), findsOneWidget);
   });
 
   testWidgets('no prices and no history shows the empty state',
