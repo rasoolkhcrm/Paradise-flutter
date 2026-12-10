@@ -420,4 +420,15 @@ void main() {
       expect(badges.map((b) => b.count), contains(2));
     });
   });
+
+  group('R-174 needs-action comes before quick actions', () {
+    testWidgets('needs-action header sits above quick actions', (tester) async {
+      await _pumpDashboard(tester);
+      expect(find.text('نیاز به اقدام'), findsOneWidget);
+      expect(find.text('دسترسی سریع'), findsOneWidget);
+      final needsTop = tester.getTopLeft(find.text('نیاز به اقدام')).dy;
+      final quickTop = tester.getTopLeft(find.text('دسترسی سریع')).dy;
+      expect(needsTop, lessThan(quickTop));
+    });
+  });
 }
