@@ -76,12 +76,15 @@
 //   amount — and a repeatedly failing upload raises a sync-problem
 //   notification. Re-scanned old messages never notify.
 // - showTransactionReasonSheet / pending_reason_banner: replaced by
-//   the minimal Paradise reason sheet in this file
-//   (_showReasonSheet) and a ParadiseBanner listing the count of
-//   transactions still waiting for a reason. It offers the top-five
-//   reason chips and the own-transfer chip, and saves through
-//   LedgerStore.setDocumentReason / removePendingReason exactly as
-//   Locket did; it does not reproduce Locket's full sheet UI.
+//   the shared reason sheet (lib/pages/reason_sheet.dart, also
+//   used by the Bank SMS review page) and a ParadiseBanner
+//   listing the count of transactions still waiting for a reason.
+//   The sheet offers the top-five reason chips and the
+//   own-transfer chip, plus the classification links (commission
+//   creates a draft deal, old R-102; cheque/installment/debt link,
+//   old R-128/R-154) and rejection (old R-179); it saves through
+//   LedgerStore.setDocumentReason / setDocumentLink /
+//   setDocumentRejected / removePendingReason.
 
 import 'dart:async';
 
@@ -101,17 +104,12 @@ import '../sms/sms_service.dart';
 import '../ui/paradise_format.dart';
 import '../ui/paradise_theme.dart';
 import '../ui/widgets/paradise_widgets.dart';
+import 'package:paradise/pages/reason_sheet.dart';
 import 'package:paradise/pages/settings_page.dart';
+import 'package:paradise/phase5/phase5_store.dart';
 
 import 'account_history_page.dart';
-
-/// Result of the minimal Paradise reason sheet (R-088/R-118).
-class _ReasonResult {
-  const _ReasonResult({required this.reason, required this.isOwnTransfer});
-
-  final String reason;
-  final bool isOwnTransfer;
-}
+import 'bank_sms_page.dart';
 
 /// Bank accounts list. Accounts arrive only through SMS detection
 /// (R-033); there is no manual "new account" button.
@@ -122,9 +120,16 @@ class BankAccountsPage extends StatefulWidget {
     this.smsService,
     this.onMonthlyReport,
     this.onOpenDetectedSenders,
+    this.phase5Store,
   });
 
   final String locale;
+
+  /// The shared Phase 5 store (deals, obligations, properties).
+  /// When present, the reason sheet offers the classification
+  /// links (old R-102, R-128, R-154); when null the sheet offers
+  /// reasons only.
+  final Phase5Store? phase5Store;
 
   /// Injectable so tests can force the Android SMS behaviour
   /// (SmsService.forAndroidOverride) on the host, where SMS reading
@@ -746,7 +751,13 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
                 AccountHistoryPage(account: account, locale: widget.locale),
           ),
         )
-        .then((_) => _loadTransactions());
+        .then((_) async {
+          final accounts = await _ledger.loadAccounts();
+          if (mounted) {
+            setState(() => _accounts = accounts);
+          }
+          await _loadTransactions();
+        });
   }
 
   Widget _pagerDots() {
@@ -792,14 +803,14 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
                 decoration: BoxDecoration(
                   borderRadius: BorderRadius.circular(ParadiseRadii.full),
                   color: active
-                      ? ParadiseColors.primary
-                      : ParadiseColors.borderStrong,
+                      ? context.paradisePalette.primary
+                      : context.paradisePalette.borderStrong,
                 ),
               ),
             );
           }),
           const SizedBox(width: ParadiseSpacing.md),
-          Text(pageLabel, style: ParadiseTypography.label),
+          Text(pageLabel, style: ParadiseTypography.label(context.paradisePalette)),
         ],
       ),
     );
@@ -837,147 +848,22 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
     return '$name • $masked';
   }
 
-  /// Minimal Paradise reason sheet (R-088/R-118), standing in for
-  /// Locket's showTransactionReasonSheet, which is not in this
-  /// bundle. Offers the top-five reason chips and the own-transfer
-  /// chip; saving writes through the ledger exactly as Locket did.
-  /// A dismissed sheet changes nothing. Returns null on dismiss.
-  Future<_ReasonResult?> _showReasonSheet({
-    required LedgerDocument doc,
-    required List<String> topReasons,
-  }) {
-    final controller = TextEditingController(text: doc.reason);
-    var ownTransfer = doc.isOwnTransfer;
-    return showModalBottomSheet<_ReasonResult>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: ParadiseColors.surface,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(
-          top: Radius.circular(ParadiseRadii.card),
-        ),
-      ),
-      builder: (sheetContext) {
-        return StatefulBuilder(
-          builder: (context, setSheetState) {
-            return Padding(
-              padding: EdgeInsets.only(
-                left: ParadiseSpacing.pagePadding,
-                right: ParadiseSpacing.pagePadding,
-                top: ParadiseSpacing.lg,
-                bottom: MediaQuery.of(sheetContext).viewInsets.bottom +
-                    ParadiseSpacing.lg,
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const ParadiseSectionHeader(title: 'دلیل تراکنش'),
-                  const SizedBox(height: ParadiseSpacing.sm),
-                  Text(
-                    'مبلغ: ${formatTomanWithUnit(doc.amountRial)}',
-                    style: ParadiseTypography.body,
-                  ),
-                  const SizedBox(height: ParadiseSpacing.md),
-                  TextField(
-                    controller: controller,
-                    decoration: const InputDecoration(
-                      labelText: 'دلیل',
-                      hintText: 'مثلاً خرید روزانه',
-                      border: OutlineInputBorder(),
-                    ),
-                    maxLength: 200,
-                  ),
-                  if (topReasons.isNotEmpty) ...[
-                    const SizedBox(height: ParadiseSpacing.sm),
-                    Wrap(
-                      spacing: ParadiseSpacing.sm,
-                      children: topReasons
-                          .map(
-                            (reason) => ActionChip(
-                              label: Text(reason),
-                              onPressed: () {
-                                controller.text = reason;
-                              },
-                            ),
-                          )
-                          .toList(),
-                    ),
-                  ],
-                  const SizedBox(height: ParadiseSpacing.sm),
-                  FilterChip(
-                    label: const Text('انتقال بین حساب‌های خودم'),
-                    selected: ownTransfer,
-                    onSelected: (selected) {
-                      setSheetState(() {
-                        ownTransfer = selected;
-                      });
-                    },
-                  ),
-                  const SizedBox(height: ParadiseSpacing.lg),
-                  ParadisePrimaryButton(
-                    label: 'ثبت دلیل',
-                    icon: Icons.check,
-                    onPressed: () {
-                      Navigator.of(sheetContext).pop(
-                        _ReasonResult(
-                          reason: controller.text,
-                          isOwnTransfer: ownTransfer,
-                        ),
-                      );
-                    },
-                  ),
-                  const SizedBox(height: ParadiseSpacing.sm),
-                  SizedBox(
-                    width: double.infinity,
-                    child: TextButton(
-                      onPressed: () => Navigator.of(sheetContext).pop(),
-                      child: const Text('انصراف'),
-                    ),
-                  ),
-                ],
-              ),
-            );
-          },
-        );
-      },
-    );
-  }
-
-  /// Opens the reason sheet for one transaction (R-149, R-088/R-118):
-  /// the same sheet the Dashboard banner uses, with the top-five
-  /// reason chips and the own-transfer chip. Saving writes the
-  /// reason through the ledger (which bumps the document's
-  /// last-modified time so the reasoned copy wins the sync merge)
-  /// and clears the transaction from the pending-reason list, so
-  /// its banner never reappears. A dismissed sheet changes nothing.
+  /// Opens the shared reason sheet for one transaction (R-149,
+  /// R-088/R-118): the same sheet the Dashboard banner and the
+  /// Bank SMS review page use. Saving writes the reason through
+  /// the ledger (which bumps the document's last-modified time so
+  /// the reasoned copy wins the sync merge) and clears the
+  /// transaction from the pending-reason list, so its banner never
+  /// reappears. A dismissed sheet changes nothing.
   Future<void> _openReasonSheet(LedgerDocument doc) async {
-    final topReasons = await _ledger.mostUsedReasons();
-    if (!mounted) {
-      return;
-    }
-    final result = await _showReasonSheet(doc: doc, topReasons: topReasons);
-    if (result == null || !mounted) {
-      return;
-    }
-    final reason = result.reason.trim();
-    // Only write when something changed: saving the same reason
-    // again would bump updatedAtMillis for no reason (C-S01).
-    if (reason == doc.reason && result.isOwnTransfer == doc.isOwnTransfer) {
-      return;
-    }
-    final saved = await _ledger.setDocumentReason(
-      doc.id,
-      reason,
-      isOwnTransfer: result.isOwnTransfer,
+    final changed = await showTransactionReasonSheet(
+      context: context,
+      ledger: _ledger,
+      doc: doc,
+      phase5Store: widget.phase5Store,
     );
-    if (!saved) {
+    if (!changed || !mounted) {
       return;
-    }
-    // A reasoned transaction is handled: its Dashboard banner must
-    // never reappear. An empty save leaves it pending.
-    if (reason.isNotEmpty || result.isOwnTransfer) {
-      await _ledger.removePendingReason(doc.id);
     }
     await _loadTransactions();
     await _loadPendingReasons();
@@ -991,17 +877,35 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
       textDirection: isFa ? TextDirection.rtl : TextDirection.ltr,
       child: Scaffold(
         appBar: AppBar(
-          title: const Text('حساب‌های بانکی'),
+          title: Text('حساب‌های بانکی'),
           centerTitle: true,
           actions: [
+            // Bank SMS review queue (old R-166): the dedicated
+            // review page, reached from here and from Assets.
+            IconButton(
+              icon: Icon(Icons.sms_outlined),
+              tooltip: 'پیامک‌های بانکی',
+              onPressed: () {
+                Navigator.of(context)
+                    .push(
+                      MaterialPageRoute(
+                        builder: (_) => BankSmsPage(
+                          ledger: _ledger,
+                          phase5Store: widget.phase5Store,
+                        ),
+                      ),
+                    )
+                    .then((_) => _loadTransactions());
+              },
+            ),
             // Settings (R-014): PIN change lives there.
             IconButton(
-              icon: const Icon(Icons.settings_outlined),
+              icon: Icon(Icons.settings_outlined),
               tooltip: 'تنظیمات',
               onPressed: () {
                 Navigator.of(context).push(
                   MaterialPageRoute(
-                    builder: (_) => const SettingsPage(),
+                    builder: (_) => SettingsPage(store: widget.phase5Store),
                   ),
                 );
               },
@@ -1016,7 +920,7 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
   Widget _buildBody() {
     if (_loading) {
       // Skeleton rows in place of a bare spinner.
-      return const Padding(
+      return Padding(
         padding: EdgeInsets.all(ParadiseSpacing.pagePadding),
         child: ParadiseSkeletonList(),
       );
@@ -1175,6 +1079,7 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
                       account: account,
                       locale: widget.locale,
                       onTap: () => _openHistory(account),
+                      onRefresh: _refresh,
                     ),
                   ),
                 );
@@ -1206,9 +1111,9 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
     ];
     final footer = <Widget>[
       const SizedBox(height: ParadiseSpacing.md),
-      const Text(
+      Text(
         'با کشیدن به پایین، پیامک‌ها دوباره بررسی می‌شوند.',
-        style: ParadiseTypography.caption,
+        style: ParadiseTypography.caption(context.paradisePalette),
         textAlign: TextAlign.center,
       ),
       const SizedBox(height: ParadiseSpacing.xs),
@@ -1216,9 +1121,9 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
       // automatically from the message body (R-029, D-016).
       // The populated page says so, so the space under the card
       // is not read as a missing button.
-      const Text(
+      Text(
         'حساب جدید به‌صورت خودکار از روی پیامک بانکی ساخته می‌شود؛ افزودن دستی حساب وجود ندارد.',
-        style: ParadiseTypography.caption,
+        style: ParadiseTypography.caption(context.paradisePalette),
         textAlign: TextAlign.center,
       ),
     ];
@@ -1238,7 +1143,7 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
           final rowIndex = index - header.length;
           if (rowIndex < rowCount) {
             if (_transactions.isEmpty) {
-              return const Padding(
+              return Padding(
                 padding: EdgeInsets.symmetric(vertical: ParadiseSpacing.lg),
                 child: ParadiseEmptyState(
                   icon: Icons.receipt_long,
