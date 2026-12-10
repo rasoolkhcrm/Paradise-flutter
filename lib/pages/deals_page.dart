@@ -456,15 +456,12 @@ class _DealsPageState extends State<DealsPage> {
               ],
             ),
       // Thumb-reachable primary action pinned to the bottom.
-      bottomNavigationBar: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(ParadiseSpacing.pagePadding),
-          child: ParadiseButton(
-            label: 'معاملهٔ جدید',
-            icon: Icons.add,
-            onPressed: _openForm,
-            fullWidth: true,
-          ),
+      bottomNavigationBar: ParadiseSafeBottomBar(
+        child: ParadiseButton(
+          label: 'معاملهٔ جدید',
+          icon: Icons.add,
+          onPressed: _openForm,
+          fullWidth: true,
         ),
       ),
     );
