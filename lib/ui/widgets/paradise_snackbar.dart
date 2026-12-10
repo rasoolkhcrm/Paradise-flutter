@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'package:paradise/ui/paradise_motion.dart';
 import 'package:paradise/ui/paradise_theme.dart';
 
 // Paradise snackbars: one style for the whole app — dark text
@@ -7,6 +8,11 @@ import 'package:paradise/ui/paradise_theme.dart';
 // theme's SnackBarTheme. Use [showParadiseSnackBar] instead of
 // calling `ScaffoldMessenger` directly so every message matches.
 // Error snackbars use the danger soft fill with danger text.
+//
+// Feedback rule (UI-UX-Trigen "pulse to confirm"): a state change
+// is never silent — a success snackbar pops in a check icon, an
+// error snackbar an error icon, so the eye registers WHAT happened
+// before reading the text.
 
 /// Shows a Paradise snackbar. [isError] switches to the danger
 /// styling. Returns the controller so the caller can hide it.
@@ -24,11 +30,29 @@ showParadiseSnackBar(
   final foreground = isError ? palette.danger : palette.background;
   return ScaffoldMessenger.of(context).showSnackBar(
     SnackBar(
-      content: Text(
-        message,
-        style: ParadiseTypography.body(
-          palette,
-        ).copyWith(color: foreground),
+      content: Row(
+        children: [
+          ParadisePopIn(
+            child: Icon(
+              isError ? Icons.error_outline : Icons.check_circle_outline,
+              size: 20,
+              color: isError
+                  ? palette.danger
+                  // On the inverted dark surface the soft tone of
+                  // the palette stays visible without shouting.
+                  : palette.primarySoft,
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              message,
+              style: ParadiseTypography.body(
+                palette,
+              ).copyWith(color: foreground),
+            ),
+          ),
+        ],
       ),
       backgroundColor: background,
       behavior: SnackBarBehavior.floating,

@@ -326,10 +326,20 @@ class ParadiseSpacing {
 
 /// M3 Expressive corner scale (R-197): card radius 14 px at every
 /// viewport; pills are fully round.
+///
+/// Nested corners follow the UI-UX-Trigen rule: inner radius =
+/// outer radius − edge gap (border + padding). A surface sitting
+/// inside a 14 dp card with 8 dp of breathing room takes
+/// [inner] (8) — equal radii on nested elements pinch the inner
+/// corner; a random radius breaks the harmony.
 class ParadiseRadii {
   const ParadiseRadii._();
 
   static const double card = 14;
+
+  /// Inner surface inside a card (Trigen nested-corner rule):
+  /// card (14) − typical 6–8 dp gap.
+  static const double inner = 8;
   static const double small = 8;
   static const double full = 999;
 }
@@ -377,7 +387,10 @@ class ParadiseTypography {
       );
   static TextStyle body(ParadisePalette p) => TextStyle(
         fontFamily: fontFamily,
-        fontSize: 15,
+        // UI-UX-Trigen Persian rule: Persian reads one size smaller
+        // than Latin — body stays at 16 dp so dense accounting rows
+        // and paragraph text both stay comfortable.
+        fontSize: 16,
         height: 1.6,
         fontWeight: FontWeight.w400,
         color: p.text,

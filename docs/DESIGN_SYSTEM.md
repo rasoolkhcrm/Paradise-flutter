@@ -285,6 +285,32 @@ contrast note mentioned here is gone — R-254 removed the
 letter badge from every bank card, so no text sits on gold
 anywhere any more.)
 
+## UI-UX-Trigen rules (2026-12-11 redesign)
+
+The 2026-12-11 redesign follows the UI-UX-Trigen skill
+(github.com/001vcproject/UI-UX-Trigen) on top of the R-207 brand.
+The skill's numbers that this system enforces:
+
+| Rule | Value in Paradise |
+|---|---|
+| Motion duration | 150-300 ms (`ParadiseMotion.instant/fast/standard`); entrances never over 500 ms |
+| Enter / exit easing | ease-out in (`easeOutCubic`), ease-in out for swaps (`easeInOutCubic`) |
+| List stagger | 40 ms per item, capped at 8 steps so a long list still finishes inside 500 ms |
+| Button press | scale to 0.97 with spring return + light haptic on Android (`ParadisePressScale`) |
+| Animation engine | transform + opacity only; every helper honours `MediaQuery.disableAnimations` |
+| Touch target | 48 dp minimum (`ParadiseTargets.min`); keypad keys 76 dp |
+| Persian body text | 16 dp (`ParadiseTypography.body`, Trigen's "Persian reads one size smaller" rule) |
+| Nested corners | inner = outer - edge gap: `ParadiseRadii.inner` (8) inside a 14 dp card |
+| Feedback | a state change is never silent: snackbars pop in a check/error icon (`ParadisePopIn`, Trigen "pulse to confirm") |
+| Icon state changes | crossfade + slight scale (bottom nav), never a hard swap |
+| Persian copy | verb + specific object on buttons, ZWNJ correct, Persian digits, prices grouped with a تومان unit, no letter-spacing |
+
+New in this pass: `ParadiseRadii.inner`, `ParadiseTypography.body`
+16 dp, `ParadisePopIn`, snackbar feedback icons, and the bottom
+nav's animated M3-style active pill (soft `primarySoft` behind the
+icon, scale/fade 200 ms) with an `AnimatedSwitcher` glyph crossfade
+and a pop-in badge.
+
 ## Before/after per screen
 
 Template for the screen-redesign agents. One row per screen;

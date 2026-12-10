@@ -330,6 +330,74 @@ class _ParadiseShimmerState extends State<ParadiseShimmer>
   }
 }
 
+/// Pop-in feedback (Trigen "pulse to confirm"): the child scales
+/// from 0.6 to 1.0 with a slight overshoot and fades in, over
+/// [ParadiseMotion.fast]. Use for icons that announce a state
+/// change — a success check on a snackbar, a badge appearing — so
+/// the eye registers the confirmation instead of a silent swap.
+/// With animations disabled the child renders immediately.
+class ParadisePopIn extends StatefulWidget {
+  const ParadisePopIn({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  State<ParadisePopIn> createState() => _ParadisePopInState();
+}
+
+class _ParadisePopInState extends State<ParadisePopIn>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+  late final Animation<double> _scale;
+  late final Animation<double> _opacity;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: ParadiseMotion.fast,
+    );
+    // A small overshoot (1.08 on the way to 1.0) reads as a soft
+    // pulse, not a bounce toy.
+    _scale = TweenSequence<double>([
+      TweenSequenceItem(
+        tween: Tween<double>(begin: 0.6, end: 1.08)
+            .chain(CurveTween(curve: Curves.easeOut)),
+        weight: 70,
+      ),
+      TweenSequenceItem(
+        tween: Tween<double>(begin: 1.08, end: 1.0),
+        weight: 30,
+      ),
+    ]).animate(_controller);
+    _opacity = Tween<double>(begin: 0, end: 1).animate(
+      CurvedAnimation(parent: _controller, curve: Curves.easeOut),
+    );
+    // MediaQuery is not readable in initState; build() renders the
+    // final state directly when animations are disabled, so the
+    // controller simply never runs in that case.
+    _controller.forward();
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!paradiseAnimationsEnabled(context)) {
+      return widget.child;
+    }
+    return ScaleTransition(
+      scale: _scale,
+      child: FadeTransition(opacity: _opacity, child: widget.child),
+    );
+  }
+}
+
 /// A theme-aware container whose colour, border and shadow animate
 /// when the theme changes (or when the caller changes them): the
 /// container re-renders through [AnimatedContainer], so a light/dark
