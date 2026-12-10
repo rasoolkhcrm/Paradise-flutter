@@ -126,7 +126,7 @@ class _PeoplePageState extends State<PeoplePage> {
                         child: Row(
                           children: [
                             CircleAvatar(
-                              backgroundColor: ParadiseColors.primarySoft,
+                              backgroundColor: context.paradisePalette.primarySoft,
                               child: Text(
                                 person.name.isNotEmpty
                                     ? person.name.characters.first
@@ -140,7 +140,7 @@ class _PeoplePageState extends State<PeoplePage> {
                                 children: [
                                   Text(
                                     person.name,
-                                    style: ParadiseTypography.cardTitle,
+                                    style: ParadiseTypography.cardTitle(context.paradisePalette),
                                   ),
                                   if (person.role.isNotEmpty ||
                                       person.phone.isNotEmpty)
@@ -149,7 +149,7 @@ class _PeoplePageState extends State<PeoplePage> {
                                         person.role,
                                         person.phone,
                                       ].where((s) => s.isNotEmpty).join(' • '),
-                                      style: ParadiseTypography.caption,
+                                      style: ParadiseTypography.caption(context.paradisePalette),
                                     ),
                                 ],
                               ),
