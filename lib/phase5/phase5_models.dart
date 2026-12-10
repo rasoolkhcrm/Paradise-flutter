@@ -38,7 +38,8 @@ String normalizeDigits(String text) {
 /// plain non-negative number. A Toman amount is multiplied by 10;
 /// a sub-Toman remainder cannot be typed, so nothing is lost.
 int? parseTomanInput(String text) {
-  final cleaned = normalizeDigits(text.trim()).replaceAll(RegExp(r'[,\s٬]'), '');
+  final cleaned =
+      normalizeDigits(text.trim()).replaceAll(RegExp(r'[,\s٬]'), '');
   if (cleaned.isEmpty || !RegExp(r'^\d+$').hasMatch(cleaned)) {
     return null;
   }
@@ -89,8 +90,26 @@ bool trashIsPurgeable(int deletedAtMillis, int nowMillis) {
 // ---------------------------------------------------------------------------
 
 const List<int> _jalaliBreaks = [
-  -61, 9, 38, 199, 426, 686, 756, 818, 1111, 1181, 1210, 1635, 2060,
-  2097, 2192, 2262, 2324, 2394, 2456, 3178,
+  -61,
+  9,
+  38,
+  199,
+  426,
+  686,
+  756,
+  818,
+  1111,
+  1181,
+  1210,
+  1635,
+  2060,
+  2097,
+  2192,
+  2262,
+  2324,
+  2394,
+  2456,
+  3178,
 ];
 
 int _div(int a, int b) => (a / b).truncate();
@@ -376,14 +395,12 @@ class PropertyFile {
       ownerPhone: json['ownerPhone'] as String? ?? '',
       description: json['description'] as String? ?? '',
       status: json['status'] as String? ?? 'available',
-      photoPaths: (json['photoPaths'] as List?)
-              ?.map((e) => e.toString())
-              .toList() ??
-          const [],
-      photoUrls: (json['photoUrls'] as List?)
-              ?.map((e) => e.toString())
-              .toList() ??
-          const [],
+      photoPaths:
+          (json['photoPaths'] as List?)?.map((e) => e.toString()).toList() ??
+              const [],
+      photoUrls:
+          (json['photoUrls'] as List?)?.map((e) => e.toString()).toList() ??
+              const [],
       createdAtMillis: (json['createdAtMillis'] as num?)?.toInt() ?? 0,
       updatedAtMillis: (json['updatedAtMillis'] as num?)?.toInt() ?? 0,
     );
@@ -408,8 +425,7 @@ class PropertyFile {
       'deedStatus': deedStatus,
       'landKind': landKind,
       'apartmentScope': apartmentScope,
-      if (pricePerMetreRial != null)
-        'pricePerMetreRial': pricePerMetreRial,
+      if (pricePerMetreRial != null) 'pricePerMetreRial': pricePerMetreRial,
       if (totalPriceRial != null) 'totalPriceRial': totalPriceRial,
       if (rentDepositRial != null) 'rentDepositRial': rentDepositRial,
       if (monthlyRentRial != null) 'monthlyRentRial': monthlyRentRial,
@@ -554,8 +570,7 @@ class PropertyFile {
       if (rooms != null) 'rooms': rooms,
       if (floor != null) 'floor': floor,
       if (totalPriceRial != null) 'totalPriceRial': totalPriceRial,
-      if (pricePerMetreRial != null)
-        'pricePerMetreRial': pricePerMetreRial,
+      if (pricePerMetreRial != null) 'pricePerMetreRial': pricePerMetreRial,
       if (rentDepositRial != null) 'rentDepositRial': rentDepositRial,
       if (monthlyRentRial != null) 'monthlyRentRial': monthlyRentRial,
       'photoUrls': photoUrls,
@@ -672,7 +687,12 @@ class Person {
     };
   }
 
-  Person copyWith({String? name, String? phone, String? role, String? notes, int? updatedAtMillis}) {
+  Person copyWith(
+      {String? name,
+      String? phone,
+      String? role,
+      String? notes,
+      int? updatedAtMillis}) {
     return Person(
       id: id,
       name: name ?? this.name,
@@ -787,8 +807,7 @@ class Deal {
       propertyCode: json['propertyCode'] as String? ?? '',
       kind: json['kind'] as String? ?? 'sell',
       finalPriceRial: (json['finalPriceRial'] as num?)?.toInt() ?? 0,
-      totalCommissionRial:
-          (json['totalCommissionRial'] as num?)?.toInt() ?? 0,
+      totalCommissionRial: (json['totalCommissionRial'] as num?)?.toInt() ?? 0,
       buyerName: json['buyerName'] as String? ?? '',
       sellerName: json['sellerName'] as String? ?? '',
       notes: json['notes'] as String? ?? '',
@@ -853,8 +872,7 @@ class Deal {
   /// A deal completes only when the commission is fully received
   /// (old R-169). Completing archives its file; the caller applies
   /// the file status change.
-  bool get canComplete =>
-      status == 'active' && remainingCommissionRial == 0;
+  bool get canComplete => status == 'active' && remainingCommissionRial == 0;
 
   Deal copyWith({
     String? kind,
@@ -1331,9 +1349,8 @@ class JournalEntry {
     if (totalDebits != totalCredits) return false;
     for (final line in lines) {
       if (line.account.isEmpty) return false;
-      final oneSided =
-          (line.debitRial > 0 && line.creditRial == 0) ||
-              (line.creditRial > 0 && line.debitRial == 0);
+      final oneSided = (line.debitRial > 0 && line.creditRial == 0) ||
+          (line.creditRial > 0 && line.debitRial == 0);
       if (!oneSided) return false;
     }
     return true;
@@ -1535,6 +1552,7 @@ class PersonalAsset {
     this.description = '',
     this.lastQuantityChangeReason = '',
     this.estimatedSalePriceRial,
+    this.propertyKind = '',
     this.createdAtMillis = 0,
     this.updatedAtMillis = 0,
   });
@@ -1566,6 +1584,11 @@ class PersonalAsset {
   /// addition to the purchase price, informational only, feeding no
   /// totals (old R-119).
   final int? estimatedSalePriceRial;
+
+  /// For a personal real-estate asset (kind 'other'): what kind of
+  /// property it is ('apartment' | 'house' | 'land' | 'shop' |
+  /// 'office' | 'garden' | 'other'), '' when unset (old R-119).
+  final String propertyKind;
   final int createdAtMillis;
   final int updatedAtMillis;
 
@@ -1582,8 +1605,8 @@ class PersonalAsset {
       description: json['description'] as String? ?? '',
       lastQuantityChangeReason:
           json['lastQuantityChangeReason'] as String? ?? '',
-      estimatedSalePriceRial:
-          (json['estimatedSalePriceRial'] as num?)?.toInt(),
+      estimatedSalePriceRial: (json['estimatedSalePriceRial'] as num?)?.toInt(),
+      propertyKind: json['propertyKind'] as String? ?? '',
       createdAtMillis: (json['createdAtMillis'] as num?)?.toInt() ?? 0,
       updatedAtMillis: (json['updatedAtMillis'] as num?)?.toInt() ?? 0,
     );
@@ -1603,6 +1626,7 @@ class PersonalAsset {
       'lastQuantityChangeReason': lastQuantityChangeReason,
       if (estimatedSalePriceRial != null)
         'estimatedSalePriceRial': estimatedSalePriceRial,
+      'propertyKind': propertyKind,
       'createdAtMillis': createdAtMillis,
       'updatedAtMillis': updatedAtMillis,
     };
@@ -1635,6 +1659,7 @@ class PersonalAsset {
     String? description,
     String? lastQuantityChangeReason,
     int? estimatedSalePriceRial,
+    String? propertyKind,
     int? updatedAtMillis,
   }) {
     return PersonalAsset(
@@ -1651,6 +1676,7 @@ class PersonalAsset {
           lastQuantityChangeReason ?? this.lastQuantityChangeReason,
       estimatedSalePriceRial:
           estimatedSalePriceRial ?? this.estimatedSalePriceRial,
+      propertyKind: propertyKind ?? this.propertyKind,
       createdAtMillis: createdAtMillis,
       updatedAtMillis: updatedAtMillis ?? this.updatedAtMillis,
     );
