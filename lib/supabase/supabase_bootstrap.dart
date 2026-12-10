@@ -24,6 +24,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import 'package:paradise/notifications/service_notification_refresher.dart';
 import 'package:paradise/sync/sync_outbox.dart';
 import 'package:paradise/sync/sync_scheduler.dart';
 import 'package:paradise/supabase/supabase_service.dart';
@@ -98,6 +99,15 @@ class _SupabaseBootstrapState extends State<SupabaseBootstrap> {
   @override
   void initState() {
     super.initState();
+    // LIVE connection state (R-255): the persistent notification
+    // used to refresh only at discrete moments (the one-shot
+    // onConnected below and page loads), and nothing ever listened
+    // to SupabaseService.isConnected — so when the background
+    // connect succeeded at any other moment, the lock-screen text
+    // stayed "آفلاین" until the next page load. This listener
+    // refreshes the notification the moment the state flips to
+    // connected, whatever page is showing. Removed in dispose().
+    SupabaseService.isConnected.addListener(_onConnectionChanged);
     // The automatic upload trigger (R-019): from here on, the
     // scheduler uploads the outbox whenever connectivity returns and
     // whenever a local change lands while online. It starts here
@@ -118,6 +128,7 @@ class _SupabaseBootstrapState extends State<SupabaseBootstrap> {
   @override
   void dispose() {
     _disposed = true;
+    SupabaseService.isConnected.removeListener(_onConnectionChanged);
     _retryTimer?.cancel();
     // Unblock the loop if it is waiting out a retry delay, so it
     // can see _disposed and exit instead of awaiting forever.
@@ -125,6 +136,18 @@ class _SupabaseBootstrapState extends State<SupabaseBootstrap> {
       _delayCompleter!.complete();
     }
     super.dispose();
+  }
+
+  /// Fires when SupabaseService.isConnected flips (R-255): the
+  /// moment the app connects, the persistent notification must
+  /// say so — it must not wait for the next page load. The
+  /// refresher never throws; a failure here leaves the text as
+  /// it was. No-op when the widget is already disposed.
+  void _onConnectionChanged() {
+    if (_disposed || !SupabaseService.isConnected.value) {
+      return;
+    }
+    unawaited(ServiceNotificationRefresher().refresh());
   }
 
   /// Connects in the background, retrying with backoff until it
