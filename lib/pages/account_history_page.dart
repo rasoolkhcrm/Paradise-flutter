@@ -55,6 +55,7 @@ import 'package:flutter/services.dart';
 import 'package:paradise/accounting/accounting_models.dart';
 import 'package:paradise/accounting/ledger_store.dart';
 import 'package:paradise/accounting/shared_preferences_store.dart';
+import 'package:paradise/accounting/transaction_titles.dart';
 import 'package:paradise/sms/bank_detector.dart' hide isFaLocale;
 import 'package:paradise/sync/persistent_outbox.dart';
 import 'package:paradise/sync/sync_payloads.dart';
@@ -527,10 +528,16 @@ class _AccountHistoryPageState extends State<AccountHistoryPage> {
                               // exists; the date keeps the subtitle line,
                               // and the kind label moves to the detail
                               // lines when they would otherwise be empty.
-                              final description = doc.description.trim();
+                              // R-270: the stored description may be
+                              // a legacy English key; it is mapped to
+                              // Persian at display time, never rewritten
+                              // in storage. The kind label is the
+                              // fallback when there is no description.
                               final kind = _kindLabel(doc.kind);
-                              final title =
-                                  description.isEmpty ? kind : description;
+                              final title = displayTransactionTitle(
+                                doc.description,
+                                kind: doc.kind,
+                              );
                               final subtitle = _formatDate(doc.createdAtMillis);
                               // R-088: the stated balance and the reason
                               // share the detail lines (two lines at most):
@@ -548,7 +555,7 @@ class _AccountHistoryPageState extends State<AccountHistoryPage> {
                               if (doc.reason.isNotEmpty) {
                                 detailLines.add('دلیل: ${doc.reason}');
                               }
-                              if (description.isNotEmpty &&
+                              if (doc.description.trim().isNotEmpty &&
                                   detailLines.isEmpty) {
                                 detailLines.add(kind);
                               }
@@ -611,6 +618,8 @@ class _AccountHistoryPageState extends State<AccountHistoryPage> {
                                                       maxLines: 1,
                                                       overflow:
                                                           TextOverflow.ellipsis,
+                                                      textDirection:
+                                                          TextDirection.rtl,
                                                     ),
                                                     const SizedBox(
                                                       height: ParadiseSpacing
