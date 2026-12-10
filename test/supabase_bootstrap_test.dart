@@ -55,11 +55,19 @@ void main() {
     expect(find.text('accounts'), findsOneWidget);
     expect(find.byType(CircularProgressIndicator), findsNothing);
 
-    // Even after the old 10-second timeout window, nothing
-    // changes on screen: the app just keeps working offline.
-    await tester.pump(const Duration(seconds: 11));
+    // Even after the 60-second per-attempt timeout window
+    // (R-268: raised from 10 seconds, so a slow connect is not
+    // cut off), nothing changes on screen: the app just keeps
+    // working offline.
+    await tester.pump(const Duration(seconds: 61));
     expect(find.text('accounts'), findsOneWidget);
     expect(find.byType(CircularProgressIndicator), findsNothing);
+
+    // Dispose the bootstrap so its retry timer does not outlive
+    // the test: the loop stops instead of scheduling the next
+    // attempt.
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
   });
 
   testWidgets('retries a failing initialize until it connects',
