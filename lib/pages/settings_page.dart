@@ -63,6 +63,7 @@ class _SettingsPageState extends State<SettingsPage> {
   bool _deviceRegistered = false;
   int _accountCount = 0;
   int _smsTransactionCount = 0;
+  int _pendingSmsCount = 0;
   int _pendingSyncCount = 0;
 
   @override
@@ -80,6 +81,12 @@ class _SettingsPageState extends State<SettingsPage> {
       final senders = await ledger.loadMonitoredSenders();
       final accounts = await ledger.loadAccounts();
       final documents = await ledger.loadDocuments();
+      // Ingestion health (old R-129): SMS already processed versus
+      // SMS still waiting for the owner — the pending-reason
+      // documents plus the pending balance checks, both ledger
+      // counts that already exist. No new storage, no new setting.
+      final pendingDocs = await ledger.pendingReasonDocuments();
+      final pendingChecks = await ledger.loadPendingBalanceChecks();
       if (!mounted) return;
       setState(() {
         _deviceRegistered = deviceRegistered;
@@ -90,6 +97,7 @@ class _SettingsPageState extends State<SettingsPage> {
         _smsTransactionCount = documents
             .where((d) => d.kind == 'transaction' && d.source == 'sms')
             .length;
+        _pendingSmsCount = pendingDocs.length + pendingChecks.length;
         _pendingSyncCount = PersistentOutbox.instance.pendingCount;
       });
     } catch (_) {
@@ -239,6 +247,30 @@ class _SettingsPageState extends State<SettingsPage> {
                   _infoRow(
                     'تراکنش‌های پیامکی',
                     toFaDigits('$_smsTransactionCount'),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: ParadiseSpacing.xl),
+            // Bank SMS health (old R-129): how many bank SMS were
+            // processed into transactions, and how many are still
+            // waiting for the owner (a reason, or a balance check).
+            // Read-only counters from the ledger — there is no
+            // auto-accept setting here (obsolete since automatic
+            // sender discovery, R-029) and account mappings stay
+            // on the account detail page.
+            const ParadiseSectionHeader(title: 'سلامت پیامک‌های بانکی'),
+            const SizedBox(height: ParadiseSpacing.sm),
+            ParadiseCard(
+              child: Column(
+                children: [
+                  _infoRow(
+                    'پیامک‌های پردازش‌شده',
+                    toFaDigits('$_smsTransactionCount'),
+                  ),
+                  _infoRow(
+                    'در انتظار بررسی',
+                    toFaDigits('$_pendingSmsCount'),
                   ),
                 ],
               ),
