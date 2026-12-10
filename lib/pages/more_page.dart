@@ -91,7 +91,7 @@ class MorePage extends StatelessWidget {
             'تغییر رمز (PIN) و سایر تنظیمات',
             () => Navigator.of(context).push(
               MaterialPageRoute(
-                builder: (_) => const SettingsPage(),
+                builder: (_) => SettingsPage(store: store),
               ),
             ),
           ),
@@ -113,14 +113,14 @@ class MorePage extends StatelessWidget {
         onTap: onTap,
         child: Row(
           children: [
-            Icon(icon, color: ParadiseColors.primary),
+            Icon(icon, color: context.paradisePalette.primary),
             const SizedBox(width: ParadiseSpacing.md),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(title, style: ParadiseTypography.cardTitle),
-                  Text(subtitle, style: ParadiseTypography.caption),
+                  Text(title, style: ParadiseTypography.cardTitle(context.paradisePalette)),
+                  Text(subtitle, style: ParadiseTypography.caption(context.paradisePalette)),
                 ],
               ),
             ),
@@ -188,7 +188,7 @@ class _TrashPageState extends State<TrashPage> {
                       if (_purged > 0)
                         Text(
                           '${toFaDigits('$_purged')} مورد قدیمی‌تر از یک ماه برای همیشه حذف شد.',
-                          style: ParadiseTypography.caption,
+                          style: ParadiseTypography.caption(context.paradisePalette),
                         ),
                     ],
                   ),
@@ -208,16 +208,16 @@ class _TrashPageState extends State<TrashPage> {
                           children: [
                             Text(
                               _titleOf(record),
-                              style: ParadiseTypography.cardTitle,
+                              style: ParadiseTypography.cardTitle(context.paradisePalette),
                             ),
                             Text(
                               'حذف‌شده در ${phase5Date(record.deletedAtMillis)}',
-                              style: ParadiseTypography.caption,
+                              style: ParadiseTypography.caption(context.paradisePalette),
                             ),
                             if (record.reason.isNotEmpty)
                               Text(
                                 'دلیل: ${record.reason}',
-                                style: ParadiseTypography.caption,
+                                style: ParadiseTypography.caption(context.paradisePalette),
                               ),
                             const SizedBox(height: ParadiseSpacing.sm),
                             Row(
