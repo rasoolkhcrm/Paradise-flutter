@@ -122,8 +122,10 @@ class _DataWipePageState extends State<DataWipePage> {
           'رمز قفل شده است؛ ${toFaDigits('${result.retryAfterSeconds}')} ثانیه دیگر دوباره تلاش کنید.',
         WipeOutcome.offline =>
           'دستگاه آفلاین است. برای پاک کردن اطلاعات باید به اینترنت وصل باشید؛ هیچ اطلاعاتی پاک نشده است.',
+        WipeOutcome.notRegistered =>
+          'دستگاه در سرور ثبت نشده است؛ اول با رمز وارد شوید تا دستگاه ثبت شود، بعد دوباره تلاش کنید. هیچ اطلاعاتی پاک نشده است.',
         WipeOutcome.serverFailed =>
-          'پاک کردن اطلاعات از سرور ممکن نشد؛ هیچ اطلاعاتی پاک نشده است. دوباره تلاش کنید.',
+          'پاک کردن اطلاعات از سرور ممکن نشد${result.serverStatus != null ? ' (خطای ${toFaDigits('${result.serverStatus}')})' : ''}؛ هیچ اطلاعاتی پاک نشده است. دوباره تلاش کنید.',
         WipeOutcome.invalidPin => 'رمز باید ۴ تا ۸ رقم باشد.',
         WipeOutcome.pinNotSet =>
           'روی این دستگاه رمزی تنظیم نشده است؛ چیزی برای پاک کردن نیست.',
