@@ -15,10 +15,12 @@ import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'package:paradise/auth/pin_lock.dart';
+import 'package:paradise/background/background_service.dart';
 import 'package:paradise/background/background_sms.dart';
 import 'package:paradise/background/windows_autostart.dart';
 import 'package:paradise/notifications/due_alerts.dart';
 import 'package:paradise/notifications/paradise_notifications.dart';
+import 'package:paradise/notifications/service_notification_refresher.dart';
 import 'package:paradise/pages/home_shell.dart';
 import 'package:paradise/permissions/permission_gate.dart';
 import 'package:paradise/supabase/supabase_bootstrap.dart';
@@ -126,8 +128,37 @@ Future<void> main() async {
 /// (dark emerald + antique gold on warm stone neutrals, R-207).
 /// The theme follows the owner's stored choice (system / light /
 /// dark, old R-053) and rebuilds when the settings page changes it.
-class ParadiseApp extends StatelessWidget {
+///
+/// Stateful only to read the notification deep-link target once
+/// at launch (R-244): when the owner tapped the persistent
+/// notification or a transaction alert, the app opens the Bank
+/// SMS review page instead of the home tab.
+class ParadiseApp extends StatefulWidget {
   const ParadiseApp({super.key});
+
+  @override
+  State<ParadiseApp> createState() => _ParadiseAppState();
+}
+
+class _ParadiseAppState extends State<ParadiseApp> {
+  /// True when this launch came from a notification tap (R-244).
+  bool _openBankSmsReview = false;
+
+  @override
+  void initState() {
+    super.initState();
+    // Read once: the native side clears the target when it is
+    // read, so a later launch never re-opens the same page.
+    // Fire-and-forget: a normal launch just stays false.
+    unawaited(_readLaunchTarget());
+  }
+
+  Future<void> _readLaunchTarget() async {
+    final target = await BackgroundService.getLaunchTarget();
+    if (target == 'bank_sms' && mounted) {
+      setState(() => _openBankSmsReview = true);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -174,7 +205,15 @@ class ParadiseApp extends StatelessWidget {
             // so a fresh connect also brings the server state to
             // this device.
             uploadOutbox: (_) => SyncCoordinator.instance.syncNow(),
-            child: const HomeShell(),
+            // The persistent notification can now honestly say
+            // "connected" (R-244): refresh its text the first
+            // time the background connect succeeds.
+            onConnected: () {
+              unawaited(ServiceNotificationRefresher().refresh());
+            },
+            child: HomeShell(
+              openBankSmsReview: _openBankSmsReview,
+            ),
           ),
         ),
       ),
