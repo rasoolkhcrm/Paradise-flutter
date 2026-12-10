@@ -162,7 +162,6 @@ class _MorePageState extends State<MorePage> {
               ],
             ),
           ),
-          const ParadiseForwardChevron(),
         ],
       ),
     );
