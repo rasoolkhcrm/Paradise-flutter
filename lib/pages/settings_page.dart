@@ -292,9 +292,8 @@ class _SettingsPageState extends State<SettingsPage> {
                 },
                 child: Row(
                   children: [
-                    Icon(
-                      Icons.cleaning_services_outlined,
-                      color: palette.primary,
+                    const ParadiseIconTile(
+                      icon: Icons.cleaning_services_outlined,
                     ),
                     const SizedBox(width: ParadiseSpacing.md),
                     Expanded(

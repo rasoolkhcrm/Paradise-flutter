@@ -26,6 +26,17 @@ const Map<String, String> _trashKindLabels = {
   'journal': 'تراکنش',
 };
 
+/// Leading icon per trash kind — the tile motif makes the kind
+/// readable before the label is.
+const Map<String, IconData> _trashKindIcons = {
+  'property': Icons.home_work_outlined,
+  'person': Icons.person_off_outlined,
+  'deal': Icons.handshake_outlined,
+  'obligation': Icons.assignment_outlined,
+  'asset': Icons.account_balance_wallet_outlined,
+  'journal': Icons.receipt_long_outlined,
+};
+
 class MorePage extends StatefulWidget {
   const MorePage({super.key, required this.store, this.scrollToTopSignal});
 
@@ -157,9 +168,9 @@ class _MorePageState extends State<MorePage> {
               ),
               child: Row(
                 children: [
-                  Icon(
-                    Icons.warning_amber_outlined,
-                    color: palette.danger,
+                  const ParadiseIconTile(
+                    icon: Icons.warning_amber_outlined,
+                    tone: ParadiseTileTone.danger,
                   ),
                   const SizedBox(width: ParadiseSpacing.md),
                   Expanded(
@@ -200,7 +211,11 @@ class _MorePageState extends State<MorePage> {
       onTap: onTap,
       child: Row(
         children: [
-          Icon(icon, color: palette.primary),
+          // The shared tile motif (Trigen visual structure): a
+          // soft-tinted square so the eye scans rows by colour and
+          // shape. The whole card is the tap target; no chevron
+          // follows (R-249).
+          ParadiseIconTile(icon: icon),
           const SizedBox(width: ParadiseSpacing.md),
           Expanded(
             child: Column(
@@ -314,10 +329,27 @@ class _TrashPageState extends State<TrashPage> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(
-                                _titleOf(record),
-                                style: ParadiseTypography.cardTitle(palette),
+                              Row(
+                                children: [
+                                  ParadiseIconTile(
+                                    icon: _trashKindIcons[record.kind] ??
+                                        Icons.delete_outline,
+                                    tone: record.kind == 'person'
+                                        ? ParadiseTileTone.neutral
+                                        : ParadiseTileTone.primary,
+                                  ),
+                                  const SizedBox(width: ParadiseSpacing.md),
+                                  Expanded(
+                                    child: Text(
+                                      _titleOf(record),
+                                      style: ParadiseTypography.cardTitle(
+                                        palette,
+                                      ),
+                                    ),
+                                  ),
+                                ],
                               ),
+                              const SizedBox(height: ParadiseSpacing.sm),
                               Text(
                                 'حذف‌شده در ${phase5Date(record.deletedAtMillis)}',
                                 style: ParadiseTypography.caption(palette),
