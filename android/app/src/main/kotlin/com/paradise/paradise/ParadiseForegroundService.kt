@@ -8,12 +8,18 @@
 // reboot by ParadiseBootReceiver.
 //
 // What this service does NOT do: it keeps the app process alive so
-// the existing in-app SMS listener keeps running, but it does not
-// host its own background Flutter engine. If Android kills the
-// process anyway, SMS received in the meantime are NOT lost — the
-// bank accounts page re-scans the whole inbox when it opens and
-// applies every missed message. A background engine that applies SMS
-// while the UI is destroyed is a later step, not this one.
+// the existing in-app SMS listener keeps running. SMS received
+// while the UI engine is dead are applied by a background Flutter
+// engine (BackgroundSmsEngine, started through
+// ACTION_PROCESS_SMS by ParadiseSmsReceiver): the engine runs the
+// `smsBackgroundMain` Dart entry point, applies the inbox to the
+// ledger, and is destroyed when Dart reports done. If Android
+// kills the process anyway, SMS received in the meantime are NOT
+// lost — the bank accounts page re-scans the whole inbox when it
+// opens and applies every missed message. The background engine
+// itself is compile-verified only: there is no Android device on
+// the build machine, so its first real-device run is still to be
+// confirmed by the owner.
 //
 // Notifications (R-020, D-020) are also posted from here:
 // showNotification() only ever shows the title and body Dart gives
@@ -45,6 +51,11 @@ class ParadiseForegroundService : Service() {
         const val NOTIFICATION_ID_TRANSACTION = 2
         const val NOTIFICATION_ID_SYNC = 3
 
+        /** Start command: run the background SMS engine once
+         * (ParadiseSmsReceiver sends this when a bank SMS arrives
+         * while the UI engine is dead). */
+        const val ACTION_PROCESS_SMS = "com.paradise.paradise.PROCESS_SMS"
+
         /** True while the service is running. Read by the Dart side. */
         @Volatile
         var isRunning = false
@@ -75,6 +86,24 @@ class ParadiseForegroundService : Service() {
                 )
             } catch (_: Exception) {
                 // Already stopped.
+            }
+        }
+
+        /** Asks the service to run the background SMS engine once.
+         * Called by ParadiseSmsReceiver when a bank SMS arrives
+         * while the UI engine is dead. Throws when Android refuses
+         * the foreground-service start from a dead process
+         * (Android 12+): the receiver then falls back to running
+         * the engine directly. */
+        fun startBackgroundSmsProcessing(context: Context) {
+            val intent =
+                Intent(context, ParadiseForegroundService::class.java).apply {
+                    action = ACTION_PROCESS_SMS
+                }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent)
+            } else {
+                context.startService(intent)
             }
         }
 
@@ -173,6 +202,12 @@ class ParadiseForegroundService : Service() {
             .setOngoing(true)
             .build()
         startForeground(NOTIFICATION_ID_SERVICE, notification)
+        // A bank SMS arrived while the UI engine was dead: run the
+        // background Flutter engine once (BackgroundSmsEngine).
+        // The service itself keeps running afterwards.
+        if (intent?.action == ACTION_PROCESS_SMS) {
+            BackgroundSmsEngine.start(this)
+        }
         // START_STICKY: if Android does kill the service, it is
         // recreated with a null intent and the notification returns.
         return START_STICKY
