@@ -8,11 +8,13 @@
 // when offline. Cash counts in the totals like every other
 // kind (old R-182).
 //
-// Two sections (R-247): bank accounts FIRST — the real per-bank
-// gradient cards with ALL transactions below them (newest first,
-// new ones marked "جدید", every row naming its bank) — and then
-// the personal assets section. The bank accounts are no longer a
-// navigation row that hides them.
+// Two separate sections (R-252, supersedes the stacked R-247
+// layout): a premium segmented tab switcher at the top —
+// "حساب‌های بانکی" / "دارایی‌های شخصی" — shows one section at
+// a time. The bank tab has the real per-bank gradient cards with
+// ALL transactions below them (newest first, new ones marked
+// "جدید", every row naming its bank); the personal tab has the
+// personal assets. The sections are never stacked in one scroll.
 library;
 
 import 'package:flutter/material.dart';
@@ -72,7 +74,25 @@ class AssetsPage extends StatefulWidget {
 }
 
 class _AssetsPageState extends State<AssetsPage> {
-  final _scroll = ScrollController();
+  /// Which section is showing (R-252): 0 = bank accounts,
+  /// 1 = personal assets. One section at a time — never stacked.
+  int _tabIndex = 0;
+
+  /// Bank card carousel (R-253): the index of the card showing,
+  /// and the pager controller. viewportFraction < 1 shows a peek
+  /// of the next card, so it is obvious you can swipe. In RTL
+  /// the first card sits on the right and swiping moves
+  /// right-to-left (R-212b).
+  int _bankPageIndex = 0;
+  late final PageController _bankPageController = PageController(
+    viewportFraction: 0.92,
+  );
+
+  /// One scroll controller per tab: switching tabs keeps each
+  /// section's scroll position, and the home shell's tap-to-top
+  /// scrolls the section that is showing.
+  final _bankScroll = ScrollController();
+  final _personalScroll = ScrollController();
   List<PersonalAsset> _assets = [];
   TgjuPrices? _prices;
 
@@ -103,18 +123,28 @@ class _AssetsPageState extends State<AssetsPage> {
   @override
   void dispose() {
     widget.scrollToTopSignal?.removeListener(_scrollToTop);
-    _scroll.dispose();
+    _bankScroll.dispose();
+    _personalScroll.dispose();
+    _bankPageController.dispose();
     super.dispose();
   }
 
-  /// Scrolls the page to the top (R-212f).
+  /// Scrolls the showing section to the top (R-212f).
   void _scrollToTop() {
-    if (!_scroll.hasClients) return;
-    _scroll.animateTo(
+    final controller = _tabIndex == 0 ? _bankScroll : _personalScroll;
+    if (!controller.hasClients) return;
+    controller.animateTo(
       0,
       duration: ParadiseMotion.fast,
       curve: ParadiseMotion.easeOut,
     );
+  }
+
+  /// Switches sections (R-252): the content swaps with a fade
+  /// and a small rise; with animations disabled it swaps at once.
+  void _selectTab(int index) {
+    if (index == _tabIndex) return;
+    setState(() => _tabIndex = index);
   }
 
   Future<void> _load() async {
@@ -137,6 +167,17 @@ class _AssetsPageState extends State<AssetsPage> {
   /// retries.
   Future<void> _loadBankData() async {
     try {
+      // R-256: record the install moment once and prune historical
+      // pending reasons BEFORE reading them, like the Dashboard
+      // does. This page marks transactions "جدید" from the raw
+      // pending list, and it used to mark all 81 historical
+      // entries as new on every load.
+      try {
+        await _ledger.recordInstallMomentIfAbsent();
+        await _ledger.pruneHistoricalPendingReasons();
+      } catch (_) {
+        // The marks below are then the unpruned set, as before.
+      }
       final accounts = await _ledger.loadAccounts();
       final docs = await _ledger.loadDocuments();
       final txs = docs.where((d) => d.kind == 'transaction').toList();
@@ -151,6 +192,11 @@ class _AssetsPageState extends State<AssetsPage> {
         _bankAccounts = accounts;
         _transactions = txs;
         _pendingReasonIds = pending.toSet();
+        // A reload that drops accounts (or an empty list) must
+        // never leave the carousel pointing past the last card.
+        if (_bankPageIndex >= _bankAccounts.length) {
+          _bankPageIndex = 0;
+        }
       });
     } catch (_) {
       // The bank section stays as it was; personal assets below
@@ -550,326 +596,479 @@ class _AssetsPageState extends State<AssetsPage> {
             ),
         ],
       ),
-      body: _loading
-          ? ListView(
-              controller: _scroll,
-              padding: const EdgeInsetsDirectional.all(
-                ParadiseSpacing.pagePadding,
-              ),
-              children: const [
-                ParadiseSkeletonHero(),
-                SizedBox(height: ParadiseSpacing.cardGap),
-                ParadiseSkeletonList(),
+      // The tab switcher is pinned at the top of the body (R-252):
+      // it never scrolls away, and only the selected section's
+      // content scrolls below it.
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsetsDirectional.fromSTEB(
+              ParadiseSpacing.pagePadding,
+              ParadiseSpacing.md,
+              ParadiseSpacing.pagePadding,
+              ParadiseSpacing.sm,
+            ),
+            child: ParadiseSegmentedTabs(
+              tabs: const [
+                ParadiseSegmentedTab(
+                  label: 'حساب‌های بانکی',
+                  icon: Icons.account_balance,
+                ),
+                ParadiseSegmentedTab(
+                  label: 'دارایی‌های شخصی',
+                  icon: Icons.account_balance_wallet_outlined,
+                ),
               ],
-            )
-          : _buildList(palette),
-      floatingActionButton: FloatingActionButton(
-        onPressed: () => _editAsset(),
-        tooltip: 'دارایی جدید',
-        child: const Icon(Icons.add),
+              selectedIndex: _tabIndex,
+              onChanged: _selectTab,
+            ),
+          ),
+          Expanded(
+            child: _loading
+                ? ListView(
+                    padding: ParadiseSafeZone.pageInsets(context),
+                    children: const [
+                      ParadiseSkeletonHero(),
+                      SizedBox(height: ParadiseSpacing.cardGap),
+                      ParadiseSkeletonList(),
+                    ],
+                  )
+                : AnimatedSwitcher(
+                    duration: paradiseAnimationsEnabled(context)
+                        ? ParadiseMotion.standard
+                        : Duration.zero,
+                    switchInCurve: ParadiseMotion.easeOut,
+                    transitionBuilder: (child, animation) {
+                      return FadeTransition(
+                        opacity: animation,
+                        child: SlideTransition(
+                          position: Tween<Offset>(
+                            begin: const Offset(0, 0.05),
+                            end: Offset.zero,
+                          ).animate(animation),
+                          child: child,
+                        ),
+                      );
+                    },
+                    child: _tabIndex == 0
+                        ? _buildBankTab(palette)
+                        : _buildPersonalTab(palette),
+                  ),
+          ),
+        ],
       ),
+      // The add button belongs to the personal tab only: the bank
+      // tab adds accounts through the discovery flow, never here.
+      floatingActionButton: _tabIndex == 1
+          ? FloatingActionButton(
+              onPressed: () => _editAsset(),
+              tooltip: 'دارایی جدید',
+              child: const Icon(Icons.add),
+            )
+          : null,
     );
   }
 
-  /// Two-section layout (R-247): bank accounts FIRST, with their
-  /// own per-bank gradient cards and ALL transactions below them
-  /// (newest first, new ones marked "جدید"); then the personal
-  /// assets section. A lazy list — the header (bank cards), then
-  /// the transaction rows, then the footer (rate card, hero,
-  /// history, personal assets) — so a long history never builds
-  /// all its rows at once.
-  Widget _buildList(ParadisePalette palette) {
-    final accountsById = {for (final a in _bankAccounts) a.id: a};
-    final header = <Widget>[
-      const ParadiseSectionHeader(title: 'حساب‌های بانکی'),
-      const SizedBox(height: ParadiseSpacing.sm),
-      if (_bankAccounts.isEmpty)
-        ParadiseEmptyState(
-          icon: Icons.account_balance,
-          title: 'حساب بانکی ثبت نشده است',
-          message:
-              'حساب‌ها فقط از راه پیامک بانکی شناسایی می‌شوند و فقط پس از تایید شما اضافه می‌شوند.',
-          actionLabel: 'رفتن به حساب‌های بانکی',
-          onAction: () {
+  /// Bank accounts tab (R-252, R-253): the accounts are a
+  /// horizontal swipeable carousel (PageView) — one card at a
+  /// time with a peek of the next — never a vertical stack. The
+  /// transactions below belong to the card that is showing:
+  /// swiping to another card switches the list to that account's
+  /// transactions (newest first, new ones marked "جدید").
+  Widget _buildBankTab(ParadisePalette palette) {
+    if (_bankAccounts.isEmpty) {
+      return ListView(
+        controller: _bankScroll,
+        padding: ParadiseSafeZone.pageInsets(context),
+        children: [
+          const SizedBox(height: ParadiseSpacing.sm),
+          ParadiseEmptyState(
+            icon: Icons.account_balance,
+            title: 'حساب بانکی ثبت نشده است',
+            message:
+                'حساب‌ها فقط از راه پیامک بانکی شناسایی می‌شوند و فقط پس از تایید شما اضافه می‌شوند.',
+            actionLabel: 'رفتن به حساب‌های بانکی',
+            onAction: () {
+              Navigator.of(context).push(
+                paradisePageRoute(
+                  (_) => BankAccountsPage(phase5Store: widget.store),
+                ),
+              );
+            },
+          ),
+        ],
+      );
+    }
+    final index = _bankPageIndex.clamp(0, _bankAccounts.length - 1);
+    final account = _bankAccounts[index];
+    final accountTransactions = _transactions
+        .where((d) => d.accountId == account.id)
+        .toList();
+    return Column(
+      children: [
+        const SizedBox(height: ParadiseSpacing.sm),
+        // The carousel: fixed height (the card content measures
+        // ~210 dp; the slack keeps the gradient from clipping
+        // when the holder name wraps).
+        SizedBox(
+          height: 240,
+          child: PageView.builder(
+            controller: _bankPageController,
+            itemCount: _bankAccounts.length,
+            onPageChanged: (i) => setState(() => _bankPageIndex = i),
+            itemBuilder: (context, i) {
+              final cardAccount = _bankAccounts[i];
+              return Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: ParadiseSpacing.xs,
+                ),
+                child: ParadiseBankCard(
+                  account: cardAccount,
+                  locale: 'fa',
+                  onTap: () => _openHistory(cardAccount),
+                  onRefresh: _loadBankData,
+                ),
+              );
+            },
+          ),
+        ),
+        const SizedBox(height: ParadiseSpacing.sm),
+        if (_bankAccounts.length > 1) _bankIndicator(),
+        const SizedBox(height: ParadiseSpacing.md),
+        Padding(
+          padding: const EdgeInsetsDirectional.symmetric(
+            horizontal: ParadiseSpacing.pagePadding,
+          ),
+          child: ParadiseSectionHeader(
+            title: 'تراکنش‌ها',
+            subtitle: _accountLabel(account),
+          ),
+        ),
+        const SizedBox(height: ParadiseSpacing.sm),
+        Expanded(
+          child: accountTransactions.isEmpty
+              ? ListView(
+                  controller: _bankScroll,
+                  padding: ParadiseSafeZone.pageInsets(context),
+                  children: const [
+                    Padding(
+                      padding: EdgeInsets.symmetric(
+                        vertical: ParadiseSpacing.lg,
+                      ),
+                      child: ParadiseEmptyState(
+                        icon: Icons.receipt_long,
+                        title: 'هنوز تراکنشی ثبت نشده است',
+                      ),
+                    ),
+                  ],
+                )
+              : ListView.builder(
+                  key: const ValueKey('assets-bank-transactions'),
+                  controller: _bankScroll,
+                  padding: ParadiseSafeZone.pageInsets(context),
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  itemCount: accountTransactions.length,
+                  itemBuilder: (context, rowIndex) {
+                    final doc = accountTransactions[rowIndex];
+                    // Every transaction shows WHICH bank it belongs
+                    // to (R-247): the bank name in the row's label
+                    // line and the bank's own gradient on the
+                    // leading circle. Direction is green/red with
+                    // an explicit +/- sign (ParadiseMoneyText,
+                    // fixed); the reason sheet opens on tap,
+                    // exactly like BankAccountsPage.
+                    return ParadiseStaggeredEntrance(
+                      // Capped so a long list never waits seconds
+                      // for a row scrolled into view to appear.
+                      index: rowIndex % 8,
+                      child: ParadiseTransactionRow(
+                        doc: doc,
+                        accountLabel: _accountLabel(account),
+                        locale: 'fa',
+                        bankGradient: bankCardGradient(account.bankName),
+                        isNew: _pendingReasonIds.contains(doc.id),
+                        onTap: () => _openReasonSheet(doc),
+                      ),
+                    );
+                  },
+                ),
+        ),
+      ],
+    );
+  }
+
+  /// Carousel indicator (R-253): dots around the current page
+  /// plus the "۱ از ۴" counter. Tapping the counter opens the
+  /// full account list (BankAccountsPage). The dots follow the
+  /// page direction (RTL in Persian) and each dot jumps to its
+  /// page — same pattern as BankAccountsPage.
+  Widget _bankIndicator() {
+    final total = _bankAccounts.length;
+    final pageLabel =
+        '${toFaDigits('${_bankPageIndex + 1}')} از ${toFaDigits('$total')}';
+    // One dot per account overflows a narrow phone once there are
+    // ~10+ accounts, so only a window of dots around the current
+    // page is shown; the counter still shows the full count.
+    const maxVisibleDots = 7;
+    final visibleCount = total <= maxVisibleDots ? total : maxVisibleDots;
+    var start = _bankPageIndex - visibleCount ~/ 2;
+    if (start < 0) {
+      start = 0;
+    }
+    if (start + visibleCount > total) {
+      start = total - visibleCount;
+    }
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        ...List.generate(visibleCount, (offset) {
+          final index = start + offset;
+          final active = index == _bankPageIndex;
+          return GestureDetector(
+            key: ValueKey('assets-carousel-dot-$index'),
+            onTap: () => _bankPageController.animateToPage(
+              index,
+              duration: ParadiseMotion.standard,
+              curve: ParadiseMotion.easeInOut,
+            ),
+            child: AnimatedContainer(
+              duration: ParadiseMotion.fast,
+              width: active ? 24 : 8,
+              height: 8,
+              margin: const EdgeInsets.symmetric(
+                horizontal: ParadiseSpacing.xs,
+              ),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(ParadiseRadii.full),
+                color: active
+                    ? context.paradisePalette.primary
+                    : context.paradisePalette.borderStrong,
+              ),
+            ),
+          );
+        }),
+        const SizedBox(width: ParadiseSpacing.md),
+        GestureDetector(
+          onTap: () {
             Navigator.of(context).push(
               paradisePageRoute(
                 (_) => BankAccountsPage(phase5Store: widget.store),
               ),
             );
           },
-        )
-      else
-        for (var i = 0; i < _bankAccounts.length; i++)
-          ParadiseStaggeredEntrance(
-            index: i > 8 ? 8 : i,
-            child: Padding(
-              padding: const EdgeInsetsDirectional.only(
-                bottom: ParadiseSpacing.sm,
-              ),
-              child: ParadiseBankCard(
-                account: _bankAccounts[i],
-                locale: 'fa',
-                onTap: () => _openHistory(_bankAccounts[i]),
-                onRefresh: _loadBankData,
-              ),
-            ),
-          ),
-      const SizedBox(height: ParadiseSpacing.md),
-      const ParadiseSectionHeader(title: 'تراکنش‌ها'),
-      const SizedBox(height: ParadiseSpacing.sm),
-    ];
-    // One empty-state item when there is no transaction yet, so
-    // the section never reads as a missing list.
-    final rowCount = _transactions.isEmpty ? 1 : _transactions.length;
-    final footer = <Widget>[
-      const SizedBox(height: ParadiseSpacing.lg),
-      const ParadiseSectionHeader(title: 'دارایی‌های دیگر'),
-      const SizedBox(height: ParadiseSpacing.sm),
-      // The one primary number of this section: the total
-      // personal-asset value, live-priced when possible.
-      ParadiseStaggeredEntrance(
-        index: 0,
-        child: ParadiseHeroCard(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'مجموع دارایی‌های شخصی',
-                style: ParadiseTypography.body(palette).copyWith(
-                  color: Colors.white,
-                ),
-              ),
-              const SizedBox(height: ParadiseSpacing.sm),
-              ParadiseCountUpMoney(
-                amountRial: _totalRial,
-                withUnit: true,
-                style: ParadiseTypography.moneyLarge(
-                  palette,
-                ).copyWith(color: Colors.white),
-              ),
-              const SizedBox(height: ParadiseSpacing.sm),
-              Text(
-                _prices != null
-                    ? 'قیمت‌های زنده: $tgjuSourceLabel — ${formatDateTimeMillis(_prices!.fetchedAtMillis, 'fa')}'
-                    : 'قیمت زنده در دسترس نیست؛ ارزش‌ها با قیمت خرید محاسبه شده‌اند.',
-                style: ParadiseTypography.caption(
-                  palette,
-                ).copyWith(color: Colors.white),
-              ),
-            ],
+          child: Text(
+            pageLabel,
+            style: ParadiseTypography.label(context.paradisePalette),
           ),
         ),
-      ),
-      const SizedBox(height: ParadiseSpacing.cardGap),
-      // Daily-rate card (R-212c): the same ParadiseRateCard
-      // as on the dashboard — live prices plus history
-      // already load on this page.
-      const ParadiseSectionHeader(title: 'نرخ روز'),
-      const SizedBox(height: ParadiseSpacing.sm),
-      ParadiseStaggeredEntrance(
-        index: 1,
-        child: ParadiseRateCard(
-          prices: _prices,
-          history: _priceHistory,
-        ),
-      ),
-      const SizedBox(height: ParadiseSpacing.cardGap),
-      if (_priceHistory.length > 1) ...[
-        const ParadiseSectionHeader(title: 'سابقه قیمت‌ها'),
-        const SizedBox(height: ParadiseSpacing.sm),
-        for (var i = 0; i < _priceHistory.take(5).length; i++)
-          ParadiseStaggeredEntrance(
-            index: i,
-            child: Padding(
-              padding: const EdgeInsetsDirectional.only(
-                bottom: ParadiseSpacing.sm,
-              ),
-              child: ParadiseCard(
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(
-                      phase5Date(
-                        _priceHistory[i].fetchedAtMillis,
-                      ),
-                    ),
-                    Text(
-                      [
-                        if (_priceHistory[i].priceRialFor(
-                              'price_dollar_rl',
-                            ) !=
-                            null)
-                          'دلار ${formatToman(_priceHistory[i].priceRialFor('price_dollar_rl')!)}',
-                        if (_priceHistory[i].priceRialFor(
-                              'geram18',
-                            ) !=
-                            null)
-                          'طلا ${formatToman(_priceHistory[i].priceRialFor('geram18')!)}',
-                      ].join(' • '),
-                      style: ParadiseTypography.caption(palette),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        const SizedBox(height: ParadiseSpacing.cardGap),
       ],
-      const ParadiseSectionHeader(title: 'دارایی‌های شخصی'),
-      const SizedBox(height: ParadiseSpacing.sm),
-      if (_assets.isEmpty)
-        ParadiseEmptyState(
-          icon: Icons.account_balance_wallet_outlined,
-          title: 'هنوز دارایی ثبت نشده است',
-          message:
-              'طلا، سکه، دلار، نقد و سایر دارایی‌ها را اینجا ثبت کنید.',
-          actionLabel: 'دارایی جدید',
-          onAction: () => _editAsset(),
-        )
-      else
-        for (var i = 0; i < _assets.length; i++)
-          ParadiseStaggeredEntrance(
-            index: i > 8 ? 8 : i,
-            child: Padding(
-              padding: const EdgeInsetsDirectional.only(
-                bottom: ParadiseSpacing.sm,
+    );
+  }
+
+  /// Personal assets tab (R-252): the total personal-asset value,
+  /// the daily-rate card, the price history and the asset list.
+  /// Nothing is invented: with no registered asset the empty
+  /// state shows.
+  Widget _buildPersonalTab(ParadisePalette palette) {
+    return ListView(
+      key: const ValueKey('assets-personal-tab'),
+      controller: _personalScroll,
+      // Bottom padding clears the floating action button
+      // (R-209): the last asset must not slide under it.
+      padding: ParadiseSafeZone.pageInsets(context, underFab: true),
+      physics: const AlwaysScrollableScrollPhysics(),
+      children: [
+        const SizedBox(height: ParadiseSpacing.sm),
+        // The one primary number of this section: the total
+        // personal-asset value, live-priced when possible.
+        ParadiseStaggeredEntrance(
+          index: 0,
+          child: ParadiseHeroCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'مجموع دارایی‌های شخصی',
+                  style: ParadiseTypography.body(palette).copyWith(
+                    color: Colors.white,
+                  ),
+                ),
+                const SizedBox(height: ParadiseSpacing.sm),
+                ParadiseCountUpMoney(
+                  amountRial: _totalRial,
+                  withUnit: true,
+                  style: ParadiseTypography.moneyLarge(
+                    palette,
+                  ).copyWith(color: Colors.white),
+                ),
+                const SizedBox(height: ParadiseSpacing.sm),
+                Text(
+                  _prices != null
+                      ? 'قیمت‌های زنده: $tgjuSourceLabel — ${formatDateTimeMillis(_prices!.fetchedAtMillis, 'fa')}'
+                      : 'قیمت زنده در دسترس نیست؛ ارزش‌ها با قیمت خرید محاسبه شده‌اند.',
+                  style: ParadiseTypography.caption(
+                    palette,
+                  ).copyWith(color: Colors.white),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: ParadiseSpacing.cardGap),
+        // Daily-rate card (R-212c): the same ParadiseRateCard
+        // as on the dashboard — live prices plus history
+        // already load on this page.
+        const ParadiseSectionHeader(title: 'نرخ روز'),
+        const SizedBox(height: ParadiseSpacing.sm),
+        ParadiseStaggeredEntrance(
+          index: 1,
+          child: ParadiseRateCard(
+            prices: _prices,
+            history: _priceHistory,
+          ),
+        ),
+        const SizedBox(height: ParadiseSpacing.cardGap),
+        if (_priceHistory.length > 1) ...[
+          const ParadiseSectionHeader(title: 'سابقه قیمت‌ها'),
+          const SizedBox(height: ParadiseSpacing.sm),
+          for (var i = 0; i < _priceHistory.take(5).length; i++)
+            ParadiseStaggeredEntrance(
+              index: i,
+              child: Padding(
+                padding: const EdgeInsetsDirectional.only(
+                  bottom: ParadiseSpacing.sm,
+                ),
+                child: ParadiseCard(
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        phase5Date(
+                          _priceHistory[i].fetchedAtMillis,
+                        ),
+                      ),
+                      Text(
+                        [
+                          if (_priceHistory[i].priceRialFor(
+                                'price_dollar_rl',
+                              ) !=
+                              null)
+                            'دلار ${formatToman(_priceHistory[i].priceRialFor('price_dollar_rl')!)}',
+                          if (_priceHistory[i].priceRialFor(
+                                'geram18',
+                              ) !=
+                              null)
+                            'طلا ${formatToman(_priceHistory[i].priceRialFor('geram18')!)}',
+                        ].join(' • '),
+                        style: ParadiseTypography.caption(palette),
+                      ),
+                    ],
+                  ),
+                ),
               ),
-              child: ParadiseCard(
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            _assets[i].name,
-                            style: ParadiseTypography.cardTitle(
-                              palette,
-                            ),
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          Text(
-                            '${_kindLabels[_assets[i].kind] ?? _assets[i].kind}${_assets[i].kind == 'other' && _assets[i].propertyKind.isNotEmpty ? ' • ${_propertyKindLabels[_assets[i].propertyKind] ?? _assets[i].propertyKind}' : ''} • ${toFaDigits('${_assets[i].amount}')} ${_assets[i].unit}',
-                            style: ParadiseTypography.caption(
-                              palette,
-                            ),
-                          ),
-                          if (_assets[i].description.isNotEmpty)
+            ),
+          const SizedBox(height: ParadiseSpacing.cardGap),
+        ],
+        if (_assets.isEmpty)
+          ParadiseEmptyState(
+            icon: Icons.account_balance_wallet_outlined,
+            title: 'هنوز دارایی ثبت نشده است',
+            message:
+                'طلا، سکه، دلار، نقد و سایر دارایی‌ها را اینجا ثبت کنید.',
+            actionLabel: 'دارایی جدید',
+            onAction: () => _editAsset(),
+          )
+        else
+          for (var i = 0; i < _assets.length; i++)
+            ParadiseStaggeredEntrance(
+              index: i > 8 ? 8 : i,
+              child: Padding(
+                padding: const EdgeInsetsDirectional.only(
+                  bottom: ParadiseSpacing.sm,
+                ),
+                child: ParadiseCard(
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
                             Text(
-                              _assets[i].description,
-                              style: ParadiseTypography.caption(
+                              _assets[i].name,
+                              style: ParadiseTypography.cardTitle(
                                 palette,
                               ),
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
                             ),
-                          if (_assets[i].rateKey.isNotEmpty &&
-                              _prices?.priceRialFor(
-                                    _assets[i].rateKey,
-                                  ) !=
-                                  null)
                             Text(
-                              'قیمت زندهٔ هر واحد: ${formatTomanWithUnit(_prices!.priceRialFor(_assets[i].rateKey)!)} ($tgjuSourceLabel)',
+                              '${_kindLabels[_assets[i].kind] ?? _assets[i].kind}${_assets[i].kind == 'other' && _assets[i].propertyKind.isNotEmpty ? ' • ${_propertyKindLabels[_assets[i].propertyKind] ?? _assets[i].propertyKind}' : ''} • ${toFaDigits('${_assets[i].amount}')} ${_assets[i].unit}',
                               style: ParadiseTypography.caption(
                                 palette,
                               ),
                             ),
-                          const SizedBox(
-                            height: ParadiseSpacing.hairline,
-                          ),
-                          // The value sits under the name,
-                          // not beside it: side by side,
-                          // the 20 px amount plus the edit
-                          // and delete buttons left the
-                          // name ~30 px, so it wrapped
-                          // letter by letter ("ط / لا / ی
-                          // …") on a 360 px phone
-                          // (screenshot-pass finding
-                          // F-015). Stacked, the name gets
-                          // the full column and the value
-                          // keeps its full size.
-                          ParadiseBalanceText(
-                            amountRial: _assets[i].currentValueRial(
-                                  _prices?.priceRialFor(
-                                    _assets[i].rateKey,
-                                  ),
-                                ) ??
-                                _assets[i].purchaseValueRial() ??
-                                0,
-                          ),
-                        ],
+                            if (_assets[i].description.isNotEmpty)
+                              Text(
+                                _assets[i].description,
+                                style: ParadiseTypography.caption(
+                                  palette,
+                                ),
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            if (_assets[i].rateKey.isNotEmpty &&
+                                _prices?.priceRialFor(
+                                      _assets[i].rateKey,
+                                    ) !=
+                                    null)
+                              Text(
+                                'قیمت زندهٔ هر واحد: ${formatTomanWithUnit(_prices!.priceRialFor(_assets[i].rateKey)!)} ($tgjuSourceLabel)',
+                                style: ParadiseTypography.caption(
+                                  palette,
+                                ),
+                              ),
+                            const SizedBox(
+                              height: ParadiseSpacing.hairline,
+                            ),
+                            // The value sits under the name,
+                            // not beside it: side by side,
+                            // the 20 px amount plus the edit
+                            // and delete buttons left the
+                            // name ~30 px, so it wrapped
+                            // letter by letter ("ط / لا / ی
+                            // …") on a 360 px phone
+                            // (screenshot-pass finding
+                            // F-015). Stacked, the name gets
+                            // the full column and the value
+                            // keeps its full size.
+                            ParadiseBalanceText(
+                              amountRial: _assets[i].currentValueRial(
+                                    _prices?.priceRialFor(
+                                      _assets[i].rateKey,
+                                    ),
+                                  ) ??
+                                  _assets[i].purchaseValueRial() ??
+                                  0,
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
-                    ParadiseIconButton(
-                      icon: Icons.edit_outlined,
-                      tooltip: 'ویرایش',
-                      onPressed: () => _editAsset(_assets[i]),
-                    ),
-                    ParadiseIconButton(
-                      icon: Icons.delete_outline,
-                      tooltip: 'حذف',
-                      onPressed: () => _deleteAsset(_assets[i]),
-                    ),
-                  ],
+                      ParadiseIconButton(
+                        icon: Icons.edit_outlined,
+                        tooltip: 'ویرایش',
+                        onPressed: () => _editAsset(_assets[i]),
+                      ),
+                      ParadiseIconButton(
+                        icon: Icons.delete_outline,
+                        tooltip: 'حذف',
+                        onPressed: () => _deleteAsset(_assets[i]),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
-          ),
-    ];
-    return ListView.builder(
-      controller: _scroll,
-      // Bottom padding clears the floating action button
-      // (R-209): the last asset must not slide under it.
-      padding: const EdgeInsetsDirectional.fromSTEB(
-        ParadiseSpacing.pagePadding,
-        ParadiseSpacing.pagePadding,
-        ParadiseSpacing.pagePadding,
-        ParadiseSpacing.pagePadding + ParadiseSpacing.fabClearance,
-      ),
-      physics: const AlwaysScrollableScrollPhysics(),
-      itemCount: header.length + rowCount + footer.length,
-      itemBuilder: (context, index) {
-        if (index < header.length) {
-          return header[index];
-        }
-        final rowIndex = index - header.length;
-        if (rowIndex < rowCount) {
-          if (_transactions.isEmpty) {
-            return Padding(
-              padding: EdgeInsets.symmetric(vertical: ParadiseSpacing.lg),
-              child: const ParadiseEmptyState(
-                icon: Icons.receipt_long,
-                title: 'هنوز تراکنشی ثبت نشده است',
-              ),
-            );
-          }
-          final doc = _transactions[rowIndex];
-          final account = accountsById[doc.accountId];
-          // Every transaction shows WHICH bank it belongs to
-          // (R-247): the bank name in the row's label line and
-          // the bank's own gradient on the leading circle.
-          // Direction is green/red with an explicit +/- sign
-          // (ParadiseMoneyText, fixed); the reason sheet opens
-          // on tap, exactly like BankAccountsPage.
-          return ParadiseStaggeredEntrance(
-            // Capped so a long list never waits seconds for a
-            // row scrolled into view to appear.
-            index: rowIndex % 8,
-            child: ParadiseTransactionRow(
-              doc: doc,
-              accountLabel: _accountLabel(account),
-              locale: 'fa',
-              bankGradient: account == null
-                  ? null
-                  : bankCardGradient(account.bankName),
-              isNew: _pendingReasonIds.contains(doc.id),
-              onTap: () => _openReasonSheet(doc),
-            ),
-          );
-        }
-        return footer[index - header.length - rowCount];
-      },
+      ],
     );
   }
 }
