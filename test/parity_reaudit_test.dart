@@ -10,6 +10,7 @@ import 'package:paradise/accounting/accounting_models.dart';
 import 'package:paradise/accounting/ledger_store.dart';
 import 'package:paradise/accounting/shared_preferences_store.dart';
 import 'package:paradise/accounting/storage.dart';
+import 'package:paradise/notifications/due_alerts.dart';
 import 'package:paradise/pages/assets_page.dart';
 import 'package:paradise/pages/bank_sms_page.dart';
 import 'package:paradise/pages/dashboard_page.dart';
@@ -339,6 +340,84 @@ void main() {
       final saved = await store.loadAssets();
       expect(saved.single.propertyKind, 'apartment');
       expect(find.textContaining('آپارتمان'), findsWidgets);
+    });
+  });
+
+  group('R-167 due reminders count in the bell badge', () {
+    test('dueBadgeCount adds due reminders to obligation alerts', () {
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final day = 86400000;
+      final obligations = [
+        Obligation(
+          id: 'obl-1',
+          kind: 'cheque',
+          title: 'چک سررسیدگذشته',
+          amountRial: 1000,
+          dueDateMillis: now - day,
+        ),
+        Obligation(
+          id: 'obl-2',
+          kind: 'debt',
+          title: 'بدهی دور',
+          amountRial: 1000,
+          dueDateMillis: now + 30 * day,
+        ),
+      ];
+      final reminders = [
+        Reminder(id: 'rem-1', title: 'سررسیده', dueDateMillis: now - day),
+        Reminder(id: 'rem-2', title: 'آینده', dueDateMillis: now + day),
+        Reminder(
+          id: 'rem-3',
+          title: 'سررسیده ولی انجام‌شده',
+          dueDateMillis: now - day,
+          done: true,
+        ),
+      ];
+      // 1 overdue obligation + 1 due reminder; the future
+      // reminder, the far-future debt and the done reminder
+      // do not count.
+      expect(dueBadgeCount(obligations, reminders, now), 2);
+      expect(dueReminderCount(reminders, now), 1);
+    });
+
+    testWidgets('dashboard bell badge includes a due reminder', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final store = Phase5Store(JsonStore());
+      await store.saveObligations([
+        Obligation(
+          id: 'obl-1',
+          kind: 'cheque',
+          title: 'چک سررسیدگذشته',
+          amountRial: 10000000,
+          dueDateMillis: now - 86400000,
+          createdAtMillis: now,
+        ),
+      ]);
+      await store.saveReminders([
+        Reminder(id: 'rem-1', title: 'یادآوری سررسیده', dueDateMillis: now),
+        Reminder(
+          id: 'rem-2',
+          title: 'یادآوری آینده',
+          dueDateMillis: now + 86400000,
+        ),
+      ]);
+      await tester.pumpWidget(
+        _wrap(
+          DashboardPage(
+            store: store,
+            onOpenTab: (_) {},
+            onOpenBankAccounts: () {},
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      // 1 overdue obligation + 1 due reminder = badge 2.
+      final badges = tester.widgetList<ParadiseBadge>(
+        find.byType(ParadiseBadge),
+      );
+      expect(badges.map((b) => b.count), contains(2));
     });
   });
 }
