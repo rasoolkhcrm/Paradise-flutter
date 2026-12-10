@@ -590,16 +590,21 @@ List<PropertyFile> sortProperties(List<PropertyFile> files, String sort) {
 
 /// Filters the files list (old R-176, R-080, R-081, R-096): tabs
 /// all/sale/rent plus a search over title, code, city and type.
+/// [type] and [status] narrow further ('all' keeps everything).
 /// Persian/Arabic letter forms compare equal and the ZWNJ is
 /// ignored, per docs/PERSIAN_RTL.md.
 List<PropertyFile> filterProperties(
   List<PropertyFile> files,
   String purposeTab,
-  String query,
-) {
+  String query, {
+  String type = 'all',
+  String status = 'all',
+}) {
   final q = _searchKey(query);
   return files.where((f) {
     if (purposeTab != 'all' && f.purpose != purposeTab) return false;
+    if (type != 'all' && f.type != type) return false;
+    if (status != 'all' && f.status != status) return false;
     if (q.isEmpty) return true;
     final hay = _searchKey(
       '${f.title} ${f.code} ${f.city} ${f.province} ${f.type} ${f.address}',
@@ -860,6 +865,7 @@ class Deal {
     String? notes,
     String? status,
     List<CommissionReceipt>? receipts,
+    int? createdAtMillis,
     int? updatedAtMillis,
     int? completedAtMillis,
   }) {
@@ -875,7 +881,7 @@ class Deal {
       notes: notes ?? this.notes,
       status: status ?? this.status,
       receipts: receipts ?? this.receipts,
-      createdAtMillis: createdAtMillis,
+      createdAtMillis: createdAtMillis ?? this.createdAtMillis,
       updatedAtMillis: updatedAtMillis ?? this.updatedAtMillis,
       completedAtMillis: completedAtMillis ?? this.completedAtMillis,
     );
@@ -892,6 +898,28 @@ class Deal {
 const int obligationDueSoonDays = 7;
 const int chequeAlertDays = 3;
 
+/// One settlement against an obligation (old R-178): the amount
+/// paid and when. The list is the settlement history — partial
+/// settlements accumulate here, so the owner can see every payment
+/// with its date instead of only the running total.
+class SettlementRecord {
+  SettlementRecord({required this.amountRial, required this.dateMillis});
+
+  final int amountRial;
+  final int dateMillis;
+
+  factory SettlementRecord.fromJson(Map<String, dynamic> json) {
+    return SettlementRecord(
+      amountRial: (json['amountRial'] as num?)?.toInt() ?? 0,
+      dateMillis: (json['dateMillis'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return {'amountRial': amountRial, 'dateMillis': dateMillis};
+  }
+}
+
 class Obligation {
   Obligation({
     required this.id,
@@ -904,6 +932,10 @@ class Obligation {
     this.dealId = '',
     this.status = 'pending',
     this.notes = '',
+    this.chequeNumber = '',
+    this.bankName = '',
+    this.installmentCount = 0,
+    this.settlements = const [],
     this.createdAtMillis = 0,
     this.updatedAtMillis = 0,
   });
@@ -925,6 +957,21 @@ class Obligation {
   /// computed from the due date, never stored.
   final String status;
   final String notes;
+
+  /// Cheque-only fields (old R-152): the cheque number and the
+  /// bank it is drawn on. Empty for other kinds.
+  final String chequeNumber;
+  final String bankName;
+
+  /// Installment-only field (old R-152): how many installments
+  /// the plan has in total. 0 means "not set / not an installment
+  /// plan".
+  final int installmentCount;
+
+  /// Settlement history (old R-178): one record per settle call,
+  /// in order. Empty for obligations created before this field
+  /// existed; [paidRial] stays the source of truth for the balance.
+  final List<SettlementRecord> settlements;
   final int createdAtMillis;
   final int updatedAtMillis;
 
@@ -940,6 +987,15 @@ class Obligation {
       dealId: json['dealId'] as String? ?? '',
       status: json['status'] as String? ?? 'pending',
       notes: json['notes'] as String? ?? '',
+      chequeNumber: json['chequeNumber'] as String? ?? '',
+      bankName: json['bankName'] as String? ?? '',
+      installmentCount: (json['installmentCount'] as num?)?.toInt() ?? 0,
+      settlements: (json['settlements'] as List?)
+              ?.map((e) => SettlementRecord.fromJson(
+                    Map<String, dynamic>.from(e as Map),
+                  ))
+              .toList() ??
+          const [],
       createdAtMillis: (json['createdAtMillis'] as num?)?.toInt() ?? 0,
       updatedAtMillis: (json['updatedAtMillis'] as num?)?.toInt() ?? 0,
     );
@@ -957,6 +1013,11 @@ class Obligation {
       'dealId': dealId,
       'status': status,
       'notes': notes,
+      if (chequeNumber.isNotEmpty) 'chequeNumber': chequeNumber,
+      if (bankName.isNotEmpty) 'bankName': bankName,
+      if (installmentCount > 0) 'installmentCount': installmentCount,
+      if (settlements.isNotEmpty)
+        'settlements': settlements.map((s) => s.toJson()).toList(),
       'createdAtMillis': createdAtMillis,
       'updatedAtMillis': updatedAtMillis,
     };
@@ -995,6 +1056,8 @@ class Obligation {
 
   /// Settles [amountRial] against the remaining balance. Throws
   /// [ArgumentError] on a non-positive amount or an overpayment.
+  /// Each settle appends a dated [SettlementRecord] to the history
+  /// (old R-178); the balance rule is unchanged.
   Obligation settle(int amountRial, int nowMillis) {
     if (amountRial <= 0) {
       throw ArgumentError('Settlement amount must be positive.');
@@ -1014,12 +1077,27 @@ class Obligation {
       dealId: dealId,
       status: paid >= this.amountRial ? 'settled' : 'partial',
       notes: notes,
+      chequeNumber: chequeNumber,
+      bankName: bankName,
+      installmentCount: installmentCount,
+      settlements: [
+        ...settlements,
+        SettlementRecord(amountRial: amountRial, dateMillis: nowMillis),
+      ],
       createdAtMillis: createdAtMillis,
       updatedAtMillis: nowMillis,
     );
   }
 
-  Obligation copyWith({String? status, String? title, String? notes, int? updatedAtMillis}) {
+  Obligation copyWith({
+    String? status,
+    String? title,
+    String? notes,
+    String? chequeNumber,
+    String? bankName,
+    int? installmentCount,
+    int? updatedAtMillis,
+  }) {
     return Obligation(
       id: id,
       kind: kind,
@@ -1031,6 +1109,10 @@ class Obligation {
       dealId: dealId,
       status: status ?? this.status,
       notes: notes ?? this.notes,
+      chequeNumber: chequeNumber ?? this.chequeNumber,
+      bankName: bankName ?? this.bankName,
+      installmentCount: installmentCount ?? this.installmentCount,
+      settlements: settlements,
       createdAtMillis: createdAtMillis,
       updatedAtMillis: updatedAtMillis ?? this.updatedAtMillis,
     );
@@ -1043,6 +1125,118 @@ List<Obligation> upcomingDues(List<Obligation> obligations, int nowMillis) {
   final open = obligations.where((o) => !o.isSettled).toList();
   open.sort((a, b) => a.dueDateMillis.compareTo(b.dueDateMillis));
   return open;
+}
+
+/// Due-range filter bounds (old R-178): 'today', 'week' (today
+/// plus the next 6 days), 'month' (the current Jalali month) or
+/// 'custom' (the caller's from/to, end exclusive). 'all' covers
+/// every due date. Start is inclusive, end is exclusive.
+({int startMillis, int endMillis}) dueRangeBounds(
+  String range,
+  int nowMillis, {
+  int? customStartMillis,
+  int? customEndMillis,
+}) {
+  const dayMillis = 24 * 60 * 60 * 1000;
+  final now = DateTime.fromMillisecondsSinceEpoch(nowMillis);
+  final todayStart = DateTime(now.year, now.month, now.day);
+  switch (range) {
+    case 'today':
+      return (
+        startMillis: todayStart.millisecondsSinceEpoch,
+        endMillis: todayStart.millisecondsSinceEpoch + dayMillis,
+      );
+    case 'week':
+      return (
+        startMillis: todayStart.millisecondsSinceEpoch,
+        endMillis: todayStart.millisecondsSinceEpoch + 7 * dayMillis,
+      );
+    case 'month':
+      final jalali = _millisToJalali(nowMillis);
+      return jalaliMonthRange(jalali.jy, jalali.jm);
+    case 'custom':
+      return (
+        startMillis: customStartMillis ?? 0,
+        endMillis: customEndMillis ?? todayStart.millisecondsSinceEpoch,
+      );
+    case 'all':
+    default:
+      return (startMillis: 0, endMillis: 1 << 62);
+  }
+}
+
+/// True when [obligation] falls due inside [startMillis]
+/// (inclusive) to [endMillis] (exclusive).
+bool obligationInDueRange(
+  Obligation obligation,
+  int startMillis,
+  int endMillis,
+) {
+  return obligation.dueDateMillis >= startMillis &&
+      obligation.dueDateMillis < endMillis;
+}
+
+/// Filters obligations to a due range (old R-178).
+List<Obligation> filterObligationsByDueRange(
+  List<Obligation> obligations,
+  String range,
+  int nowMillis, {
+  int? customStartMillis,
+  int? customEndMillis,
+}) {
+  final bounds = dueRangeBounds(
+    range,
+    nowMillis,
+    customStartMillis: customStartMillis,
+    customEndMillis: customEndMillis,
+  );
+  return obligations
+      .where(
+        (o) => obligationInDueRange(o, bounds.startMillis, bounds.endMillis),
+      )
+      .toList();
+}
+
+/// Remaining balance of open obligations due inside the current
+/// Jalali month (old R-165): the monthly total in the overview.
+int monthlyObligationsRemaining(
+  List<Obligation> obligations,
+  int nowMillis,
+) {
+  final jalali = _millisToJalali(nowMillis);
+  final range = jalaliMonthRange(jalali.jy, jalali.jm);
+  var total = 0;
+  for (final o in obligations) {
+    if (o.isSettled) continue;
+    if (obligationInDueRange(o, range.startMillis, range.endMillis)) {
+      total += o.remainingRial;
+    }
+  }
+  return total;
+}
+
+/// Gregorian epoch millis -> Jalali (year, month, day), the reverse
+/// of [jalaliToMillis]. Used by the due-range and monthly helpers.
+({int jy, int jm, int jd}) _millisToJalali(int millis) {
+  final date = DateTime.fromMillisecondsSinceEpoch(millis);
+  final jdn = _g2d(date.year, date.month, date.day);
+  // The Jalali year starts in March, so it is the Gregorian year
+  // minus 621, or one less when the date falls before Farvardin 1.
+  var jy = date.year - 621;
+  var start = _j2d(jy, 1, 1);
+  if (jdn < start) {
+    jy -= 1;
+    start = _j2d(jy, 1, 1);
+  }
+  var remaining = jdn - start;
+  var jm = 1;
+  while (jm <= 12) {
+    final len = jalaliMonthLength(jy, jm);
+    if (remaining < len) break;
+    remaining -= len;
+    jm++;
+  }
+  return (jy: jy, jm: jm, jd: remaining + 1);
 }
 
 // ---------------------------------------------------------------------------
@@ -1233,6 +1427,56 @@ class JournalEntry {
     if (entry.kind == 'expense') expense += entry.totalDebits;
   }
   return (incomeRial: income, expenseRial: expense, netRial: income - expense);
+}
+
+/// Cash flow per bank account (old R-170): the same totals as
+/// [cashFlowReport], broken down by the journal account that
+/// received the income (the debit line of an income entry) or paid
+/// the expense (the credit line of an expense entry). Transfers are
+/// excluded from both sides, like the totals. Accounts are the
+/// journal's own account names — the bank/cash account the owner
+/// typed on each entry.
+Map<String, ({int incomeRial, int expenseRial, int netRial})>
+    cashFlowReportByAccount(
+  List<JournalEntry> entries,
+  int startMillis,
+  int endMillis,
+) {
+  final byAccount = <String, ({int income, int expense})>{};
+  for (final entry in entries) {
+    if (entry.dateMillis < startMillis || entry.dateMillis >= endMillis) {
+      continue;
+    }
+    if (entry.kind == 'income') {
+      for (final line in entry.lines) {
+        if (line.debitRial <= 0) continue;
+        final current = byAccount[line.account] ?? (income: 0, expense: 0);
+        byAccount[line.account] = (
+          income: current.income + line.debitRial,
+          expense: current.expense,
+        );
+      }
+    } else if (entry.kind == 'expense') {
+      for (final line in entry.lines) {
+        if (line.creditRial <= 0) continue;
+        final current = byAccount[line.account] ?? (income: 0, expense: 0);
+        byAccount[line.account] = (
+          income: current.income,
+          expense: current.expense + line.creditRial,
+        );
+      }
+    }
+  }
+  return byAccount.map(
+    (account, totals) => MapEntry(
+      account,
+      (
+        incomeRial: totals.income,
+        expenseRial: totals.expense,
+        netRial: totals.income - totals.expense,
+      ),
+    ),
+  );
 }
 
 /// Commission report (old R-170): received vs remaining, per deal
