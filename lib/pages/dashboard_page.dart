@@ -724,10 +724,12 @@ class _DashboardPageState extends State<DashboardPage> {
     final row = Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Icon(
-          Icons.warning_amber_outlined,
-          color: context.paradisePalette.warning,
-          size: 18,
+        // Small warning tile instead of a bare icon: the same
+        // opening motif as every other row, at list-row scale.
+        const ParadiseIconTile(
+          icon: Icons.warning_amber_outlined,
+          tone: ParadiseTileTone.warning,
+          size: 32,
         ),
         const SizedBox(width: ParadiseSpacing.sm),
         Expanded(child: Text(item.text)),
@@ -742,8 +744,10 @@ class _DashboardPageState extends State<DashboardPage> {
     );
   }
 
-  /// One quick-action tile: icon above a one-line label, a full
-  /// ParadiseCard so it gets press feedback for free.
+  /// One quick-action tile: icon tile above a one-line label, a
+  /// full ParadiseCard so it gets press feedback for free. The
+  /// tile keeps the app's one opening motif (Trigen visual
+  /// structure) — same soft square as the More menu rows.
   Widget _quickAction({
     required IconData icon,
     required String label,
@@ -755,7 +759,7 @@ class _DashboardPageState extends State<DashboardPage> {
         onTap: onPressed,
         child: Column(
           children: [
-            Icon(icon, color: palette.primary, size: ParadiseIconSizes.lg),
+            ParadiseIconTile(icon: icon),
             const SizedBox(height: ParadiseSpacing.sm),
             Text(
               label,
