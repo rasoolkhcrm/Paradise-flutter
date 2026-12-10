@@ -162,8 +162,8 @@ class ParadiseRateCard extends StatelessWidget {
             const SizedBox(height: ParadiseSpacing.sm),
             Text(
               isLive
-                  ? 'TGJU — ${formatJalaliDateMillis(fetchedAt)}'
-                  : 'TGJU — ${formatJalaliDateMillis(fetchedAt)} • آخرین قیمت شناخته‌شده',
+                  ? 'TGJU — ${formatDateTimeMillis(fetchedAt, 'fa')}'
+                  : 'TGJU — ${formatDateTimeMillis(fetchedAt, 'fa')} • آخرین قیمت شناخته‌شده',
               style: ParadiseTypography.caption(palette),
             ),
           ],
