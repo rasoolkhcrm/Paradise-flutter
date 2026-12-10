@@ -184,8 +184,7 @@ class _DashboardPageState extends State<DashboardPage> {
     if (dueSoon > 0) {
       items.add(
         (
-          text:
-              '${toFaDigits('$dueSoon')} تعهد در ۷ روز آینده سررسید می‌شود.',
+          text: '${toFaDigits('$dueSoon')} تعهد در ۷ روز آینده سررسید می‌شود.',
           opensSmsReview: false,
         ),
       );
@@ -242,17 +241,16 @@ class _DashboardPageState extends State<DashboardPage> {
     final txs = _transactions;
     // Own transfers are neither income nor expense (R-010, R-118),
     // so the latest deposit/withdrawal skip them.
-    final latestIn = txs
-        .where((d) => d.amountRial > 0 && !d.isOwnTransfer)
-        .firstOrNull;
-    final latestOut = txs
-        .where((d) => d.amountRial < 0 && !d.isOwnTransfer)
-        .firstOrNull;
+    final latestIn =
+        txs.where((d) => d.amountRial > 0 && !d.isOwnTransfer).firstOrNull;
+    final latestOut =
+        txs.where((d) => d.amountRial < 0 && !d.isOwnTransfer).firstOrNull;
     final needsAction = _needsAction;
-    final dueCount = dueAlertCandidates(
+    final dueCount = dueBadgeCount(
       _obligations,
+      _reminders,
       DateTime.now().millisecondsSinceEpoch,
-    ).length;
+    );
     final upcomingReminders = _reminders.where((r) => !r.done).toList()
       ..sort((a, b) => a.dueDateMillis.compareTo(b.dueDateMillis));
     return RefreshIndicator(
@@ -260,10 +258,10 @@ class _DashboardPageState extends State<DashboardPage> {
       child: ListView(
         padding: const EdgeInsets.all(ParadiseSpacing.pagePadding),
         children: [
-          // Bell (old R-104, old R-154, D-032): dues coming up.
-          // The badge counts obligations needing an alert (cheques
-          // 3 days, others 7 days, overdue always). Tapping opens
-          // the Obligations tab.
+          // Bell (old R-104, old R-154, D-032; old R-167): dues
+          // coming up. The badge counts obligations needing an
+          // alert (cheques 3 days, others 7 days, overdue always)
+          // PLUS due reminders. Tapping opens the Obligations tab.
           Row(
             children: [
               Text(
