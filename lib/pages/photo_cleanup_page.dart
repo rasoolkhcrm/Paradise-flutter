@@ -1,4 +1,4 @@
-// Photo cleanup page (old R-013, R-014).
+// Photo cleanup page (old R-013, R-014, R-045).
 //
 // Lists the photo files on disk that no property references
 // (dry-run preview first), and deletes them only after a
@@ -7,17 +7,35 @@
 // offered for deletion. Each file is deleted on its own: one
 // failure never blocks the rest, and the page reports how many
 // files were actually removed.
+//
+// Age-based retention (old R-045): a second section offers the
+// photos of properties whose deal completed longer ago than the
+// retention policy (days, set on this page; off by default, so
+// nothing is offered until the owner picks a policy). Only the
+// photo files are offered — never the property data, the price,
+// the profit or the deal history — and only after the same
+// preview + confirm. Deleting an aged photo also removes its
+// reference from the property record, so no broken image stays
+// behind.
 library;
 
 import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:paradise/phase5/phase5_models.dart';
 import 'package:paradise/phase5/phase5_store.dart';
 import 'package:paradise/storage/photo_cleanup.dart';
 import 'package:paradise/ui/paradise_format.dart';
 import 'package:paradise/ui/paradise_ui.dart';
+
+/// SharedPreferences key for the photo-retention policy (old
+/// R-045): days to keep a property's photos after its deal
+/// completes. 0 (the default) means off — no aged photos are
+/// offered until the owner picks a number.
+const String photoRetentionDaysKey = 'photo_retention_days';
 
 /// Storage cleanup: orphaned property photos.
 class PhotoCleanupPage extends StatefulWidget {
@@ -37,6 +55,13 @@ class _PhotoCleanupPageState extends State<PhotoCleanupPage> {
   bool _deleting = false;
   String? _result;
 
+  /// Age-based retention (old R-045).
+  int _retentionDays = 0;
+  List<AgedDealPhoto> _agedPhotos = [];
+  int _agedBytes = 0;
+  Map<String, PropertyFile> _propertiesById = {};
+  bool _deletingAged = false;
+
   @override
   void initState() {
     super.initState();
@@ -45,6 +70,9 @@ class _PhotoCleanupPageState extends State<PhotoCleanupPage> {
 
   Future<void> _load() async {
     final properties = await widget.store.loadProperties();
+    final deals = await widget.store.loadDeals();
+    final prefs = await SharedPreferences.getInstance();
+    final retentionDays = prefs.getInt(photoRetentionDaysKey) ?? 0;
     final referenced = properties.expand((p) => p.photoPaths);
     final dir = await getApplicationDocumentsDirectory();
     final photosDir = Directory('${dir.path}/paradise_photos');
@@ -69,12 +97,30 @@ class _PhotoCleanupPageState extends State<PhotoCleanupPage> {
         // is just unknown.
       }
     }
+    final aged = findAgedDealPhotoPaths(
+      deals: deals,
+      properties: properties,
+      nowMillis: DateTime.now().millisecondsSinceEpoch,
+      retentionDays: retentionDays,
+    );
+    var agedBytes = 0;
+    for (final photo in aged) {
+      try {
+        agedBytes += await File(photo.photoPath).length();
+      } catch (_) {
+        // Same as orphans: an unreadable file still counts.
+      }
+    }
     if (!mounted) return;
     setState(() {
       _orphans = orphans;
       _orphanBytes = bytes;
       _totalFiles = files.length;
       _loading = false;
+      _retentionDays = retentionDays;
+      _agedPhotos = aged;
+      _agedBytes = agedBytes;
+      _propertiesById = {for (final p in properties) p.id: p};
     });
   }
 
@@ -116,6 +162,68 @@ class _PhotoCleanupPageState extends State<PhotoCleanupPage> {
       _result = deleted == _orphans.length
           ? '${toFaDigits('$deleted')} عکس حذف شد.'
           : '${toFaDigits('$deleted')} عکس از ${toFaDigits('${_orphans.length}')} عکس حذف شد؛ بقیه حذف نشدند.';
+    });
+    await _load();
+  }
+
+  /// Saves the retention policy (old R-045): 0 turns the aged
+  /// offers off entirely.
+  Future<void> _setRetention(int days) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt(photoRetentionDaysKey, days);
+    if (!mounted) return;
+    setState(() => _retentionDays = days);
+    await _load();
+  }
+
+  /// Deletes the aged deal photos after the two-step confirm
+  /// (old R-045): the preview above is step one, this dialog is
+  /// step two. Only the photo files go — the property, its price
+  /// and its deal history stay — and each deleted photo's
+  /// reference is removed from its property record, so no broken
+  /// image stays behind.
+  Future<void> _deleteAged() async {
+    final confirmed = await showParadiseConfirmDialog(
+      context: context,
+      title: 'حذف عکس‌های معامله‌های قدیمی؟',
+      message:
+          '${toFaDigits('${_agedPhotos.length}')} عکس از معامله‌هایی که بیش از ${toFaDigits('$_retentionDays')} روز پیش تکمیل شده‌اند حذف شوند؟ فقط عکس‌ها حذف می‌شوند؛ اطلاعات فایل، قیمت و سابقهٔ معامله باقی می‌ماند. این کار برگشت‌پذیر نیست.',
+      confirmLabel: 'حذف',
+      cancelLabel: 'انصراف',
+      destructive: true,
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _deletingAged = true);
+    var deleted = 0;
+    final removedByProperty = <String, List<String>>{};
+    for (final photo in _agedPhotos) {
+      try {
+        await File(photo.photoPath).delete();
+        deleted++;
+        (removedByProperty[photo.propertyId] ??= []).add(photo.photoPath);
+      } catch (_) {
+        // Keep going: one undeletable file never blocks the rest.
+      }
+    }
+    for (final entry in removedByProperty.entries) {
+      final property = _propertiesById[entry.key];
+      if (property == null) continue;
+      final remaining = property.photoPaths
+          .where((p) => !entry.value.contains(p))
+          .toList();
+      await widget.store.upsertProperty(
+        property.copyWith(
+          photoPaths: remaining,
+          updatedAtMillis: DateTime.now().millisecondsSinceEpoch,
+        ),
+      );
+    }
+    if (!mounted) return;
+    setState(() {
+      _deletingAged = false;
+      _result = deleted == _agedPhotos.length
+          ? '${toFaDigits('$deleted')} عکس قدیمی حذف شد.'
+          : '${toFaDigits('$deleted')} عکس از ${toFaDigits('${_agedPhotos.length}')} عکس قدیمی حذف شد؛ بقیه حذف نشدند.';
     });
     await _load();
   }
@@ -182,6 +290,145 @@ class _PhotoCleanupPageState extends State<PhotoCleanupPage> {
                     ),
                   ),
                 ),
+                const SizedBox(height: ParadiseSpacing.cardGap),
+                // Retention policy (old R-045): how long a
+                // property's photos are kept after its deal
+                // completes. Off by default — no aged photos are
+                // offered until the owner picks a number.
+                const ParadiseSectionHeader(
+                  title: 'نگهداری عکس‌های معامله‌های قدیمی',
+                ),
+                const SizedBox(height: ParadiseSpacing.sm),
+                ParadiseCard(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'عکس‌های ملکی که معامله‌اش تکمیل شده، پس از این مدت برای حذف پیشنهاد می‌شوند. فقط عکس‌ها حذف می‌شوند؛ اطلاعات فایل، قیمت و سابقهٔ معامله همیشه می‌مانند.',
+                        style: ParadiseTypography.body(palette),
+                      ),
+                      const SizedBox(height: ParadiseSpacing.md),
+                      DropdownButtonFormField<int>(
+                        value: _retentionDays,
+                        decoration: const InputDecoration(
+                          labelText: 'نگهداری عکس پس از تکمیل معامله',
+                        ),
+                        items: const [
+                          DropdownMenuItem(
+                            value: 0,
+                            child: Text('خاموش'),
+                          ),
+                          DropdownMenuItem(
+                            value: 30,
+                            child: Text('۳۰ روز'),
+                          ),
+                          DropdownMenuItem(
+                            value: 90,
+                            child: Text('۹۰ روز'),
+                          ),
+                          DropdownMenuItem(
+                            value: 180,
+                            child: Text('۱۸۰ روز'),
+                          ),
+                          DropdownMenuItem(
+                            value: 365,
+                            child: Text('۳۶۵ روز'),
+                          ),
+                        ],
+                        onChanged: (value) {
+                          if (value != null) _setRetention(value);
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+                if (_agedPhotos.isNotEmpty) ...[
+                  const SizedBox(height: ParadiseSpacing.cardGap),
+                  const ParadiseSectionHeader(
+                    title: 'عکس‌های معامله‌های قدیمی',
+                  ),
+                  const SizedBox(height: ParadiseSpacing.sm),
+                  Text(
+                    '${toFaDigits('${_agedPhotos.length}')} عکس از معامله‌هایی که بیش از ${toFaDigits('$_retentionDays')} روز پیش تکمیل شده‌اند (${_formatBytes(_agedBytes)}).',
+                    style: ParadiseTypography.body(palette),
+                  ),
+                  const SizedBox(height: ParadiseSpacing.sm),
+                  for (var i = 0; i < _agedPhotos.take(20).length; i++)
+                    Builder(
+                      builder: (context) {
+                        final property =
+                            _propertiesById[_agedPhotos[i].propertyId];
+                        final title = property == null
+                            ? ''
+                            : property.title.isEmpty
+                                ? 'فایل ${toFaDigits(property.code)}'
+                                : property.title;
+                        return ParadiseStaggeredEntrance(
+                          index: i > 8 ? 8 : i,
+                          child: Padding(
+                            padding: const EdgeInsetsDirectional.only(
+                              bottom: ParadiseSpacing.sm,
+                            ),
+                            child: ParadiseCard(
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    Icons.image_outlined,
+                                    color: palette.textSecondary,
+                                  ),
+                                  const SizedBox(width: ParadiseSpacing.md),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          title,
+                                          style: ParadiseTypography.body(
+                                            palette,
+                                          ),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                        Text(
+                                          _agedPhotos[i]
+                                              .photoPath
+                                              .split('/')
+                                              .last
+                                              .split('\\')
+                                              .last,
+                                          style: ParadiseTypography.caption(
+                                            palette,
+                                          ),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          textDirection: TextDirection.ltr,
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  if (_agedPhotos.length > 20)
+                    Text(
+                      'و ${toFaDigits('${_agedPhotos.length - 20}')} عکس دیگر…',
+                      style: ParadiseTypography.caption(palette),
+                    ),
+                  const SizedBox(height: ParadiseSpacing.md),
+                  ParadiseButton(
+                    label: 'حذف عکس‌های قدیمی',
+                    icon: Icons.delete_outline,
+                    variant: ParadiseButtonVariant.danger,
+                    fullWidth: true,
+                    loading: _deletingAged,
+                    onPressed: _deletingAged ? null : _deleteAged,
+                  ),
+                ],
                 if (_orphans.isNotEmpty) ...[
                   const SizedBox(height: ParadiseSpacing.cardGap),
                   const ParadiseSectionHeader(title: 'عکس‌های اضافی'),
