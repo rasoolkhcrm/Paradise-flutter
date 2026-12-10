@@ -14,10 +14,10 @@
 //   (SUPABASE_SERVICE_ROLE_KEY, injected automatically by
 //   Supabase). It is never hard-coded, never logged and never
 //   returned.
-// - Owner PIN / authenticated access is a later phase; this
-//   function currently trusts any caller that presents a valid
-//   anon-key JWT (the Supabase gateway verifies the JWT before the
-//   function runs, verify_jwt true).
+// - Device authentication (D-033): the caller must also prove
+//   it knows the device sync key (derived from the owner's PIN)
+//   with the X-Sync-Timestamp / X-Sync-Proof headers. The
+//   anon-key JWT alone is no longer enough.
 //
 // Behaviour:
 // - Accepts POST { property_id, filename, content_base64 }.
@@ -41,6 +41,7 @@
 
 import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { verifyDeviceAuth } from "../_shared/device_auth.ts";
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -126,9 +127,21 @@ serve(async (req: Request) => {
     return jsonResponse(500, { errors: ["server is not configured"] });
   }
 
+  const supabase = createClient(supabaseUrl, serviceRoleKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+
+  // Device authentication (D-033): the proof is computed over the
+  // exact raw body bytes, so the body is read as text first.
+  const rawBody = await req.text();
+  const deviceCheck = await verifyDeviceAuth(req, supabase, rawBody);
+  if (!deviceCheck.ok) {
+    return jsonResponse(401, { errors: [deviceCheck.error ?? "device authentication failed"] });
+  }
+
   let body: unknown;
   try {
-    body = await req.json();
+    body = JSON.parse(rawBody);
   } catch {
     return jsonResponse(400, { errors: ["request body must be valid JSON"] });
   }
@@ -176,9 +189,7 @@ serve(async (req: Request) => {
     });
   }
 
-  const supabase = createClient(supabaseUrl, serviceRoleKey, {
-    auth: { persistSession: false, autoRefreshToken: false },
-  });
+  
 
   const { data: property, error: propertyError } = await supabase
     .from("properties")
