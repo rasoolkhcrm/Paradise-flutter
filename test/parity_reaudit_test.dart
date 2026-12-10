@@ -62,6 +62,15 @@ Future<void> _pumpDashboard(WidgetTester tester) async {
     ),
   ]);
   await ledger.enqueuePendingReason('doc-pending');
+  // The Dashboard prunes pending reasons whose SMS predates the
+  // install moment (R-248, R-256). Record the moment in the past
+  // first, so this seeded transaction — dated now — is genuinely
+  // post-install and survives the prune; without this, the moment
+  // recorded at page load is a few ms after the seed time and the
+  // seeded transaction is pruned as historical.
+  await ledger.recordInstallMomentIfAbsent(
+    nowMillis: DateTime.now().millisecondsSinceEpoch - 60000,
+  );
   await tester.pumpWidget(
     _wrap(
       DashboardPage(
@@ -171,6 +180,11 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
       await tester.pump(const Duration(milliseconds: 500));
+      // The FAB belongs to the personal tab (R-252), so switch
+      // to it before checking its list's bottom padding.
+      await tester.tap(find.text('دارایی‌های شخصی'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
       final list = tester.widget<ListView>(find.byType(ListView).first);
       final padding = list.padding!.resolve(TextDirection.rtl);
       expect(
@@ -223,9 +237,12 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
       await tester.pump(const Duration(milliseconds: 500));
-      // The asset card sits in the footer of the lazy two-section
-      // list (R-247), so scroll it into view before tapping its
+      // The asset card sits on the personal tab (R-252), so switch
+      // to it first, then scroll it into view before tapping its
       // edit button.
+      await tester.tap(find.text('دارایی‌های شخصی'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
       await tester.scrollUntilVisible(
         find.byTooltip('ویرایش'),
         300,
@@ -271,9 +288,12 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
       await tester.pump(const Duration(milliseconds: 500));
-      // The asset card sits in the footer of the lazy two-section
-      // list (R-247), so scroll it into view before tapping its
+      // The asset card sits on the personal tab (R-252), so switch
+      // to it first, then scroll it into view before tapping its
       // edit button.
+      await tester.tap(find.text('دارایی‌های شخصی'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
       await tester.scrollUntilVisible(
         find.byTooltip('ویرایش'),
         300,
@@ -336,9 +356,12 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
       await tester.pump(const Duration(milliseconds: 500));
-      // The asset card sits in the footer of the lazy two-section
-      // list (R-247), so scroll it into view before tapping its
+      // The asset card sits on the personal tab (R-252), so switch
+      // to it first, then scroll it into view before tapping its
       // edit button.
+      await tester.tap(find.text('دارایی‌های شخصی'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
       await tester.scrollUntilVisible(
         find.byTooltip('ویرایش'),
         300,
@@ -559,10 +582,13 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
       await tester.pump(const Duration(milliseconds: 500));
-      // The rate card sits in the footer of the lazy two-section
-      // list (R-247), so scroll it into view before asserting on
+      // The rate card sits on the personal tab (R-252), so switch
+      // to it first, then scroll it into view before asserting on
       // it. The card type is unique; its title text is not (the
       // section header above it shares the same words).
+      await tester.tap(find.text('دارایی‌های شخصی'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
       await tester.scrollUntilVisible(
         find.byType(ParadiseRateCard),
         300,
