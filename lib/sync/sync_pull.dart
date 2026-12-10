@@ -620,6 +620,7 @@ class SyncPullService {
               accountNumber: last4 ?? '',
               iban: '',
               balanceRial: balance,
+              holderName: row['holder_name'] as String? ?? '',
               id: serverId,
               createdAtMillis:
                   DateTime.now().millisecondsSinceEpoch,
@@ -640,6 +641,9 @@ class SyncPullService {
             accountNumber: current.accountNumber,
             iban: current.iban,
             balanceRial: balance,
+            holderName: current.holderName.isNotEmpty
+                ? current.holderName
+                : (row['holder_name'] as String? ?? ''),
             expiry: current.expiry,
             id: current.id,
             sender: current.sender,
