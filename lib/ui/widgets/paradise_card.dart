@@ -192,6 +192,15 @@ class _ParadiseBankCardState extends State<ParadiseBankCard> {
   /// reveals them grouped in fours (old R-071, R-074).
   bool _showNumbers = false;
 
+  /// Last update for the card (old R-175): the newer of the newest
+  /// applied SMS date and the last account edit; 0 when neither
+  /// exists.
+  int get _lastUpdateMillis {
+    final sms = widget.account.lastSmsDateMillis ?? 0;
+    final edited = widget.account.updatedAtMillis;
+    return sms > edited ? sms : edited;
+  }
+
   @override
   Widget build(BuildContext context) {
     final account = widget.account;
@@ -309,6 +318,17 @@ class _ParadiseBankCardState extends State<ParadiseBankCard> {
               maxLines: 1,
             ),
           ),
+          // Last update (old R-175): the newest applied SMS date,
+          // else the last account edit. Hidden when neither exists.
+          if (_lastUpdateMillis > 0) ...[
+            const SizedBox(height: ParadiseSpacing.xs),
+            Text(
+              'آخرین به‌روزرسانی: ${formatDateTimeMillis(_lastUpdateMillis, locale)}',
+              style: ParadiseTypography.caption(
+                context.paradisePalette,
+              ).copyWith(color: Colors.white),
+            ),
+          ],
         ],
       ),
     );
