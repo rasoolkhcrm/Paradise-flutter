@@ -9,10 +9,10 @@ library;
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:paradise/phase5/phase5_models.dart';
 import 'package:paradise/sync/photo_upload.dart';
-import 'package:paradise/ui/paradise_format.dart';
-import 'package:paradise/ui/paradise_theme.dart';
+import 'package:paradise/ui/paradise_ui.dart';
 
 /// A labelled Persian text field. [controller] text stays Latin in
 /// code; Persian digits typed by the owner are normalised by the
@@ -25,20 +25,13 @@ Widget phase5Field({
   int maxLines = 1,
 }) {
   return Padding(
-    padding: const EdgeInsets.only(bottom: ParadiseSpacing.md),
-    child: TextField(
+    padding: const EdgeInsetsDirectional.only(bottom: ParadiseSpacing.md),
+    child: ParadiseTextField(
       controller: controller,
+      label: label,
+      hint: hint,
       keyboardType: keyboardType,
       maxLines: maxLines,
-      decoration: InputDecoration(
-        labelText: label,
-        hintText: hint,
-        border: const OutlineInputBorder(
-          borderRadius: BorderRadius.all(
-            Radius.circular(ParadiseRadii.small),
-          ),
-        ),
-      ),
     ),
   );
 }
@@ -53,16 +46,16 @@ int? readTomanField(
   final text = controller.text.trim();
   if (text.isEmpty) {
     if (required) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('مبلغ را وارد کنید.')),
-      );
+      showParadiseSnackBar(context, 'مبلغ را وارد کنید.', isError: true);
     }
     return null;
   }
   final rial = parseTomanInput(text);
   if (rial == null) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('مبلغ معتبر نیست؛ فقط عدد وارد کنید.')),
+    showParadiseSnackBar(
+      context,
+      'مبلغ معتبر نیست؛ فقط عدد وارد کنید.',
+      isError: true,
     );
   }
   return rial;
@@ -71,22 +64,14 @@ int? readTomanField(
 /// Asks "are you sure?" before a delete. Deletion always goes to
 /// trash (old R-047); this dialog only confirms the move.
 Future<bool> confirmDelete(BuildContext context, String title) async {
-  final result = await showDialog<bool>(
+  final result = await showParadiseConfirmDialog(
     context: context,
-    builder: (context) => AlertDialog(
-      title: Text(title),
-      content: const Text('این مورد به سطل زباله منتقل می‌شود و پس از یک ماه برای همیشه حذف خواهد شد.'),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(false),
-          child: const Text('انصراف'),
-        ),
-        FilledButton(
-          onPressed: () => Navigator.of(context).pop(true),
-          child: const Text('انتقال به سطل زباله'),
-        ),
-      ],
-    ),
+    title: title,
+    message:
+        'این مورد به سطل زباله منتقل می‌شود و پس از یک ماه برای همیشه حذف خواهد شد.',
+    confirmLabel: 'انتقال به سطل زباله',
+    cancelLabel: 'انصراف',
+    destructive: true,
   );
   return result ?? false;
 }
@@ -95,26 +80,26 @@ Future<bool> confirmDelete(BuildContext context, String title) async {
 /// characters). Returns null when the owner cancels.
 Future<String?> askDeleteReason(BuildContext context) async {
   final controller = TextEditingController();
-  final result = await showDialog<String>(
+  final result = await showParadiseDialog<String>(
     context: context,
-    builder: (context) => AlertDialog(
-      title: const Text('دلیل حذف'),
-      content: TextField(
+    builder: (dialogContext) => ParadiseDialog(
+      title: 'دلیل حذف',
+      content: ParadiseTextField(
         controller: controller,
+        hint: 'دلیل حذف را بنویسید',
         maxLines: 3,
-        maxLength: 500,
-        decoration: const InputDecoration(
-          hintText: 'دلیل حذف را بنویسید',
-        ),
+        inputFormatters: [LengthLimitingTextInputFormatter(500)],
       ),
       actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(null),
-          child: const Text('انصراف'),
+        ParadiseButton(
+          label: 'انصراف',
+          variant: ParadiseButtonVariant.secondary,
+          onPressed: () => Navigator.of(dialogContext).pop(null),
         ),
-        FilledButton(
-          onPressed: () => Navigator.of(context).pop(controller.text.trim()),
-          child: const Text('تأیید'),
+        ParadiseButton(
+          label: 'تأیید',
+          onPressed: () =>
+              Navigator.of(dialogContext).pop(controller.text.trim()),
         ),
       ],
     ),
@@ -128,18 +113,21 @@ Widget phase5InfoRow(String label, String value) {
   // callers stay context-free.
   return Builder(
     builder: (context) => Padding(
-      padding: const EdgeInsets.symmetric(vertical: 2),
+      padding: const EdgeInsetsDirectional.symmetric(
+        vertical: ParadiseSpacing.xs,
+      ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          SizedBox(
-            width: 110,
+          Expanded(
+            flex: 2,
             child: Text(
               label,
               style: ParadiseTypography.label(context.paradisePalette),
             ),
           ),
           Expanded(
+            flex: 3,
             child: Text(
               value,
               style: ParadiseTypography.body(context.paradisePalette),
@@ -196,14 +184,17 @@ class PropertyPhotoImage extends StatelessWidget {
           }
           if (snapshot.hasError) {
             return const Center(
-              child: Icon(Icons.broken_image, size: 48),
+              child: Icon(
+                Icons.broken_image,
+                size: ParadiseIconSizes.xl,
+              ),
             );
           }
           return const Center(
-            child: SizedBox(
-              width: 24,
-              height: 24,
-              child: CircularProgressIndicator(strokeWidth: 2),
+            child: ParadiseSkeletonBox(
+              width: 120,
+              height: 120,
+              borderRadius: ParadiseRadii.card,
             ),
           );
         },
@@ -214,7 +205,10 @@ class PropertyPhotoImage extends StatelessWidget {
         File(source),
         fit: fit,
         errorBuilder: (context, error, stack) => const Center(
-          child: Icon(Icons.broken_image, size: 48),
+          child: Icon(
+            Icons.broken_image,
+            size: ParadiseIconSizes.xl,
+          ),
         ),
       );
     }
@@ -222,7 +216,10 @@ class PropertyPhotoImage extends StatelessWidget {
       source,
       fit: fit,
       errorBuilder: (context, error, stack) => const Center(
-        child: Icon(Icons.broken_image, size: 48),
+        child: Icon(
+          Icons.broken_image,
+          size: ParadiseIconSizes.xl,
+        ),
       ),
     );
   }
@@ -263,14 +260,20 @@ class _PhotoViewerPageState extends State<PhotoViewerPage> {
 
   @override
   Widget build(BuildContext context) {
+    final palette = context.paradisePalette;
+    // The viewer stays dark in both themes (brand deep, the
+    // darkest token) so photos read the same as before; the
+    // title is white body text on it.
     return Scaffold(
-      backgroundColor: Colors.black,
+      backgroundColor: ParadiseColors.brandDeep,
       appBar: AppBar(
-        backgroundColor: Colors.black,
+        backgroundColor: ParadiseColors.brandDeep,
         foregroundColor: Colors.white,
         title: Text(
           toFaDigits('${_index + 1} / ${widget.photos.length}'),
-          style: const TextStyle(color: Colors.white),
+          style: ParadiseTypography.body(
+            palette,
+          ).copyWith(color: Colors.white),
         ),
       ),
       body: PageView.builder(
