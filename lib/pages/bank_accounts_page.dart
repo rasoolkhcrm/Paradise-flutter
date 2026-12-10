@@ -15,14 +15,14 @@
 // current parser; tapping a transaction row opens the reason sheet
 // (R-088/R-118) and the reason is shown on the row (R-088).
 //
-// AUTOMATIC DISCOVERY (R-029, D-016): the re-scan reads the WHOLE
-// inbox and detects the bank from each message BODY alone — the
-// sender is never a filter and never required. When a real bank
-// transaction arrives for an account that does not exist yet, the
-// account is created from that message on the spot (see
-// `_maybeCreateAccountFromSms`); the sender is then recorded as a
-// discovered sender, but the monitored-senders list is only a cache
-// for live listening, never a gate. This replaces the old monitored-
+// AUTOMATIC DISCOVERY (R-029, D-016): the re-scan sweeps the inbox
+// down to the durable checkpoint (R-123) and detects the bank from
+// each message BODY alone — the sender is never a filter and never
+// required. When a real bank transaction arrives for an account that
+// does not exist yet, the account is created from that message on
+// the spot (see `_maybeCreateAccountFromSms`); the sender is then
+// recorded as a discovered sender, but the monitored-senders list
+// is only a cache for live listening, never a gate. This replaces the old monitored-
 // senders gate, which left a fresh install empty forever: the list
 // started empty and nothing in the app ever filled it, because the
 // DetectedSendersPage that used to confirm senders by hand does not
@@ -99,9 +99,11 @@ import '../accounting/accounting_models.dart';
 import '../accounting/ledger_store.dart';
 import '../accounting/shared_preferences_store.dart';
 import '../sms/bank_detector.dart' hide isFaLocale;
+import '../sms/sms_checkpoint.dart';
 import '../sms/sms_models.dart';
 import '../sms/sms_parser.dart';
 import '../sms/sms_service.dart';
+import '../sms/sms_sweep.dart';
 import '../ui/paradise_ui.dart';
 import 'package:paradise/pages/reason_sheet.dart';
 import 'package:paradise/pages/settings_page.dart';
@@ -380,9 +382,12 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
   }
 
   /// Re-scans the inbox and starts incoming-SMS listening. Runs only
-  /// on Android with permission granted. The whole inbox is read
-  /// (R-029, D-016): the sender is never a filter, so a message is
-  /// never skipped because its sender is not on a list.
+  /// on Android with permission granted. The inbox is swept in pages
+  /// until the durable checkpoint (R-123, D-016): the sender is never
+  /// a filter, so a message is never skipped because its sender is
+  /// not on a list, and a message past the newest 500 is reached
+  /// because the sweep pages until the checkpoint instead of
+  /// stopping after one page.
   Future<void> _rescanAndListen() async {
     if (!_sms.supportsSms) {
       return;
@@ -400,7 +405,15 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
       _listeningStarted = true;
       _sms.startListening(onMessage: _onIncomingSms);
     }
-    final inbox = await _sms.readInbox(limit: 500);
+    // Checkpoint-driven sweep (R-123): only messages newer than
+    // the last scan are returned, oldest first below; the sweep
+    // itself advances the checkpoint.
+    final sweep = SmsSweep(
+      readPage: ({required int limit, int? beforeDateMillis}) =>
+          _sms.readInbox(limit: limit, beforeDateMillis: beforeDateMillis),
+      store: SharedPreferencesSmsCheckpointStore(),
+    );
+    final inbox = await sweep.run();
     // Oldest first, so documents are recorded in chronological order.
     inbox.sort((a, b) => a.dateMillis.compareTo(b.dateMillis));
     for (final message in inbox) {
