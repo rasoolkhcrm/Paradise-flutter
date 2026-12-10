@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'package:paradise/accounting/ledger_store.dart';
+import 'package:paradise/accounting/transaction_titles.dart';
 import 'package:paradise/ui/paradise_format.dart';
 import 'package:paradise/ui/paradise_theme.dart';
 import 'package:paradise/ui/paradise_tokens.dart';
@@ -44,8 +45,12 @@ class ParadiseTransactionRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = context.paradisePalette;
     final incoming = doc.amountRial >= 0;
-    final description = doc.description.trim();
-    final title = description.isEmpty ? 'تراکنش' : description;
+    // R-270: the stored description may be a legacy English key
+    // ('Bank SMS', 'Adjustment to stated bank balance', ...); it
+    // is mapped to Persian at display time, never rewritten in
+    // storage. The title is explicitly RTL so a long Persian
+    // title ellipsizes at the correct (left) end.
+    final title = displayTransactionTitle(doc.description, kind: doc.kind);
     final detailLines = <String>[];
     if (accountLabel.isNotEmpty) {
       detailLines.add(accountLabel);
@@ -118,6 +123,7 @@ class ParadiseTransactionRow extends StatelessWidget {
                                 style: ParadiseTypography.cardTitle(palette),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
+                                textDirection: TextDirection.rtl,
                               ),
                             ),
                             if (isNew) ...[
