@@ -14,6 +14,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
+import 'package:paradise/accounting/shared_preferences_store.dart';
 import 'package:paradise/auth/pin_lock.dart';
 import 'package:paradise/background/background_service.dart';
 import 'package:paradise/background/background_sms.dart';
@@ -23,6 +24,7 @@ import 'package:paradise/notifications/paradise_notifications.dart';
 import 'package:paradise/notifications/service_notification_refresher.dart';
 import 'package:paradise/pages/home_shell.dart';
 import 'package:paradise/permissions/permission_gate.dart';
+import 'package:paradise/phase5/phase5_store.dart';
 import 'package:paradise/supabase/supabase_bootstrap.dart';
 import 'package:paradise/supabase/supabase_service.dart';
 import 'package:paradise/sync/persistent_outbox.dart';
@@ -110,6 +112,23 @@ Future<void> main() async {
   SyncCoordinator.configure(outbox: PersistentOutbox.instance);
   SyncUploadScheduler.configure(
     upload: () => SyncCoordinator.instance.syncNow(),
+  );
+  // The 30-day trash purge (old R-047): expired trash is purged at
+  // every launch, not only when the owner opens the trash page, so
+  // old trashed records never linger just because the page was
+  // never opened. Best-effort and fire-and-forget: a failing purge
+  // never blocks startup, and purged rows leave the server trash
+  // table through the same sync hook the home shell uses.
+  unawaited(
+    purgeExpiredTrashAtStartup(
+      Phase5Store(
+        JsonStore(),
+        onSyncEnqueue: (entry) {
+          PersistentOutbox.instance.upsert(entry);
+          SyncUploadScheduler.instanceOrNull?.notifyLocalChange();
+        },
+      ),
+    ),
   );
   // Repeated sync failure (R-020): when an entry reaches 3 failed
   // attempts, tell the owner. The entry stays queued; nothing is
@@ -219,6 +238,20 @@ class _ParadiseAppState extends State<ParadiseApp> {
       ),
       ),
     );
+  }
+}
+
+/// Purges trash older than one month at startup (old R-047).
+/// Returns how many records were purged, or 0 when the purge
+/// fails, so a storage problem can never block startup. Kept as a
+/// named top-level function so tests can call it directly — widget
+/// tests cannot run main().
+@visibleForTesting
+Future<int> purgeExpiredTrashAtStartup(Phase5Store store) async {
+  try {
+    return await store.purgeExpired();
+  } catch (_) {
+    return 0;
   }
 }
 
