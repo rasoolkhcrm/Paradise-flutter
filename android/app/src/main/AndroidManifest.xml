@@ -9,6 +9,9 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
+    <!-- Fingerprint unlock on the PIN screen (R-252, local_auth):
+         the system biometric prompt needs this permission. -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC"/>
     <!-- Background service (R-020, D-021): restart the foreground
          service after a reboot, and read the network state for the
          automatic sync upload trigger. -->
