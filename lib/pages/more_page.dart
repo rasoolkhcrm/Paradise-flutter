@@ -11,6 +11,7 @@ import 'package:flutter/material.dart';
 import 'package:paradise/phase5/phase5_models.dart';
 import 'package:paradise/phase5/phase5_store.dart';
 import 'package:paradise/pages/accounting_page.dart';
+import 'package:paradise/pages/data_wipe_page.dart';
 import 'package:paradise/pages/deals_page.dart';
 import 'package:paradise/pages/people_page.dart';
 import 'package:paradise/pages/phase5_helpers.dart';
@@ -105,11 +106,14 @@ class _MorePageState extends State<MorePage> {
       appBar: const ParadiseAppBar(title: 'بیشتر'),
       body: ListView.builder(
         controller: _scroll,
-        padding: const EdgeInsetsDirectional.all(
-          ParadiseSpacing.pagePadding,
-        ),
-        itemCount: entries.length,
+        padding: ParadiseSafeZone.pageInsets(context),
+        // One extra row after the normal menu: the danger zone,
+        // clearly separated from the everyday rows.
+        itemCount: entries.length + 1,
         itemBuilder: (context, index) {
+          if (index == entries.length) {
+            return _dangerZone(context);
+          }
           final entry = entries[index];
           return ParadiseStaggeredEntrance(
             index: index > 8 ? 8 : index,
@@ -129,6 +133,65 @@ class _MorePageState extends State<MorePage> {
             ),
           );
         },
+      ),
+    );
+  }
+
+  /// The danger zone: one red card, separated from the normal
+  /// menu rows, opening the wipe-all-data confirmation flow. The
+  /// wipe itself never starts from here — the page it opens asks
+  /// for the warning, the explicit confirmation and the PIN first.
+  Widget _dangerZone(BuildContext context) {
+    final palette = context.paradisePalette;
+    return ParadiseStaggeredEntrance(
+      index: 5,
+      child: Padding(
+        padding: const EdgeInsetsDirectional.only(
+          top: ParadiseSpacing.lg,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'منطقهٔ خطر',
+              style: ParadiseTypography.caption(
+                palette,
+              ).copyWith(color: palette.danger),
+            ),
+            const SizedBox(height: ParadiseSpacing.sm),
+            ParadiseCard(
+              onTap: () => Navigator.of(context).push(
+                paradisePageRoute((_) => const DataWipePage()),
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.warning_amber_outlined,
+                    color: palette.danger,
+                  ),
+                  const SizedBox(width: ParadiseSpacing.md),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'پاک کردن همهٔ اطلاعات',
+                          style: ParadiseTypography.cardTitle(
+                            palette,
+                          ).copyWith(color: palette.danger),
+                        ),
+                        Text(
+                          'حذف همهٔ اطلاعات از دستگاه و سوپابیس — غیرقابل بازگشت',
+                          style: ParadiseTypography.caption(palette),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
