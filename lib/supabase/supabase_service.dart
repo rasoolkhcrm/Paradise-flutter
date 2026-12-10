@@ -29,6 +29,7 @@ import 'dart:convert';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'package:paradise/supabase/device_auth.dart';
 import 'package:paradise/sync/sync_outbox.dart';
 
 /// The new Paradise-Flutter project. The URL is public; the anon key is
@@ -137,10 +138,58 @@ class SupabaseService {
   /// not "there is no internet".
   ///
   /// Returns the number of entries confirmed in this run.
+  /// Registers (or rotates) the device sync key on the server
+  /// (D-033): pin-register confirms the key derived from the
+  /// owner's PIN, so the protected functions accept this device's
+  /// proofs. Best-effort and idempotent: when the key is already
+  /// registered this only reads SharedPreferences. Returns true
+  /// when the server confirmed the key. Called at the start of
+  /// every upload attempt, so a transient failure at first
+  /// connect retries on the next attempt instead of blocking sync
+  /// until the next launch. Never throws.
+  Future<bool> ensureDeviceRegistered() async {
+    if (!_initialized) {
+      return false;
+    }
+    try {
+      final auth = DeviceAuth();
+      if (await auth.isRegistered) {
+        return true;
+      }
+      final keyHex = await auth.loadKeyHex();
+      if (keyHex == null) {
+        return false;
+      }
+      final rotation = await auth.rotationHeaders();
+      final response = await client.functions.invoke(
+        'pin-register',
+        body: {'syncKeyHex': keyHex},
+        headers: {
+          'Content-Type': 'application/json',
+          ...?rotation,
+        },
+      );
+      final data = response.data;
+      final ok = response.status == 200 &&
+          data is Map &&
+          (data['registered'] == true || data['rotated'] == true);
+      if (ok) {
+        await auth.markRegistered(true);
+      }
+      return ok;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<int> uploadOutbox(SyncOutbox outbox) async {
     if (!_initialized) {
       return 0;
     }
+    // Device authentication (D-033): no signed call succeeds
+    // before the key is registered. A failure here only delays
+    // the upload: the entries stay queued.
+    await ensureDeviceRegistered();
     var confirmed = 0;
     var newlyRepeated = 0;
     while (true) {
