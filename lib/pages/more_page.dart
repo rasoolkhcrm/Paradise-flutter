@@ -10,14 +10,13 @@ library;
 import 'package:flutter/material.dart';
 import 'package:paradise/phase5/phase5_models.dart';
 import 'package:paradise/phase5/phase5_store.dart';
-import 'package:paradise/ui/paradise_format.dart';
-import 'package:paradise/ui/paradise_theme.dart';
-import 'package:paradise/ui/widgets/paradise_widgets.dart';
 import 'package:paradise/pages/accounting_page.dart';
 import 'package:paradise/pages/deals_page.dart';
 import 'package:paradise/pages/people_page.dart';
 import 'package:paradise/pages/phase5_helpers.dart';
 import 'package:paradise/pages/settings_page.dart';
+import 'package:paradise/ui/paradise_format.dart';
+import 'package:paradise/ui/paradise_ui.dart';
 
 const Map<String, String> _trashKindLabels = {
   'property': 'فایل ملکی',
@@ -35,67 +34,65 @@ class MorePage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final entries = [
+      (
+        Icons.people_outlined,
+        'اشخاص',
+        'خریدار، فروشنده و مالک',
+        () => PeoplePage(store: store),
+      ),
+      (
+        Icons.handshake_outlined,
+        'معامله‌ها',
+        'دفتر معامله‌ها و کمیسیون‌ها',
+        () => DealsPage(store: store),
+      ),
+      (
+        Icons.account_balance_wallet_outlined,
+        'حسابداری و گزارش‌ها',
+        'تراکنش‌ها، کمیسیون، جریان نقد و سررسیدها',
+        () => AccountingPage(store: store),
+      ),
+      (
+        Icons.delete_outline,
+        'سطل زباله',
+        'بازیابی موارد حذف‌شده؛ حذف دائمی پس از یک ماه',
+        () => TrashPage(store: store),
+      ),
+      (
+        Icons.settings_outlined,
+        'تنظیمات',
+        'تغییر رمز (PIN) و سایر تنظیمات',
+        () => SettingsPage(store: store),
+      ),
+    ];
     return Scaffold(
-      appBar: AppBar(title: const Text('بیشتر')),
-      body: ListView(
-        padding: const EdgeInsets.all(ParadiseSpacing.pagePadding),
-        children: [
-          _menuRow(
-            context,
-            Icons.people_outlined,
-            'اشخاص',
-            'خریدار، فروشنده و مالک',
-            () => Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (_) => PeoplePage(store: store),
+      appBar: const ParadiseAppBar(title: 'بیشتر'),
+      body: ListView.builder(
+        padding: const EdgeInsetsDirectional.all(
+          ParadiseSpacing.pagePadding,
+        ),
+        itemCount: entries.length,
+        itemBuilder: (context, index) {
+          final entry = entries[index];
+          return ParadiseStaggeredEntrance(
+            index: index > 8 ? 8 : index,
+            child: Padding(
+              padding: const EdgeInsetsDirectional.only(
+                bottom: ParadiseSpacing.cardGap,
+              ),
+              child: _menuRow(
+                context,
+                entry.$1,
+                entry.$2,
+                entry.$3,
+                () => Navigator.of(context).push(
+                  paradisePageRoute((_) => entry.$4()),
+                ),
               ),
             ),
-          ),
-          _menuRow(
-            context,
-            Icons.handshake_outlined,
-            'معامله‌ها',
-            'دفتر معامله‌ها و کمیسیون‌ها',
-            () => Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (_) => DealsPage(store: store),
-              ),
-            ),
-          ),
-          _menuRow(
-            context,
-            Icons.account_balance_wallet_outlined,
-            'حسابداری و گزارش‌ها',
-            'تراکنش‌ها، کمیسیون، جریان نقد و سررسیدها',
-            () => Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (_) => AccountingPage(store: store),
-              ),
-            ),
-          ),
-          _menuRow(
-            context,
-            Icons.delete_outline,
-            'سطل زباله',
-            'بازیابی موارد حذف‌شده؛ حذف دائمی پس از یک ماه',
-            () => Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (_) => TrashPage(store: store),
-              ),
-            ),
-          ),
-          _menuRow(
-            context,
-            Icons.settings_outlined,
-            'تنظیمات',
-            'تغییر رمز (PIN) و سایر تنظیمات',
-            () => Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (_) => SettingsPage(store: store),
-              ),
-            ),
-          ),
-        ],
+          );
+        },
       ),
     );
   }
@@ -107,26 +104,30 @@ class MorePage extends StatelessWidget {
     String subtitle,
     VoidCallback onTap,
   ) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: ParadiseSpacing.sm),
-      child: ParadiseCard(
-        onTap: onTap,
-        child: Row(
-          children: [
-            Icon(icon, color: context.paradisePalette.primary),
-            const SizedBox(width: ParadiseSpacing.md),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(title, style: ParadiseTypography.cardTitle(context.paradisePalette)),
-                  Text(subtitle, style: ParadiseTypography.caption(context.paradisePalette)),
-                ],
-              ),
+    final palette = context.paradisePalette;
+    return ParadiseCard(
+      onTap: onTap,
+      child: Row(
+        children: [
+          Icon(icon, color: palette.primary),
+          const SizedBox(width: ParadiseSpacing.md),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: ParadiseTypography.cardTitle(palette),
+                ),
+                Text(
+                  subtitle,
+                  style: ParadiseTypography.caption(palette),
+                ),
+              ],
             ),
-            const Icon(Icons.chevron_left),
-          ],
-        ),
+          ),
+          const ParadiseForwardChevron(),
+        ],
       ),
     );
   }
@@ -172,10 +173,16 @@ class _TrashPageState extends State<TrashPage> {
 
   @override
   Widget build(BuildContext context) {
+    final palette = context.paradisePalette;
     return Scaffold(
-      appBar: AppBar(title: const Text('سطل زباله')),
+      appBar: const ParadiseAppBar(title: 'سطل زباله'),
       body: _loading
-          ? const Center(child: ParadiseSkeletonList())
+          ? ListView(
+              padding: const EdgeInsetsDirectional.all(
+                ParadiseSpacing.pagePadding,
+              ),
+              children: const [ParadiseSkeletonList()],
+            )
           : _trash.isEmpty
               ? Center(
                   child: Column(
@@ -186,63 +193,73 @@ class _TrashPageState extends State<TrashPage> {
                         title: 'سطل زباله خالی است',
                       ),
                       if (_purged > 0)
-                        Text(
-                          '${toFaDigits('$_purged')} مورد قدیمی‌تر از یک ماه برای همیشه حذف شد.',
-                          style: ParadiseTypography.caption(context.paradisePalette),
+                        Padding(
+                          padding: const EdgeInsetsDirectional.only(
+                            top: ParadiseSpacing.md,
+                          ),
+                          child: Text(
+                            '${toFaDigits('$_purged')} مورد قدیمی‌تر از یک ماه برای همیشه حذف شد.',
+                            style: ParadiseTypography.caption(palette),
+                            textAlign: TextAlign.center,
+                          ),
                         ),
                     ],
                   ),
                 )
               : ListView.builder(
-                  padding: const EdgeInsets.all(ParadiseSpacing.pagePadding),
+                  padding: const EdgeInsetsDirectional.all(
+                    ParadiseSpacing.pagePadding,
+                  ),
                   itemCount: _trash.length,
                   itemBuilder: (context, index) {
                     final record = _trash[index];
-                    return Padding(
-                      padding: const EdgeInsets.only(
-                        bottom: ParadiseSpacing.sm,
-                      ),
-                      child: ParadiseCard(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              _titleOf(record),
-                              style: ParadiseTypography.cardTitle(context.paradisePalette),
-                            ),
-                            Text(
-                              'حذف‌شده در ${phase5Date(record.deletedAtMillis)}',
-                              style: ParadiseTypography.caption(context.paradisePalette),
-                            ),
-                            if (record.reason.isNotEmpty)
+                    return ParadiseStaggeredEntrance(
+                      index: index > 8 ? 8 : index,
+                      child: Padding(
+                        padding: const EdgeInsetsDirectional.only(
+                          bottom: ParadiseSpacing.cardGap,
+                        ),
+                        child: ParadiseCard(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
                               Text(
-                                'دلیل: ${record.reason}',
-                                style: ParadiseTypography.caption(context.paradisePalette),
+                                _titleOf(record),
+                                style: ParadiseTypography.cardTitle(palette),
                               ),
-                            const SizedBox(height: ParadiseSpacing.sm),
-                            Row(
-                              children: [
-                                FilledButton(
-                                  onPressed: () async {
-                                    final ok = await widget.store
-                                        .restoreTrash(record.id);
-                                    if (!mounted) return;
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      SnackBar(
-                                        content: Text(
-                                          ok
-                                              ? 'بازیابی شد.'
-                                              : 'بازیابی ممکن نشد.',
-                                        ),
-                                      ),
-                                    );
-                                    await _load();
-                                  },
-                                  child: const Text('بازیابی'),
+                              Text(
+                                'حذف‌شده در ${phase5Date(record.deletedAtMillis)}',
+                                style: ParadiseTypography.caption(palette),
+                              ),
+                              if (record.reason.isNotEmpty)
+                                Text(
+                                  'دلیل: ${record.reason}',
+                                  style: ParadiseTypography.caption(palette),
                                 ),
-                              ],
-                            ),
-                          ],
+                              const SizedBox(height: ParadiseSpacing.sm),
+                              Row(
+                                children: [
+                                  ParadiseButton(
+                                    label: 'بازیابی',
+                                    icon: Icons.restore_outlined,
+                                    onPressed: () async {
+                                      final ok = await widget.store
+                                          .restoreTrash(record.id);
+                                      if (!mounted) return;
+                                      showParadiseSnackBar(
+                                        context,
+                                        ok
+                                            ? 'بازیابی شد.'
+                                            : 'بازیابی ممکن نشد.',
+                                        isError: !ok,
+                                      );
+                                      await _load();
+                                    },
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     );
