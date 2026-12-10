@@ -90,6 +90,12 @@ class _PermissionGateState extends State<PermissionGate>
   /// Null while the first check is running.
   List<bool>? _steps;
 
+  /// True when the last check failed (timeout or error) instead of
+  /// returning real step states (R-021 fail-closed): the gate stays
+  /// blocked and offers a retry, so a hung platform channel can
+  /// never silently pass the gate.
+  bool _checkFailed = false;
+
   /// The owner confirmed they enabled auto-start manually. Auto-start
   /// cannot be checked by code, so this confirmation is the only
   /// signal for step 4. It is PERSISTED in SharedPreferences
@@ -133,50 +139,73 @@ class _PermissionGateState extends State<PermissionGate>
   }
 
   /// Checks all four steps in order. Steps that do not apply on the
-  /// current platform count as granted.
-  Future<List<bool>> _checkSteps() async {
+  /// current platform count as granted. A check that throws is
+  /// reported as [failed] (and its step as ungranted), so the gate
+  /// can offer a retry instead of silently treating a broken check
+  /// like a plain denial (R-021).
+  Future<({List<bool> steps, bool failed})> _checkSteps() async {
     if (!_sms.supportsSms) {
       // Windows: there are no Android permissions to grant.
-      return [true, true, true, true];
+      return (steps: [true, true, true, true], failed: false);
     }
+    var failed = false;
     bool notificationGranted;
     try {
       notificationGranted = await Permission.notification.isGranted;
     } catch (_) {
-      notificationGranted = true;
+      // Fail CLOSED (R-021): an unreadable permission is not a
+      // granted one. Treating an error as granted let a broken
+      // platform channel bypass the gate.
+      notificationGranted = false;
+      failed = true;
     }
     final smsGranted = await _sms.isPermissionGranted;
     bool batteryGranted;
     try {
       batteryGranted = await Permission.ignoreBatteryOptimizations.isGranted;
     } catch (_) {
-      batteryGranted = true;
+      // Fail CLOSED (R-021): see above.
+      batteryGranted = false;
+      failed = true;
     }
-    return [
-      notificationGranted,
-      smsGranted,
-      batteryGranted,
-      _autoStartConfirmed,
-    ];
+    return (
+      steps: [
+        notificationGranted,
+        smsGranted,
+        batteryGranted,
+        _autoStartConfirmed,
+      ],
+      failed: failed,
+    );
   }
 
   /// Timeout (R-028, D-015): a platform-channel permission check
   /// can hang, which would leave the gate on its loading spinner
-  /// forever. After 10 seconds the gate stops waiting and treats
-  /// the steps as granted, so the owner is never blocked by a hung
-  /// check — the SMS service and the rest of the app fail gracefully
-  /// on their own if a permission is really missing.
+  /// forever. After 10 seconds the gate stops waiting — and FAILS
+  /// CLOSED (R-021): the steps stay ungranted and the gate shows a
+  /// "try again" button, so a hung check can never bypass the gate
+  /// and start the app without all permissions granted. The same
+  /// applies to any other check error.
   Future<void> _check() async {
     List<bool> steps;
+    var failed = false;
     try {
-      steps = await _checkSteps().timeout(const Duration(seconds: 10));
+      final result =
+          await _checkSteps().timeout(const Duration(seconds: 10));
+      steps = result.steps;
+      failed = result.failed;
     } on TimeoutException {
-      steps = [true, true, true, _autoStartConfirmed];
+      steps = [false, false, false, _autoStartConfirmed];
+      failed = true;
     } catch (_) {
-      steps = [true, true, true, _autoStartConfirmed];
+      steps = [false, false, false, _autoStartConfirmed];
+      failed = true;
     }
     if (mounted) {
-      setState(() => _steps = steps);
+      setState(() {
+        _steps = steps;
+        _checkFailed = failed;
+      });
     }
     // No background work starts here (R-014, D-022): the foreground
     // service starts in PinLock, after the owner unlocks with the
@@ -304,6 +333,32 @@ class _PermissionGateState extends State<PermissionGate>
                             textAlign: TextAlign.center,
                           ),
                           const SizedBox(height: ParadiseSpacing.lg),
+                          // Fail-closed retry (R-021): when the last
+                          // check timed out or errored, the gate stays
+                          // blocked and the owner can re-run the check
+                          // instead of being stuck on ungranted steps
+                          // with no way forward.
+                          if (_checkFailed) ...[
+                            ParadiseCard(
+                              child: Text(
+                                'بررسی مجوزها کامل نشد؛ لطفاً دوباره تلاش کنید.',
+                                style: ParadiseTypography.body(palette),
+                                textAlign: TextAlign.center,
+                              ),
+                            ),
+                            const SizedBox(height: ParadiseSpacing.cardGap),
+                            ParadiseButton(
+                              label: 'تلاش دوباره',
+                              icon: Icons.refresh,
+                              variant: ParadiseButtonVariant.secondary,
+                              fullWidth: true,
+                              onPressed: () {
+                                setState(() => _checkFailed = false);
+                                _check();
+                              },
+                            ),
+                            const SizedBox(height: ParadiseSpacing.lg),
+                          ],
                           // Progress: a thin emerald bar plus the four
                           // steps below it, one step at a time — the
                           // current step is highlighted, granted steps
