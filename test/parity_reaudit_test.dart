@@ -19,6 +19,7 @@ import 'package:paradise/pages/phase5_helpers.dart';
 import 'package:paradise/phase5/phase5_models.dart';
 import 'package:paradise/phase5/phase5_store.dart';
 import 'package:paradise/ui/paradise_theme.dart';
+import 'package:paradise/ui/paradise_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 Widget _wrap(Widget child) {
@@ -234,6 +235,42 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
       expect(find.byType(DatePickerDialog), findsOneWidget);
+    });
+  });
+
+  group('R-035 asset edit has a description field', () {
+    testWidgets('description is saved and shown on the card',
+        (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final store = Phase5Store(JsonStore());
+      await store.saveAssets([
+        PersonalAsset(
+          id: 'asset-1',
+          kind: 'gold',
+          name: 'طلای ۱۸ عیار',
+          amount: 10,
+          unit: 'گرم',
+          purchasePriceRial: 80000000,
+          createdAtMillis: DateTime.now().millisecondsSinceEpoch,
+        ),
+      ]);
+      await tester.pumpWidget(_wrap(AssetsPage(store: store)));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.tap(find.byTooltip('ویرایش'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.enterText(
+        find.widgetWithText(ParadiseTextField, 'توضیحات'),
+        'خریداری‌شده برای هدیه',
+      );
+      await tester.tap(find.text('ذخیره'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      final saved = await store.loadAssets();
+      expect(saved.single.description, 'خریداری‌شده برای هدیه');
+      expect(find.text('خریداری‌شده برای هدیه'), findsOneWidget);
     });
   });
 }
