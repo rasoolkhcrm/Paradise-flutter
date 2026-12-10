@@ -1,12 +1,16 @@
-// Assets two-section layout tests (R-247).
+// Assets top-tab layout tests (R-252, supersedes the stacked
+// R-247 layout).
 //
-// The Assets page shows bank accounts FIRST — the real per-bank
-// gradient cards with ALL transactions below them (newest first,
-// new ones marked "جدید", every row naming its bank) — and then
-// the personal assets section. Seeding follows
-// test/parity_reaudit_test.dart: both stores use the
-// SharedPreferences-backed JsonStore, so the page's own internal
-// ledger reads the same seeded data.
+// The Assets page is TWO SEPARATE sections switched from the top
+// with a premium segmented control — "حساب‌های بانکی" and
+// "دارایی‌های شخصی" — and only one section shows at a time. The
+// bank tab keeps the per-bank gradient cards with ALL
+// transactions below them (newest first, new ones marked "جدید",
+// every row naming its bank); the personal tab shows the
+// registered personal assets (or the empty state — nothing
+// invented). Seeding follows test/parity_reaudit_test.dart: both
+// stores use the SharedPreferences-backed JsonStore, so the
+// page's own internal ledger reads the same seeded data.
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:paradise/accounting/accounting_models.dart';
@@ -15,14 +19,20 @@ import 'package:paradise/accounting/shared_preferences_store.dart';
 import 'package:paradise/pages/assets_page.dart';
 import 'package:paradise/phase5/phase5_store.dart';
 import 'package:paradise/ui/paradise_theme.dart';
+import 'package:paradise/ui/widgets/paradise_segmented_tabs.dart';
 import 'package:paradise/ui/widgets/paradise_transaction_row.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 Widget _wrap(Widget child) {
   return MaterialApp(
-    locale: const Locale('fa'),
     theme: paradiseLightTheme(),
-    home: Scaffold(body: child),
+    // An explicit RTL Directionality: setting MaterialApp's
+    // locale to fa would need localization delegates the test
+    // app does not have (and AppBar requires them).
+    home: Directionality(
+      textDirection: TextDirection.rtl,
+      child: Scaffold(body: child),
+    ),
   );
 }
 
@@ -71,34 +81,112 @@ Future<Phase5Store> _seedBankData() async {
 }
 
 Future<void> _pumpAssets(WidgetTester tester, Phase5Store store) async {
+  // A tall surface: the bank tab's carousel takes 240 dp, so on
+  // the default 600 dp test surface the transactions list is
+  // only one row tall and ListView.builder never builds the
+  // second row. A real phone is ~800 dp tall; 1400 dp here keeps
+  // every seeded row built for the count assertions.
+  tester.view.physicalSize = const Size(800, 1400);
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.resetPhysicalSize);
   await tester.pumpWidget(_wrap(AssetsPage(store: store)));
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 500));
   await tester.pump(const Duration(milliseconds: 500));
 }
 
+/// Seeds TWO accounts (Tejarat with two transactions, Blu with
+/// one) for the carousel tests. Returns the Phase5 store.
+Future<Phase5Store> _seedTwoBankAccounts() async {
+  final store = await _seedBankData();
+  final ledger = LedgerStore(backend: JsonStore());
+  final accounts = await ledger.loadAccounts();
+  await ledger.saveAccounts([
+    ...accounts,
+    BankAccount(
+      bankName: 'Blu',
+      cardNumber: '6104331111222233',
+      accountNumber: '0000099887',
+      iban: '',
+      balanceRial: 0,
+      id: 'acc-blu',
+      sender: 'blu',
+      accountClue: '222233',
+      createdAtMillis: 1000,
+    ),
+  ]);
+  final docs = await ledger.loadDocuments();
+  await ledger.saveDocuments([
+    ...docs,
+    LedgerDocument(
+      id: 'doc-blu',
+      accountId: 'acc-blu',
+      kind: 'transaction',
+      amountRial: 200000000,
+      smsDateMillis: 2000,
+      description: 'واریز بلو',
+      createdAtMillis: 2000,
+    ),
+  ]);
+  return store;
+}
+
+/// Switches to the personal-assets tab and lets the swap finish.
+Future<void> _openPersonalTab(WidgetTester tester) async {
+  await tester.tap(find.text('دارایی‌های شخصی'));
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 500));
+}
+
 void main() {
-  group('Assets two-section layout (R-247)', () {
-    testWidgets('bank accounts come before transactions and other assets',
+  group('Assets top tabs (R-252)', () {
+    testWidgets('both tabs exist and the bank tab shows first',
         (tester) async {
       final store = await _seedBankData();
       await _pumpAssets(tester, store);
 
-      // At the top: the bank section header sits above the
-      // transactions header.
-      final bankTop = tester.getTopLeft(find.text('حساب‌های بانکی')).dy;
-      final transactionsTop =
-          tester.getTopLeft(find.text('تراکنش‌ها')).dy;
-      expect(bankTop, lessThan(transactionsTop));
+      expect(find.text('حساب‌های بانکی'), findsOneWidget);
+      expect(find.text('دارایی‌های شخصی'), findsOneWidget);
+      // The bank tab is showing: transactions are visible.
+      expect(find.byType(ParadiseTransactionRow), findsNWidgets(2));
+      // The personal tab is NOT showing: its hero and its empty
+      // state are absent (the sections are separate, not stacked).
+      expect(find.text('مجموع دارایی‌های شخصی'), findsNothing);
+      expect(find.text('هنوز دارایی ثبت نشده است'), findsNothing);
+    });
 
-      // The personal-assets section lives below the bank content:
-      // scrolling down to it moves the bank section off the top.
-      await tester.scrollUntilVisible(
-        find.text('دارایی‌های دیگر'),
-        300,
-      );
-      expect(find.text('دارایی‌های دیگر'), findsOneWidget);
-      expect(find.text('حساب‌های بانکی'), findsNothing);
+    testWidgets('the first tab sits on the right in RTL',
+        (tester) async {
+      final store = await _seedBankData();
+      await _pumpAssets(tester, store);
+
+      final bankX = tester.getTopLeft(find.text('حساب‌های بانکی')).dx;
+      final personalX =
+          tester.getTopLeft(find.text('دارایی‌های شخصی')).dx;
+      // RTL: the first tab (bank accounts) is rightmost.
+      expect(bankX, greaterThan(personalX));
+    });
+
+    testWidgets('tapping the personal tab swaps the whole content',
+        (tester) async {
+      final store = await _seedBankData();
+      await _pumpAssets(tester, store);
+
+      await _openPersonalTab(tester);
+
+      // Personal content is showing: hero + empty state.
+      expect(find.text('مجموع دارایی‌های شخصی'), findsOneWidget);
+      expect(find.text('هنوز دارایی ثبت نشده است'), findsOneWidget);
+      // Bank content is gone: no transaction rows, no bank card.
+      expect(find.byType(ParadiseTransactionRow), findsNothing);
+      expect(find.text('تراکنش‌ها'), findsNothing);
+
+      // Tapping back restores the bank tab.
+      await tester.tap(find.text('حساب‌های بانکی'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.byType(ParadiseTransactionRow), findsNWidgets(2));
+      expect(find.text('مجموع دارایی‌های شخصی'), findsNothing);
     });
 
     testWidgets(
@@ -129,9 +217,15 @@ void main() {
 
       // Both rows carry the bank name plus the masked card digits
       // (the row's detail text also carries the reason line, so
-      // match by containment, not exact text).
+      // match by containment, not exact text). Scoped to the
+      // rows: the transactions header subtitle now also names
+      // the shown account (R-253), so an unscoped text finder
+      // would count it too.
       expect(
-        find.textContaining('بانک تجارت • •••• ۲۲۳۳'),
+        find.descendant(
+          of: find.byType(ParadiseTransactionRow),
+          matching: find.textContaining('بانک تجارت • •••• ۲۲۳۳'),
+        ),
         findsNWidgets(2),
       );
     });
@@ -169,13 +263,120 @@ void main() {
       final store = await _seedBankData();
       await _pumpAssets(tester, store);
 
-      await tester.scrollUntilVisible(
-        find.text('هنوز دارایی ثبت نشده است'),
-        300,
-      );
+      await _openPersonalTab(tester);
+
       expect(find.text('هنوز دارایی ثبت نشده است'), findsOneWidget);
       // No asset card exists: no edit button anywhere on the page.
       expect(find.byTooltip('ویرایش'), findsNothing);
     });
   });
+
+  group('Assets bank carousel (R-253)', () {
+    testWidgets('one card at a time, with a counter and the first account',
+        (tester) async {
+      final store = await _seedTwoBankAccounts();
+      await _pumpAssets(tester, store);
+
+      // The counter reads "۱ از ۲" and only the first account's
+      // transactions show below the carousel.
+      expect(find.text('۱ از ۲'), findsOneWidget);
+      expect(find.byType(ParadiseTransactionRow), findsNWidgets(2));
+      expect(find.text('خرید'), findsOneWidget);
+      expect(find.text('واریز حقوق'), findsOneWidget);
+      expect(find.text('واریز بلو'), findsNothing);
+    });
+
+    testWidgets('the first card sits on the right in RTL',
+        (tester) async {
+      final store = await _seedTwoBankAccounts();
+      await _pumpAssets(tester, store);
+
+      final tejaratX =
+          tester.getCenter(find.text('Tejarat')).dx;
+      final bluX = tester.getCenter(find.text('Blu')).dx;
+      // RTL: the first card (Tejarat) is rightmost; the Blu card
+      // only peeks in from the left.
+      expect(tejaratX, greaterThan(bluX));
+    });
+
+    testWidgets('swiping switches the account and its transactions',
+        (tester) async {
+      final store = await _seedTwoBankAccounts();
+      await _pumpAssets(tester, store);
+
+      // In RTL, swiping RIGHT moves to the next card (D-053:
+      // Flutter's default under an RTL Directionality is
+      // RTL-natural; drag-right advances).
+      await tester.fling(
+        find.byType(PageView),
+        const Offset(400, 0),
+        1000,
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('۲ از ۲'), findsOneWidget);
+      // Only the Blu transaction shows now.
+      expect(find.byType(ParadiseTransactionRow), findsNWidgets(1));
+      expect(find.text('واریز بلو'), findsOneWidget);
+      expect(find.text('خرید'), findsNothing);
+      // The transactions header names the shown account.
+      expect(find.textContaining('Blu'), findsWidgets);
+    });
+
+    testWidgets('tapping a dot jumps to its page', (tester) async {
+      final store = await _seedTwoBankAccounts();
+      await _pumpAssets(tester, store);
+
+      await tester.tap(find.byKey(const ValueKey('assets-carousel-dot-1')));
+      await tester.pumpAndSettle();
+      expect(find.text('۲ از ۲'), findsOneWidget);
+      expect(find.text('واریز بلو'), findsOneWidget);
+    });
+  });
+
+  group('ParadiseSegmentedTabs (R-252)', () {
+    testWidgets('tapping a tab reports its index and marks it selected',
+        (tester) async {
+      var selected = 0;
+      await tester.pumpWidget(
+        _wrap(
+          ParadiseSegmentedTabs(
+            tabs: const [
+              ParadiseSegmentedTab(label: 'یکم', icon: Icons.home),
+              ParadiseSegmentedTab(label: 'دوم', icon: Icons.star),
+            ],
+            selectedIndex: selected,
+            onChanged: (i) => selected = i,
+          ),
+        ),
+      );
+      await tester.pump();
+
+      await tester.tap(find.text('دوم'));
+      await tester.pump();
+      expect(selected, 1);
+    });
+
+    testWidgets('the first tab is rightmost in RTL', (tester) async {
+      await tester.pumpWidget(
+        _wrap(
+          ParadiseSegmentedTabs(
+            tabs: const [
+              ParadiseSegmentedTab(label: 'یکم'),
+              ParadiseSegmentedTab(label: 'دوم'),
+            ],
+            selectedIndex: 0,
+            onChanged: _noop,
+          ),
+        ),
+      );
+      await tester.pump();
+
+      final firstX = tester.getTopLeft(find.text('یکم')).dx;
+      final secondX = tester.getTopLeft(find.text('دوم')).dx;
+      expect(firstX, greaterThan(secondX));
+    });
+  });
 }
+
+void _noop(int _) {}
