@@ -6,9 +6,8 @@ library;
 import 'package:flutter/material.dart';
 import 'package:paradise/phase5/phase5_models.dart';
 import 'package:paradise/phase5/phase5_store.dart';
-import 'package:paradise/ui/paradise_theme.dart';
-import 'package:paradise/ui/widgets/paradise_widgets.dart';
 import 'package:paradise/pages/phase5_helpers.dart';
+import 'package:paradise/ui/paradise_ui.dart';
 
 class PeoplePage extends StatefulWidget {
   const PeoplePage({super.key, required this.store});
@@ -45,40 +44,46 @@ class _PeoplePageState extends State<PeoplePage> {
     final roleController = TextEditingController(text: existing?.role ?? '');
     final notesController =
         TextEditingController(text: existing?.notes ?? '');
-    final saved = await showDialog<bool>(
+    final saved = await showParadiseSheet<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text(existing == null ? 'شخص جدید' : 'ویرایش شخص'),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              phase5Field(label: 'نام', controller: nameController),
-              phase5Field(
-                label: 'تلفن',
-                controller: phoneController,
-                keyboardType: TextInputType.phone,
-              ),
-              phase5Field(
-                label: 'نقش (خریدار / فروشنده / مالک / …)',
-                controller: roleController,
-              ),
-              phase5Field(
-                label: 'یادداشت',
-                controller: notesController,
-                maxLines: 3,
-              ),
-            ],
+      title: existing == null ? 'شخص جدید' : 'ویرایش شخص',
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ParadiseTextField(
+            controller: nameController,
+            label: 'نام',
           ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('انصراف'),
+          const SizedBox(height: ParadiseSpacing.md),
+          ParadiseTextField(
+            controller: phoneController,
+            label: 'تلفن',
+            keyboardType: TextInputType.phone,
+            normalizeDigits: true,
           ),
-          FilledButton(
+          const SizedBox(height: ParadiseSpacing.md),
+          ParadiseTextField(
+            controller: roleController,
+            label: 'نقش (خریدار / فروشنده / مالک / …)',
+          ),
+          const SizedBox(height: ParadiseSpacing.md),
+          ParadiseTextField(
+            controller: notesController,
+            label: 'یادداشت',
+            maxLines: 3,
+          ),
+          const SizedBox(height: ParadiseSpacing.lg),
+          ParadiseButton(
+            label: 'ذخیره',
+            icon: Icons.check,
+            fullWidth: true,
             onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('ذخیره'),
+          ),
+          const SizedBox(height: ParadiseSpacing.sm),
+          ParadiseTextButton(
+            label: 'انصراف',
+            onPressed: () => Navigator.of(context).pop(false),
           ),
         ],
       ),
@@ -101,76 +106,101 @@ class _PeoplePageState extends State<PeoplePage> {
 
   @override
   Widget build(BuildContext context) {
+    final palette = context.paradisePalette;
     return Scaffold(
-      appBar: AppBar(title: const Text('اشخاص')),
+      appBar: const ParadiseAppBar(title: 'اشخاص'),
       body: _loading
-          ? const Center(child: ParadiseSkeletonList())
+          ? ListView(
+              padding: const EdgeInsetsDirectional.all(
+                ParadiseSpacing.pagePadding,
+              ),
+              children: const [ParadiseSkeletonList()],
+            )
           : _people.isEmpty
-              ? const Center(
+              ? Center(
                   child: ParadiseEmptyState(
                     icon: Icons.people_outlined,
                     title: 'شخصی ثبت نشده است',
                     message: 'خریدار، فروشنده و مالک را اینجا ثبت کنید.',
+                    actionLabel: 'شخص جدید',
+                    onAction: () => _editPerson(),
                   ),
                 )
               : ListView.builder(
-                  padding: const EdgeInsets.all(ParadiseSpacing.pagePadding),
+                  padding: const EdgeInsetsDirectional.all(
+                    ParadiseSpacing.pagePadding,
+                  ),
                   itemCount: _people.length,
                   itemBuilder: (context, index) {
                     final person = _people[index];
-                    return Padding(
-                      padding: const EdgeInsets.only(
-                        bottom: ParadiseSpacing.sm,
-                      ),
-                      child: ParadiseCard(
-                        child: Row(
-                          children: [
-                            CircleAvatar(
-                              backgroundColor: context.paradisePalette.primarySoft,
-                              child: Text(
-                                person.name.isNotEmpty
-                                    ? person.name.characters.first
-                                    : '?',
+                    return ParadiseStaggeredEntrance(
+                      // Cap the stagger so a long list still
+                      // finishes its entrance inside 500 ms.
+                      index: index > 8 ? 8 : index,
+                      child: Padding(
+                        padding: const EdgeInsetsDirectional.only(
+                          bottom: ParadiseSpacing.cardGap,
+                        ),
+                        child: ParadiseCard(
+                          child: Row(
+                            children: [
+                              CircleAvatar(
+                                backgroundColor: palette.primarySoft,
+                                child: Text(
+                                  person.name.isNotEmpty
+                                      ? person.name.characters.first
+                                      : '?',
+                                  style: ParadiseTypography.cardTitle(
+                                    palette,
+                                  ).copyWith(color: palette.primary),
+                                ),
                               ),
-                            ),
-                            const SizedBox(width: ParadiseSpacing.md),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    person.name,
-                                    style: ParadiseTypography.cardTitle(context.paradisePalette),
-                                  ),
-                                  if (person.role.isNotEmpty ||
-                                      person.phone.isNotEmpty)
+                              const SizedBox(width: ParadiseSpacing.md),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.start,
+                                  children: [
                                     Text(
-                                      [
-                                        person.role,
-                                        person.phone,
-                                      ].where((s) => s.isNotEmpty).join(' • '),
-                                      style: ParadiseTypography.caption(context.paradisePalette),
+                                      person.name,
+                                      style: ParadiseTypography.cardTitle(
+                                        palette,
+                                      ),
                                     ),
-                                ],
+                                    if (person.role.isNotEmpty ||
+                                        person.phone.isNotEmpty)
+                                      Text(
+                                        [
+                                          person.role,
+                                          person.phone,
+                                        ].where((s) => s.isNotEmpty).join(' • '),
+                                        style: ParadiseTypography.caption(
+                                          palette,
+                                        ),
+                                      ),
+                                  ],
+                                ),
                               ),
-                            ),
-                            IconButton(
-                              icon: const Icon(Icons.edit_outlined),
-                              onPressed: () => _editPerson(person),
-                            ),
-                            IconButton(
-                              icon: const Icon(Icons.delete_outline),
-                              onPressed: () async {
-                                final confirmed = await confirmDelete(
-                                  context,
-                                  'حذف ${person.name}',
-                                );
-                                if (!confirmed) return;
-                                await widget.store.deletePerson(person, '');
-                                await _load();
-                              },
-                            ),
-                          ],
+                              ParadiseIconButton(
+                                icon: Icons.edit_outlined,
+                                tooltip: 'ویرایش',
+                                onPressed: () => _editPerson(person),
+                              ),
+                              ParadiseIconButton(
+                                icon: Icons.delete_outline,
+                                tooltip: 'حذف',
+                                onPressed: () async {
+                                  final confirmed = await confirmDelete(
+                                    context,
+                                    'حذف ${person.name}',
+                                  );
+                                  if (!confirmed) return;
+                                  await widget.store.deletePerson(person, '');
+                                  await _load();
+                                },
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     );
@@ -178,6 +208,7 @@ class _PeoplePageState extends State<PeoplePage> {
                 ),
       floatingActionButton: FloatingActionButton(
         onPressed: () => _editPerson(),
+        tooltip: 'شخص جدید',
         child: const Icon(Icons.add),
       ),
     );
