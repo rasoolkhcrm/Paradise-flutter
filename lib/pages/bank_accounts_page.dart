@@ -922,7 +922,7 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
       // Skeleton mirroring the real layout (bank-card hero +
       // transaction rows) instead of a bare spinner.
       return ListView(
-        padding: const EdgeInsets.all(ParadiseSpacing.pagePadding),
+        padding: ParadiseSafeZone.pageInsets(context),
         children: const [
           ParadiseSkeletonHero(),
           SizedBox(height: ParadiseSpacing.cardGap),
@@ -1077,10 +1077,21 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
             height: pagerHeight,
             child: PageView.builder(
               controller: _pageController,
-              // Reversed only in Persian. In English it was
-              // reversed too, so the dots disagreed with the page
-              // position.
-              reverse: isFaLocale(widget.locale),
+              // RTL swipe (R-212b, owner decision 2026-12-10):
+              // NO `reverse` here, on purpose. Flutter's default
+              // already is RTL-natural under the RTL Directionality
+              // above: the first card sits on the right, the next
+              // card is to its left, and dragging right advances
+              // to it (a widget test proves both the order and the
+              // drag direction). `reverse: true` did the opposite
+              // — it laid the next card on the right and made a
+              // left drag advance, i.e. LTR behaviour inside a
+              // Persian page — which is the "reversed swipe" the
+              // owner reported. The dots below are index-based in
+              // the same RTL row, so they agree with the pages.
+              // The R-175 conflict is resolved in favour of this
+              // RTL swipe; the cards themselves stay minimal
+              // (bank/name/balance/last-update only).
               itemCount: _accounts.length,
               onPageChanged: _onPageChanged,
               itemBuilder: (context, index) {
@@ -1156,7 +1167,7 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
       onRefresh: _refresh,
       child: ListView.builder(
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.all(ParadiseSpacing.pagePadding),
+        padding: ParadiseSafeZone.pageInsets(context),
         itemCount: header.length + rowCount + footer.length,
         itemBuilder: (context, index) {
           if (index < header.length) {
