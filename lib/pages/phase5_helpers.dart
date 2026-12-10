@@ -124,26 +124,41 @@ Future<String?> askDeleteReason(BuildContext context) async {
 
 /// A small label + value row used on detail pages.
 Widget phase5InfoRow(String label, String value) {
-  return Padding(
-    padding: const EdgeInsets.symmetric(vertical: 2),
-    child: Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        SizedBox(
-          width: 110,
-          child: Text(label, style: ParadiseTypography.label),
-        ),
-        Expanded(child: Text(value, style: ParadiseTypography.body)),
-      ],
+  // A Builder supplies the BuildContext the palette needs; the
+  // callers stay context-free.
+  return Builder(
+    builder: (context) => Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 110,
+            child: Text(
+              label,
+              style: ParadiseTypography.label(context.paradisePalette),
+            ),
+          ),
+          Expanded(
+            child: Text(
+              value,
+              style: ParadiseTypography.body(context.paradisePalette),
+            ),
+          ),
+        ],
+      ),
     ),
   );
 }
 
 /// Money in Toman with the unit word, Persian digits.
 Widget phase5Money(int rial, {TextStyle? style}) {
-  return Text(
-    formatTomanWithUnit(rial),
-    style: style ?? ParadiseTypography.balanceSmall,
+  return Builder(
+    builder: (context) => Text(
+      formatTomanWithUnit(rial),
+      style:
+          style ?? ParadiseTypography.balanceSmall(context.paradisePalette),
+    ),
   );
 }
 
