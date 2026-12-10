@@ -34,19 +34,37 @@ jobs:
       - name: Make unzip available
         # flutter-action's setup script unzips the 1.74 GB Flutter SDK
         # with `unzip`, but the Git Bash on windows-latest runners does
-        # not have it on PATH. Git for Windows ships unzip.exe in its
-        # usr/bin folder, so add that folder to PATH first. Without
-        # this step the run fails with "unzip: command not found"
-        # (exit 127) — seen on the first v0.1.0 run, 2026-12-10.
+        # not have it on PATH. Look for unzip.exe in the usual Git for
+        # Windows folders first; if it is nowhere, install it with
+        # Chocolatey (preinstalled on the runner). Without this step
+        # the run fails with "unzip: command not found" (exit 127) —
+        # seen on the first v0.1.0 run, 2026-12-10 — or with
+        # "unzip.exe not found in C:\Program Files\Git\usr\bin" —
+        # seen on the first v1.0.0 run, 2026-12-10, after the runner
+        # image stopped shipping unzip.exe in that folder.
         shell: pwsh
         run: |
-          $gitUsrBin = 'C:\Program Files\Git\usr\bin'
-          if (Test-Path "$gitUsrBin\unzip.exe") {
-            $gitUsrBin | Out-File -FilePath $env:GITHUB_PATH -Append
-          } else {
-            Write-Error "unzip.exe not found in $gitUsrBin"
-            exit 1
+          $candidates = @(
+            'C:\Program Files\Git\usr\bin\unzip.exe',
+            'C:\Program Files\Git\mingw64\bin\unzip.exe',
+            'C:\Program Files (x86)\Git\usr\bin\unzip.exe'
+          )
+          $found = $null
+          foreach ($c in $candidates) {
+            if (Test-Path $c) { $found = (Split-Path $c); break }
           }
+          if (-not $found) {
+            $w = (where.exe unzip 2>$null | Select-Object -First 1)
+            if ($w) { $found = (Split-Path $w) }
+          }
+          if (-not $found) {
+            choco install unzip -y --no-progress
+            if ($LASTEXITCODE -ne 0) { Write-Error "choco install unzip failed"; exit 1 }
+            $w = (where.exe unzip 2>$null | Select-Object -First 1)
+            if (-not $w) { Write-Error "unzip still not found after choco install"; exit 1 }
+            $found = (Split-Path $w)
+          }
+          $found | Out-File -FilePath $env:GITHUB_PATH -Append
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
