@@ -121,6 +121,9 @@ class _AssetsPageState extends State<AssetsPage> {
           : (existing!.purchasePriceRial! ~/ 10).toString(),
     );
     final reasonController = TextEditingController();
+    final descriptionController = TextEditingController(
+      text: existing?.description ?? '',
+    );
     final salePriceController = TextEditingController(
       text: existing?.estimatedSalePriceRial == null
           ? ''
@@ -223,6 +226,12 @@ class _AssetsPageState extends State<AssetsPage> {
                 ),
               ],
             ),
+            const SizedBox(height: ParadiseSpacing.md),
+            ParadiseTextField(
+              controller: descriptionController,
+              label: 'توضیحات',
+              maxLines: 3,
+            ),
             // A personal real-estate asset asks for an estimated
             // sale price in addition to the purchase price,
             // informational only, feeding no totals (old R-119).
@@ -324,6 +333,7 @@ class _AssetsPageState extends State<AssetsPage> {
             : unitController.text.trim(),
         purchasePriceRial: purchasePrice,
         purchaseAtMillis: purchaseAt.millisecondsSinceEpoch,
+        description: descriptionController.text.trim(),
         rateKey: rateKey,
         lastQuantityChangeReason: quantityChanged
             ? reasonController.text.trim()
@@ -569,6 +579,15 @@ class _AssetsPageState extends State<AssetsPage> {
                                         palette,
                                       ),
                                     ),
+                                    if (_assets[i].description.isNotEmpty)
+                                      Text(
+                                        _assets[i].description,
+                                        style: ParadiseTypography.caption(
+                                          palette,
+                                        ),
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
                                     if (_assets[i].rateKey.isNotEmpty &&
                                         _prices?.priceRialFor(
                                               _assets[i].rateKey,
