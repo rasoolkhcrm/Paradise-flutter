@@ -371,15 +371,12 @@ class _AccountingPageState extends State<AccountingPage>
               ],
             ),
       // Thumb-reachable primary action pinned to the bottom.
-      bottomNavigationBar: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(ParadiseSpacing.pagePadding),
-          child: ParadiseButton(
-            label: 'تراکنش جدید',
-            icon: Icons.add,
-            onPressed: _addEntry,
-            fullWidth: true,
-          ),
+      bottomNavigationBar: ParadiseSafeBottomBar(
+        child: ParadiseButton(
+          label: 'تراکنش جدید',
+          icon: Icons.add,
+          onPressed: _addEntry,
+          fullWidth: true,
         ),
       ),
     );
