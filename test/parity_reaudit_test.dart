@@ -15,6 +15,7 @@ import 'package:paradise/pages/bank_sms_page.dart';
 import 'package:paradise/pages/dashboard_page.dart';
 import 'package:paradise/pages/obligations_page.dart';
 import 'package:paradise/pages/people_page.dart';
+import 'package:paradise/pages/phase5_helpers.dart';
 import 'package:paradise/phase5/phase5_models.dart';
 import 'package:paradise/phase5/phase5_store.dart';
 import 'package:paradise/ui/paradise_theme.dart';
@@ -191,6 +192,48 @@ void main() {
         padding.bottom,
         ParadiseSpacing.pagePadding + ParadiseSpacing.fabClearance,
       );
+    });
+  });
+
+  group('R-004 asset purchase date is editable', () {
+    testWidgets('edit sheet shows the stored purchase date and keeps it',
+        (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final store = Phase5Store(JsonStore());
+      final bought = DateTime(2025, 5, 17).millisecondsSinceEpoch;
+      await store.saveAssets([
+        PersonalAsset(
+          id: 'asset-1',
+          kind: 'gold',
+          name: 'طلای ۱۸ عیار',
+          amount: 10,
+          unit: 'گرم',
+          purchasePriceRial: 80000000,
+          purchaseAtMillis: bought,
+          createdAtMillis: DateTime.now().millisecondsSinceEpoch,
+        ),
+      ]);
+      await tester.pumpWidget(_wrap(AssetsPage(store: store)));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.tap(find.byTooltip('ویرایش'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      // The sheet shows the stored purchase date, not today.
+      expect(
+        find.textContaining('تاریخ خرید:'),
+        findsOneWidget,
+      );
+      expect(
+        find.text('تاریخ خرید: ${phase5Date(bought)}'),
+        findsOneWidget,
+      );
+      // The date picker opens from the sheet.
+      await tester.tap(find.text('تغییر'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byType(DatePickerDialog), findsOneWidget);
     });
   });
 }
