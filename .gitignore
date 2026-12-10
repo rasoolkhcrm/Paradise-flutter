@@ -37,3 +37,7 @@ build/
 
 # Golden-test failure diffs are transient debug artifacts.
 test/failures/
+
+# Supabase CLI local state (link info, bundled CLI cache)
+supabase/.temp/
+supabase/supabase/
