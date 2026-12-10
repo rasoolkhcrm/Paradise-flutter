@@ -17,8 +17,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:paradise/phase5/phase5_store.dart';
 import 'package:paradise/storage/photo_cleanup.dart';
 import 'package:paradise/ui/paradise_format.dart';
-import 'package:paradise/ui/paradise_theme.dart';
-import 'package:paradise/ui/widgets/paradise_widgets.dart';
+import 'package:paradise/ui/paradise_ui.dart';
 
 /// Storage cleanup: orphaned property photos.
 class PhotoCleanupPage extends StatefulWidget {
@@ -89,24 +88,16 @@ class _PhotoCleanupPageState extends State<PhotoCleanupPage> {
   }
 
   Future<void> _deleteOrphans() async {
-    final confirmed = await showDialog<bool>(
+    // Step one of the two-step confirm: the dialog states the
+    // count and that the delete cannot be undone.
+    final confirmed = await showParadiseConfirmDialog(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('حذف عکس‌های اضافی؟'),
-        content: Text(
+      title: 'حذف عکس‌های اضافی؟',
+      message:
           '${toFaDigits('${_orphans.length}')} عکس که به هیچ فایلی وصل نیستند حذف شوند؟ این کار برگشت‌پذیر نیست.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('انصراف'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('حذف'),
-          ),
-        ],
-      ),
+      confirmLabel: 'حذف',
+      cancelLabel: 'انصراف',
+      destructive: true,
     );
     if (confirmed != true || !mounted) return;
     setState(() => _deleting = true);
@@ -131,68 +122,123 @@ class _PhotoCleanupPageState extends State<PhotoCleanupPage> {
 
   @override
   Widget build(BuildContext context) {
+    final palette = context.paradisePalette;
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('پاک‌سازی عکس‌ها'),
-        centerTitle: true,
-      ),
+      appBar: const ParadiseAppBar(title: 'پاک‌سازی عکس‌ها'),
       body: _loading
-          ? const Center(child: ParadiseSkeletonList())
+          ? ListView(
+              padding: const EdgeInsetsDirectional.all(
+                ParadiseSpacing.pagePadding,
+              ),
+              children: const [
+                ParadiseSkeletonHero(),
+                SizedBox(height: ParadiseSpacing.cardGap),
+                ParadiseSkeletonList(),
+              ],
+            )
           : ListView(
-              padding: const EdgeInsets.all(ParadiseSpacing.pagePadding),
+              padding: const EdgeInsetsDirectional.all(
+                ParadiseSpacing.pagePadding,
+              ),
               children: [
-                ParadiseCard(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'روی گوشی ${toFaDigits('$_totalFiles')} عکس ذخیره شده است.',
-                        style: ParadiseTypography.body(context.paradisePalette),
-                      ),
-                      const SizedBox(height: ParadiseSpacing.sm),
-                      Text(
-                        _orphans.isEmpty
-                            ? 'عکس اضافی نیست؛ همهٔ عکس‌ها به یک فایل ملکی وصل‌اند.'
-                            : '${toFaDigits('${_orphans.length}')} عکس به هیچ فایلی وصل نیست (${_formatBytes(_orphanBytes)}).',
-                        style: ParadiseTypography.body(context.paradisePalette),
-                      ),
-                    ],
+                // Dry-run preview: the one primary number is how
+                // many orphaned photos there are, and how much
+                // space they take.
+                ParadiseStaggeredEntrance(
+                  index: 0,
+                  child: ParadiseHeroCard(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'عکس‌های اضافی',
+                          style: ParadiseTypography.body(palette).copyWith(
+                            color: Colors.white,
+                          ),
+                        ),
+                        const SizedBox(height: ParadiseSpacing.sm),
+                        Text(
+                          toFaDigits('${_orphans.length}'),
+                          style: ParadiseTypography.display(
+                            palette,
+                          ).copyWith(color: Colors.white),
+                        ),
+                        const SizedBox(height: ParadiseSpacing.sm),
+                        Text(
+                          'روی گوشی ${toFaDigits('$_totalFiles')} عکس ذخیره شده است.',
+                          style: ParadiseTypography.caption(
+                            palette,
+                          ).copyWith(color: Colors.white),
+                        ),
+                        Text(
+                          _orphans.isEmpty
+                              ? 'عکس اضافی نیست؛ همهٔ عکس‌ها به یک فایل ملکی وصل‌اند.'
+                              : '${toFaDigits('${_orphans.length}')} عکس به هیچ فایلی وصل نیست (${_formatBytes(_orphanBytes)}).',
+                          style: ParadiseTypography.caption(
+                            palette,
+                          ).copyWith(color: Colors.white),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
                 if (_orphans.isNotEmpty) ...[
                   const SizedBox(height: ParadiseSpacing.cardGap),
                   const ParadiseSectionHeader(title: 'عکس‌های اضافی'),
                   const SizedBox(height: ParadiseSpacing.sm),
-                  for (final path in _orphans.take(20))
-                    Padding(
-                      padding: const EdgeInsets.only(
-                        bottom: ParadiseSpacing.sm,
-                      ),
-                      child: Text(
-                        path.split('/').last.split('\\').last,
-                        style: ParadiseTypography.caption(
-                          context.paradisePalette,
+                  for (var i = 0; i < _orphans.take(20).length; i++)
+                    ParadiseStaggeredEntrance(
+                      index: i > 8 ? 8 : i,
+                      child: Padding(
+                        padding: const EdgeInsetsDirectional.only(
+                          bottom: ParadiseSpacing.sm,
+                        ),
+                        child: ParadiseCard(
+                          child: Row(
+                            children: [
+                              Icon(
+                                Icons.image_outlined,
+                                color: palette.textSecondary,
+                              ),
+                              const SizedBox(width: ParadiseSpacing.md),
+                              Expanded(
+                                child: Text(
+                                  _orphans[i].split('/').last.split('\\').last,
+                                  style: ParadiseTypography.caption(palette),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  textDirection: TextDirection.ltr,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     ),
                   if (_orphans.length > 20)
                     Text(
                       'و ${toFaDigits('${_orphans.length - 20}')} عکس دیگر…',
-                      style: ParadiseTypography.caption(context.paradisePalette),
+                      style: ParadiseTypography.caption(palette),
                     ),
                   const SizedBox(height: ParadiseSpacing.md),
-                  ParadisePrimaryButton(
-                    label: _deleting
-                        ? 'در حال حذف…'
-                        : 'حذف عکس‌های اضافی',
+                  // Step two of the confirm happens inside
+                  // [_deleteOrphans] (the dialog above); the
+                  // button itself only starts the flow.
+                  ParadiseButton(
+                    label: 'حذف عکس‌های اضافی',
                     icon: Icons.delete_outline,
-                    onPressed:
-                        _deleting ? () {} : () => _deleteOrphans(),
+                    variant: ParadiseButtonVariant.danger,
+                    fullWidth: true,
+                    loading: _deleting,
+                    onPressed: _deleting ? null : _deleteOrphans,
                   ),
                 ],
                 if (_result != null) ...[
                   const SizedBox(height: ParadiseSpacing.md),
-                  Text(_result!),
+                  Text(
+                    _result!,
+                    style: ParadiseTypography.body(palette),
+                  ),
                 ],
               ],
             ),
