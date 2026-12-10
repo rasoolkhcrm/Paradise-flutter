@@ -11,6 +11,7 @@ import 'package:paradise/notifications/due_alerts.dart';
 import 'package:paradise/phase5/phase5_store.dart';
 import 'package:paradise/pages/assets_page.dart';
 import 'package:paradise/pages/bank_accounts_page.dart';
+import 'package:paradise/pages/bank_sms_page.dart';
 import 'package:paradise/pages/dashboard_page.dart';
 import 'package:paradise/pages/more_page.dart';
 import 'package:paradise/pages/obligations_page.dart';
@@ -21,7 +22,12 @@ import 'package:paradise/ui/paradise_motion.dart';
 import 'package:paradise/ui/paradise_ui.dart';
 
 class HomeShell extends StatefulWidget {
-  const HomeShell({super.key});
+  const HomeShell({super.key, this.openBankSmsReview = false});
+
+  /// True when this launch came from a notification tap (R-244):
+  /// open the Bank SMS review page on top of the shell instead
+  /// of landing on the home tab.
+  final bool openBankSmsReview;
 
   @override
   State<HomeShell> createState() => _HomeShellState();
@@ -60,6 +66,18 @@ class _HomeShellState extends State<HomeShell>
   void initState() {
     super.initState();
     _refreshDueBadge();
+    if (widget.openBankSmsReview) {
+      // Notification tap (R-244): open the review page once the
+      // first frame is up, on top of the shell, so Back returns
+      // to the home tab. The PIN and permission gate already ran
+      // before this widget mounted.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        Navigator.of(context).push(
+          paradisePageRoute((_) => BankSmsPage(phase5Store: _store)),
+        );
+      });
+    }
   }
 
   Future<void> _refreshDueBadge() async {
