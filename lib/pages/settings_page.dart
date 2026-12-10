@@ -194,9 +194,7 @@ class _SettingsPageState extends State<SettingsPage> {
     return Scaffold(
       appBar: const ParadiseAppBar(title: 'تنظیمات'),
       body: SingleChildScrollView(
-        padding: const EdgeInsetsDirectional.all(
-          ParadiseSpacing.pagePadding,
-        ),
+        padding: ParadiseSafeZone.pageInsets(context),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
