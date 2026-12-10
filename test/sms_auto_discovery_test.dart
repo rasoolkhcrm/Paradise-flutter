@@ -1,22 +1,13 @@
-// Automatic SMS discovery tests (R-029, R-030, D-016, D-017).
+// Confirm-first SMS discovery tests (R-246, D-046).
 //
-// Regression tests for the two bugs the owner reported on v0.1.1
-// (2026-12-10):
-//
-// 1. EMPTY PAGE: the bank accounts page was empty on a fresh install
-//    even though bank SMS are in the inbox. The cause was verified in
-//    code: the re-scan returned early when the monitored-senders list
-//    was empty, every apply refused unmonitored senders, and nothing
-//    in the app ever saved a monitored sender — the DetectedSenders
-//    page that used to fill the list does not exist. The fix: the
-//    re-scan reads the whole inbox, detects the bank from the message
-//    body alone, and creates the account from the first real bank SMS
-//    it finds; the sender is recorded as discovered, never used as a
-//    filter.
-//
-// 2. GATE ASKS AGAIN: the permission gate asked for auto-start on
-//    every launch, because the confirmation lived only in memory.
-//    The fix: the confirmation is persisted in SharedPreferences.
+// The owner tested v1.1.0 and reported that the app identified and
+// saved ALL his bank accounts by itself, which he did not want.
+// Accounts are no longer created automatically from SMS: the inbox
+// scan only DETECTS candidate accounts from message bodies, shows
+// them to the owner on the discovery review page, and creates an
+// account only when he confirms that candidate. Skipped candidates
+// stay remembered under "discovered, not added" and are never
+// re-offered as pending.
 //
 // The SMS bodies below are SYNTHETIC (invented numbers in the same
 // format as the real messages, copied from the R-062 test samples),
@@ -28,6 +19,7 @@ import 'package:paradise/pages/bank_accounts_page.dart';
 import 'package:paradise/permissions/permission_gate.dart';
 import 'package:paradise/sms/sms_models.dart';
 import 'package:paradise/sms/sms_service.dart';
+import 'package:paradise/ui/widgets/paradise_card.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'permission_channel_mock.dart';
@@ -71,13 +63,13 @@ class FakeSmsService extends SmsService {
 }
 
 void main() {
-  group('automatic sender discovery (R-029, D-016)', () {
+  group('confirm-first discovery (R-246, D-046)', () {
     setUp(() {
       // A fresh install: empty storage, no monitored senders.
       SharedPreferences.setMockInitialValues(<String, Object>{});
     });
 
-    testWidgets('a Refah SMS creates the account on a fresh install',
+    testWidgets('a Refah SMS is discovered but creates no account',
         (tester) async {
       const body =
           'بانک رفاه\nحساب 000006789\nخرید -150,000\nمانده 2,000,000\n08/25-12:19';
@@ -96,16 +88,135 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // The account card is there — the page is not empty any more.
-      // The card shows the stored English bank name (the Persian
-      // display name lives in the transaction rows).
-      expect(find.text('Refah'), findsOneWidget);
-      expect(find.text('حساب بانکی ثبت نشده است'), findsNothing);
+      // The scan found the account — the banner says so — but no
+      // account card exists: nothing is created without confirm.
+      expect(find.text('Refah'), findsNothing);
+      expect(find.text('حساب بانکی ثبت نشده است'), findsOneWidget);
+      expect(
+        find.textContaining('حساب بانکی جدید پیدا شد'),
+        findsOneWidget,
+      );
       // The scan button is visible for the next manual re-scan.
       expect(find.text('بررسی پیامک'), findsOneWidget);
     });
 
-    testWidgets('a Mellat SMS with an empty sender creates the account',
+    testWidgets('confirming one candidate creates only that one',
+        (tester) async {
+      const refahBody =
+          'بانک رفاه\nحساب 000006789\nخرید -150,000\nمانده 2,000,000\n08/25-12:19';
+      const mellatBody =
+          'حساب 0000002223\nبرداشت 3,000,000,700\nمانده 20,221,016,250\n05/09/18-21:21';
+      final fake = FakeSmsService(
+        inbox: [
+          SmsRecord(
+            sender: 'RighTel',
+            body: refahBody,
+            dateMillis: 1760000000000,
+          ),
+          SmsRecord(
+            sender: '',
+            body: mellatBody,
+            dateMillis: 1760000000001,
+          ),
+        ],
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(home: BankAccountsPage(smsService: fake)),
+      );
+      await tester.pumpAndSettle();
+
+      // Two candidates were found, none created.
+      expect(find.textContaining('حساب بانکی جدید پیدا شد'), findsOneWidget);
+      expect(find.text('Refah'), findsNothing);
+      expect(find.text('Mellat'), findsNothing);
+
+      // The review page lists both candidates (the title is both
+      // the app bar and the pending section header).
+      await tester.tap(find.text('بررسی پیامک'));
+      await tester.pumpAndSettle();
+      expect(find.text('حساب‌های پیدا شده'), findsWidgets);
+      expect(find.textContaining('بانک رفاه'), findsOneWidget);
+      expect(find.textContaining('بانک ملت'), findsOneWidget);
+
+      // Confirm only the Refah candidate: tap the add button on
+      // its own card, not the other candidate's.
+      final refahCard = find.ancestor(
+        of: find.textContaining('بانک رفاه'),
+        matching: find.byType(ParadiseCard),
+      );
+      await tester.tap(
+        find.descendant(
+          of: refahCard,
+          matching: find.text('افزودن حساب'),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Refah is gone from the review list; Mellat is still
+      // pending there, still uncreated. (The confirmation
+      // snackbar also mentions Refah, so match the exact card
+      // labels, not a substring.)
+      expect(find.text('بانک رفاه • •••• ۶۷۸۹'), findsNothing);
+      expect(find.text('بانک ملت • •••• ۲۲۲۳'), findsOneWidget);
+
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      // Back on the accounts page, only the confirmed account
+      // exists.
+      expect(find.text('Refah'), findsOneWidget);
+      expect(find.text('Mellat'), findsNothing);
+    });
+
+    testWidgets('skipping a candidate remembers the skip across re-scans',
+        (tester) async {
+      const body =
+          'بانک رفاه\nحساب 000006789\nخرید -150,000\nمانده 2,000,000\n08/25-12:19';
+      final fake = FakeSmsService(
+        inbox: [
+          SmsRecord(
+            sender: 'RighTel',
+            body: body,
+            dateMillis: 1760000000000,
+          ),
+        ],
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(home: BankAccountsPage(smsService: fake)),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('بررسی پیامک'));
+      await tester.pumpAndSettle();
+      expect(find.text('حساب‌های پیدا شده'), findsWidgets);
+
+      await tester.tap(find.text('نادیده گرفتن'));
+      await tester.pumpAndSettle();
+
+      // The candidate moved to the skipped section and is no
+      // longer pending — the select-all row is gone — and no
+      // account was created.
+      expect(find.text('کشف‌شده، اضافه‌نشده'), findsOneWidget);
+      expect(find.textContaining('بانک رفاه'), findsOneWidget);
+      expect(find.textContaining('انتخاب همه'), findsNothing);
+
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.text('Refah'), findsNothing);
+      expect(find.text('حساب بانکی ثبت نشده است'), findsOneWidget);
+
+      // A re-scan does not re-offer it as pending.
+      await tester.tap(find.text('بررسی پیامک'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('انتخاب همه'), findsNothing);
+      expect(find.text('کشف‌شده، اضافه‌نشده'), findsOneWidget);
+      expect(find.textContaining('بانک رفاه'), findsOneWidget);
+    });
+
+    testWidgets(
+        'a Mellat SMS with an empty sender is discovered, then confirmed',
         (tester) async {
       // Mellat's old bare format names no bank anywhere and comes
       // with no sender: the body alone must be enough.
@@ -122,11 +233,27 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      expect(find.text('Mellat'), findsNothing);
+      expect(
+        find.textContaining('حساب بانکی جدید پیدا شد'),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.text('بررسی پیامک'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('بانک ملت'), findsOneWidget);
+
+      await tester.tap(find.text('افزودن حساب'));
+      await tester.pumpAndSettle();
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
       expect(find.text('Mellat'), findsOneWidget);
       expect(find.text('حساب بانکی ثبت نشده است'), findsNothing);
     });
 
-    testWidgets('an OTP-only inbox creates no account', (tester) async {
+    testWidgets('an OTP-only inbox creates nothing and discovers nothing',
+        (tester) async {
       const body = 'رمز پویا: 123456\nمبلغ خرید: 100,000 تومان';
       final fake = FakeSmsService(
         inbox: [
@@ -140,7 +267,16 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('حساب بانکی ثبت نشده است'), findsOneWidget);
+      expect(
+        find.textContaining('حساب بانکی جدید پیدا شد'),
+        findsNothing,
+      );
       expect(find.text('بررسی پیامک'), findsOneWidget);
+
+      // The review page is empty too.
+      await tester.tap(find.text('بررسی پیامک'));
+      await tester.pumpAndSettle();
+      expect(find.text('حساب جدیدی پیدا نشد'), findsOneWidget);
     });
   });
 
