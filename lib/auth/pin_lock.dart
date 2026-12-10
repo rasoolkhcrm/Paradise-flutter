@@ -25,12 +25,13 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'package:paradise/auth/pin_auth.dart';
 import 'package:paradise/auth/pin_store.dart';
 import 'package:paradise/background/background_service.dart';
 import 'package:paradise/supabase/device_auth.dart';
-import 'package:paradise/ui/paradise_format.dart';
+import 'package:paradise/ui/paradise_ui.dart';
 
 /// How long after an unlock the app may come back from the
 /// background without asking for the PIN again.
@@ -104,6 +105,11 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
   int _retryAfterSeconds = 0;
   Timer? _lockoutTimer;
   bool _busy = false;
+
+  /// Which field the on-screen keypad types into during setup:
+  /// the last field the owner edited. The lock screen has one
+  /// field, so the keypad always targets it there.
+  bool _keypadTargetsConfirm = false;
 
   @override
   void initState() {
@@ -346,12 +352,76 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
     }
   }
 
+  /// The on-screen keypad types into the field the owner last
+  /// edited (setup has two fields; the lock screen has one).
+  TextEditingController get _keypadController =>
+      _phase == _PinPhase.setup && _keypadTargetsConfirm
+          ? _confirmController
+          : _pinController;
+
+  void _appendKeypadDigit(String digit) {
+    final controller = _keypadController;
+    if (controller.text.length >= pinMaxLength) {
+      return;
+    }
+    controller.text = '${controller.text}$digit';
+    controller.selection = TextSelection.collapsed(
+      offset: controller.text.length,
+    );
+  }
+
+  void _backspaceKeypad() {
+    final controller = _keypadController;
+    if (controller.text.isEmpty) {
+      return;
+    }
+    controller.text = controller.text.substring(
+      0,
+      controller.text.length - 1,
+    );
+    controller.selection = TextSelection.collapsed(
+      offset: controller.text.length,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     switch (_phase) {
       case _PinPhase.checking:
-        return const Scaffold(
-          body: Center(child: CircularProgressIndicator()),
+        // Skeleton mirroring the PIN layout (brand mark, title
+        // line, two field lines, button) instead of a bare
+        // spinner on a blank screen.
+        return Scaffold(
+          body: SafeArea(
+            child: SingleChildScrollView(
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 560),
+                  child: Padding(
+                    padding: const EdgeInsets.all(ParadiseSpacing.pagePadding),
+                    child: Column(
+                      children: [
+                        const SizedBox(height: ParadiseSpacing.xxl),
+                        const ParadiseSkeletonBox(
+                          width: ParadiseSpacing.xxl * 2,
+                          height: ParadiseSpacing.xxl * 2,
+                          borderRadius: ParadiseRadii.full,
+                        ),
+                        const SizedBox(height: ParadiseSpacing.lg),
+                        const ParadiseSkeletonBox(width: 160, height: 20),
+                        const SizedBox(height: ParadiseSpacing.lg),
+                        const ParadiseSkeletonBox(width: 260, height: 14),
+                        const SizedBox(height: ParadiseSpacing.xxl),
+                        const ParadiseSkeletonCard(),
+                        const SizedBox(height: ParadiseSpacing.cardGap),
+                        const ParadiseSkeletonCard(),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
         );
       case _PinPhase.setup:
         return _buildPinScaffold(
@@ -362,12 +432,15 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
             _pinField(
               controller: _pinController,
               label: 'رمز عبور',
+              isConfirm: false,
               onSubmitted: (_) => _submitSetup(),
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: ParadiseSpacing.md),
             _pinField(
               controller: _confirmController,
               label: 'تکرار رمز عبور',
+              isConfirm: true,
+              errorText: _error,
               onSubmitted: (_) => _submitSetup(),
             ),
           ],
@@ -382,7 +455,9 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
             _pinField(
               controller: _pinController,
               label: 'رمز عبور',
+              isConfirm: false,
               enabled: _retryAfterSeconds <= 0,
+              errorText: _error,
               onSubmitted: (_) => _submitUnlock(),
             ),
           ],
@@ -397,24 +472,33 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
   Widget _pinField({
     required TextEditingController controller,
     required String label,
+    required bool isConfirm,
     required void Function(String) onSubmitted,
     bool enabled = true,
+    String? errorText,
   }) {
-    return TextField(
+    return ParadiseTextField(
       controller: controller,
+      label: label,
+      hint: '۴ تا ۸ رقم',
+      errorText: errorText,
       enabled: enabled,
       obscureText: true,
       keyboardType: TextInputType.number,
-      maxLength: pinMaxLength,
-      textAlign: TextAlign.center,
-      style: const TextStyle(fontSize: 24, letterSpacing: 8),
-      decoration: InputDecoration(
-        labelText: label,
-        hintText: '۴ تا ۸ رقم',
-        border: const OutlineInputBorder(),
-        counterText: '',
-      ),
+      normalizeDigits: true,
+      inputFormatters: [
+        LengthLimitingTextInputFormatter(pinMaxLength),
+      ],
+      onChanged: (_) {
+        // Typing into a field makes it the keypad target, and a
+        // fresh attempt clears the previous error at once.
+        _keypadTargetsConfirm = isConfirm;
+        if (_error != null) {
+          setState(() => _error = null);
+        }
+      },
       onSubmitted: onSubmitted,
+      semanticLabel: label,
     );
   }
 
@@ -425,69 +509,232 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
     required String buttonLabel,
     required VoidCallback onPressed,
   }) {
+    final palette = context.paradisePalette;
+    // The primary button is pinned at the bottom, always visible
+    // and thumb-reachable; the header, fields and keypad scroll
+    // above it, so nothing clips on a short phone.
+    final lockedOut = _phase == _PinPhase.locked && _retryAfterSeconds > 0;
     return Scaffold(
-      body: SingleChildScrollView(
-        child: Center(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const SizedBox(height: 48),
-                const Icon(Icons.lock_outline, size: 48),
-                const SizedBox(height: 16),
-                Text(
-                  title,
-                  style: const TextStyle(
-                    fontSize: 20,
-                    fontWeight: FontWeight.bold,
+      body: SafeArea(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(
+              child: SingleChildScrollView(
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 560),
+                    child: Padding(
+                      padding: const EdgeInsets.all(
+                        ParadiseSpacing.pagePadding,
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          const SizedBox(height: ParadiseSpacing.lg),
+                          ParadiseStaggeredEntrance(
+                            index: 0,
+                            child: Center(
+                              child: Container(
+                                width: ParadiseSpacing.xxl * 2,
+                                height: ParadiseSpacing.xxl * 2,
+                                decoration: const BoxDecoration(
+                                  color: ParadiseColors.brandGold,
+                                  shape: BoxShape.circle,
+                                ),
+                                alignment: Alignment.center,
+                                child: const Icon(
+                                  Icons.lock_outline,
+                                  size: ParadiseIconSizes.xl,
+                                  color: ParadiseColors.brandDeep,
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: ParadiseSpacing.lg),
+                          ParadiseStaggeredEntrance(
+                            index: 1,
+                            child: Text(
+                              title,
+                              style: ParadiseTypography.title(palette),
+                              textAlign: TextAlign.center,
+                            ),
+                          ),
+                          const SizedBox(height: ParadiseSpacing.sm),
+                          ParadiseStaggeredEntrance(
+                            index: 2,
+                            child: Text(
+                              intro,
+                              style: ParadiseTypography.body(palette),
+                              textAlign: TextAlign.center,
+                            ),
+                          ),
+                          const SizedBox(height: ParadiseSpacing.xl),
+                          ParadiseStaggeredEntrance(
+                            index: 3,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: fields,
+                            ),
+                          ),
+                          if (lockedOut) ...[
+                            const SizedBox(height: ParadiseSpacing.lg),
+                            Center(
+                              child: ParadiseTag(
+                                label:
+                                    'قفل تا ${toFaDigits('$_retryAfterSeconds')} ثانیه دیگر',
+                                role: ParadiseTagRole.warning,
+                                icon: Icons.lock_clock_outlined,
+                              ),
+                            ),
+                          ] else ...[
+                            const SizedBox(height: ParadiseSpacing.lg),
+                            ParadiseStaggeredEntrance(
+                              index: 4,
+                              child: _keypad(),
+                            ),
+                          ],
+                          const SizedBox(height: ParadiseSpacing.lg),
+                        ],
+                      ),
+                    ),
                   ),
                 ),
-                const SizedBox(height: 16),
-                Text(intro, textAlign: TextAlign.center),
-                const SizedBox(height: 24),
-                ...fields,
-                if (_error != null) ...[
-                  const SizedBox(height: 16),
-                  Text(
-                    _error!,
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(color: Colors.red),
-                  ),
-                ],
-                if (_retryAfterSeconds > 0) ...[
-                  const SizedBox(height: 16),
-                  Text(
-                    'قفل تا ${toFaDigits('$_retryAfterSeconds')} ثانیه دیگر',
-                    textAlign: TextAlign.center,
-                  ),
-                ],
-                const SizedBox(height: 24),
-                SizedBox(
-                  width: double.infinity,
-                  child: FilledButton(
-                    // While locked, the button stays disabled until
-                    // the countdown ends; while busy it never fires
-                    // twice.
-                    onPressed: _busy ||
-                            (_phase == _PinPhase.locked &&
-                                _retryAfterSeconds > 0)
-                        ? null
-                        : onPressed,
-                    child: _busy
-                        ? const SizedBox(
-                            width: 20,
-                            height: 20,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : Text(buttonLabel),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsetsDirectional.only(
+                start: ParadiseSpacing.pagePadding,
+                end: ParadiseSpacing.pagePadding,
+                bottom: ParadiseSpacing.lg,
+              ),
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 560),
+                  child: ParadiseStaggeredEntrance(
+                    index: 5,
+                    child: ParadiseButton(
+                      label: buttonLabel,
+                      loading: _busy,
+                      fullWidth: true,
+                      // While locked, the button stays disabled
+                      // until the countdown ends; while busy it
+                      // never fires twice.
+                      onPressed: _busy || lockedOut ? null : onPressed,
+                    ),
                   ),
                 ),
-              ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// On-screen numeric keypad: large thumb-sized keys with press
+  /// feedback, so the PIN can be entered without the system
+  /// keyboard. It types into the same controllers as the fields,
+  /// so typing and tapping stay in sync.
+  Widget _keypad() {
+    final palette = context.paradisePalette;
+    Widget key(String digit) {
+      return ParadisePressScale(
+        onTap: () => _appendKeypadDigit(digit),
+        child: Container(
+          width: ParadiseSpacing.xxl * 2,
+          height: ParadiseSpacing.xxl * 2,
+          decoration: BoxDecoration(
+            color: palette.surface2,
+            shape: BoxShape.circle,
+          ),
+          alignment: Alignment.center,
+          child: Text(
+            toFaDigits(digit),
+            style: ParadiseTypography.title(palette),
+            textAlign: TextAlign.center,
+          ),
+        ),
+      );
+    }
+
+    Widget backspaceKey() {
+      return ParadisePressScale(
+        onTap: _backspaceKeypad,
+        child: Container(
+          width: ParadiseSpacing.xxl * 2,
+          height: ParadiseSpacing.xxl * 2,
+          decoration: BoxDecoration(
+            color: palette.surface2,
+            shape: BoxShape.circle,
+          ),
+          alignment: Alignment.center,
+          child: Semantics(
+            button: true,
+            label: 'حذف رقم',
+            child: Icon(
+              Icons.backspace_outlined,
+              size: ParadiseIconSizes.lg,
+              color: palette.textSecondary,
             ),
           ),
         ),
-      ),
+      );
+    }
+
+    Widget spacerKey() {
+      return const SizedBox(
+        width: ParadiseSpacing.xxl * 2,
+        height: ParadiseSpacing.xxl * 2,
+      );
+    }
+
+    return Column(
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            key('1'),
+            const SizedBox(width: ParadiseSpacing.md),
+            key('2'),
+            const SizedBox(width: ParadiseSpacing.md),
+            key('3'),
+          ],
+        ),
+        const SizedBox(height: ParadiseSpacing.md),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            key('4'),
+            const SizedBox(width: ParadiseSpacing.md),
+            key('5'),
+            const SizedBox(width: ParadiseSpacing.md),
+            key('6'),
+          ],
+        ),
+        const SizedBox(height: ParadiseSpacing.md),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            key('7'),
+            const SizedBox(width: ParadiseSpacing.md),
+            key('8'),
+            const SizedBox(width: ParadiseSpacing.md),
+            key('9'),
+          ],
+        ),
+        const SizedBox(height: ParadiseSpacing.md),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            spacerKey(),
+            const SizedBox(width: ParadiseSpacing.md),
+            key('0'),
+            const SizedBox(width: ParadiseSpacing.md),
+            backspaceKey(),
+          ],
+        ),
+      ],
     );
   }
 }
