@@ -46,8 +46,21 @@ class FakeSmsService extends SmsService {
   Future<bool> get isPermissionGranted async => granted;
 
   @override
-  Future<List<SmsRecord>> readInbox({int limit = 500}) async {
-    return List<SmsRecord>.of(inbox);
+  Future<List<SmsRecord>> readInbox({
+    int limit = 500,
+    int? beforeDateMillis,
+  }) async {
+    // Same paging contract as the real service (R-123): newest
+    // first, at most [limit] rows, capped at [beforeDateMillis].
+    final rows = inbox
+        .where(
+          (m) =>
+              beforeDateMillis == null ||
+              m.dateMillis <= beforeDateMillis,
+        )
+        .toList()
+      ..sort((a, b) => b.dateMillis.compareTo(a.dateMillis));
+    return rows.take(limit).toList();
   }
 
   @override
