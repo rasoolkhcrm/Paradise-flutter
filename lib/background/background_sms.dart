@@ -69,15 +69,20 @@ Future<int> backgroundSmsMain({SmsService? smsService}) async {
       // text with an "آفلاین" one — that is how the owner's
       // lock screen went back to offline after a bank SMS arrived
       // while the app was closed. So before refreshing, the engine
-      // now attempts a best-effort Supabase connect (5-second
+      // now attempts a best-effort Supabase connect (20-second
       // cap, never throws): when the network is up the refresh
       // honestly reports connected, and when it is not, the
       // offline text is honest too. The SMS work above never
-      // waits for this.
+      // waits for this. The cap is 20 seconds, not 5 (R-268):
+      // on the owner's slow network path the 5-second cap cut
+      // off almost every background connect before the probe
+      // plus GoTrue restore could finish, so the refresh always
+      // read offline. A dead network still fails fast through
+      // the probe inside initialize().
       try {
         await SupabaseService.instance
             .initialize()
-            .timeout(const Duration(seconds: 5));
+            .timeout(const Duration(seconds: 20));
       } catch (_) {
         // Offline: the refresh below reports offline honestly.
       }
