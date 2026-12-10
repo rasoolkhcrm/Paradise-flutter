@@ -2,10 +2,13 @@ package com.paradise.paradise
 
 import android.content.Intent
 import android.os.Bundle
-import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 
-class MainActivity : FlutterActivity() {
+// FlutterFragmentActivity (not FlutterActivity): local_auth shows
+// the system biometric prompt from a fragment, so the activity
+// must be a FragmentActivity (R-252, fingerprint unlock).
+class MainActivity : FlutterFragmentActivity() {
     companion object {
         /** True while the UI Flutter engine is alive. Read by
          * ParadiseSmsReceiver: when the app is open, the in-app
