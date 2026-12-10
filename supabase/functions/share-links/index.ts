@@ -3,7 +3,9 @@
 // Creates, lists and revokes public share links for property
 // files. The Flutter app calls this function with the anon key
 // (verify_jwt true); the function validates the request and writes
-// the `share_links` table with the service_role key (D-012). RLS
+// the `share_links` table with the service_role key (D-012). Device
+// authentication (D-033): the caller must also prove it knows the
+// device sync key with the X-Sync-Timestamp / X-Sync-Proof headers. RLS
 // is enabled on the table with deliberately NO permissive policies,
 // so the anon key cannot read or write it directly.
 //
@@ -29,6 +31,7 @@
 
 import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { verifyDeviceAuth } from "../_shared/device_auth.ts";
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -93,9 +96,21 @@ serve(async (req: Request) => {
     return jsonResponse(500, { ok: false, errors: ["server is not configured"] });
   }
 
+  const supabase = createClient(supabaseUrl, serviceRoleKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+
+  // Device authentication (D-033): the proof is computed over the
+  // exact raw body bytes, so the body is read as text first.
+  const rawBody = await req.text();
+  const deviceCheck = await verifyDeviceAuth(req, supabase, rawBody);
+  if (!deviceCheck.ok) {
+    return jsonResponse(401, { ok: false, errors: [deviceCheck.error ?? "device authentication failed"] });
+  }
+
   let body: unknown;
   try {
-    body = await req.json();
+    body = JSON.parse(rawBody);
   } catch {
     return jsonResponse(400, { ok: false, errors: ["request body must be valid JSON"] });
   }
@@ -106,10 +121,6 @@ serve(async (req: Request) => {
   if (typeof action !== "string") {
     return jsonResponse(400, { ok: false, errors: ["action must be text"] });
   }
-
-  const supabase = createClient(supabaseUrl, serviceRoleKey, {
-    auth: { persistSession: false, autoRefreshToken: false },
-  });
 
   if (action === "create") {
     const propertyId = body.property_id;
