@@ -1,0 +1,139 @@
+// Service notification count tests (R-256).
+//
+// Regression test for the bug the owner reported on v1.2.0
+// (2026-12-10, screenshot 19:43): the notification still said
+// "۸۱ تراکنش جدید" even though v1.2.0 was supposed to count
+// only post-install transactions.
+//
+// The cause was verified in code: the prune that drops
+// historical pending reasons existed (LedgerStore
+// .pruneHistoricalPendingReasons) but it only ran from the
+// standalone BankAccountsPage. The notification count was
+// computed elsewhere — the Dashboard (the first screen at every
+// launch) counted the raw pending list and re-pushed it to the
+// notification on every launch, and the background SMS engine
+// refreshed the count from the same unpruned list. So the 81
+// historical entries from v1.1.0's auto-scan were re-counted
+// forever.
+//
+// These tests prove: the refresher (and therefore the
+// notification) never counts a transaction that arrived before
+// the install moment, and does count one that arrived after it.
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:paradise/accounting/accounting_models.dart';
+import 'package:paradise/accounting/ledger_store.dart';
+import 'package:paradise/accounting/storage.dart';
+import 'package:paradise/notifications/service_notification_refresher.dart';
+
+/// A Tejarat deposit SMS body; the dates in the tests are passed
+/// separately, so one body serves every case (same body as the
+/// install-moment tests).
+const String _tejaratBody =
+    '*بانک تجارت*\nحساب: 0000000009484\nواریز: 10,000,000 ریال\nاز طریق: همراه بانک\nمانده: 10,154,839 ریال\n1405/07/07\n19:27';
+
+Future<BankAccount> _seedAccount(
+  LedgerStore ledger, {
+  int createdAtMillis = 5000,
+}) async {
+  await ledger.saveAccounts([
+    BankAccount(
+      bankName: 'Tejarat',
+      cardNumber: '5859831111222233',
+      accountNumber: '0000000009484',
+      iban: '',
+      balanceRial: 0,
+      id: 'acc-tejarat',
+      sender: 'tejarat',
+      accountClue: '0000000009484',
+      createdAtMillis: createdAtMillis,
+    ),
+  ]);
+  return (await ledger.loadAccounts()).single;
+}
+
+Future<void> _applySms(
+  LedgerStore ledger,
+  BankAccount account, {
+  required int smsDateMillis,
+}) async {
+  await ledger.applyBankSms(
+    account: account,
+    sender: 'tejarat',
+    body: _tejaratBody,
+    smsDateMillis: smsDateMillis,
+    parsedAmount: 10000000,
+    statedBalance: 10154839,
+  );
+}
+
+void main() {
+  test('historical transactions are never counted in the notification',
+      () async {
+    // The owner's v1.1.0 case: the SMS arrived (and was enqueued
+    // as "needs reason") BEFORE the install moment was recorded
+    // — the moment did not exist yet when the auto-scan ran.
+    final ledger = LedgerStore(backend: MemoryLedgerBackend());
+    final account = await _seedAccount(ledger);
+    await _applySms(ledger, account, smsDateMillis: 1000);
+    expect(
+      (await ledger.pendingReasonDocuments()).length,
+      1,
+      reason: 'the historical entry really is pending before the fix',
+    );
+
+    // The install moment is now recorded (v1.2.0): 2000.
+    await ledger.recordInstallMomentIfAbsent(nowMillis: 2000);
+
+    String? pushedTitle;
+    String? pushedBody;
+    final refresher = ServiceNotificationRefresher(
+      ledger: ledger,
+      isConnected: () => false,
+      update: ({required String title, required String body}) async {
+        pushedTitle = title;
+        pushedBody = body;
+      },
+    );
+    await refresher.refresh();
+
+    // The prune ran inside the refresh: the historical entry is
+    // gone from the pending set, so the count is zero and the
+    // notification no longer claims a new transaction.
+    expect((await ledger.pendingReasonDocuments()).isEmpty, isTrue);
+    expect(pushedTitle, 'آفلاین');
+    expect(pushedBody, 'به‌محض اتصال همگام می‌شود');
+    expect(pushedTitle, isNot(contains('تراکنش جدید')));
+  });
+
+  test('post-install transactions without a reason ARE counted', () async {
+    final ledger = LedgerStore(backend: MemoryLedgerBackend());
+    final account = await _seedAccount(ledger);
+    // A historical entry from before the install moment...
+    await _applySms(ledger, account, smsDateMillis: 1000);
+    // ...and the install moment is recorded...
+    await ledger.recordInstallMomentIfAbsent(nowMillis: 2000);
+    // ...and a genuinely new SMS arrives after it.
+    await _applySms(ledger, account, smsDateMillis: 3000);
+
+    String? pushedTitle;
+    String? pushedBody;
+    final refresher = ServiceNotificationRefresher(
+      ledger: ledger,
+      isConnected: () => false,
+      update: ({required String title, required String body}) async {
+        pushedTitle = title;
+        pushedBody = body;
+      },
+    );
+    await refresher.refresh();
+
+    // Exactly one new transaction: the historical one was pruned,
+    // the post-install one is still pending a reason. The count
+    // lives in the TITLE ("۱ تراکنش جدید"); the body is the
+    // offline status line, not a second count.
+    expect(pushedTitle, '۱ تراکنش جدید');
+    expect(pushedBody, 'آفلاین — به‌محض اتصال همگام می‌شود');
+    expect((await ledger.pendingReasonDocuments()).length, 1);
+  });
+}
