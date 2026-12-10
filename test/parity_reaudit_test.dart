@@ -630,4 +630,19 @@ void main() {
       expect(scrolled.first.controller?.offset ?? -1, 0);
     });
   });
+
+  group('R-212e deleted-files entry on the properties strip', () {
+    testWidgets('trash button opens the trash page', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final store = Phase5Store(JsonStore());
+      await tester.pumpWidget(_wrap(PropertiesPage(store: store)));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byTooltip('فایل‌های حذف‌شده'), findsOneWidget);
+      await tester.tap(find.byTooltip('فایل‌های حذف‌شده'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('سطل زباله'), findsOneWidget);
+    });
+  });
 }
