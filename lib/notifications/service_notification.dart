@@ -44,8 +44,10 @@
 // cannot be passed by mistake — the same rule as
 // ParadiseNotifications (R-020, D-020). The native side
 // (ParadiseForegroundService) renders this title/body with the
-// white palm small icon, the golden palm large icon, the brand
-// emerald accent, BigTextStyle and a "مشاهده" action (R-250).
+// white palm small icon, the brand emerald accent, BigTextStyle
+// and a "مشاهده" action (R-250, R-257). No large icon is set:
+// the owner said the green-and-gold palm logo on the right of
+// the expanded notification is extra (R-257).
 library;
 
 import 'package:paradise/ui/paradise_format.dart';
