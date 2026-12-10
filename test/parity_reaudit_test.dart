@@ -645,4 +645,87 @@ void main() {
       expect(find.text('سطل زباله'), findsOneWidget);
     });
   });
+
+  group('R-030 total wealth includes property files, per-kind summary', () {
+    testWidgets('hero total adds available files; summary breaks out kinds',
+        (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final ledger = LedgerStore(backend: JsonStore());
+      final store = Phase5Store(JsonStore());
+      await ledger.saveAccounts([
+        BankAccount(
+          bankName: 'Tejarat',
+          cardNumber: '5859831111222233',
+          accountNumber: '0000012345',
+          iban: '',
+          balanceRial: 1000000000,
+          id: 'acc-tejarat',
+        ),
+      ]);
+      await store.saveAssets([
+        PersonalAsset(
+          id: 'a-gold',
+          kind: 'gold',
+          name: 'طلای ۱۸ عیار',
+          amount: 10,
+          purchasePriceRial: 80000000,
+        ),
+        PersonalAsset(
+          id: 'a-coin',
+          kind: 'coin',
+          name: 'سکهٔ بهار آزادی',
+          amount: 2,
+          purchasePriceRial: 950000000,
+        ),
+      ]);
+      await store.saveProperties([
+        PropertyFile(
+          id: 'prop-avail',
+          code: '100001',
+          type: 'apartment',
+          purpose: 'sale',
+          title: 'آپارتمان سرعین',
+          totalPriceRial: 3000000000,
+          status: 'available',
+          createdAtMillis: DateTime.now().millisecondsSinceEpoch,
+        ),
+        PropertyFile(
+          id: 'prop-sold',
+          code: '100002',
+          type: 'land',
+          purpose: 'sale',
+          title: 'زمین فروخته‌شده',
+          totalPriceRial: 5000000000,
+          status: 'sold',
+          createdAtMillis: DateTime.now().millisecondsSinceEpoch,
+        ),
+      ]);
+      await tester.pumpWidget(
+        _wrap(
+          DashboardPage(
+            store: store,
+            onOpenTab: (_) {},
+            onOpenBankAccounts: () {},
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      // 1,000,000,000 bank + 800,000,000 gold + 1,900,000,000 coin
+      // + 3,000,000,000 available file = 6,700,000,000 Rial
+      // = 670,000,000 Toman (the sold file's 5,000,000,000 is out).
+      expect(find.text('۶۷۰,۰۰۰,۰۰۰ تومان'), findsOneWidget);
+      // Scroll the summary into view (the ListView builds lazily).
+      await tester.drag(find.byType(ListView).first, const Offset(0, -1200));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      // Per-kind lines replace the single 'طلا و سکه و ارز' line.
+      expect(find.text('طلا و سکه و ارز'), findsNothing);
+      expect(find.text('۸۰,۰۰۰,۰۰۰ تومان'), findsOneWidget);
+      expect(find.text('۱۹۰,۰۰۰,۰۰۰ تومان'), findsOneWidget);
+      expect(find.textContaining('۳۰۰,۰۰۰,۰۰۰ تومان'), findsOneWidget);
+      // The sold file's value must not appear anywhere.
+      expect(find.textContaining('۵۰۰,۰۰۰,۰۰۰ تومان'), findsNothing);
+    });
+  });
 }
