@@ -1,5 +1,7 @@
 package com.paradise.paradise
 
+import android.content.Intent
+import android.os.Bundle
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 
@@ -13,6 +15,21 @@ class MainActivity : FlutterActivity() {
         @Volatile
         var uiAlive = false
             private set
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        // A tap on the persistent notification (or a transaction
+        // alert) launches the app with the Bank SMS review target
+        // (R-244): stash it where Dart reads it once the engine
+        // is up, so the review page opens instead of the home tab.
+        ParadiseBackgroundChannel.setLaunchTarget(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        ParadiseBackgroundChannel.setLaunchTarget(intent)
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
