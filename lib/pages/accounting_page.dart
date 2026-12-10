@@ -14,9 +14,7 @@ import 'package:flutter/material.dart';
 import 'package:paradise/phase5/phase5_models.dart';
 import 'package:paradise/phase5/phase5_store.dart';
 import 'package:paradise/reports/excel_export.dart';
-import 'package:paradise/ui/paradise_format.dart';
-import 'package:paradise/ui/paradise_theme.dart';
-import 'package:paradise/ui/widgets/paradise_widgets.dart';
+import 'package:paradise/ui/paradise_ui.dart';
 import 'package:paradise/pages/phase5_helpers.dart';
 
 class AccountingPage extends StatefulWidget {
@@ -131,13 +129,13 @@ class _AccountingPageState extends State<AccountingPage>
       }
       final file = await saveReportExcel(fileName: fileName, bytes: bytes);
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('فایل اکسل ذخیره شد: ${file.path}')),
-      );
+      showParadiseSnackBar(context, 'فایل اکسل ذخیره شد: ${file.path}');
     } catch (_) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('ذخیرهٔ فایل اکسل ناموفق بود.')),
+      showParadiseSnackBar(
+        context,
+        'ذخیرهٔ فایل اکسل ناموفق بود.',
+        isError: true,
       );
     }
   }
@@ -195,14 +193,15 @@ class _AccountingPageState extends State<AccountingPage>
     final descriptionController = TextEditingController();
     final fromController = TextEditingController(text: 'بانک');
     final toController = TextEditingController(text: 'بانک');
-    final saved = await showDialog<bool>(
+    final saved = await showParadiseDialog<bool>(
       context: context,
       builder: (context) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          title: Text('تراکنش جدید'),
+        builder: (context, setDialogState) => ParadiseDialog(
+          title: 'تراکنش جدید',
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 DropdownButtonFormField<String>(
                   value: kind,
@@ -218,36 +217,54 @@ class _AccountingPageState extends State<AccountingPage>
                   onChanged: (v) => setDialogState(() => kind = v ?? 'income'),
                 ),
                 const SizedBox(height: ParadiseSpacing.md),
-                phase5Field(
+                ParadiseTextField(
                   label: 'مبلغ (تومان)',
                   controller: amountController,
                   keyboardType: TextInputType.number,
+                  normalizeDigits: true,
                 ),
-                phase5Field(label: 'شرح', controller: descriptionController),
+                const SizedBox(height: ParadiseSpacing.md),
+                ParadiseTextField(
+                  label: 'شرح',
+                  controller: descriptionController,
+                ),
+                const SizedBox(height: ParadiseSpacing.md),
                 if (kind == 'transfer') ...[
-                  phase5Field(label: 'از حساب', controller: fromController),
-                  phase5Field(label: 'به حساب', controller: toController),
+                  ParadiseTextField(
+                    label: 'از حساب',
+                    controller: fromController,
+                  ),
+                  const SizedBox(height: ParadiseSpacing.md),
+                  ParadiseTextField(
+                    label: 'به حساب',
+                    controller: toController,
+                  ),
                 ] else
-                  phase5Field(
+                  ParadiseTextField(
                     label: 'حساب',
                     controller: kind == 'income' ? toController : fromController,
                   ),
-                if (kind == 'transfer')
+                if (kind == 'transfer') ...[
+                  const SizedBox(height: ParadiseSpacing.sm),
                   Text(
                     'انتقال بین حساب‌های خودم نه درآمد است و نه هزینه.',
-                    style: ParadiseTypography.caption(context.paradisePalette),
+                    style: ParadiseTypography.caption(
+                      context.paradisePalette,
+                    ),
                   ),
+                ],
               ],
             ),
           ),
           actions: [
-            TextButton(
+            ParadiseButton(
+              label: 'انصراف',
+              variant: ParadiseButtonVariant.secondary,
               onPressed: () => Navigator.of(context).pop(false),
-              child: Text('انصراف'),
             ),
-            FilledButton(
+            ParadiseButton(
+              label: 'ثبت',
               onPressed: () => Navigator.of(context).pop(true),
-              child: Text('ثبت'),
             ),
           ],
         ),
@@ -293,8 +310,10 @@ class _AccountingPageState extends State<AccountingPage>
     }
     final ok = await widget.store.addJournalEntry(entry);
     if (!ok && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('تراکنش نامتوازن است و ثبت نشد.')),
+      showParadiseSnackBar(
+        context,
+        'تراکنش نامتوازن است و ثبت نشد.',
+        isError: true,
       );
       return;
     }
@@ -304,8 +323,8 @@ class _AccountingPageState extends State<AccountingPage>
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        title: Text('حسابداری'),
+      appBar: ParadiseAppBar(
+        title: 'حسابداری',
         bottom: TabBar(
           controller: _tabs,
           tabs: const [
@@ -315,7 +334,10 @@ class _AccountingPageState extends State<AccountingPage>
         ),
       ),
       body: _loading
-          ? const Center(child: ParadiseSkeletonList())
+          ? const Padding(
+              padding: EdgeInsets.all(ParadiseSpacing.pagePadding),
+              child: ParadiseSkeletonList(itemCount: 6),
+            )
           : TabBarView(
               controller: _tabs,
               children: [
@@ -323,20 +345,30 @@ class _AccountingPageState extends State<AccountingPage>
                 _reports(),
               ],
             ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: _addEntry,
-        child: Icon(Icons.add),
+      // Thumb-reachable primary action pinned to the bottom.
+      bottomNavigationBar: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(ParadiseSpacing.pagePadding),
+          child: ParadiseButton(
+            label: 'تراکنش جدید',
+            icon: Icons.add,
+            onPressed: _addEntry,
+            fullWidth: true,
+          ),
+        ),
       ),
     );
   }
 
   Widget _journalList() {
     if (_entries.isEmpty) {
-      return const Center(
+      return Center(
         child: ParadiseEmptyState(
           icon: Icons.receipt_long_outlined,
           title: 'تراکنشی نیست',
           message: 'درآمد، هزینه یا انتقال را با دکمهٔ + ثبت کنید.',
+          actionLabel: 'تراکنش جدید',
+          onAction: _addEntry,
         ),
       );
     }
@@ -346,49 +378,80 @@ class _AccountingPageState extends State<AccountingPage>
       itemBuilder: (context, index) {
         final entry = _entries[index];
         final amount = entry.totalDebits;
-        return Padding(
-          padding: const EdgeInsets.only(bottom: ParadiseSpacing.sm),
-          child: ParadiseCard(
-            child: Row(
-              children: [
-                Icon(
-                  entry.kind == 'income'
-                      ? Icons.arrow_downward
-                      : entry.kind == 'expense'
-                          ? Icons.arrow_upward
-                          : Icons.swap_horiz_outlined,
-                  color: entry.kind == 'income'
-                      ? context.paradisePalette.success
-                      : entry.kind == 'expense'
-                          ? context.paradisePalette.danger
-                          : context.paradisePalette.textSecondary,
-                ),
-                const SizedBox(width: ParadiseSpacing.sm),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(entry.description,
-                          style: ParadiseTypography.cardTitle(context.paradisePalette)),
-                      Text(
-                        '${entry.kind == 'income' ? 'درآمد' : entry.kind == 'expense' ? 'هزینه' : 'انتقال'} • ${phase5Date(entry.dateMillis)}',
-                        style: ParadiseTypography.caption(context.paradisePalette),
-                      ),
-                    ],
+        final palette = context.paradisePalette;
+        return ParadiseStaggeredEntrance(
+          index: index,
+          child: Padding(
+            padding: const EdgeInsets.only(
+              bottom: ParadiseSpacing.cardGap,
+            ),
+            child: ParadiseCard(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(
+                    entry.kind == 'income'
+                        ? Icons.arrow_downward
+                        : entry.kind == 'expense'
+                            ? Icons.arrow_upward
+                            : Icons.swap_horiz_outlined,
+                    color: entry.kind == 'income'
+                        ? palette.success
+                        : entry.kind == 'expense'
+                            ? palette.danger
+                            : palette.textSecondary,
                   ),
-                ),
-                Text(formatTomanWithUnit(amount)),
-                IconButton(
-                  icon: Icon(Icons.delete_outline),
-                  onPressed: () async {
-                    final confirmed =
-                        await confirmDelete(context, 'حذف تراکنش');
-                    if (!confirmed) return;
-                    await widget.store.deleteJournalEntry(entry, '');
-                    await _load();
-                  },
-                ),
-              ],
+                  const SizedBox(width: ParadiseSpacing.sm),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          entry.description,
+                          style: ParadiseTypography.cardTitle(palette),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        Text(
+                          '${entry.kind == 'income' ? 'درآمد' : entry.kind == 'expense' ? 'هزینه' : 'انتقال'} • ${phase5Date(entry.dateMillis)}',
+                          style: ParadiseTypography.caption(palette),
+                        ),
+                        const SizedBox(height: ParadiseSpacing.hairline),
+                        // The amount sits under the title, not
+                        // beside it: side by side, the 20 px
+                        // amount plus the delete button left the
+                        // title ~48 px, so a description wrapped
+                        // letter by letter ("انتقا / ل / بین …") on
+                        // a 360 px phone (screenshot-pass finding
+                        // F-014). Stacked, the title gets the full
+                        // column and the amount keeps its full size.
+                        // Signed money: income is +, expense is −, a
+                        // transfer between the owner's own accounts is
+                        // neither, so it stays unsigned.
+                        if (entry.kind == 'transfer')
+                          ParadiseBalanceText(amountRial: amount)
+                        else
+                          ParadiseMoneyText(
+                            amountRial:
+                                entry.kind == 'income' ? amount : -amount,
+                            withUnit: true,
+                          ),
+                      ],
+                    ),
+                  ),
+                  ParadiseIconButton(
+                    icon: Icons.delete_outline,
+                    tooltip: 'حذف تراکنش',
+                    onPressed: () async {
+                      final confirmed =
+                          await confirmDelete(context, 'حذف تراکنش');
+                      if (!confirmed) return;
+                      await widget.store.deleteJournalEntry(entry, '');
+                      await _load();
+                    },
+                  ),
+                ],
+              ),
             ),
           ),
         );
@@ -397,6 +460,7 @@ class _AccountingPageState extends State<AccountingPage>
   }
 
   Widget _reports() {
+    final palette = context.paradisePalette;
     final range = _reportRange;
     final flow = cashFlowReport(
       _entries,
@@ -441,16 +505,25 @@ class _AccountingPageState extends State<AccountingPage>
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
+                    // RTL-aware stepper: forward (next month) is
+                    // the direction-aware chevron; previous is the
+                    // same chevron flipped, so it stays correct if
+                    // the locale ever leaves RTL.
                     IconButton(
-                      icon: Icon(Icons.chevron_right),
+                      icon: const ParadiseForwardChevron(),
+                      tooltip: 'ماه بعد',
                       onPressed: () => _shiftMonth(1),
                     ),
                     Text(
                       '${jalaliMonthNamesFa[_reportJm - 1]} ${toFaDigits('$_reportJy')}',
-                      style: ParadiseTypography.title(context.paradisePalette),
+                      style: ParadiseTypography.title(palette),
                     ),
                     IconButton(
-                      icon: Icon(Icons.chevron_left),
+                      icon: Transform.flip(
+                        flipX: true,
+                        child: const ParadiseForwardChevron(),
+                      ),
+                      tooltip: 'ماه قبل',
                       onPressed: () => _shiftMonth(-1),
                     ),
                   ],
@@ -459,93 +532,154 @@ class _AccountingPageState extends State<AccountingPage>
                 const SizedBox(height: ParadiseSpacing.sm),
                 Text(
                   range.label,
-                  style: ParadiseTypography.title(context.paradisePalette),
+                  style: ParadiseTypography.title(palette),
                 ),
               ],
               const SizedBox(height: ParadiseSpacing.sm),
               Text(
                 'گزارش جریان نقد برای همین دوره است؛ کمیسیون‌ها مجموع کل و سررسیدها وضعیت امروز است.',
-                style: ParadiseTypography.caption(context.paradisePalette),
+                style: ParadiseTypography.caption(palette),
               ),
             ],
           ),
         ),
         const SizedBox(height: ParadiseSpacing.cardGap),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            const ParadiseSectionHeader(title: 'گزارش کمیسیون‌ها'),
-            TextButton.icon(
-              icon: Icon(Icons.file_download_outlined),
-              label: const Text('اکسل'),
-              onPressed: () => _exportReport('commissions'),
-            ),
-          ],
+        ParadiseSectionHeader(
+          title: 'گزارش کمیسیون‌ها',
+          actionLabel: 'اکسل',
+          onAction: () => _exportReport('commissions'),
         ),
         const SizedBox(height: ParadiseSpacing.sm),
         ParadiseCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              phase5InfoRow(
+              _moneyRow(
+                context,
                 'کمیسیون کل',
-                formatTomanWithUnit(commission.totalRial),
+                ParadiseBalanceText(amountRial: commission.totalRial),
               ),
-              phase5InfoRow(
+              _moneyRow(
+                context,
                 'دریافتی',
-                formatTomanWithUnit(commission.receivedRial),
+                ParadiseBalanceText(
+                  amountRial: commission.receivedRial,
+                  style: ParadiseTypography.body(palette).copyWith(
+                    color: palette.success,
+                  ),
+                ),
               ),
-              phase5InfoRow(
+              _moneyRow(
+                context,
                 'مانده',
-                formatTomanWithUnit(commission.remainingRial),
+                ParadiseBalanceText(
+                  amountRial: commission.remainingRial,
+                  style: ParadiseTypography.body(palette).copyWith(
+                    color: commission.remainingRial > 0
+                        ? palette.warning
+                        : palette.success,
+                  ),
+                ),
               ),
               const Divider(),
               for (final deal in _deals)
-                phase5InfoRow(
-                  'فایل ${toFaDigits(deal.propertyCode)}',
-                  'دریافتی ${formatToman(deal.receivedCommissionRial)} از ${formatToman(deal.totalCommissionRial)}',
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 2),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      SizedBox(
+                        width: 110,
+                        child: Text(
+                          'فایل ${toFaDigits(deal.propertyCode)}',
+                          style: ParadiseTypography.label(palette),
+                        ),
+                      ),
+                      // Two money figures as a Wrap, not a Row: they
+                      // do not fit in the remaining width beside the
+                      // 110 px file label on a narrow phone — the
+                      // second figure drops to its own line instead
+                      // of overflowing (see docs/SCREENSHOT_REVIEW.md).
+                      Expanded(
+                        child: Wrap(
+                          children: [
+                            Text(
+                              'دریافتی ',
+                              style: ParadiseTypography.body(palette),
+                            ),
+                            ParadiseBalanceText(
+                              amountRial: deal.receivedCommissionRial,
+                              style: ParadiseTypography.body(palette),
+                            ),
+                            Text(
+                              ' از ',
+                              style: ParadiseTypography.body(palette),
+                            ),
+                            ParadiseBalanceText(
+                              amountRial: deal.totalCommissionRial,
+                              style: ParadiseTypography.body(palette),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
             ],
           ),
         ),
         const SizedBox(height: ParadiseSpacing.cardGap),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            const ParadiseSectionHeader(title: 'گزارش جریان نقد'),
-            TextButton.icon(
-              icon: Icon(Icons.file_download_outlined),
-              label: const Text('اکسل'),
-              onPressed: () => _exportReport('cashflow'),
-            ),
-          ],
+        ParadiseSectionHeader(
+          title: 'گزارش جریان نقد',
+          actionLabel: 'اکسل',
+          onAction: () => _exportReport('cashflow'),
         ),
         const SizedBox(height: ParadiseSpacing.sm),
         ParadiseCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              phase5InfoRow('درآمد', formatTomanWithUnit(flow.incomeRial)),
-              phase5InfoRow('هزینه', formatTomanWithUnit(flow.expenseRial)),
-              phase5InfoRow('خالص', formatTomanWithUnit(flow.netRial)),
+              _moneyRow(
+                context,
+                'درآمد',
+                ParadiseBalanceText(
+                  amountRial: flow.incomeRial,
+                  style: ParadiseTypography.body(palette).copyWith(
+                    color: palette.success,
+                  ),
+                ),
+              ),
+              _moneyRow(
+                context,
+                'هزینه',
+                ParadiseBalanceText(
+                  amountRial: flow.expenseRial,
+                  style: ParadiseTypography.body(palette).copyWith(
+                    color: palette.danger,
+                  ),
+                ),
+              ),
+              _moneyRow(
+                context,
+                'خالص',
+                ParadiseMoneyText(
+                  amountRial: flow.netRial,
+                  withUnit: true,
+                ),
+              ),
+              const SizedBox(height: ParadiseSpacing.sm),
               Text(
                 'انتقال بین حساب‌های خودم در درآمد و هزینه حساب نمی‌شود.',
-                style: ParadiseTypography.caption(context.paradisePalette),
+                style: ParadiseTypography.caption(palette),
               ),
             ],
           ),
         ),
         const SizedBox(height: ParadiseSpacing.cardGap),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            const ParadiseSectionHeader(title: 'گزارش سررسیدها'),
-            TextButton.icon(
-              icon: Icon(Icons.file_download_outlined),
-              label: const Text('اکسل'),
-              onPressed: () => _exportReport('dues'),
-            ),
-          ],
+        ParadiseSectionHeader(
+          title: 'گزارش سررسیدها',
+          actionLabel: 'اکسل',
+          onAction: () => _exportReport('dues'),
         ),
         const SizedBox(height: ParadiseSpacing.sm),
         ParadiseCard(
@@ -553,12 +687,39 @@ class _AccountingPageState extends State<AccountingPage>
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               if (dues.isEmpty)
-                Text('تعهد بازی نیست.')
+                Text(
+                  'تعهد بازی نیست.',
+                  style: ParadiseTypography.body(palette),
+                )
               else
                 for (final due in dues.take(20))
-                  phase5InfoRow(
-                    due.title,
-                    '${formatTomanWithUnit(due.remainingRial)} — ${phase5Date(due.dueDateMillis)}',
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 2),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                due.title,
+                                style: ParadiseTypography.body(palette),
+                              ),
+                              Text(
+                                phase5Date(due.dueDateMillis),
+                                style:
+                                    ParadiseTypography.caption(palette),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: ParadiseSpacing.sm),
+                        ParadiseBalanceText(
+                          amountRial: due.remainingRial,
+                        ),
+                      ],
+                    ),
                   ),
             ],
           ),
@@ -566,4 +727,24 @@ class _AccountingPageState extends State<AccountingPage>
       ],
     );
   }
+}
+
+/// Label + value row matching the [phase5InfoRow] label width.
+Widget _moneyRow(BuildContext context, String label, Widget value) {
+  return Padding(
+    padding: const EdgeInsets.symmetric(vertical: 2),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(
+          width: 110,
+          child: Text(
+            label,
+            style: ParadiseTypography.label(context.paradisePalette),
+          ),
+        ),
+        Expanded(child: value),
+      ],
+    ),
+  );
 }
