@@ -15,12 +15,11 @@ import 'package:paradise/phase5/phase5_models.dart';
 import 'package:paradise/phase5/phase5_store.dart';
 import 'package:paradise/phase5/price_history.dart';
 import 'package:paradise/phase5/tgju_prices.dart';
-import 'package:paradise/ui/paradise_format.dart';
-import 'package:paradise/ui/paradise_theme.dart';
-import 'package:paradise/ui/widgets/paradise_widgets.dart';
 import 'package:paradise/pages/bank_accounts_page.dart';
 import 'package:paradise/pages/bank_sms_page.dart';
 import 'package:paradise/pages/phase5_helpers.dart';
+import 'package:paradise/ui/paradise_format.dart';
+import 'package:paradise/ui/paradise_ui.dart';
 
 const Map<String, String> _kindLabels = {
   'gold': 'طلا',
@@ -123,95 +122,111 @@ class _AssetsPageState extends State<AssetsPage> {
           ? ''
           : (existing!.estimatedSalePriceRial! ~/ 10).toString(),
     );
-    final saved = await showDialog<bool>(
+    final saved = await showParadiseSheet<bool>(
       context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          title: Text(existing == null ? 'دارایی جدید' : 'ویرایش دارایی'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                DropdownButtonFormField<String>(
-                  value: kind,
-                  decoration: const InputDecoration(labelText: 'نوع دارایی'),
-                  items: _kindLabels.entries
-                      .map(
-                        (e) => DropdownMenuItem(
-                          value: e.key,
-                          child: Text(e.value),
-                        ),
-                      )
-                      .toList(),
-                  onChanged: (v) => setDialogState(() => kind = v ?? 'gold'),
-                ),
-                const SizedBox(height: ParadiseSpacing.md),
-                if (kind == 'coin')
-                  DropdownButtonFormField<String>(
-                    value: coinKey,
-                    decoration: const InputDecoration(labelText: 'نوع سکه'),
-                    items: _coinLabels.entries
-                        .map(
-                          (e) => DropdownMenuItem(
-                            value: e.key,
-                            child: Text(e.value),
-                          ),
-                        )
-                        .toList(),
-                    onChanged: (v) =>
-                        setDialogState(() => coinKey = v ?? 'sekee'),
-                  ),
-                if (kind == 'coin') const SizedBox(height: ParadiseSpacing.md),
-                phase5Field(label: 'نام', controller: nameController),
-                phase5Field(
-                  label: kind == 'gold'
-                      ? 'مقدار (گرم)'
-                      : kind == 'coin'
-                          ? 'تعداد'
-                          : kind == 'dollar'
-                              ? 'مقدار (دلار)'
-                              : kind == 'cash'
-                                  ? 'مبلغ (تومان)'
-                                  : 'مقدار',
-                  controller: amountController,
-                  keyboardType: TextInputType.number,
-                ),
-                phase5Field(label: 'واحد', controller: unitController),
-                phase5Field(
-                  label: 'قیمت خرید هر واحد (تومان)',
-                  controller: priceController,
-                  keyboardType: TextInputType.number,
-                ),
-                // A personal real-estate asset asks for an estimated
-                // sale price in addition to the purchase price,
-                // informational only, feeding no totals (old R-119).
-                if (kind == 'other')
-                  phase5Field(
-                    label: 'قیمت فروش تخمینی (تومان، اختیاری)',
-                    controller: salePriceController,
-                    keyboardType: TextInputType.number,
-                  ),
-                // A quantity change requires a stated reason
-                // (old R-066) — but only when the quantity really
-                // changed (old R-238).
-                if (existing != null &&
-                    amountController.text.trim() !=
-                        existing.amount.toString())
-                  phase5Field(
-                    label: 'دلیل تغییر مقدار (الزامی)',
-                    controller: reasonController,
-                  ),
-              ],
+      title: existing == null ? 'دارایی جدید' : 'ویرایش دارایی',
+      child: StatefulBuilder(
+        builder: (context, setDialogState) => Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            DropdownButtonFormField<String>(
+              value: kind,
+              decoration: const InputDecoration(labelText: 'نوع دارایی'),
+              items: _kindLabels.entries
+                  .map(
+                    (e) => DropdownMenuItem(
+                      value: e.key,
+                      child: Text(e.value),
+                    ),
+                  )
+                  .toList(),
+              onChanged: (v) => setDialogState(() => kind = v ?? 'gold'),
             ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(false),
-              child: Text('انصراف'),
+            const SizedBox(height: ParadiseSpacing.md),
+            if (kind == 'coin')
+              DropdownButtonFormField<String>(
+                value: coinKey,
+                decoration: const InputDecoration(labelText: 'نوع سکه'),
+                items: _coinLabels.entries
+                    .map(
+                      (e) => DropdownMenuItem(
+                        value: e.key,
+                        child: Text(e.value),
+                      ),
+                    )
+                    .toList(),
+                onChanged: (v) =>
+                    setDialogState(() => coinKey = v ?? 'sekee'),
+              ),
+            if (kind == 'coin') const SizedBox(height: ParadiseSpacing.md),
+            ParadiseTextField(
+              controller: nameController,
+              label: 'نام',
             ),
-            FilledButton(
+            const SizedBox(height: ParadiseSpacing.md),
+            ParadiseTextField(
+              controller: amountController,
+              label: kind == 'gold'
+                  ? 'مقدار (گرم)'
+                  : kind == 'coin'
+                      ? 'تعداد'
+                      : kind == 'dollar'
+                          ? 'مقدار (دلار)'
+                          : kind == 'cash'
+                              ? 'مبلغ (تومان)'
+                              : 'مقدار',
+              keyboardType: TextInputType.number,
+              normalizeDigits: true,
+              onChanged: (_) => setDialogState(() {}),
+            ),
+            const SizedBox(height: ParadiseSpacing.md),
+            ParadiseTextField(
+              controller: unitController,
+              label: 'واحد',
+            ),
+            const SizedBox(height: ParadiseSpacing.md),
+            ParadiseTextField(
+              controller: priceController,
+              label: 'قیمت خرید هر واحد (تومان)',
+              keyboardType: TextInputType.number,
+              normalizeDigits: true,
+            ),
+            // A personal real-estate asset asks for an estimated
+            // sale price in addition to the purchase price,
+            // informational only, feeding no totals (old R-119).
+            if (kind == 'other') ...[
+              const SizedBox(height: ParadiseSpacing.md),
+              ParadiseTextField(
+                controller: salePriceController,
+                label: 'قیمت فروش تخمینی (تومان، اختیاری)',
+                keyboardType: TextInputType.number,
+                normalizeDigits: true,
+              ),
+            ],
+            // A quantity change requires a stated reason
+            // (old R-066) — but only when the quantity really
+            // changed (old R-238).
+            if (existing != null &&
+                amountController.text.trim() !=
+                    existing.amount.toString()) ...[
+              const SizedBox(height: ParadiseSpacing.md),
+              ParadiseTextField(
+                controller: reasonController,
+                label: 'دلیل تغییر مقدار (الزامی)',
+              ),
+            ],
+            const SizedBox(height: ParadiseSpacing.lg),
+            ParadiseButton(
+              label: 'ذخیره',
+              icon: Icons.check,
+              fullWidth: true,
               onPressed: () => Navigator.of(context).pop(true),
-              child: Text('ذخیره'),
+            ),
+            const SizedBox(height: ParadiseSpacing.sm),
+            ParadiseTextButton(
+              label: 'انصراف',
+              onPressed: () => Navigator.of(context).pop(false),
             ),
           ],
         ),
@@ -221,8 +236,10 @@ class _AssetsPageState extends State<AssetsPage> {
     final amount = parseQuantityInput(amountController.text);
     if (amount == null) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('مقدار معتبر نیست.')),
+      showParadiseSnackBar(
+        context,
+        'مقدار معتبر نیست.',
+        isError: true,
       );
       return;
     }
@@ -230,10 +247,10 @@ class _AssetsPageState extends State<AssetsPage> {
         existing != null && amount != existing.amount;
     if (quantityChanged && reasonController.text.trim().isEmpty) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('تغییر مقدار نیازمند ذکر دلیل است.'),
-        ),
+      showParadiseSnackBar(
+        context,
+        'تغییر مقدار نیازمند ذکر دلیل است.',
+        isError: true,
       );
       return;
     }
@@ -296,8 +313,10 @@ class _AssetsPageState extends State<AssetsPage> {
     final reason = await askDeleteReason(context);
     if (reason == null || reason.isEmpty) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('حذف دارایی نیازمند ذکر دلیل است.')),
+      showParadiseSnackBar(
+        context,
+        'حذف دارایی نیازمند ذکر دلیل است.',
+        isError: true,
       );
       return;
     }
@@ -307,119 +326,171 @@ class _AssetsPageState extends State<AssetsPage> {
 
   @override
   Widget build(BuildContext context) {
+    final palette = context.paradisePalette;
     return Scaffold(
-      appBar: AppBar(
-        title: Text('دارایی‌ها'),
+      appBar: ParadiseAppBar(
+        title: 'دارایی‌ها',
         actions: [
-          IconButton(
-            icon: _refreshingPrices
-                ? const SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : Icon(Icons.refresh_outlined),
-            tooltip: 'به‌روزرسانی قیمت‌های زنده',
-            onPressed: _refreshPrices,
-          ),
+          if (_refreshingPrices)
+            const Padding(
+              padding: EdgeInsetsDirectional.all(ParadiseSpacing.md),
+              child: SizedBox(
+                width: ParadiseIconSizes.md,
+                height: ParadiseIconSizes.md,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+            )
+          else
+            ParadiseIconButton(
+              icon: Icons.refresh_outlined,
+              tooltip: 'به‌روزرسانی قیمت‌های زنده',
+              onPressed: _refreshPrices,
+            ),
         ],
       ),
       body: _loading
-          ? const Center(child: ParadiseSkeletonList())
+          ? ListView(
+              padding: const EdgeInsetsDirectional.all(
+                ParadiseSpacing.pagePadding,
+              ),
+              children: const [
+                ParadiseSkeletonHero(),
+                SizedBox(height: ParadiseSpacing.cardGap),
+                ParadiseSkeletonList(),
+              ],
+            )
           : ListView(
-              padding: const EdgeInsets.all(ParadiseSpacing.pagePadding),
+              padding: const EdgeInsetsDirectional.all(
+                ParadiseSpacing.pagePadding,
+              ),
               children: [
-                ParadiseCard(
-                  onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => BankAccountsPage(phase5Store: widget.store),
-                    ),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(Icons.account_balance_outlined),
-                      const SizedBox(width: ParadiseSpacing.md),
-                      Expanded(
-                        child: Text(
-                          'حساب‌های بانکی',
-                          style: ParadiseTypography.cardTitle(context.paradisePalette),
-                        ),
+                ParadiseStaggeredEntrance(
+                  index: 0,
+                  child: ParadiseCard(
+                    onTap: () => Navigator.of(context).push(
+                      paradisePageRoute(
+                        (_) => BankAccountsPage(phase5Store: widget.store),
                       ),
-                      Icon(Icons.chevron_left),
-                    ],
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.account_balance_outlined,
+                          color: palette.primary,
+                        ),
+                        const SizedBox(width: ParadiseSpacing.md),
+                        Expanded(
+                          child: Text(
+                            'حساب‌های بانکی',
+                            style: ParadiseTypography.cardTitle(palette),
+                          ),
+                        ),
+                        const ParadiseForwardChevron(),
+                      ],
+                    ),
                   ),
                 ),
                 const SizedBox(height: ParadiseSpacing.cardGap),
-                ParadiseCard(
-                  onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) =>
-                          BankSmsPage(phase5Store: widget.store),
-                    ),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(Icons.sms_outlined),
-                      const SizedBox(width: ParadiseSpacing.md),
-                      Expanded(
-                        child: Text(
-                          'پیامک‌های بانکی',
-                          style: ParadiseTypography.cardTitle(context.paradisePalette),
-                        ),
+                ParadiseStaggeredEntrance(
+                  index: 1,
+                  child: ParadiseCard(
+                    onTap: () => Navigator.of(context).push(
+                      paradisePageRoute(
+                        (_) => BankSmsPage(phase5Store: widget.store),
                       ),
-                      Icon(Icons.chevron_left),
-                    ],
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.sms_outlined,
+                          color: palette.primary,
+                        ),
+                        const SizedBox(width: ParadiseSpacing.md),
+                        Expanded(
+                          child: Text(
+                            'پیامک‌های بانکی',
+                            style: ParadiseTypography.cardTitle(palette),
+                          ),
+                        ),
+                        const ParadiseForwardChevron(),
+                      ],
+                    ),
                   ),
                 ),
                 const SizedBox(height: ParadiseSpacing.cardGap),
-                ParadiseCard(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      phase5InfoRow(
-                        'مجموع دارایی‌های شخصی',
-                        formatTomanWithUnit(_totalRial),
-                      ),
-                      if (_prices != null)
+                // The one primary number on this screen: the total
+                // personal-asset value, live-priced when possible.
+                ParadiseStaggeredEntrance(
+                  index: 2,
+                  child: ParadiseHeroCard(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
                         Text(
-                          'قیمت‌های زنده: $tgjuSourceLabel — ${phase5Date(_prices!.fetchedAtMillis)}',
-                          style: ParadiseTypography.caption(context.paradisePalette),
-                        )
-                      else
-                        Text(
-                          'قیمت زنده در دسترس نیست؛ ارزش‌ها با قیمت خرید محاسبه شده‌اند.',
-                          style: ParadiseTypography.caption(context.paradisePalette),
+                          'مجموع دارایی‌های شخصی',
+                          style: ParadiseTypography.body(palette).copyWith(
+                            color: Colors.white,
+                          ),
                         ),
-                    ],
+                        const SizedBox(height: ParadiseSpacing.sm),
+                        ParadiseCountUpMoney(
+                          amountRial: _totalRial,
+                          withUnit: true,
+                          style: ParadiseTypography.moneyLarge(
+                            palette,
+                          ).copyWith(color: Colors.white),
+                        ),
+                        const SizedBox(height: ParadiseSpacing.sm),
+                        Text(
+                          _prices != null
+                              ? 'قیمت‌های زنده: $tgjuSourceLabel — ${phase5Date(_prices!.fetchedAtMillis)}'
+                              : 'قیمت زنده در دسترس نیست؛ ارزش‌ها با قیمت خرید محاسبه شده‌اند.',
+                          style: ParadiseTypography.caption(
+                            palette,
+                          ).copyWith(color: Colors.white),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
                 const SizedBox(height: ParadiseSpacing.cardGap),
                 if (_priceHistory.length > 1) ...[
                   const ParadiseSectionHeader(title: 'سابقه قیمت‌ها'),
                   const SizedBox(height: ParadiseSpacing.sm),
-                  for (final entry in _priceHistory.take(5))
-                    Padding(
-                      padding: const EdgeInsets.only(
-                        bottom: ParadiseSpacing.sm,
-                      ),
-                      child: ParadiseCard(
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Text(phase5Date(entry.fetchedAtMillis)),
-                            Text(
-                              [
-                                if (entry.priceRialFor('price_dollar_rl') !=
-                                    null)
-                                  'دلار ${formatToman(entry.priceRialFor('price_dollar_rl')!)}',
-                                if (entry.priceRialFor('geram18') != null)
-                                  'طلا ${formatToman(entry.priceRialFor('geram18')!)}',
-                              ].join(' • '),
-                              style: ParadiseTypography.caption(
-                                context.paradisePalette,
+                  for (var i = 0; i < _priceHistory.take(5).length; i++)
+                    ParadiseStaggeredEntrance(
+                      index: i,
+                      child: Padding(
+                        padding: const EdgeInsetsDirectional.only(
+                          bottom: ParadiseSpacing.sm,
+                        ),
+                        child: ParadiseCard(
+                          child: Row(
+                            mainAxisAlignment:
+                                MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text(
+                                phase5Date(
+                                  _priceHistory[i].fetchedAtMillis,
+                                ),
                               ),
-                            ),
-                          ],
+                              Text(
+                                [
+                                  if (_priceHistory[i].priceRialFor(
+                                        'price_dollar_rl',
+                                      ) !=
+                                      null)
+                                    'دلار ${formatToman(_priceHistory[i].priceRialFor('price_dollar_rl')!)}',
+                                  if (_priceHistory[i].priceRialFor(
+                                        'geram18',
+                                      ) !=
+                                      null)
+                                    'طلا ${formatToman(_priceHistory[i].priceRialFor('geram18')!)}',
+                                ].join(' • '),
+                                style: ParadiseTypography.caption(palette),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     ),
@@ -428,61 +499,95 @@ class _AssetsPageState extends State<AssetsPage> {
                 const ParadiseSectionHeader(title: 'دارایی‌های شخصی'),
                 const SizedBox(height: ParadiseSpacing.sm),
                 if (_assets.isEmpty)
-                  const ParadiseCard(
-                    child: Text(
-                      'هنوز دارایی ثبت نشده است. طلا، سکه، دلار، نقد و سایر دارایی‌ها را اینجا ثبت کنید.',
-                    ),
+                  ParadiseEmptyState(
+                    icon: Icons.account_balance_wallet_outlined,
+                    title: 'هنوز دارایی ثبت نشده است',
+                    message:
+                        'طلا، سکه، دلار، نقد و سایر دارایی‌ها را اینجا ثبت کنید.',
+                    actionLabel: 'دارایی جدید',
+                    onAction: () => _editAsset(),
                   )
                 else
-                  for (final asset in _assets)
-                    Padding(
-                      padding: const EdgeInsets.only(
-                        bottom: ParadiseSpacing.sm,
-                      ),
-                      child: ParadiseCard(
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    asset.name,
-                                    style: ParadiseTypography.cardTitle(context.paradisePalette),
-                                  ),
-                                  Text(
-                                    '${_kindLabels[asset.kind] ?? asset.kind} • ${toFaDigits('${asset.amount}')} ${asset.unit}',
-                                    style: ParadiseTypography.caption(context.paradisePalette),
-                                  ),
-                                  if (asset.rateKey.isNotEmpty &&
-                                      _prices?.priceRialFor(asset.rateKey) !=
-                                          null)
+                  for (var i = 0; i < _assets.length; i++)
+                    ParadiseStaggeredEntrance(
+                      index: i > 8 ? 8 : i,
+                      child: Padding(
+                        padding: const EdgeInsetsDirectional.only(
+                          bottom: ParadiseSpacing.sm,
+                        ),
+                        child: ParadiseCard(
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.start,
+                                  children: [
                                     Text(
-                                      'قیمت زندهٔ هر واحد: ${formatTomanWithUnit(_prices!.priceRialFor(asset.rateKey)!)} ($tgjuSourceLabel)',
-                                      style: ParadiseTypography.caption(context.paradisePalette),
+                                      _assets[i].name,
+                                      style: ParadiseTypography.cardTitle(
+                                        palette,
+                                      ),
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
                                     ),
-                                ],
+                                    Text(
+                                      '${_kindLabels[_assets[i].kind] ?? _assets[i].kind} • ${toFaDigits('${_assets[i].amount}')} ${_assets[i].unit}',
+                                      style: ParadiseTypography.caption(
+                                        palette,
+                                      ),
+                                    ),
+                                    if (_assets[i].rateKey.isNotEmpty &&
+                                        _prices?.priceRialFor(
+                                              _assets[i].rateKey,
+                                            ) !=
+                                            null)
+                                      Text(
+                                        'قیمت زندهٔ هر واحد: ${formatTomanWithUnit(_prices!.priceRialFor(_assets[i].rateKey)!)} ($tgjuSourceLabel)',
+                                        style: ParadiseTypography.caption(
+                                          palette,
+                                        ),
+                                      ),
+                                    const SizedBox(
+                                      height: ParadiseSpacing.hairline,
+                                    ),
+                                    // The value sits under the name,
+                                    // not beside it: side by side,
+                                    // the 20 px amount plus the edit
+                                    // and delete buttons left the
+                                    // name ~30 px, so it wrapped
+                                    // letter by letter ("ط / لا / ی
+                                    // …") on a 360 px phone
+                                    // (screenshot-pass finding
+                                    // F-015). Stacked, the name gets
+                                    // the full column and the value
+                                    // keeps its full size.
+                                    ParadiseBalanceText(
+                                      amountRial:
+                                          _assets[i].currentValueRial(
+                                                _prices?.priceRialFor(
+                                                  _assets[i].rateKey,
+                                                ),
+                                              ) ??
+                                              _assets[i]
+                                                  .purchaseValueRial() ??
+                                              0,
+                                    ),
+                                  ],
+                                ),
                               ),
-                            ),
-                            Text(
-                              formatTomanWithUnit(
-                                asset.currentValueRial(
-                                      _prices?.priceRialFor(asset.rateKey),
-                                    ) ??
-                                    asset.purchaseValueRial() ??
-                                    0,
+                              ParadiseIconButton(
+                                icon: Icons.edit_outlined,
+                                tooltip: 'ویرایش',
+                                onPressed: () => _editAsset(_assets[i]),
                               ),
-                              style: ParadiseTypography.balanceSmall(context.paradisePalette),
-                            ),
-                            IconButton(
-                              icon: Icon(Icons.edit_outlined),
-                              onPressed: () => _editAsset(asset),
-                            ),
-                            IconButton(
-                              icon: Icon(Icons.delete_outline),
-                              onPressed: () => _deleteAsset(asset),
-                            ),
-                          ],
+                              ParadiseIconButton(
+                                icon: Icons.delete_outline,
+                                tooltip: 'حذف',
+                                onPressed: () => _deleteAsset(_assets[i]),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     ),
@@ -490,7 +595,8 @@ class _AssetsPageState extends State<AssetsPage> {
             ),
       floatingActionButton: FloatingActionButton(
         onPressed: () => _editAsset(),
-        child: Icon(Icons.add),
+        tooltip: 'دارایی جدید',
+        child: const Icon(Icons.add),
       ),
     );
   }
