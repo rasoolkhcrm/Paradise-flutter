@@ -95,7 +95,7 @@ BEGIN
             VALUE "InternalName", "paradise" "\0"
             VALUE "LegalCopyright", "Copyright (C) 2026 com.paradise. All rights reserved." "\0"
             VALUE "OriginalFilename", "paradise.exe" "\0"
-            VALUE "ProductName", "paradise" "\0"
+            VALUE "ProductName", "Paradise" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END
