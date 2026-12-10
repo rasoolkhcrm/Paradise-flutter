@@ -10,7 +10,7 @@ balances.
 - Accepts `POST {}` (an empty JSON object; the body is ignored)
   with an `Authorization: Bearer <anon key>` header.
 - Returns one key per table, each a list of rows:
-  `bank_accounts`, `transactions`, `properties`, `people`, `deals`,
+  `bank_accounts`, `transactions`, `properties`, `deals`,
   `obligations`, `personal_assets`, `journal_entries`,
   `phase5_trash`. Rows are ordered by `updated_at` (or
   `occurred_at` for transactions) so a snapshot is deterministic.

@@ -1,0 +1,14 @@
+-- Drop the obsolete People (اشخاص) table (R-265 cleanup).
+--
+-- The People section was removed from the app entirely (R-260,
+-- commit da44309, owner order 2026-12-11): deals and obligations
+-- keep buyer/seller/person names as PLAIN TEXT, so no remaining
+-- table references public.people (verified on the live project
+-- before dropping: 0 referencing foreign keys, 0 views, 0 rows —
+-- the table was empty and a full backup was archived first,
+-- owner-approved in chat 2026-12-11).
+--
+-- Dropping the table removes its row-level-security state with it.
+-- sync-ingest / sync-pull / wipe-data no longer reference the table
+-- (deployed together with this migration).
+drop table if exists public.people cascade;

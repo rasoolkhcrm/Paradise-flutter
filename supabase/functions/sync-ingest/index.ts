@@ -26,8 +26,11 @@
 // Behaviour:
 // - Accepts POST { entries: [{ entity, entity_id, payload }] }.
 // - entity must be 'bank_account', 'transaction', one of the
-//   Phase 5 entities: 'property', 'person', 'deal', 'obligation',
+//   Phase 5 entities: 'property', 'deal', 'obligation',
 //   'personal_asset', 'journal_entry', 'trash_record' (D-023), or
+//   (the former 'person' entity is gone since the People section
+//   was removed from the app — R-260 — and the table dropped,
+//   migration 20261211000001; a 'person' entry is rejected 400)
 //   'delete' (D-029): removes a server row from a Phase 5 table,
 //   so a deletion on one device reaches the other one.
 //   Phase 5 entities are upserted by id after the same strict
@@ -67,9 +70,6 @@ const PROPERTY_KEYS = [
   "owner_name", "owner_phone", "description", "status", "photo_urls",
   "created_at", "updated_at",
 ] as const;
-const PERSON_KEYS = [
-  "id", "name", "phone", "role", "notes", "created_at", "updated_at",
-] as const;
 const DEAL_KEYS = [
   "id", "property_id", "property_code", "kind", "final_price_rial",
   "total_commission_rial", "buyer_name", "seller_name", "notes",
@@ -99,7 +99,6 @@ const DELETE_KEYS = ["table", "id"] as const;
 /// so they are not here (D-029).
 const DELETE_TABLES = [
   "properties",
-  "people",
   "deals",
   "obligations",
   "personal_assets",
@@ -272,18 +271,6 @@ function validateProperty(payload: JsonObject, where: string): string | null {
     if (!isOptInt(payload[key], 0)) return `${where}: ${key} must be an integer >= 0 or null`;
   }
   if (!isTextArray(payload.photo_urls)) return `${where}: photo_urls must be an array of text`;
-  if (!isIsoTimestamp(payload.created_at) || !isIsoTimestamp(payload.updated_at)) return `${where}: created_at and updated_at must be ISO timestamps`;
-  return null;
-}
-
-function validatePerson(payload: JsonObject, where: string): string | null {
-  const keyError = checkKeys(payload, PERSON_KEYS, where);
-  if (keyError) return keyError;
-  if (!isUuid(payload.id)) return `${where}: id must be a uuid`;
-  if (!isNonEmptyText(payload.name)) return `${where}: name must be non-empty text`;
-  for (const key of ["phone", "role", "notes"]) {
-    if (typeof payload[key] !== "string") return `${where}: ${key} must be text`;
-  }
   if (!isIsoTimestamp(payload.created_at) || !isIsoTimestamp(payload.updated_at)) return `${where}: created_at and updated_at must be ISO timestamps`;
   return null;
 }
@@ -469,7 +456,6 @@ serve(async (req: Request) => {
   const bankAccounts: JsonObject[] = [];
   const transactions: JsonObject[] = [];
   const properties: JsonObject[] = [];
-  const people: JsonObject[] = [];
   const deals: JsonObject[] = [];
   const obligations: JsonObject[] = [];
   const personalAssets: JsonObject[] = [];
@@ -480,7 +466,6 @@ serve(async (req: Request) => {
     bank_account: validateBankAccount,
     transaction: validateTransaction,
     property: validateProperty,
-    person: validatePerson,
     deal: validateDeal,
     obligation: validateObligation,
     personal_asset: validatePersonalAsset,
@@ -492,7 +477,6 @@ serve(async (req: Request) => {
     bank_account: bankAccounts,
     transaction: transactions,
     property: properties,
-    person: people,
     deal: deals,
     obligation: obligations,
     personal_asset: personalAssets,
@@ -617,7 +601,6 @@ serve(async (req: Request) => {
   // Phase 5 entities upsert by id, in dependency order.
   const upserts: Array<{ table: string; rows: JsonObject[] }> = [
     { table: "properties", rows: properties },
-    { table: "people", rows: people },
     { table: "deals", rows: deals },
     { table: "obligations", rows: obligations },
     { table: "personal_assets", rows: personalAssets },

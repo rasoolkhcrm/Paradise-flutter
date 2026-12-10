@@ -14,8 +14,10 @@
 // Behaviour:
 // - Accepts POST {} (an empty JSON object; the body is ignored).
 // - Returns one key per table, each a list of rows:
-//   bank_accounts, transactions, properties, people, deals,
+//   bank_accounts, transactions, properties, deals,
 //   obligations, personal_assets, journal_entries, phase5_trash.
+//   (The former 'people' key is gone: the table was dropped,
+//   migration 20261211000001 — R-260 removed the People section.)
 //   Rows are ordered by updated_at (or occurred_at for
 //   transactions) so a snapshot is deterministic.
 // - The tables are one owner's data, so a full snapshot is simpler
@@ -33,7 +35,6 @@ const TABLES = [
   "bank_accounts",
   "transactions",
   "properties",
-  "people",
   "deals",
   "obligations",
   "personal_assets",
@@ -45,7 +46,6 @@ const ORDER_COLUMN: Record<string, string> = {
   bank_accounts: "id",
   transactions: "occurred_at",
   properties: "updated_at",
-  people: "updated_at",
   deals: "updated_at",
   obligations: "updated_at",
   personal_assets: "updated_at",

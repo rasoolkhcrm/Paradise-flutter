@@ -10,12 +10,12 @@ the service_role key, which bypasses Row Level Security.
 - Accepts `POST { entries: [{ entity, entity_id, payload }] }` with an
   `Authorization: Bearer <anon key>` header.
 - `entity` must be `bank_account` or `transaction`, or one of the
-  Phase 5 entities (D-023): `property`, `person`, `deal`,
+  Phase 5 entities (D-023): `property`, `deal`,
   `obligation`, `personal_asset`, `journal_entry`, `trash_record`,
   or `delete` (D-029): removes a server row from a Phase 5 table,
   so a deletion on one device reaches the other one. A delete
   payload is `{ table, id }` with the table one of `properties`,
-  `people`, `deals`, `obligations`, `personal_assets`,
+  `deals`, `obligations`, `personal_assets`,
   `journal_entries`, `phase5_trash`, and the id equal to the
   entry's `entity_id`. Deleting a missing row is not an error.
 - Every entry is validated **before** anything is written. Any invalid
@@ -28,7 +28,7 @@ the service_role key, which bypasses Row Level Security.
   because a re-sent entry carries the same `id` and would violate
   the primary key first (fixed 2026-12-10 after an end-to-end test
   returned 500 on a re-send).
-- Phase 5 entries are upserted by `id` (properties, people, deals,
+- Phase 5 entries are upserted by `id` (properties, deals,
   obligations, personal assets, journal entries, trash records),
   in dependency order. A journal entry must be a balanced
   double-entry (debits equal credits, both positive, every line
@@ -46,8 +46,11 @@ apartment/house/land/shop/office/garden/other; `purpose` sale/rent;
 or null; `photo_urls` an array of text; `created_at`/`updated_at`
 ISO timestamps.
 
-`person` payload: `id` uuid; `name` non-empty text; `phone`/`role`/
-`notes` text; timestamps ISO.
+`person` entity: no longer accepted — the People section was
+removed from the app (R-260) and the `public.people` table was
+dropped (migration 20261211000001); a `person` entry is rejected
+with 400. Deals and obligations carry buyer/seller/person names
+as plain text.
 
 `deal` payload: `id` uuid; `property_id` uuid or null;
 `kind` buy/sell/rent; `final_price_rial` and

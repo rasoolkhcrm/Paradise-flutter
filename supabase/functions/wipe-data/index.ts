@@ -34,13 +34,14 @@
 // - Accepts POST {} (an empty JSON object) with an
 //   `Authorization: Bearer <anon key>` header.
 // - Deletes all rows from bank_accounts, transactions,
-//   sync_outbox, properties, people, deals, obligations,
+//   sync_outbox, properties, deals, obligations,
 //   personal_assets, journal_entries, phase5_trash, share_links
-//   and device_auth, and removes every object in the
+//   and device_auth (the former 'people' table was dropped,
+//   migration 20261211000001 — R-260), and removes every object in the
 //   `property-photos` bucket. An empty table or an empty bucket
 //   counts as 0 deleted: that is success, not an error.
 // - Returns 200 { deleted: { bank_accounts, transactions,
-//   sync_outbox, properties, people, deals, obligations,
+//   sync_outbox, properties, deals, obligations,
 //   personal_assets, journal_entries, phase5_trash, share_links,
 //   device_auth, property_photos } } with the counts of rows and
 //   objects actually deleted.
@@ -235,7 +236,6 @@ const TABLES = [
   "deals",
   "share_links",
   "properties",
-  "people",
   "personal_assets",
   "phase5_trash",
   "bank_accounts",
@@ -252,7 +252,6 @@ type DeletedCounts = {
   transactions: number;
   sync_outbox: number;
   properties: number;
-  people: number;
   deals: number;
   obligations: number;
   personal_assets: number;
@@ -269,7 +268,6 @@ function emptyDeleted(): DeletedCounts {
     transactions: 0,
     sync_outbox: 0,
     properties: 0,
-    people: 0,
     deals: 0,
     obligations: 0,
     personal_assets: 0,

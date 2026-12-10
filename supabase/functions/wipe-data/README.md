@@ -14,7 +14,7 @@ is deleted too).
 - Deletes **every row** from every user-data table in the public
   schema, children first so no foreign key can block a delete:
   `transactions`, `sync_outbox`, `journal_entries`, `obligations`,
-  `deals`, `share_links`, `properties`, `people`,
+  `deals`, `share_links`, `properties`,
   `personal_assets`, `phase5_trash`, `bank_accounts`, and
   `device_auth` **last** (the device proof is verified against that
   row before anything is deleted).
@@ -23,7 +23,7 @@ is deleted too).
   100). An empty table or an empty bucket counts as 0 deleted:
   that is success, not an error.
 - Returns `200 { deleted: { bank_accounts, transactions,
-  sync_outbox, properties, people, deals, obligations,
+  sync_outbox, properties, deals, obligations,
   personal_assets, journal_entries, phase5_trash, share_links,
   device_auth, property_photos } }` with the counts of rows and
   objects actually deleted.
