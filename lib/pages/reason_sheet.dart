@@ -17,12 +17,12 @@
 library;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:paradise/accounting/ledger_store.dart';
 import 'package:paradise/phase5/phase5_models.dart';
 import 'package:paradise/phase5/phase5_store.dart';
 import 'package:paradise/ui/paradise_format.dart';
-import 'package:paradise/ui/paradise_theme.dart';
-import 'package:paradise/ui/widgets/paradise_widgets.dart';
+import 'package:paradise/ui/paradise_ui.dart';
 
 /// Shows the reason sheet for one transaction. Returns true when
 /// the document changed.
@@ -42,189 +42,177 @@ Future<bool> showTransactionReasonSheet({
   var rejected = false;
 
   if (!context.mounted) return false;
-  final changed = await showModalBottomSheet<bool>(
+  final changed = await showParadiseSheet<bool>(
     context: context,
-    isScrollControlled: true,
-    backgroundColor: Theme.of(context).colorScheme.surface,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(
-        top: Radius.circular(ParadiseRadii.card),
-      ),
-    ),
-    builder: (sheetContext) {
-      return StatefulBuilder(
-        builder: (context, setSheetState) {
-          Future<void> linkCommission() async {
-            final store = phase5Store;
-            if (store == null) return;
-            final files = await store.loadProperties();
-            if (!sheetContext.mounted) return;
-            final picked = await _pickFile(sheetContext, files);
-            if (picked == null) return;
-            final deal = await store.createDraftDealFromSms(
-              propertyId: picked.id,
-              propertyCode: picked.code,
-              amountRial: doc.amountRial,
-              dateMillis: doc.smsDateMillis ?? doc.createdAtMillis,
-              transactionId: doc.id,
-            );
-            if (deal == null) return;
-            final ok = await ledger.setDocumentLink(
-              doc.id,
-              dealId: deal.id,
-            );
-            if (!ok) return;
-            setSheetState(() {
-              linkedDealId = deal.id;
-              linkedDealLabel =
-                  'فایل ${toFaDigits(deal.propertyCode)}';
-            });
-          }
+    title: 'دلیل تراکنش',
+    child: StatefulBuilder(
+      builder: (context, setSheetState) {
+        Future<void> linkCommission() async {
+          final store = phase5Store;
+          if (store == null) return;
+          final files = await store.loadProperties();
+          if (!context.mounted) return;
+          final picked = await _pickFile(context, files);
+          if (picked == null) return;
+          final deal = await store.createDraftDealFromSms(
+            propertyId: picked.id,
+            propertyCode: picked.code,
+            amountRial: doc.amountRial,
+            dateMillis: doc.smsDateMillis ?? doc.createdAtMillis,
+            transactionId: doc.id,
+          );
+          if (deal == null) return;
+          final ok = await ledger.setDocumentLink(
+            doc.id,
+            dealId: deal.id,
+          );
+          if (!ok) return;
+          setSheetState(() {
+            linkedDealId = deal.id;
+            linkedDealLabel =
+                'فایل ${toFaDigits(deal.propertyCode)}';
+          });
+        }
 
-          Future<void> linkObligation() async {
-            final store = phase5Store;
-            if (store == null) return;
-            final obligations = await store.loadObligations();
-            if (!sheetContext.mounted) return;
-            final picked = await _pickObligation(
-              sheetContext,
-              obligations,
-            );
-            if (picked == null) return;
-            final ok = await ledger.setDocumentLink(
-              doc.id,
-              dueId: picked.id,
-            );
-            if (!ok) return;
-            setSheetState(() {
-              linkedDueId = picked.id;
-              linkedDueLabel = picked.title;
-            });
-          }
+        Future<void> linkObligation() async {
+          final store = phase5Store;
+          if (store == null) return;
+          final obligations = await store.loadObligations();
+          if (!context.mounted) return;
+          final picked = await _pickObligation(
+            context,
+            obligations,
+          );
+          if (picked == null) return;
+          final ok = await ledger.setDocumentLink(
+            doc.id,
+            dueId: picked.id,
+          );
+          if (!ok) return;
+          setSheetState(() {
+            linkedDueId = picked.id;
+            linkedDueLabel = picked.title;
+          });
+        }
 
-          return Padding(
-            padding: EdgeInsets.only(
-              left: ParadiseSpacing.pagePadding,
-              right: ParadiseSpacing.pagePadding,
-              top: ParadiseSpacing.lg,
-              bottom: MediaQuery.of(sheetContext).viewInsets.bottom +
-                  ParadiseSpacing.lg,
+        final palette = context.paradisePalette;
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Text(
+                  'مبلغ: ',
+                  style: ParadiseTypography.body(palette),
+                ),
+                ParadiseBalanceText(amountRial: doc.amountRial),
+              ],
             ),
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const ParadiseSectionHeader(title: 'دلیل تراکنش'),
-                  const SizedBox(height: ParadiseSpacing.sm),
-                  Text(
-                    'مبلغ: ${formatTomanWithUnit(doc.amountRial)}',
-                    style: ParadiseTypography.body(context.paradisePalette),
-                  ),
-                  const SizedBox(height: ParadiseSpacing.md),
-                  TextField(
-                    controller: controller,
-                    decoration: const InputDecoration(
-                      labelText: 'دلیل',
-                      hintText: 'مثلاً خرید روزانه',
-                      border: OutlineInputBorder(),
-                    ),
-                    maxLength: 200,
-                  ),
-                  if (topReasons.isNotEmpty) ...[
-                    const SizedBox(height: ParadiseSpacing.sm),
-                    Wrap(
-                      spacing: ParadiseSpacing.sm,
-                      children: topReasons
-                          .map(
-                            (reason) => ActionChip(
-                              label: Text(reason),
-                              onPressed: () {
-                                controller.text = reason;
-                              },
-                            ),
-                          )
-                          .toList(),
-                    ),
-                  ],
-                  const SizedBox(height: ParadiseSpacing.sm),
-                  FilterChip(
-                    label: const Text('انتقال بین حساب‌های خودم'),
-                    selected: ownTransfer,
-                    onSelected: (selected) {
-                      setSheetState(() {
-                        ownTransfer = selected;
-                      });
-                    },
-                  ),
-                  // Classification links (old R-102, R-128, R-154):
-                  // only when the Phase 5 store is available and
-                  // the transaction is not linked yet.
-                  if (phase5Store != null) ...[
-                    const SizedBox(height: ParadiseSpacing.lg),
-                    const ParadiseSectionHeader(title: 'اتصال'),
-                    const SizedBox(height: ParadiseSpacing.sm),
-                    if (linkedDealLabel != null)
-                      Text('متصل به معامله: $linkedDealLabel'),
-                    if (linkedDueLabel != null)
-                      Text('متصل به تعهد: $linkedDueLabel'),
-                    if (linkedDealId == null && doc.amountRial > 0) ...[
-                      const SizedBox(height: ParadiseSpacing.sm),
-                      SizedBox(
-                        width: double.infinity,
-                        child: OutlinedButton.icon(
-                          icon: const Icon(Icons.handshake_outlined),
-                          label: const Text(
-                            'کمیسیون معامله (ساخت پیش‌نویس معامله)',
-                          ),
-                          onPressed: linkCommission,
-                        ),
+            const SizedBox(height: ParadiseSpacing.md),
+            ParadiseTextField(
+              controller: controller,
+              label: 'دلیل',
+              hint: 'مثلاً خرید روزانه',
+              inputFormatters: [
+                LengthLimitingTextInputFormatter(200),
+              ],
+            ),
+            if (topReasons.isNotEmpty) ...[
+              const SizedBox(height: ParadiseSpacing.sm),
+              Wrap(
+                spacing: ParadiseSpacing.sm,
+                runSpacing: ParadiseSpacing.sm,
+                children: topReasons
+                    .map(
+                      (reason) => ParadiseChip(
+                        label: reason,
+                        selected: controller.text == reason,
+                        onSelected: (_) {
+                          setSheetState(() {
+                            controller.text = reason;
+                          });
+                        },
                       ),
-                    ],
-                    if (linkedDueId == null) ...[
-                      const SizedBox(height: ParadiseSpacing.sm),
-                      SizedBox(
-                        width: double.infinity,
-                        child: OutlinedButton.icon(
-                          icon: const Icon(Icons.link_outlined),
-                          label: const Text('متصل به چک / قسط / بدهی'),
-                          onPressed: linkObligation,
-                        ),
-                      ),
-                    ],
-                  ],
-                  const SizedBox(height: ParadiseSpacing.lg),
-                  ParadisePrimaryButton(
-                    label: 'ثبت دلیل',
-                    icon: Icons.check,
-                    onPressed: () =>
-                        Navigator.of(sheetContext).pop(true),
-                  ),
-                  const SizedBox(height: ParadiseSpacing.sm),
-                  SizedBox(
-                    width: double.infinity,
-                    child: TextButton(
-                      onPressed: () {
-                        rejected = true;
-                        Navigator.of(sheetContext).pop(true);
-                      },
-                      child: const Text('رد کردن تراکنش'),
-                    ),
-                  ),
-                  SizedBox(
-                    width: double.infinity,
-                    child: TextButton(
-                      onPressed: () => Navigator.of(sheetContext).pop(false),
-                      child: const Text('انصراف'),
-                    ),
-                  ),
-                ],
+                    )
+                    .toList(),
+              ),
+            ],
+            const SizedBox(height: ParadiseSpacing.sm),
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: ParadiseChip(
+                label: 'انتقال بین حساب‌های خودم',
+                selected: ownTransfer,
+                onSelected: (selected) {
+                  setSheetState(() {
+                    ownTransfer = selected;
+                  });
+                },
               ),
             ),
-          );
-        },
-      );
-    },
+            // Classification links (old R-102, R-128, R-154):
+            // only when the Phase 5 store is available and
+            // the transaction is not linked yet.
+            if (phase5Store != null) ...[
+              const SizedBox(height: ParadiseSpacing.lg),
+              const ParadiseSectionHeader(title: 'اتصال'),
+              const SizedBox(height: ParadiseSpacing.sm),
+              if (linkedDealLabel != null)
+                Text(
+                  'متصل به معامله: $linkedDealLabel',
+                  style: ParadiseTypography.body(palette),
+                ),
+              if (linkedDueLabel != null)
+                Text(
+                  'متصل به تعهد: $linkedDueLabel',
+                  style: ParadiseTypography.body(palette),
+                ),
+              if (linkedDealId == null && doc.amountRial > 0) ...[
+                const SizedBox(height: ParadiseSpacing.sm),
+                ParadiseButton(
+                  label: 'کمیسیون معامله (ساخت پیش‌نویس معامله)',
+                  icon: Icons.handshake_outlined,
+                  variant: ParadiseButtonVariant.secondary,
+                  fullWidth: true,
+                  onPressed: linkCommission,
+                ),
+              ],
+              if (linkedDueId == null) ...[
+                const SizedBox(height: ParadiseSpacing.sm),
+                ParadiseButton(
+                  label: 'متصل به چک / قسط / بدهی',
+                  icon: Icons.link_outlined,
+                  variant: ParadiseButtonVariant.secondary,
+                  fullWidth: true,
+                  onPressed: linkObligation,
+                ),
+              ],
+            ],
+            const SizedBox(height: ParadiseSpacing.lg),
+            ParadiseButton(
+              label: 'ثبت دلیل',
+              icon: Icons.check,
+              fullWidth: true,
+              onPressed: () => Navigator.of(context).pop(true),
+            ),
+            const SizedBox(height: ParadiseSpacing.sm),
+            ParadiseTextButton(
+              label: 'رد کردن تراکنش',
+              danger: true,
+              onPressed: () {
+                rejected = true;
+                Navigator.of(context).pop(true);
+              },
+            ),
+            ParadiseTextButton(
+              label: 'انصراف',
+              onPressed: () => Navigator.of(context).pop(false),
+            ),
+          ],
+        );
+      },
+    ),
   );
   if (changed != true) {
     return false;
@@ -263,17 +251,17 @@ Future<PropertyFile?> _pickFile(
   List<PropertyFile> files,
 ) {
   if (files.isEmpty) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('اول یک فایل ملکی بسازید تا معامله به آن وصل شود.'),
-      ),
+    showParadiseSnackBar(
+      context,
+      'اول یک فایل ملکی بسازید تا معامله به آن وصل شود.',
+      isError: true,
     );
     return Future.value();
   }
-  return showDialog<PropertyFile>(
+  return showParadiseDialog<PropertyFile>(
     context: context,
-    builder: (context) => AlertDialog(
-      title: const Text('فایل معامله'),
+    builder: (context) => ParadiseDialog(
+      title: 'فایل معامله',
       content: SizedBox(
         width: double.maxFinite,
         child: ListView.builder(
@@ -292,9 +280,10 @@ Future<PropertyFile?> _pickFile(
         ),
       ),
       actions: [
-        TextButton(
+        ParadiseButton(
+          label: 'انصراف',
+          variant: ParadiseButtonVariant.secondary,
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('انصراف'),
         ),
       ],
     ),
@@ -310,11 +299,10 @@ Future<Obligation?> _pickObligation(
   final open = obligations.where((o) => !o.isSettled).toList()
     ..sort((a, b) => a.dueDateMillis.compareTo(b.dueDateMillis));
   if (open.isEmpty) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('تعهد بازی نیست.')),
-    );
+    showParadiseSnackBar(context, 'تعهد بازی نیست.', isError: true);
     return Future.value();
   }
+
   String kindLabel(String kind) {
     switch (kind) {
       case 'cheque':
@@ -326,10 +314,10 @@ Future<Obligation?> _pickObligation(
     }
   }
 
-  return showDialog<Obligation>(
+  return showParadiseDialog<Obligation>(
     context: context,
-    builder: (context) => AlertDialog(
-      title: const Text('اتصال به تعهد'),
+    builder: (context) => ParadiseDialog(
+      title: 'اتصال به تعهد',
       content: SizedBox(
         width: double.maxFinite,
         child: ListView.builder(
@@ -348,9 +336,10 @@ Future<Obligation?> _pickObligation(
         ),
       ),
       actions: [
-        TextButton(
+        ParadiseButton(
+          label: 'انصراف',
+          variant: ParadiseButtonVariant.secondary,
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('انصراف'),
         ),
       ],
     ),
