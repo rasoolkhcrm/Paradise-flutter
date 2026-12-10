@@ -26,6 +26,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -47,6 +48,16 @@ class SupabaseService {
 
   /// True once [initialize] has succeeded.
   bool get isInitialized => _initialized;
+
+  /// Whether Supabase is really connected right now (R-244):
+  /// false until [initialize] succeeds, true after. The
+  /// persistent service notification reads this, so it only ever
+  /// claims "connected" when a connect really happened — before
+  /// the first successful connect it honestly reports offline.
+  /// It never goes back to false in this process: a later network
+  /// drop is reported by the sync-failure notification instead
+  /// (R-020), and the next launch re-checks from scratch.
+  static final ValueNotifier<bool> isConnected = ValueNotifier(false);
 
   /// True when a failure takes an entry from [attemptsBefore] to the
   /// repeated-failure threshold of 3 failed attempts. Pure so tests
@@ -116,6 +127,7 @@ class SupabaseService {
       return false;
     }
     _initialized = true;
+    isConnected.value = true;
     return true;
   }
 
