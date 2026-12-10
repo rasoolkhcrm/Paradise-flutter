@@ -1,0 +1,208 @@
+import 'package:flutter/material.dart';
+
+import 'package:paradise/ui/paradise_theme.dart';
+import 'package:paradise/ui/paradise_tokens.dart';
+
+// Paradise buttons. One widget, three variants; loading and
+// disabled are states, not separate widgets. A null [onPressed]
+// disables the button. Buttons are at least 48 dp tall and use
+// the pill radius from the theme.
+
+/// The button variant. `primary` is the emerald filled button,
+/// `secondary` is the soft emerald fill, `danger` is the filled
+/// red button for destructive actions.
+enum ParadiseButtonVariant { primary, secondary, danger }
+
+/// A Paradise button: filled pill, Dastkhat label, optional
+/// leading icon, optional loading spinner in place of the icon.
+/// [fullWidth] stretches the button to the available width (the
+/// default for primary actions in forms).
+class ParadiseButton extends StatelessWidget {
+  const ParadiseButton({
+    super.key,
+    required this.label,
+    required this.onPressed,
+    this.variant = ParadiseButtonVariant.primary,
+    this.icon,
+    this.loading = false,
+    this.fullWidth = false,
+    this.semanticLabel,
+  });
+
+  final String label;
+
+  /// Null disables the button.
+  final VoidCallback? onPressed;
+  final ParadiseButtonVariant variant;
+  final IconData? icon;
+
+  /// While true the button shows a spinner and ignores taps.
+  final bool loading;
+  final bool fullWidth;
+
+  /// Screen-reader label; defaults to [label].
+  final String? semanticLabel;
+
+  bool get _disabled => onPressed == null || loading;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.paradisePalette;
+    final (background, foreground) = switch (variant) {
+      ParadiseButtonVariant.primary => (palette.primary, palette.onPrimary),
+      ParadiseButtonVariant.secondary => (
+        palette.primarySoft,
+        palette.primary,
+      ),
+      ParadiseButtonVariant.danger => (palette.danger, palette.onDanger),
+    };
+    final button = SizedBox(
+      height: ParadiseTargets.min,
+      child: FilledButton.icon(
+        onPressed: _disabled ? null : onPressed,
+        style: FilledButton.styleFrom(
+          backgroundColor: background,
+          foregroundColor: foreground,
+          disabledBackgroundColor: palette.surface2,
+          disabledForegroundColor: palette.textTertiary,
+          shape: const RoundedRectangleBorder(
+            borderRadius: BorderRadius.all(
+              Radius.circular(ParadiseRadii.full),
+            ),
+          ),
+        ),
+        icon: loading
+            ? SizedBox(
+                width: ParadiseIconSizes.md,
+                height: ParadiseIconSizes.md,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: foreground,
+                ),
+              )
+            : icon == null
+                ? const SizedBox.shrink()
+                : Icon(icon, size: ParadiseIconSizes.md),
+        label: Text(
+          label,
+          style: ParadiseTypography.label(
+            palette,
+          ).copyWith(color: foreground, fontSize: 15),
+        ),
+      ),
+    );
+    final labelled = Semantics(
+      button: true,
+      enabled: !_disabled,
+      label: semanticLabel ?? label,
+      child: button,
+    );
+    if (!fullWidth) {
+      return labelled;
+    }
+    return SizedBox(width: double.infinity, child: labelled);
+  }
+}
+
+/// A Paradise text button (no fill): secondary actions inside
+/// cards, banners and dialogs. Null [onPressed] disables it.
+class ParadiseTextButton extends StatelessWidget {
+  const ParadiseTextButton({
+    super.key,
+    required this.label,
+    required this.onPressed,
+    this.danger = false,
+    this.semanticLabel,
+  });
+
+  final String label;
+  final VoidCallback? onPressed;
+
+  /// Danger styling for destructive text actions.
+  final bool danger;
+  final String? semanticLabel;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.paradisePalette;
+    return Semantics(
+      button: true,
+      enabled: onPressed != null,
+      label: semanticLabel ?? label,
+      child: TextButton(
+        onPressed: onPressed,
+        style: TextButton.styleFrom(
+          foregroundColor: danger ? palette.danger : palette.primary,
+          minimumSize: const Size(
+            ParadiseTargets.min,
+            ParadiseTargets.min,
+          ),
+        ),
+        child: Text(label),
+      ),
+    );
+  }
+}
+
+/// A 48 dp icon-only button with a required semantic label.
+/// Icon-only buttons must always carry a label: use [tooltip] for
+/// the visible long-press hint and [semanticLabel] for the screen
+/// reader (defaults to [tooltip]).
+class ParadiseIconButton extends StatelessWidget {
+  const ParadiseIconButton({
+    super.key,
+    required this.icon,
+    required this.onPressed,
+    required this.tooltip,
+    this.semanticLabel,
+    this.color,
+  });
+
+  final IconData icon;
+  final VoidCallback? onPressed;
+
+  /// Visible long-press hint; also the default semantic label.
+  final String tooltip;
+  final String? semanticLabel;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      enabled: onPressed != null,
+      label: semanticLabel ?? tooltip,
+      child: IconButton(
+        icon: Icon(icon, size: ParadiseIconSizes.lg),
+        onPressed: onPressed,
+        tooltip: tooltip,
+        color: color ?? context.paradisePalette.textSecondary,
+        constraints: const BoxConstraints.tightFor(
+          width: ParadiseTargets.min,
+          height: ParadiseTargets.min,
+        ),
+      ),
+    );
+  }
+}
+
+/// A direction-aware "forward" chevron: points left in RTL and
+/// right in LTR. Plain `Icons.chevron_left` is NOT auto-mirrored,
+/// so it points the wrong way when the locale leaves RTL (see
+/// docs/UI_AUDIT.md). Use this instead of a raw chevron icon.
+class ParadiseForwardChevron extends StatelessWidget {
+  const ParadiseForwardChevron({super.key, this.size, this.color});
+
+  final double? size;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) {
+    final isRtl = Directionality.of(context) == TextDirection.rtl;
+    return Icon(
+      isRtl ? Icons.chevron_left : Icons.chevron_right,
+      size: size ?? ParadiseIconSizes.lg,
+      color: color ?? context.paradisePalette.textTertiary,
+    );
+  }
+}
