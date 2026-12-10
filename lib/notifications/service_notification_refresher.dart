@@ -2,10 +2,11 @@
 //
 // The native foreground service shows a fixed text unless Dart
 // tells it otherwise, so this refresher rebuilds the text from
-// the real state — Supabase connected or not, and how many new
-// bank SMS transactions have no reason assigned yet — and pushes
-// it to the service through BackgroundService. The text itself is
-// built by buildServiceNotificationContent (see
+// the real state — Supabase connected or not, how many new bank
+// SMS transactions have no reason assigned yet, and (R-271) the
+// daily dollar + gold rates when the caller knows them — and
+// pushes it to the service through BackgroundService. The text
+// itself is built by buildServiceNotificationContent (see
 // service_notification.dart), so no amount or account identifier
 // can reach a notification through this path.
 //
@@ -42,6 +43,7 @@ import 'package:paradise/accounting/ledger_store.dart';
 import 'package:paradise/accounting/shared_preferences_store.dart';
 import 'package:paradise/background/background_service.dart';
 import 'package:paradise/notifications/service_notification.dart';
+import 'package:paradise/phase5/tgju_prices.dart';
 import 'package:paradise/supabase/supabase_service.dart';
 
 /// Pushes a new persistent notification text to the native side.
@@ -76,8 +78,16 @@ class ServiceNotificationRefresher {
   /// DashboardPage and BankAccountsPage); otherwise the
   /// install moment is recorded and historical pending reasons
   /// are pruned first (R-256), then the pending-reason set is
-  /// counted from the ledger. Never throws.
-  Future<void> refresh({int? newTransactionCount}) async {
+  /// counted from the ledger. [rates] (R-271) is the daily-rate
+  /// snapshot to show in the body — fresh when [ratesFresh] is
+  /// true, otherwise the last known cached rates, which the
+  /// summary marks with their fetch time; null omits the rates
+  /// cleanly. Never throws.
+  Future<void> refresh({
+    int? newTransactionCount,
+    TgjuPrices? rates,
+    bool ratesFresh = true,
+  }) async {
     try {
       final int count;
       if (newTransactionCount != null) {
@@ -97,6 +107,10 @@ class ServiceNotificationRefresher {
       final content = buildServiceNotificationContent(
         connected: _isConnected(),
         newTransactionCount: count,
+        rateSummary: buildNotificationRateSummary(
+          rates: rates,
+          fresh: ratesFresh,
+        ),
       );
       await _update(title: content.title, body: content.body);
     } catch (_) {
