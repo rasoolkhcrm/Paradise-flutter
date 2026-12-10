@@ -76,18 +76,30 @@ class SmsService {
   ///
   /// The native side runs one bounded ContentResolver query (date DESC,
   /// at most [limit] rows), so a very large inbox never has to be fully
-  /// materialized. Any failure — a missing permission, a platform
-  /// error, a missing handler — reads as an empty list: the Bank
-  /// Accounts page then shows its own "permission needed" flow. The
-  /// read runs when the Bank Accounts page opens, not on a timer.
-  Future<List<SmsRecord>> readInbox({int limit = 500}) async {
+  /// materialized. [beforeDateMillis] pages the read: when given, only
+  /// messages at or before that date are returned, so the
+  /// checkpoint-driven sweep (R-123) can walk the whole inbox one
+  /// page at a time instead of stopping after the newest [limit].
+  /// Any failure — a missing permission, a platform error, a missing
+  /// handler — reads as an empty list: the Bank Accounts page then
+  /// shows its own "permission needed" flow. The read runs when the
+  /// Bank Accounts page opens, not on a timer.
+  Future<List<SmsRecord>> readInbox({
+    int limit = 500,
+    int? beforeDateMillis,
+  }) async {
     if (!supportsSms) {
       return [];
     }
     try {
-      final rows = await _channel.invokeMethod<List<dynamic>>('readSmsInbox', {
-        'limit': limit,
-      });
+      final arguments = <String, dynamic>{'limit': limit};
+      if (beforeDateMillis != null) {
+        arguments['beforeDateMillis'] = beforeDateMillis;
+      }
+      final rows = await _channel.invokeMethod<List<dynamic>>(
+        'readSmsInbox',
+        arguments,
+      );
       if (rows == null) {
         return [];
       }
