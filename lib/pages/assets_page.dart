@@ -111,6 +111,10 @@ class _AssetsPageState extends State<AssetsPage> {
   bool _loading = true;
   bool _refreshingPrices = false;
 
+  /// Retrying rate fetch (R-271): owned by this page, cancelled
+  /// in dispose so no backoff timer can outlive the page.
+  final _ratesRefresher = TgjuPriceRefresher();
+
   /// Bank section (R-246/R-247): the ledger is read directly
   /// (same JsonStore backend as BankAccountsPage), so this page
   /// shows the real accounts and the real unified transaction
@@ -133,6 +137,7 @@ class _AssetsPageState extends State<AssetsPage> {
   @override
   void dispose() {
     widget.scrollToTopSignal?.removeListener(_scrollToTop);
+    _ratesRefresher.cancel();
     _bankScroll.dispose();
     _personalScroll.dispose();
     _bankPageController.dispose();
@@ -274,7 +279,7 @@ class _AssetsPageState extends State<AssetsPage> {
   Future<void> _refreshPrices() async {
     if (_refreshingPrices) return;
     setState(() => _refreshingPrices = true);
-    final prices = await fetchTgjuPrices();
+    final prices = await _ratesRefresher.fetch();
     if (prices != null) {
       await recordPriceHistory(prices);
     }
