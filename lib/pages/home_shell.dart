@@ -83,12 +83,16 @@ class _HomeShellState extends State<HomeShell>
 
   Future<void> _refreshDueBadge() async {
     final obligations = await _store.loadObligations();
+    final reminders = await _store.loadReminders();
     if (!mounted) return;
     setState(() {
-      _dueBadgeCount = dueAlertCandidates(
+      // The badge counts obligation alerts plus due reminders
+      // (old R-167), not obligations alone.
+      _dueBadgeCount = dueBadgeCount(
         obligations,
+        reminders,
         DateTime.now().millisecondsSinceEpoch,
-      ).length;
+      );
     });
   }
 
