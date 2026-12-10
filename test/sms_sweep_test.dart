@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:paradise/accounting/ledger_store.dart';
 import 'package:paradise/accounting/storage.dart';
 import 'package:paradise/background/background_sms.dart';
+import 'package:paradise/sms/account_discovery.dart';
 import 'package:paradise/sms/sms_checkpoint.dart';
 import 'package:paradise/sms/sms_models.dart';
 import 'package:paradise/sms/sms_service.dart';
@@ -104,29 +105,42 @@ void main() {
         SmsRecord(sender: 'tejarat', body: body, dateMillis: 2000),
         SmsRecord(sender: 'tejarat', body: body, dateMillis: 3000),
       ];
+      SharedPreferences.setMockInitialValues(<String, Object>{});
       final store = LedgerStore(backend: MemoryLedgerBackend());
+      final discovery = AccountDiscoveryStore();
 
       for (final message in messages) {
         await applySmsToLedger(store, message);
       }
+      // Confirm-first (R-246): the messages belong to an unknown
+      // account, so nothing is created and nothing is booked — the
+      // three messages land in ONE discovered candidate instead.
       final docs = await store.loadDocuments();
-      final transactions =
-          docs.where((d) => d.kind == 'transaction').toList();
-      expect(transactions, hasLength(3));
-      final accounts = await store.loadAccounts();
-      expect(accounts, hasLength(1));
-      final balance = accounts.single.balanceRial;
+      expect(
+        docs.where((d) => d.kind == 'transaction').toList(),
+        isEmpty,
+      );
+      expect(await store.loadAccounts(), isEmpty);
+      final candidates = await discovery.load();
+      expect(candidates, hasLength(1));
+      expect(candidates.single.messageCount, 3);
+      expect(candidates.single.bankName, 'Tejarat');
 
-      // Applying the same three messages again books nothing new.
+      // Applying the same three messages again books nothing new
+      // and creates nothing new either: the candidate still holds
+      // exactly the same three messages, never duplicated.
       for (final message in messages) {
         await applySmsToLedger(store, message);
       }
       final docsAgain = await store.loadDocuments();
       expect(
         docsAgain.where((d) => d.kind == 'transaction').toList(),
-        hasLength(3),
+        isEmpty,
       );
-      expect((await store.loadAccounts()).single.balanceRial, balance);
+      expect(await store.loadAccounts(), isEmpty);
+      final candidatesAgain = await discovery.load();
+      expect(candidatesAgain, hasLength(1));
+      expect(candidatesAgain.single.messageCount, 3);
     });
 
     test('checkpoint survives in SharedPreferences', () async {
