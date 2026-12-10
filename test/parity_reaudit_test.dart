@@ -19,6 +19,8 @@ import 'package:paradise/pages/people_page.dart';
 import 'package:paradise/pages/phase5_helpers.dart';
 import 'package:paradise/phase5/phase5_models.dart';
 import 'package:paradise/phase5/phase5_store.dart';
+import 'package:paradise/phase5/price_history.dart';
+import 'package:paradise/phase5/tgju_prices.dart';
 import 'package:paradise/ui/paradise_theme.dart';
 import 'package:paradise/ui/paradise_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -219,6 +221,10 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
       await tester.pump(const Duration(milliseconds: 500));
+      // The rate card sits above the list, so scroll the card
+      // into view before tapping its edit button.
+      await tester.ensureVisible(find.byTooltip('ویرایش'));
+      await tester.pump();
       await tester.tap(find.byTooltip('ویرایش'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
@@ -258,6 +264,10 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
       await tester.pump(const Duration(milliseconds: 500));
+      // The rate card sits above the list, so scroll the card
+      // into view before tapping its edit button.
+      await tester.ensureVisible(find.byTooltip('ویرایش'));
+      await tester.pump();
       await tester.tap(find.byTooltip('ویرایش'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
@@ -314,14 +324,21 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
       await tester.pump(const Duration(milliseconds: 500));
+      // The rate card sits above the list, so scroll the card
+      // into view before tapping its edit button.
+      await tester.ensureVisible(find.byTooltip('ویرایش'));
+      await tester.pump();
       await tester.tap(find.byTooltip('ویرایش'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
       // The property-kind dropdown is the second dropdown on the
-      // sheet (after the asset-kind dropdown).
-      await tester.tap(
-        find.byType(DropdownButtonFormField<String>).last,
-      );
+      // sheet (after the asset-kind dropdown). It sits low in the
+      // sheet, so scroll it into view before tapping.
+      final propertyDropdown =
+          find.byType(DropdownButtonFormField<String>).last;
+      await tester.ensureVisible(propertyDropdown);
+      await tester.pump();
+      await tester.tap(propertyDropdown);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
       await tester.tap(find.text('آپارتمان').last);
@@ -490,6 +507,50 @@ void main() {
       expect(find.text('۹۹,۹۰۰,۰۰۰'), findsNothing);
       expect(find.text('بانک‌ها'), findsNothing);
       expect(find.text('دارایی‌های شخصی'), findsNothing);
+    });
+  });
+
+  group('R-212c daily-rate card on the Assets page', () {
+    testWidgets('assets page shows the same rate card as the dashboard',
+        (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final store = Phase5Store(JsonStore());
+      await recordPriceHistory(
+        TgjuPrices(
+          quotes: {
+            'price_dollar_rl': TgjuQuote(
+              rateKey: 'price_dollar_rl',
+              priceRial: 10000000,
+            ),
+            'geram18': TgjuQuote(rateKey: 'geram18', priceRial: 50000000),
+          },
+          fetchedAtMillis: DateTime.now().millisecondsSinceEpoch,
+        ),
+      );
+      await store.saveAssets([
+        PersonalAsset(
+          id: 'asset-1',
+          kind: 'gold',
+          name: 'طلای ۱۸ عیار',
+          amount: 10,
+          unit: 'گرم',
+          purchasePriceRial: 80000000,
+          createdAtMillis: DateTime.now().millisecondsSinceEpoch,
+        ),
+      ]);
+      await tester.pumpWidget(_wrap(AssetsPage(store: store)));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 500));
+      // The rate card is on the page: its title, both tiles and
+      // the offline tag (the live fetch fails in tests, so the
+      // seeded history shows as last known).
+      expect(find.text('نرخ روز'), findsWidgets);
+      expect(find.text('دلار'), findsOneWidget);
+      // 'طلای ۱۸ عیار' is both the rate-card tile and the seeded
+      // asset's name.
+      expect(find.text('طلای ۱۸ عیار'), findsWidgets);
+      expect(find.text('۱,۰۰۰,۰۰۰ تومان'), findsOneWidget);
     });
   });
 }
