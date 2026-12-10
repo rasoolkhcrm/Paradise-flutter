@@ -31,9 +31,12 @@ class OutboxEntry {
   final String id;
 
   /// What kind of record changed: 'bank_account', 'transaction',
-  /// one of the Phase 5 entities ('property', 'person', 'deal',
+  /// one of the Phase 5 entities ('property', 'deal',
   /// 'obligation', 'personal_asset', 'journal_entry',
   /// 'trash_record'), or 'delete' (remove a server row).
+  /// 'person' is legacy only (the People section is gone, R-260):
+  /// a queued 'person' entry is dropped by the uploader, never
+  /// sent (R-269).
   /// Must match the entity names the sync-ingest Edge Function
   /// accepts (see lib/sync/sync_payloads.dart and
   /// lib/sync/phase5_sync.dart).
