@@ -53,6 +53,11 @@ dependencies:
   # offline fallback.
   flutter_map: ^8.0.0
   latlong2: ^0.9.0
+  # Fingerprint unlock on the PIN screen (R-252): system
+  # biometrics (Android fingerprint, Windows Hello). The PIN
+  # stays the only credential; biometrics only open the app when
+  # a device sync key is already stored (see lib/auth/pin_lock.dart).
+  local_auth: ^3.0.2
 
 dev_dependencies:
   flutter_test:
