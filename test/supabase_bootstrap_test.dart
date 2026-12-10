@@ -26,10 +26,13 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:paradise/background/background_service.dart';
 import 'package:paradise/supabase/supabase_bootstrap.dart';
 import 'package:paradise/supabase/supabase_service.dart';
 import 'package:paradise/sync/sync_outbox.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   testWidgets('shows the child immediately, even when initialize hangs',
@@ -174,5 +177,74 @@ void main() {
     expect(SupabaseService.reachesRepeatedFailureThreshold(1), isFalse);
     expect(SupabaseService.reachesRepeatedFailureThreshold(2), isTrue);
     expect(SupabaseService.reachesRepeatedFailureThreshold(3), isFalse);
+  });
+
+  testWidgets(
+      'refreshes the service notification when the connection flips '
+      'to connected (R-255)', (tester) async {
+    // Regression test for the owner's v1.2.0 report (2026-12-10):
+    // the lock screen kept saying "آفلاین" even after the app had
+    // connected, because nothing listened to
+    // SupabaseService.isConnected — the notification was only
+    // refreshed at discrete moments (connect callback, page loads).
+    // Here the background connect NEVER succeeds (initialize
+    // always returns false), so the only way the notification can
+    // report "connected" is the live listener: flip the static
+    // state by hand and the notification must update.
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+    SupabaseService.isConnected.value = false;
+    // Widget tests run on the host OS, where the channel does not
+    // exist: without this override, updateServiceNotification
+    // returns early and nothing ever reaches the mocked channel.
+    BackgroundService.androidOverride = true;
+    addTearDown(() {
+      BackgroundService.androidOverride = null;
+      SupabaseService.isConnected.value = false;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+        const MethodChannel('paradise/android/background'),
+        null,
+      );
+    });
+
+    final pushed = <Map<String, Object?>>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+      const MethodChannel('paradise/android/background'),
+      (MethodCall call) async {
+        if (call.method == 'updateServiceNotification') {
+          pushed.add(Map<String, Object?>.from(
+              call.arguments as Map<Object?, Object?>));
+        }
+        return null;
+      },
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SupabaseBootstrap(
+          initialize: () async => false,
+          retryDelays: const [Duration(seconds: 60)],
+          child: const Text('accounts'),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(pushed, isEmpty,
+        reason: 'nothing is connected yet, so nothing is pushed');
+
+    // The connection flips to connected at an arbitrary moment —
+    // no page load, no connect callback. The listener must push
+    // the live state to the notification on its own.
+    SupabaseService.isConnected.value = true;
+    await tester.pump();
+    await tester.pump();
+
+    expect(pushed, isNotEmpty,
+        reason: 'the listener must refresh the notification on the flip');
+    expect(pushed.last['title'], 'متصل به سوپابیس');
+    // Connected with no new transactions: the title carries the
+    // connection state and the body the monitoring state.
+    expect(pushed.last['body'], 'در حال بررسی پیامک‌ها');
   });
 }
