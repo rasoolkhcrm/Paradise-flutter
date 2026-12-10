@@ -132,15 +132,21 @@ String _statusLabel(String status) {
 }
 
 class PropertiesPage extends StatefulWidget {
-  const PropertiesPage({super.key, required this.store});
+  const PropertiesPage(
+      {super.key, required this.store, this.scrollToTopSignal});
 
   final Phase5Store store;
+
+  /// Bumped by the home shell whenever its tab is tapped (R-212f):
+  /// the page scrolls its list to the top.
+  final ValueNotifier<int>? scrollToTopSignal;
 
   @override
   State<PropertiesPage> createState() => _PropertiesPageState();
 }
 
 class _PropertiesPageState extends State<PropertiesPage> {
+  final _scroll = ScrollController();
   List<PropertyFile> _files = [];
   String _tab = 'all';
   String _query = '';
@@ -161,13 +167,26 @@ class _PropertiesPageState extends State<PropertiesPage> {
   @override
   void initState() {
     super.initState();
+    widget.scrollToTopSignal?.addListener(_scrollToTop);
     _load();
   }
 
   @override
   void dispose() {
+    widget.scrollToTopSignal?.removeListener(_scrollToTop);
+    _scroll.dispose();
     _searchController.dispose();
     super.dispose();
+  }
+
+  /// Scrolls the page to the top (R-212f).
+  void _scrollToTop() {
+    if (!_scroll.hasClients) return;
+    _scroll.animateTo(
+      0,
+      duration: ParadiseMotion.fast,
+      curve: ParadiseMotion.easeOut,
+    );
   }
 
   Future<void> _load() async {
@@ -274,8 +293,7 @@ class _PropertiesPageState extends State<PropertiesPage> {
                                       ? 'فروش'
                                       : 'اجاره',
                               selected: _tab == tab,
-                              onSelected: (_) =>
-                                  setState(() => _tab = tab),
+                              onSelected: (_) => setState(() => _tab = tab),
                             ),
                           ),
                       ],
@@ -287,9 +305,12 @@ class _PropertiesPageState extends State<PropertiesPage> {
                   underline: const SizedBox.shrink(),
                   items: const [
                     DropdownMenuItem(value: 'newest', child: Text('جدیدترین')),
-                    DropdownMenuItem(value: 'priceAsc', child: Text('ارزان‌ترین')),
-                    DropdownMenuItem(value: 'priceDesc', child: Text('گران‌ترین')),
-                    DropdownMenuItem(value: 'areaDesc', child: Text('بزرگ‌ترین')),
+                    DropdownMenuItem(
+                        value: 'priceAsc', child: Text('ارزان‌ترین')),
+                    DropdownMenuItem(
+                        value: 'priceDesc', child: Text('گران‌ترین')),
+                    DropdownMenuItem(
+                        value: 'areaDesc', child: Text('بزرگ‌ترین')),
                   ],
                   onChanged: (value) {
                     if (value != null) setState(() => _sort = value);
@@ -314,8 +335,7 @@ class _PropertiesPageState extends State<PropertiesPage> {
                     child: ParadiseChip(
                       label: 'همه نوع‌ها',
                       selected: _typeFilter == 'all',
-                      onSelected: (_) =>
-                          setState(() => _typeFilter = 'all'),
+                      onSelected: (_) => setState(() => _typeFilter = 'all'),
                     ),
                   ),
                   for (final entry in _typeLabels.entries)
@@ -389,6 +409,7 @@ class _PropertiesPageState extends State<PropertiesPage> {
                         // Endless list (old R-089): every file is
                         // shown, no numbered pages.
                         child: ListView.builder(
+                          controller: _scroll,
                           padding: const EdgeInsets.all(
                             ParadiseSpacing.pagePadding,
                           ),
@@ -405,8 +426,7 @@ class _PropertiesPageState extends State<PropertiesPage> {
                             final refinement = file.type == 'land'
                                 ? _landKindLabels[file.landKind]
                                 : file.type == 'apartment'
-                                    ? _apartmentScopeLabels[
-                                        file.apartmentScope]
+                                    ? _apartmentScopeLabels[file.apartmentScope]
                                     : null;
                             final kindIcon = _kindIcon(
                               file.type,
@@ -426,8 +446,7 @@ class _PropertiesPageState extends State<PropertiesPage> {
                                     children: [
                                       if (photo != null)
                                         ClipRRect(
-                                          borderRadius:
-                                              const BorderRadius.all(
+                                          borderRadius: const BorderRadius.all(
                                             Radius.circular(
                                               ParadiseRadii.small,
                                             ),
@@ -469,14 +488,12 @@ class _PropertiesPageState extends State<PropertiesPage> {
                                                         : file.title,
                                                     style: ParadiseTypography
                                                         .cardTitle(
-                                                      context
-                                                          .paradisePalette,
+                                                      context.paradisePalette,
                                                     ),
                                                   ),
                                                 ),
                                                 const SizedBox(
-                                                  width:
-                                                      ParadiseSpacing.sm,
+                                                  width: ParadiseSpacing.sm,
                                                 ),
                                                 // Shared-link tag (old
                                                 // R-176): shown only
@@ -487,19 +504,15 @@ class _PropertiesPageState extends State<PropertiesPage> {
                                                   file.id,
                                                 )) ...[
                                                   const ParadiseTag(
-                                                    label:
-                                                        'اشتراک‌گذاری‌شده',
-                                                    role: ParadiseTagRole
-                                                        .info,
+                                                    label: 'اشتراک‌گذاری‌شده',
+                                                    role: ParadiseTagRole.info,
                                                   ),
                                                   const SizedBox(
-                                                    width:
-                                                        ParadiseSpacing.sm,
+                                                    width: ParadiseSpacing.sm,
                                                   ),
                                                 ],
                                                 ParadiseTag(
-                                                  label:
-                                                      _statusLabel(
+                                                  label: _statusLabel(
                                                     file.status,
                                                   ),
                                                   role: _statusRole(
@@ -519,16 +532,14 @@ class _PropertiesPageState extends State<PropertiesPage> {
                                                   refinement,
                                                 toFaDigits(file.code),
                                               ].join(' • '),
-                                              style: ParadiseTypography
-                                                  .caption(
+                                              style: ParadiseTypography.caption(
                                                 context.paradisePalette,
                                               ),
                                             ),
                                             if (file.totalPriceRial !=
                                                 null) ...[
                                               const SizedBox(
-                                                height:
-                                                    ParadiseSpacing.xs,
+                                                height: ParadiseSpacing.xs,
                                               ),
                                               ParadiseBalanceText(
                                                 amountRial:
@@ -539,8 +550,7 @@ class _PropertiesPageState extends State<PropertiesPage> {
                                                 file.monthlyRentRial !=
                                                     null) ...[
                                               const SizedBox(
-                                                height:
-                                                    ParadiseSpacing.xs,
+                                                height: ParadiseSpacing.xs,
                                               ),
                                               // Wrap, not Row: a large
                                               // monthly rent does not fit
@@ -554,17 +564,15 @@ class _PropertiesPageState extends State<PropertiesPage> {
                                                     'اجاره ماهانه: ',
                                                     style: ParadiseTypography
                                                         .caption(
-                                                      context
-                                                          .paradisePalette,
+                                                      context.paradisePalette,
                                                     ),
                                                   ),
                                                   ParadiseBalanceText(
-                                                    amountRial: file
-                                                        .monthlyRentRial!,
-                                                    style: ParadiseTypography
-                                                        .body(
-                                                      context
-                                                          .paradisePalette,
+                                                    amountRial:
+                                                        file.monthlyRentRial!,
+                                                    style:
+                                                        ParadiseTypography.body(
+                                                      context.paradisePalette,
                                                     ),
                                                   ),
                                                 ],
@@ -687,10 +695,26 @@ class _PropertyFormPageState extends State<PropertyFormPage> {
   @override
   void dispose() {
     for (final c in [
-      _title, _province, _city, _address, _area, _rooms, _floor,
-      _totalFloors, _unitsPerFloor, _yearBuilt, _deedStatus, _perMetre,
-      _totalPrice, _deposit, _monthlyRent, _latitude, _longitude,
-      _ownerName, _ownerPhone, _description,
+      _title,
+      _province,
+      _city,
+      _address,
+      _area,
+      _rooms,
+      _floor,
+      _totalFloors,
+      _unitsPerFloor,
+      _yearBuilt,
+      _deedStatus,
+      _perMetre,
+      _totalPrice,
+      _deposit,
+      _monthlyRent,
+      _latitude,
+      _longitude,
+      _ownerName,
+      _ownerPhone,
+      _description,
     ]) {
       c.dispose();
     }
@@ -748,11 +772,9 @@ class _PropertyFormPageState extends State<PropertyFormPage> {
         );
         continue;
       }
-      final ext = image.name.contains('.')
-          ? image.name.split('.').last
-          : 'jpg';
-      final target =
-          File('${photosDir.path}/${DateTime.now().millisecondsSinceEpoch}_${added.length}.$ext');
+      final ext = image.name.contains('.') ? image.name.split('.').last : 'jpg';
+      final target = File(
+          '${photosDir.path}/${DateTime.now().millisecondsSinceEpoch}_${added.length}.$ext');
       await target.writeAsBytes(bytes);
       added.add(target.path);
     }
@@ -770,7 +792,8 @@ class _PropertyFormPageState extends State<PropertyFormPage> {
       type: _type,
       purpose: _purpose,
       title: _title.text.trim(),
-      province: _province.text.trim().isEmpty ? 'اردبیل' : _province.text.trim(),
+      province:
+          _province.text.trim().isEmpty ? 'اردبیل' : _province.text.trim(),
       city: _city.text.trim().isEmpty ? 'سرعین' : _city.text.trim(),
       address: _address.text.trim(),
       areaSqm: _doubleField(_area),
@@ -782,14 +805,10 @@ class _PropertyFormPageState extends State<PropertyFormPage> {
       deedStatus: _deedStatus.text.trim(),
       landKind: _type == 'land' ? _landKind : '',
       apartmentScope: _type == 'apartment' ? _apartmentScope : '',
-      pricePerMetreRial:
-          readTomanField(context, _perMetre, required: false),
-      totalPriceRial:
-          readTomanField(context, _totalPrice, required: false),
-      rentDepositRial:
-          readTomanField(context, _deposit, required: false),
-      monthlyRentRial:
-          readTomanField(context, _monthlyRent, required: false),
+      pricePerMetreRial: readTomanField(context, _perMetre, required: false),
+      totalPriceRial: readTomanField(context, _totalPrice, required: false),
+      rentDepositRial: readTomanField(context, _deposit, required: false),
+      monthlyRentRial: readTomanField(context, _monthlyRent, required: false),
       latitude: _doubleField(_latitude),
       longitude: _doubleField(_longitude),
       ownerName: _ownerName.text.trim(),
@@ -837,7 +856,8 @@ class _PropertyFormPageState extends State<PropertyFormPage> {
             value: _type,
             decoration: const InputDecoration(labelText: 'نوع ملک'),
             items: _typeLabels.entries
-                .map((e) => DropdownMenuItem(value: e.key, child: Text(e.value)))
+                .map(
+                    (e) => DropdownMenuItem(value: e.key, child: Text(e.value)))
                 .toList(),
             onChanged: (v) => setState(() => _type = v ?? 'apartment'),
           ),
@@ -1110,7 +1130,8 @@ class _PropertyFormPageState extends State<PropertyFormPage> {
 /// opens first. Owner, code, street address and coordinates live
 /// only in the edit form, never in this preview.
 class PropertyDetailPage extends StatelessWidget {
-  const PropertyDetailPage({super.key, required this.store, required this.file});
+  const PropertyDetailPage(
+      {super.key, required this.store, required this.file});
 
   final Phase5Store store;
   final PropertyFile file;
