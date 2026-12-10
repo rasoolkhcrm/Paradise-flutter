@@ -415,6 +415,19 @@ class LedgerStore {
   /// unhandled entries are dropped first.
   static const int maxPendingReasons = 100;
 
+  /// First-install moment of this app on this device (R-248):
+  /// milliseconds since epoch, stored as a single-element string
+  /// list under this key (the backend has no single-int slot).
+  /// Recorded once, at the first launch after the permission gate
+  /// and the PIN, so it is the real install moment for this owner.
+  /// An SMS dated before this moment is historical — it was already
+  /// in the inbox when the app was installed — and its transaction
+  /// never asks for a reason; an SMS dated at or after it is new
+  /// and does. The opening balance is unaffected: the latest
+  /// balance-stating SMS still sets the starting balance, even a
+  /// historical one.
+  static const String installMomentKey = 'install_moment_millis';
+
   /// Device-local list of held balance checks (R-116, D-137). Never
   /// synced: the check is a device-local decision about one SMS; the
   /// adjustment document an accepted check writes syncs like any
@@ -867,6 +880,92 @@ class LedgerStore {
       }
     }
     return resolved;
+  }
+
+  /// The recorded first-install moment (R-248), or null when the
+  /// app has never recorded one. A corrupt value reads as null:
+  /// the caller records it again instead of failing.
+  Future<int?> loadInstallMoment() async {
+    try {
+      final raw = await _backend.loadStringList(installMomentKey);
+      if (raw.isEmpty) {
+        return null;
+      }
+      return int.tryParse(raw.first);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Records the first-install moment once (R-248) and returns it.
+  /// When accounts already exist but no moment was ever recorded —
+  /// the app was installed before this rule existed (the owner's
+  /// v1.1.0 phone) — the moment is the oldest account's creation
+  /// time: accounts are only created by the first scan after
+  /// install, so that is the closest surviving record of the
+  /// install moment, and every SMS dated before it is historical.
+  /// Otherwise the moment is now. A recorded moment is never
+  /// overwritten, so this is safe to call on every launch.
+  Future<int> recordInstallMomentIfAbsent({int? nowMillis}) async {
+    final existing = await loadInstallMoment();
+    if (existing != null) {
+      return existing;
+    }
+    final now = nowMillis ?? DateTime.now().millisecondsSinceEpoch;
+    var moment = now;
+    try {
+      final accounts = await loadAccounts();
+      if (accounts.isNotEmpty) {
+        var oldest = accounts.first.createdAtMillis;
+        for (final account in accounts) {
+          if (account.createdAtMillis < oldest) {
+            oldest = account.createdAtMillis;
+          }
+        }
+        if (oldest > 0 && oldest < moment) {
+          moment = oldest;
+        }
+      }
+    } catch (_) {
+      // Unreadable accounts never block recording the moment.
+    }
+    await _backend.saveStringList(installMomentKey, ['$moment']);
+    return moment;
+  }
+
+  /// Drops pending-reason entries whose transaction SMS predates
+  /// the install moment (R-248): historical transactions must
+  /// never appear in the needs-review list. Returns how many were
+  /// dropped. Entries that no longer resolve to a document are
+  /// left alone — the display path already skips them, and dropping
+  /// them here would hide a different problem. Nothing else is
+  /// touched: accounts, transactions and reasons the owner already
+  /// gave all stay exactly as they are.
+  Future<int> pruneHistoricalPendingReasons() async {
+    final moment = await loadInstallMoment();
+    if (moment == null) {
+      return 0;
+    }
+    final pending = await loadPendingReasons();
+    if (pending.isEmpty) {
+      return 0;
+    }
+    final documents = await loadDocuments();
+    final byId = {for (final doc in documents) doc.id: doc};
+    final kept = <String>[];
+    var dropped = 0;
+    for (final id in pending) {
+      final doc = byId[id];
+      if (doc != null && (doc.smsDateMillis ?? 0) < moment) {
+        dropped++;
+        continue;
+      }
+      kept.add(id);
+    }
+    if (dropped > 0) {
+      await _backend.saveStringList(pendingReasonsKey, kept);
+    }
+    return dropped;
   }
 
   /// Pending balance checks, stored as one JSON object per list
@@ -1436,8 +1535,19 @@ class LedgerStore {
     // — inside applyBankSms — so every path that applies an SMS (the
     // inbox re-scan and the live listener) enqueues exactly once,
     // including SMS detected while the app was closed.
+    //
+    // R-248: only a transaction whose SMS arrived AFTER the app
+    // was installed asks for a reason. A historical SMS (dated
+    // before the install moment) still books its transaction and
+    // still moves the balance — only the reason banner is skipped.
+    // No install moment recorded yet means the old behaviour:
+    // enqueue, so a caller that applies SMS before the first
+    // launch (tests, mainly) is unaffected.
     if (isNewTransaction) {
-      await enqueuePendingReason(transactionId);
+      final moment = await loadInstallMoment();
+      if (moment == null || smsDateMillis >= moment) {
+        await enqueuePendingReason(transactionId);
+      }
     }
     processed.add(hash);
     if (!await _saveProcessedSms(processed)) {
