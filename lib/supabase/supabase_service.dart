@@ -25,6 +25,7 @@
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
@@ -59,6 +60,89 @@ class SupabaseService {
   /// (R-020), and the next launch re-checks from scratch.
   static final ValueNotifier<bool> isConnected = ValueNotifier(false);
 
+  /// Connection diagnostics (R-268): why the app is offline, in
+  /// plain short codes the Settings diagnostics view maps to
+  /// Persian. Every [initialize] attempt records itself here, so
+  /// a connect that keeps failing is diagnosable instead of a
+  /// silent "offline". No secret, no account data, only the
+  /// failure kind and the times of the last attempt and the last
+  /// success. [diagnosticsChanged] fires on every record, so the
+  /// Settings view can update live.
+  ///
+  /// [lastErrorKind] is one of 'timeout' (the server did not
+  /// answer in time), 'unreachable' (the lightweight probe got no
+  /// answer at all — the network path to supabase.co is down or
+  /// blocked), 'no_key' (no anon key configured) or 'failed'
+  /// (any other error); null means the last attempt succeeded
+  /// (or no attempt has run yet).
+  static DateTime? lastAttemptAt;
+  static DateTime? lastSuccessfulConnectAt;
+  static String? lastErrorKind;
+  static int connectAttempts = 0;
+  static final ValueNotifier<int> diagnosticsChanged = ValueNotifier(0);
+
+  /// Resets the diagnostics (and the connected flag) for tests.
+  /// Tests only: the app never resets a real connection record.
+  @visibleForTesting
+  static void resetDiagnosticsForTest() {
+    lastAttemptAt = null;
+    lastSuccessfulConnectAt = null;
+    lastErrorKind = null;
+    connectAttempts = 0;
+    isConnected.value = false;
+    diagnosticsChanged.value = 0;
+  }
+
+  static void _noteDiagnostics() {
+    diagnosticsChanged.value++;
+  }
+
+  /// Maps a connect failure to a short diagnostics kind
+  /// (see [lastErrorKind]). Pure, so tests can prove the mapping
+  /// without a Supabase connection.
+  static String errorKindFor(Object error, {bool timedOut = false}) {
+    if (timedOut) {
+      return 'timeout';
+    }
+    final text = error.toString().toLowerCase();
+    if (text.contains('timeout') || text.contains('timed out')) {
+      return 'timeout';
+    }
+    if (text.contains('socket') ||
+        text.contains('network') ||
+        text.contains('connection') ||
+        text.contains('failed host') ||
+        text.contains('handshake') ||
+        text.contains('certificate')) {
+      return 'unreachable';
+    }
+    return 'failed';
+  }
+
+  /// True when an outbox entry can never be accepted by the
+  /// server any more and must be dropped, not retried (R-269):
+  /// a legacy 'person' entry (the People section is gone and
+  /// sync-ingest v6 rejects 'person' with a clean 400), or a
+  /// 'delete' entry for the dropped 'people' table. A legacy
+  /// trash_record for a person is NOT dropped: the server still
+  /// accepts any non-empty trash kind, so it uploads normally.
+  /// Pure, so tests can prove the drop decision without a
+  /// Supabase connection.
+  static bool isLegacyDroppedEntry(OutboxEntry entry) {
+    if (entry.entity == 'person') {
+      return true;
+    }
+    if (entry.entity != 'delete') {
+      return false;
+    }
+    try {
+      final payload = jsonDecode(entry.payloadJson);
+      return payload is Map && payload['table'] == 'people';
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// True when a failure takes an entry from [attemptsBefore] to the
   /// repeated-failure threshold of 3 failed attempts. Pure so tests
   /// can prove the threshold without a Supabase connection.
@@ -78,14 +162,23 @@ class SupabaseService {
 
   /// Reads a setting from `--dart-define` first, then from `.env`.
   /// Dart-define values come from GitHub Actions secrets in CI.
+  /// Reading `dotenv.env` throws when no `.env` was ever loaded
+  /// (release builds carry no .env file), so that read is guarded:
+  /// a missing file must mean "no key", never a throw out of
+  /// [initialize] (R-268: the throw used to escape instead of
+  /// recording a 'no_key' diagnostic).
   String? _setting(String key) {
     final fromDefine = String.fromEnvironment(key);
     if (fromDefine.isNotEmpty) {
       return fromDefine;
     }
-    final fromEnv = dotenv.env[key];
-    if (fromEnv != null && fromEnv.isNotEmpty) {
-      return fromEnv;
+    try {
+      final fromEnv = dotenv.env[key];
+      if (fromEnv != null && fromEnv.isNotEmpty) {
+        return fromEnv;
+      }
+    } catch (_) {
+      // No .env was loaded: fall through to "no key".
     }
     return null;
   }
@@ -95,16 +188,45 @@ class SupabaseService {
   /// there is no internet or no key, so the app keeps working
   /// offline (R-019). The caller must check the return value.
   ///
-  /// Timeout (R-028, D-015): both the `.env` load and
-  /// `Supabase.initialize()` are wrapped in 8-second timeouts.
-  /// `Supabase.initialize()` (GoTrue session restore) can hang
-  /// indefinitely on a slow or blocked network — the owner saw
-  /// exactly that on v0.1.0, a bare spinner forever after the
-  /// permission gate. A timeout returns false like any other
-  /// failure, so the app opens offline instead of hanging.
-  Future<bool> initialize() async {
+  /// Timeout (R-028, D-015, R-268): `Supabase.initialize()`
+  /// (GoTrue session restore) can hang indefinitely on a slow or
+  /// blocked network — the owner saw exactly that on v0.1.0, a
+  /// bare spinner forever after the permission gate. The old
+  /// 8-second cap was too short for his network path (Iran +
+  /// VPN, supabase.co slow or blocked): a connect that needed
+  /// 10-20 seconds was cut off on every attempt, so the
+  /// notification honestly but permanently said "offline"
+  /// (R-255's listener could only report a connect that actually
+  /// happened). The cap is now 30 seconds, and a lightweight
+  /// reachability probe runs FIRST: a plain GET of the Auth
+  /// health endpoint (10 seconds). Any HTTP answer at all proves
+  /// the network path works and the heavy initialize is worth
+  /// trying; no answer at all returns false fast, without burning
+  /// 30 seconds on GoTrue. Every attempt records its result in
+  /// the diagnostics ([lastAttemptAt], [lastErrorKind],
+  /// [lastSuccessfulConnectAt]) — a failing connect is never
+  /// silent any more. The probe is injectable so tests can prove
+  /// the unreachable path without a real network.
+  Future<bool> initialize({Future<bool> Function()? reachabilityProbe}) async {
     if (_initialized) {
       return true;
+    }
+    connectAttempts++;
+    lastAttemptAt = DateTime.now();
+    _noteDiagnostics();
+    final probe = reachabilityProbe ?? _probeReachable;
+    bool reachable;
+    try {
+      reachable = await probe().timeout(const Duration(seconds: 10));
+    } on TimeoutException {
+      reachable = false;
+    } catch (_) {
+      reachable = false;
+    }
+    if (!reachable) {
+      lastErrorKind = 'unreachable';
+      _noteDiagnostics();
+      return false;
     }
     try {
       await dotenv
@@ -118,17 +240,51 @@ class SupabaseService {
     final url = _setting('SUPABASE_URL') ?? paradiseSupabaseUrl;
     final anonKey = _setting('SUPABASE_ANON_KEY');
     if (anonKey == null || anonKey.isEmpty) {
+      lastErrorKind = 'no_key';
+      _noteDiagnostics();
       return false;
     }
     try {
       await Supabase.initialize(url: url, anonKey: anonKey)
-          .timeout(const Duration(seconds: 8));
-    } catch (_) {
+          .timeout(const Duration(seconds: 30));
+    } on TimeoutException {
+      lastErrorKind = 'timeout';
+      _noteDiagnostics();
+      return false;
+    } catch (e) {
+      lastErrorKind = errorKindFor(e);
+      _noteDiagnostics();
       return false;
     }
     _initialized = true;
     isConnected.value = true;
+    lastSuccessfulConnectAt = DateTime.now();
+    lastErrorKind = null;
+    _noteDiagnostics();
     return true;
+  }
+
+  /// Lightweight reachability probe: a plain GET of the Auth
+  /// health endpoint. Any HTTP response (even an error status)
+  /// proves the network path to supabase.co works; a throw or a
+  /// timeout means the path is down or blocked. Never throws.
+  Future<bool> _probeReachable() async {
+    final client = HttpClient();
+    try {
+      client.connectionTimeout = const Duration(seconds: 10);
+      final request = await client
+          .getUrl(Uri.parse('$paradiseSupabaseUrl/auth/v1/health'))
+          .timeout(const Duration(seconds: 10));
+      final response = await request
+          .close()
+          .timeout(const Duration(seconds: 10));
+      await response.drain<void>().timeout(const Duration(seconds: 5));
+      return true;
+    } catch (_) {
+      return false;
+    } finally {
+      client.close();
+    }
   }
 
   /// Uploads every queued outbox entry through the `sync-ingest`
@@ -140,6 +296,11 @@ class SupabaseService {
   /// function confirms it (applied, or skipped because a re-sent SMS
   /// was already stored). A failed entry stays queued with a
   /// growing attempt count (see lib/sync/sync_outbox.dart).
+  /// Exception (R-269): a legacy entry the server no longer
+  /// accepts ('person', or a 'delete' for the dropped 'people'
+  /// table) is DROPPED, not retried — sync-ingest v6 rejects it
+  /// with a clean 400, and retrying it forever only grew its
+  /// attempt count and re-fired the repeated-failure notification.
   ///
   /// Repeated failure (R-020): when an entry reaches exactly 3
   /// failed attempts, [onRepeatedSyncFailure] is called once with the
@@ -195,6 +356,22 @@ class SupabaseService {
   }
 
   Future<int> uploadOutbox(SyncOutbox outbox) async {
+    // Legacy drop (R-269): entries the server no longer accepts
+    // ('person', and 'delete' for the dropped 'people' table) are
+    // removed here, BEFORE any network check, so they are dropped
+    // even while offline and can never loop forever: sync-ingest
+    // v6 rejects them with a clean 400, and without this sweep
+    // every retry grew their attempt count and re-fired the
+    // repeated-failure notification at 3 attempts. Dropping is
+    // safe: the People section is gone, the table is dropped, and
+    // there is nothing left on the server to delete. This sweep
+    // runs first so a queue of only legacy entries is cleaned
+    // even when the uploader is otherwise idle.
+    for (final entry in List.of(outbox.entries)) {
+      if (isLegacyDroppedEntry(entry)) {
+        outbox.removeConfirmed(entry.id);
+      }
+    }
     if (!_initialized) {
       return 0;
     }
@@ -208,6 +385,12 @@ class SupabaseService {
       final entry = outbox.next;
       if (entry == null) {
         return confirmed;
+      }
+      // A legacy entry enqueued while this run is already going
+      // is dropped the same way, never uploaded (R-269).
+      if (isLegacyDroppedEntry(entry)) {
+        outbox.removeConfirmed(entry.id);
+        continue;
       }
       try {
         final payload = jsonDecode(entry.payloadJson);
