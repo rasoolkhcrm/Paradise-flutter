@@ -15,6 +15,7 @@
 // without a Supabase connection.
 library;
 
+import 'package:paradise/supabase/device_auth.dart';
 import 'package:paradise/supabase/supabase_service.dart';
 
 /// Calls an Edge Function with a JSON body and returns its JSON
@@ -26,15 +27,22 @@ typedef EdgeFunctionInvoker =
     );
 
 /// The real invoker: calls the function through the Supabase client
-/// (anon key) and returns the response object. Throws when the call
-/// fails, the status is not 200, or the response is not an object.
+/// (anon key) and returns the response object. The call is signed
+/// with the device sync key (D-033): the exact JSON string is
+/// computed once and sent verbatim, so the server's HMAC over the
+/// raw body matches. When no key is stored yet (PIN never entered)
+/// the call goes unsigned and the server answers 401. Throws when
+/// the call fails, the status is not 200, or the response is not
+/// an object.
 Future<Map<String, dynamic>> invokeEdgeFunction(
   String name,
   Map<String, dynamic> body,
 ) async {
+  final signed = await DeviceAuth().signedCall(body);
   final response = await SupabaseService.instance.client.functions.invoke(
     name,
-    body: body,
+    body: signed.bodyJson,
+    headers: signed.headers,
   );
   if (response.status != 200) {
     throw Exception(
