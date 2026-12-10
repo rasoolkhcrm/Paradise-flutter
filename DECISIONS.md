@@ -397,3 +397,39 @@ This file records the important technical and design decisions, with the reasons
 - Alternatives considered: Wait until the audit is fully clean (rejected: the owner explicitly asked for a test build now, and real-device testing is itself how several blocking items get verified).
 - Known limitation: the R-123 Kotlin paging change is uncompiled on this VM (no Android SDK) — the Actions Android build is the compile check; if it fails, the release is fixed and retagged, not claimed.
 - Related requirements: R-245, R-243, R-158, R-244
+
+### D-046: Confirm-first bank account discovery (replaces auto-create)
+- Date: 2026-12-10
+- Status: Active
+- Decision: After testing v1.1.0 the owner reported the app had automatically identified and saved ALL his bank accounts, which he did not want. From now on no account is ever created automatically: the inbox scan only DETECTS candidate accounts from message bodies (body-only detection, sender never a filter — unchanged), and the owner confirms each one on a review page before it is created with its transactions applied. Skipped candidates are remembered (SharedPreferences 'discovered_bank_accounts') and shown again later as "discovered, not added", never silently re-created. The old auto-create rule (R-029, v0.1.2) is Superseded by R-246. Existing accounts and transactions on the owner's phone are never touched by this change.
+- Reason: The owner wants to choose which of his accounts the app manages; auto-creating all of them took that choice away.
+- Alternatives considered: Keep auto-create but add a delete flow (rejected: deletion after the fact is not consent, and the owner explicitly asked for confirm-first). Auto-create only the first account (rejected: same problem, smaller).
+- Known limitation: Confirm creates the account from the OLDEST stored message's balance and applies stored messages oldest-first, because applyBankSms's stale guard would otherwise silently drop older transactions. Candidates store their own messages, because the R-123 checkpoint sweep advances past them.
+- Related requirements: R-246, R-029 (Superseded), R-012
+
+### D-047: Assets two-section layout + only post-install transactions need a reason
+- Date: 2026-12-10
+- Status: Active
+- Decision: (1) The Assets page is two sections: bank accounts FIRST with their own per-bank gradient cards and ALL transactions below them (newest-first, new ones marked "جدید", every row naming its bank), then the personal-assets section showing only owner-registered assets. The reason sheet and cheque/installment links are unchanged — the owner said that mechanism was excellent. (2) Only transactions arriving AFTER the app is installed need a reason: a first-install timestamp (install moment) is recorded after the permission gate + PIN; SMS dated before it are historical — they still set the opening balance and discover candidates, but never ask for a reason and never count in the notification. On upgrade from v1.1.0 (accounts exist, no moment recorded) the moment falls back to the oldest account's createdAtMillis.
+- Reason: The owner wants his bank accounts first on the Assets page, and his historical inbox (81 old transactions on v1.1.0) must not be treated as new work.
+- Alternatives considered: A fixed cut-off date chosen by the owner (rejected: the install moment is the real boundary and needs no input). Deleting historical transactions (rejected: they are real history and feed the opening balance).
+- Known limitation: The install moment is recorded in SharedPreferences; clearing app data resets it, and the fallback then uses the oldest account's creation time again.
+- Related requirements: R-247, R-248
+
+### D-048: Remove the chevron affordance app-wide
+- Date: 2026-12-10
+- Status: Active
+- Decision: The owner disliked the arrow/triangle mark next to each tab. ParadiseForwardChevron is deleted and every usage removed (settings, more, dashboard, accounting month stepper — replaced with labelled "ماه قبل" / "ماه بعد" buttons — assets nav rows). Money-direction arrows (up/down on transaction rows) stay: they mark deposit/withdrawal direction, not navigation. docs/DESIGN_SYSTEM.md rule 3 now bans chevrons.
+- Reason: The owner asked for it directly; the mark added visual noise next to every tab without carrying information.
+- Alternatives considered: Replace chevrons with a subtler affordance everywhere (rejected: nothing was needed — rows are tappable cards and the app bar already signals navigation).
+- Known limitation: None.
+- Related requirements: R-249
+
+### D-049: Premium notification — white palm small icon, golden palm large icon, headline titles
+- Date: 2026-12-10
+- Status: Active
+- Decision: The owner's lock-screen screenshot of v1.1.0 showed a broken small icon (light-blue circle with a dark square) because Android draws a notification small icon from its alpha channel only and the app passed the full-colour launcher icon. The small icon is now a white palm silhouette on transparent background in all densities (res/drawable-*/ic_notification.png, derived from the golden palm artwork), the large icon is the golden palm (192 px), the accent is the brand emerald #012D28, expanded text uses BigTextStyle, every notification carries a "مشاهده" action opening the Bank SMS review page, and channel names/descriptions are Persian. Titles are real headlines ("متصل به سوپابیس", "N تراکنش جدید", "آفلاین") instead of a repeated "پارادایس". Due alerts get their own notification id (4) so they no longer share the transaction id. The notification count uses the same post-install pending-reason set as R-248, so historical inbox transactions can never inflate it.
+- Reason: The owner asked for a premium notification after seeing the broken icon and the inflated "۸۱ تراکنش جدید" count on his lock screen.
+- Alternatives considered: Keep the launcher icon and let Android tint it (rejected: that is exactly what produced the broken circle). A monochrome app-icon redraw by hand (rejected: the silhouette derived from the approved palm artwork is the same mark).
+- Known limitation: Real lock-screen rendering can only be confirmed by the owner on his phone after the next release; a notification channel's name/description only applies when first created, so phones that already have the old English channels keep those names until app data is cleared. The Kotlin change is uncompiled on this VM (no Android SDK) — the Actions Android build is the compile check.
+- Related requirements: R-250, R-244, R-248
