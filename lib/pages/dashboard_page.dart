@@ -19,6 +19,7 @@ import 'package:paradise/accounting/accounting_models.dart';
 import 'package:paradise/accounting/ledger_store.dart';
 import 'package:paradise/accounting/shared_preferences_store.dart';
 import 'package:paradise/notifications/due_alerts.dart';
+import 'package:paradise/notifications/service_notification_refresher.dart';
 import 'package:paradise/phase5/phase5_models.dart';
 import 'package:paradise/phase5/phase5_store.dart';
 import 'package:paradise/phase5/price_history.dart';
@@ -58,6 +59,7 @@ class _DashboardPageState extends State<DashboardPage> {
   List<Reminder> _reminders = [];
   int _pendingReasons = 0;
   TgjuPrices? _prices;
+  List<TgjuPrices> _priceHistory = [];
   bool _loading = true;
 
   @override
@@ -75,6 +77,7 @@ class _DashboardPageState extends State<DashboardPage> {
     final assets = await widget.store.loadAssets();
     final reminders = await widget.store.loadReminders();
     final pending = await _ledger.pendingReasonDocuments();
+    final history = await loadPriceHistory();
     if (!mounted) return;
     setState(() {
       _accounts = accounts;
@@ -85,21 +88,37 @@ class _DashboardPageState extends State<DashboardPage> {
       _assets = assets;
       _reminders = reminders;
       _pendingReasons = pending.length;
+      _priceHistory = history;
       _loading = false;
     });
+    // The dashboard opens at every launch, so it refreshes the
+    // persistent notification with the count it just computed
+    // (R-244): the lock-screen text stays fresh even when the
+    // bank accounts page is never opened.
+    unawaited(
+      ServiceNotificationRefresher().refresh(
+        newTransactionCount: pending.length,
+      ),
+    );
     // Due-date bell (old R-104, D-032): dues coming up notify once
     // per obligation per day, and the bell below shows the count.
     // Fire-and-forget on purpose: a notification problem must never
     // block the dashboard.
     unawaited(DueAlertService.instance.checkAndNotify(obligations));
     // Live TGJU prices are best-effort (old R-036, R-067): when the
-    // fetch fails the dashboard keeps the purchase-price values.
+    // fetch fails the dashboard keeps the purchase-price values
+    // and the rate card shows the last known price from history,
+    // clearly marked offline (R-244).
     final prices = await fetchTgjuPrices();
     if (prices != null) {
       await recordPriceHistory(prices);
     }
     if (mounted && prices != null) {
-      setState(() => _prices = prices);
+      final updatedHistory = await loadPriceHistory();
+      setState(() {
+        _prices = prices;
+        _priceHistory = updatedHistory;
+      });
     }
   }
 
@@ -462,18 +481,9 @@ class _DashboardPageState extends State<DashboardPage> {
                   'معامله‌ها',
                   '${toFaDigits('${_deals.length}')} معامله (${toFaDigits('${_deals.where((d) => d.status == 'active').length}')} فعال)',
                 ),
-                if (_prices != null)
+                if (_prices == null)
                   Padding(
                     padding: const EdgeInsets.only(top: ParadiseSpacing.sm),
-                    child: Text(
-                      'قیمت‌های زنده: TGJU — ${phase5Date(_prices!.fetchedAtMillis)}',
-                      style:
-                          ParadiseTypography.caption(context.paradisePalette),
-                    ),
-                  )
-                else
-                  Padding(
-                    padding: EdgeInsets.only(top: ParadiseSpacing.sm),
                     child: Text(
                       'قیمت زنده در دسترس نیست؛ ارزش‌ها با قیمت خرید محاسبه شده‌اند.',
                       style:
@@ -481,6 +491,21 @@ class _DashboardPageState extends State<DashboardPage> {
                     ),
                   ),
               ],
+            ),
+          ),
+          const SizedBox(height: ParadiseSpacing.cardGap),
+          // Daily-rate summary (R-244): dollar and gold as a
+          // compact card with real-history sparklines, replacing
+          // the one-line TGJU caption that used to sit inside the
+          // assets summary. Offline it shows the last known price
+          // from history, clearly marked.
+          const ParadiseSectionHeader(title: 'نرخ روز'),
+          const SizedBox(height: ParadiseSpacing.sm),
+          ParadiseStaggeredEntrance(
+            index: 0,
+            child: ParadiseRateCard(
+              prices: _prices,
+              history: _priceHistory,
             ),
           ),
           const SizedBox(height: ParadiseSpacing.cardGap),
