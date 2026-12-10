@@ -14,6 +14,7 @@ library;
 import 'package:paradise/accounting/accounting_models.dart';
 import 'package:paradise/accounting/ledger_store.dart';
 import 'package:paradise/accounting/shared_preferences_store.dart';
+import 'package:paradise/notifications/service_notification_refresher.dart';
 import 'package:paradise/sms/bank_detector.dart' hide isFaLocale;
 import 'package:paradise/sms/sms_models.dart';
 import 'package:paradise/sms/sms_parser.dart';
@@ -33,6 +34,14 @@ Future<int> backgroundSmsMain({SmsService? smsService}) async {
     }
     final inbox = await sms.readInbox(limit: 500);
     final changed = await applyInboxToLedger(inbox);
+    if (changed > 0) {
+      // New transactions landed while the app was closed (R-244):
+      // the persistent notification must show the new count even
+      // though no screen is open. The engine never initialises
+      // Supabase, so the status honestly reads offline here.
+      // Best-effort: the refresher never throws.
+      await ServiceNotificationRefresher().refresh();
+    }
     return changed;
   } catch (_) {
     return 0;
