@@ -17,8 +17,8 @@ nothing is built (shown as `Planned`).
 
 | | Phase 7 audit (v1.0.0) | V2 re-audit (after fixes) |
 |---|---|---|
-| Done | 125 | 136 |
-| In progress (Partial) | 16 | 9 |
+| Done | 125 | 138 |
+| In progress (Partial) | 16 | 7 |
 | Planned (Missing) | 5 | 2 |
 | Verified | 1 | 0 |
 | Superseded | 1 | 1 |
@@ -30,6 +30,8 @@ proved the Phase 7 claim wrong or incomplete. Net: +8 Done, −5
 Partial, −3 Missing.
 
 Owner decisions 2026-12-10 (D-050, D-051, D-052) closed three more rows after the V2 fixes: R-049, R-000 and R-053 are now Done, so the V2 counts become 136 Done / 9 In progress / 2 Planned / 0 Verified / 1 Superseded (total still 148).
+
+Owner decisions 2026-12-10 (D-053, D-054) and the safe-zone build closed two more rows: R-085 is now Done and R-242 is now Done (see the rows above), so the counts become **138 Done / 7 In progress / 2 Planned / 0 Verified / 1 Superseded** (total still 148). R-212 stays Partial: only sub-item (b) is decided/done, sub-item (d) (reminders card redesign) is still not verified.
 
 ## Two Phase 7 claims the re-audit proved wrong (now fixed)
 
@@ -96,7 +98,7 @@ forbidden surface does not exist in the code.
 | R-207 | Done | Full palette, light + dark with verified tokens (`lib/ui/paradise_theme.dart`) |
 | R-209 | Done | Dark contrast fixed via the verified dark tokens; V2 added FAB clearance (`ParadiseSpacing.fabClearance = 88`, `lib/ui/paradise_theme.dart`) with bottom padding on the Assets and People lists so the last item never hides under the FAB. Per-item real-device check still open (covered by R-132) |
 | R-210 | Done | Dastkhat Regular + Bold bundled (OFL) |
-| R-212 | Partial | (a) Active tab label highlight: Done. (b) Bank-card swipe direction vs minimal-card rule: NOT done — conflicts with R-175, needs owner decision. (c) Rate card on the Assets page too: Done in V2 (`lib/pages/assets_page.dart`, same `ParadiseRateCard`). (d) Reminders card redesign: not verified. (e) Deleted-files standalone entry: Done in V2 (trash icon button on the Files page opens `TrashPage`). (f) Pages open scrolled to top: Done in V2 (`scrollToTopSignal` in `lib/pages/home_shell.dart`, per-page `ScrollController`). (g) Settings reorganisation: judgement call, done as R-168/R-181. (h) PWA icon: N/A in Flutter |
+| R-212 | Partial | (a) Active tab label highlight: Done. (b) Bank-card swipe direction vs minimal-card rule: DONE by owner decision 2026-12-10 (D-053) — RTL swipe wins over R-175: `reverse` removed from the bank pager (`lib/pages/bank_accounts_page.dart`), widget test `test/bank_cards_rtl_swipe_test.dart` (3 tests) proves RTL order + drag direction; cards stay minimal. (c) Rate card on the Assets page too: Done in V2 (`lib/pages/assets_page.dart`, same `ParadiseRateCard`). (d) Reminders card redesign: not verified. (e) Deleted-files standalone entry: Done in V2 (trash icon button on the Files page opens `TrashPage`). (f) Pages open scrolled to top: Done in V2 (`scrollToTopSignal` in `lib/pages/home_shell.dart`, per-page `ScrollController`). (g) Settings reorganisation: judgement call, done as R-168/R-181. (h) PWA icon: N/A in Flutter |
 | R-213 | Done | Fixed in V2 (see above): add button now in the tabs row (`lib/pages/obligations_page.dart`) |
 | R-242 | Done | Central safe-zone contract built 2026-12-10 (`lib/ui/paradise_safe_zone.dart`: `ParadiseSafeZone.pageInsets` / `safeRect` / `bottomNavRect`, `ParadiseSafePage`, `ParadiseSafeBottomBar`; documented in `docs/DESIGN_SYSTEM.md` "Safe zone") + automated geometry scan `test/safe_zone_scan_test.dart` (permission gate, PIN lock, home shell's five tabs, bank accounts, settings; 360x800 + 412x915, light theme, RTL fa, 24 dp status bar + 20 dp gesture bar; fails if any tappable centre leaves the safe area, is covered by the bottom nav, or any RenderFlex overflows). Scan passes on the current UI; negative control proved it catches the bug class (dashboard bell under a 60 dp status bar with the old fixed 16 dp padding). Migrated: gate + PIN lock, properties/deals/accounting bottom bars, list paddings in dashboard, bank accounts, assets, more, settings, properties. Still ad-hoc: bottom nav itself, bottom sheets, map picker. |
 
@@ -136,7 +138,7 @@ forbidden surface does not exist in the code.
 | R-081 | Done | Sale/rent toggle + search on top |
 | R-082 | Done | Per-type physical questions only |
 | R-083 | Done | Two-way per-metre/total pricing |
-| R-085 | Partial | Ardabil/Sarein defaults, single address field: Done. But manual lat/lng fields still exist although the old text says coordinates only by map tap — kept as the offline fallback (code comment records the deviation). Removing them loses the offline fallback; needs owner decision |
+| R-085 | Done | Ardabil/Sarein defaults, single address field, coordinates only by map tap. Owner decision 2026-12-10 (D-054): manual lat/lng text inputs REMOVED (`lib/pages/properties_page.dart` — controllers, fields and hint gone; model lat/lng kept, filled only from the map). Offline, the form and the map picker ask the owner to go online and retry (`lib/pages/map_picker_page.dart`, `lib/sync/online_check.dart`); no manual coordinate input anywhere (grep-proved). Test: `test/map_location_offline_test.dart` (6 tests) |
 | R-086 | Done | Random 6-digit code, no code field |
 | R-087 | Done | Offline file creation queues file + staged photos |
 | R-089 | Done | Endless list, no pagination |
@@ -297,8 +299,9 @@ from scratch; the 550/550 result is from the clean re-run
 
 The owner's rule for this task: release v1.1.0 ONLY when the re-audit
 shows zero remaining problems (no Missing, no Partial). V2 showed
-**11 Partial + 2 Missing** at the time of the audit (9 Partial + 2 Missing
-after the owner's decisions on R-000, R-049 and R-053, D-050–D-052), so
+**11 Partial + 2 Missing** at the time of the audit (7 Partial + 2 Missing
+after the owner's decisions on R-000, R-049, R-053, R-085 and R-242,
+D-050–D-054), so
 **no release was built and no tag was created**. The blocking list for the owner:
 
 1. **R-159 / R-160** — HEIC/AVIF → JPEG conversion on device: not
@@ -312,9 +315,12 @@ after the owner's decisions on R-000, R-049 and R-053, D-050–D-052), so
    rows); sync cannot work until the owner registers from the app with
    his PIN. The first-registration race (D-033) is open until then.
 6. **R-212(b)** — bank-card swipe direction vs the R-175 minimal-card
-   rule: owner decision needed.
-7. **R-085** — manual coordinate fields: owner decision (removing them
-   loses the offline fallback).
+   rule: DECIDED 2026-12-10 (D-053) — RTL swipe wins; `reverse` removed
+   from the bank pager, widget test proves it. Row R-212 stays Partial
+   only because sub-item (d) (reminders card redesign) is not verified.
+7. **R-085** — manual coordinate fields: DECIDED 2026-12-10 (D-054) —
+   manual lat/lng inputs removed; offline, the form and the picker ask
+   the owner to go online and retry. Row is Done.
 8. **R-000** — Persian strings hardcoded, no `locales/fa.json`: DECIDED
    2026-12-10 (D-051) — hardcoded Persian accepted, no locale refactor.
 9. **R-049** — local dates stored as epoch millis, not ISO strings:
