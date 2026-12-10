@@ -239,8 +239,7 @@ void main() {
   });
 
   group('R-035 asset edit has a description field', () {
-    testWidgets('description is saved and shown on the card',
-        (tester) async {
+    testWidgets('description is saved and shown on the card', (tester) async {
       SharedPreferences.setMockInitialValues({});
       final store = Phase5Store(JsonStore());
       await store.saveAssets([
@@ -271,6 +270,75 @@ void main() {
       final saved = await store.loadAssets();
       expect(saved.single.description, 'خریداری‌شده برای هدیه');
       expect(find.text('خریداری‌شده برای هدیه'), findsOneWidget);
+    });
+  });
+
+  group('R-119 personal real-estate asset has a property kind', () {
+    test('propertyKind survives a JSON round trip', () {
+      final asset = PersonalAsset(
+        id: 'asset-1',
+        kind: 'other',
+        name: 'ملک شخصی',
+        amount: 1,
+        unit: '',
+        propertyKind: 'apartment',
+      );
+      final restored = PersonalAsset.fromJson(asset.toJson());
+      expect(restored.propertyKind, 'apartment');
+      // Old stored rows without the field read as unset.
+      final legacy = PersonalAsset.fromJson({
+        'id': 'asset-2',
+        'kind': 'other',
+        'name': 'ملک قدیمی',
+        'amount': 1,
+      });
+      expect(legacy.propertyKind, '');
+    });
+
+    testWidgets('edit sheet lets the owner pick the property kind',
+        (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final store = Phase5Store(JsonStore());
+      await store.saveAssets([
+        PersonalAsset(
+          id: 'asset-1',
+          kind: 'other',
+          name: 'ملک شخصی',
+          amount: 1,
+          unit: '',
+          createdAtMillis: DateTime.now().millisecondsSinceEpoch,
+        ),
+      ]);
+      await tester.pumpWidget(_wrap(AssetsPage(store: store)));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.tap(find.byTooltip('ویرایش'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      // The property-kind dropdown is the second dropdown on the
+      // sheet (after the asset-kind dropdown).
+      await tester.tap(
+        find.byType(DropdownButtonFormField<String>).last,
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.text('آپارتمان').last);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      // The dropdown now shows the picked kind.
+      expect(find.text('آپارتمان'), findsWidgets);
+      // The sheet is taller than the 600 px test viewport with the
+      // extra property-kind row, so scroll the save button into
+      // view before tapping it.
+      await tester.ensureVisible(find.text('ذخیره'));
+      await tester.pump();
+      await tester.tap(find.text('ذخیره'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      final saved = await store.loadAssets();
+      expect(saved.single.propertyKind, 'apartment');
+      expect(find.textContaining('آپارتمان'), findsWidgets);
     });
   });
 }
