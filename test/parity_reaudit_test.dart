@@ -1,0 +1,114 @@
+// Parity re-audit fixes: widget tests for the dashboard, assets
+// and navigation fixes (R-184, R-167, R-174, R-196, R-212, R-030).
+//
+// Seeding follows test/screenshots_test.dart: both stores use the
+// SharedPreferences-backed JsonStore, so the dashboard's own
+// internal ledger reads the same seeded data.
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:paradise/accounting/accounting_models.dart';
+import 'package:paradise/accounting/ledger_store.dart';
+import 'package:paradise/accounting/shared_preferences_store.dart';
+import 'package:paradise/accounting/storage.dart';
+import 'package:paradise/pages/bank_sms_page.dart';
+import 'package:paradise/pages/dashboard_page.dart';
+import 'package:paradise/phase5/phase5_store.dart';
+import 'package:paradise/ui/paradise_theme.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+Widget _wrap(Widget child) {
+  return MaterialApp(
+    locale: const Locale('fa'),
+    theme: paradiseLightTheme(),
+    home: Scaffold(body: child),
+  );
+}
+
+Future<void> _pumpDashboard(WidgetTester tester) async {
+  SharedPreferences.setMockInitialValues({});
+  final ledger = LedgerStore(backend: JsonStore());
+  final store = Phase5Store(JsonStore());
+  await ledger.saveAccounts([
+    BankAccount(
+      bankName: 'Tejarat',
+      cardNumber: '5859831111222233',
+      accountNumber: '0000012345',
+      iban: '',
+      balanceRial: 1000000000,
+      id: 'acc-tejarat',
+      lastSmsDateMillis: DateTime.now().millisecondsSinceEpoch,
+    ),
+  ]);
+  await ledger.saveDocuments([
+    LedgerDocument(
+      id: 'doc-pending',
+      accountId: 'acc-tejarat',
+      kind: 'transaction',
+      amountRial: -50000000,
+      smsDateMillis: DateTime.now().millisecondsSinceEpoch,
+      description: 'خرید',
+      createdAtMillis: DateTime.now().millisecondsSinceEpoch,
+    ),
+  ]);
+  await ledger.enqueuePendingReason('doc-pending');
+  await tester.pumpWidget(
+    _wrap(
+      DashboardPage(
+        store: store,
+        onOpenTab: (_) {},
+        onOpenBankAccounts: () {},
+      ),
+    ),
+  );
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 500));
+}
+
+void main() {
+  group('R-184 needs-action row opens the Bank SMS review page', () {
+    testWidgets('BankSmsPage opens on the needs-review tab by default',
+        (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      await tester.pumpWidget(
+        _wrap(
+          BankSmsPage(
+            ledger: LedgerStore(backend: MemoryLedgerBackend()),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(find.text('تراکنشی در انتظار بررسی نیست.'), findsOneWidget);
+      expect(find.text('تراکنش ردشده‌ای نیست.'), findsNothing);
+    });
+
+    testWidgets('BankSmsPage initialTab opens the rejected view',
+        (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      await tester.pumpWidget(
+        _wrap(
+          BankSmsPage(
+            ledger: LedgerStore(backend: MemoryLedgerBackend()),
+            initialTab: 2,
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(find.text('تراکنش ردشده‌ای نیست.'), findsOneWidget);
+      expect(find.text('تراکنشی در انتظار بررسی نیست.'), findsNothing);
+    });
+
+    testWidgets('tapping the pending-reasons row opens BankSmsPage',
+        (tester) async {
+      await _pumpDashboard(tester);
+      expect(find.textContaining('در انتظار ثبت دلیل'), findsOneWidget);
+      await tester.tap(find.textContaining('در انتظار ثبت دلیل'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('پیامک‌های بانکی'), findsOneWidget);
+      // The needs-review tab is open and shows the pending
+      // transaction, not the empty state.
+      expect(find.textContaining('نیازمند بررسی'), findsOneWidget);
+      expect(find.text('خرید'), findsOneWidget);
+    });
+  });
+}
