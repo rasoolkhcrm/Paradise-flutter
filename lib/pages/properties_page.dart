@@ -31,6 +31,7 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:paradise/pages/map_picker_page.dart';
+import 'package:paradise/pages/more_page.dart';
 import 'package:paradise/phase5/phase5_models.dart';
 import 'package:paradise/phase5/phase5_store.dart';
 import 'package:paradise/pages/share_page.dart';
@@ -314,6 +315,21 @@ class _PropertiesPageState extends State<PropertiesPage> {
                   ],
                   onChanged: (value) {
                     if (value != null) setState(() => _sort = value);
+                  },
+                ),
+                // Deleted files (R-212e): a standalone entry on the
+                // opposite side of the all/sale/rent strip. The
+                // trash itself already exists (TrashPage); this is
+                // just the way in.
+                ParadiseIconButton(
+                  icon: Icons.delete_outline,
+                  tooltip: 'فایل‌های حذف‌شده',
+                  onPressed: () {
+                    Navigator.of(context).push(
+                      paradisePageRoute(
+                        (_) => TrashPage(store: widget.store),
+                      ),
+                    );
                   },
                 ),
               ],
