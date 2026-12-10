@@ -31,6 +31,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:paradise/accounting/accounting_models.dart';
 import 'package:paradise/accounting/ledger_store.dart';
 import 'package:paradise/accounting/shared_preferences_store.dart';
+import 'package:paradise/auth/biometric_auth.dart';
 import 'package:paradise/auth/pin_auth.dart';
 import 'package:paradise/auth/pin_lock.dart';
 import 'package:paradise/pages/account_history_page.dart';
@@ -58,6 +59,17 @@ import 'package:paradise/ui/paradise_theme.dart';
 
 /// Fake SMS service: Android behaviour on the host, with a canned
 /// inbox (same pattern as test/sms_auto_discovery_test.dart).
+
+/// Fake enrolled fingerprint for the PIN goldens: available, but
+/// never actually authenticates (the goldens only show the
+/// button, nobody taps it).
+class _AvailableBiometrics implements BiometricAuth {
+  @override
+  Future<bool> get isAvailable async => true;
+
+  @override
+  Future<bool> authenticate() async => false;
+}
 class FakeSmsService extends SmsService {
   FakeSmsService({required this.inbox, this.granted = true})
       : super(forAndroidOverride: true);
@@ -149,7 +161,7 @@ Future<void> _pumpScreen(
   await tester.pumpWidget(
     MaterialApp(
       locale: const Locale('fa'),
-      supportedLocales: const [Locale('fa'), Locale('en')],
+      supportedLocales: const [Locale('fa')],
       localizationsDelegates: const [
         GlobalMaterialLocalizations.delegate,
         GlobalCupertinoLocalizations.delegate,
@@ -892,6 +904,10 @@ void main() {
               tester,
               PinLock(
                 auth: auth,
+                // A fake enrolled fingerprint, so the golden
+                // shows the fingerprint button as the owner sees
+                // it (the real sensor does not exist in tests).
+                biometrics: _AvailableBiometrics(),
                 now: () => _today,
                 child: const Text('bank accounts page'),
               ),
@@ -929,7 +945,7 @@ void main() {
         // Five wrong PINs trigger the 30-second lockout.
         for (var i = 0; i < 5; i++) {
           await tester.enterText(find.byType(TextField), '0000');
-          await tester.tap(find.text('باز کردن'));
+          // Auto-submit: the full PIN submits by itself.
           await tester.pumpAndSettle();
         }
         await _shot(tester, 'pin_lockout_${mode.name}_360x800');
