@@ -16,9 +16,11 @@ import 'package:paradise/accounting/ledger_store.dart';
 import 'package:paradise/accounting/shared_preferences_store.dart';
 import 'package:paradise/notifications/service_notification_refresher.dart';
 import 'package:paradise/sms/bank_detector.dart' hide isFaLocale;
+import 'package:paradise/sms/sms_checkpoint.dart';
 import 'package:paradise/sms/sms_models.dart';
 import 'package:paradise/sms/sms_parser.dart';
 import 'package:paradise/sms/sms_service.dart';
+import 'package:paradise/sms/sms_sweep.dart';
 
 /// Applies the whole inbox to the ledger from a background engine.
 /// Returns the number of messages that changed an account. Never
@@ -32,7 +34,16 @@ Future<int> backgroundSmsMain({SmsService? smsService}) async {
     if (!await sms.isPermissionGranted) {
       return 0;
     }
-    final inbox = await sms.readInbox(limit: 500);
+    // Checkpoint-driven sweep (R-123): pages the inbox until the
+    // last scan's checkpoint instead of stopping after the newest
+    // 500, so no message is missed; only fresh messages are
+    // returned and applied.
+    final sweep = SmsSweep(
+      readPage: ({required int limit, int? beforeDateMillis}) =>
+          sms.readInbox(limit: limit, beforeDateMillis: beforeDateMillis),
+      store: SharedPreferencesSmsCheckpointStore(),
+    );
+    final inbox = await sweep.run();
     final changed = await applyInboxToLedger(inbox);
     if (changed > 0) {
       // New transactions landed while the app was closed (R-244):
