@@ -22,8 +22,10 @@
 // including proving no amount ever appears.
 //
 // Text the owner sees is Persian. All project files stay in English
-// except user-visible strings, which live here as literals until
-// the locale files exist (see the TODO in permission_gate.dart).
+// except user-visible strings, which live here as literals on purpose:
+// the app is Persian-only and hardcoded Persian strings are the
+// accepted design (owner decision D-051, 2026-12-10); there is no
+// locale-file refactor and no locales/fa.json.
 
 import 'package:paradise/background/background_service.dart';
 
