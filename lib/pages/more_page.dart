@@ -15,7 +15,6 @@ import 'package:paradise/pages/data_wipe_page.dart';
 import 'package:paradise/pages/deals_page.dart';
 import 'package:paradise/pages/phase5_helpers.dart';
 import 'package:paradise/pages/settings_page.dart';
-import 'package:paradise/ui/paradise_format.dart';
 import 'package:paradise/ui/paradise_ui.dart';
 
 const Map<String, String> _trashKindLabels = {
@@ -350,7 +349,7 @@ class _TrashPageState extends State<TrashPage> {
                                       onPressed: () async {
                                         final ok = await widget.store
                                             .restoreTrash(record.id);
-                                        if (!mounted) return;
+                                        if (!context.mounted) return;
                                         showParadiseSnackBar(
                                           context,
                                           ok

@@ -602,24 +602,24 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
               child: Center(
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 560),
-                  child: Padding(
-                    padding: const EdgeInsets.all(ParadiseSpacing.pagePadding),
+                  child: const Padding(
+                    padding: EdgeInsets.all(ParadiseSpacing.pagePadding),
                     child: Column(
                       children: [
-                        const SizedBox(height: ParadiseSpacing.xxl),
-                        const ParadiseSkeletonBox(
+                        SizedBox(height: ParadiseSpacing.xxl),
+                        ParadiseSkeletonBox(
                           width: ParadiseSpacing.xxl * 2,
                           height: ParadiseSpacing.xxl * 2,
                           borderRadius: ParadiseRadii.full,
                         ),
-                        const SizedBox(height: ParadiseSpacing.lg),
-                        const ParadiseSkeletonBox(width: 160, height: 20),
-                        const SizedBox(height: ParadiseSpacing.lg),
-                        const ParadiseSkeletonBox(width: 260, height: 14),
-                        const SizedBox(height: ParadiseSpacing.xxl),
-                        const ParadiseSkeletonCard(),
-                        const SizedBox(height: ParadiseSpacing.cardGap),
-                        const ParadiseSkeletonCard(),
+                        SizedBox(height: ParadiseSpacing.lg),
+                        ParadiseSkeletonBox(width: 160, height: 20),
+                        SizedBox(height: ParadiseSpacing.lg),
+                        ParadiseSkeletonBox(width: 260, height: 14),
+                        SizedBox(height: ParadiseSpacing.xxl),
+                        ParadiseSkeletonCard(),
+                        SizedBox(height: ParadiseSpacing.cardGap),
+                        ParadiseSkeletonCard(),
                       ],
                     ),
                   ),
@@ -827,13 +827,13 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
           child: Container(
             width: ParadiseKeypad.keySize,
             height: ParadiseKeypad.keySize,
-            decoration: BoxDecoration(
+            decoration: const BoxDecoration(
               color: ParadiseColors.brandGold,
               shape: BoxShape.circle,
             ),
             alignment: Alignment.center,
             child: _biometricBusy
-                ? SizedBox(
+                ? const SizedBox(
                     width: ParadiseIconSizes.lg,
                     height: ParadiseIconSizes.lg,
                     child: CircularProgressIndicator(

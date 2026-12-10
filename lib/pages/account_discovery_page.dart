@@ -19,14 +19,13 @@ library;
 
 import 'package:flutter/material.dart';
 
-import '../accounting/ledger_store.dart';
-import '../accounting/shared_preferences_store.dart';
-import '../sms/account_discovery.dart';
-import '../sms/bank_detector.dart' hide isFaLocale;
-import '../sms/sms_models.dart';
-import '../sms/sms_parser.dart';
-import '../ui/paradise_format.dart';
-import '../ui/paradise_ui.dart';
+import 'package:paradise/accounting/ledger_store.dart';
+import 'package:paradise/accounting/shared_preferences_store.dart';
+import 'package:paradise/sms/account_discovery.dart';
+import 'package:paradise/sms/bank_detector.dart' hide isFaLocale;
+import 'package:paradise/sms/sms_models.dart';
+import 'package:paradise/sms/sms_parser.dart';
+import 'package:paradise/ui/paradise_ui.dart';
 
 /// Review list of discovered bank accounts. The owner confirms
 /// which ones become real accounts.

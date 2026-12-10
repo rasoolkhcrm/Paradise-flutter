@@ -25,7 +25,7 @@ import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'storage.dart';
+import 'package:paradise/accounting/storage.dart';
 
 /// The production [LedgerBackend]: every ledger list lives under its
 /// key in SharedPreferences as one JSON string.

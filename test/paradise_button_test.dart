@@ -36,10 +36,10 @@ void main() {
 
   testWidgets('disabled button (null onPressed) does not fire',
       (tester) async {
-    var tapped = false;
+    const tapped = false;
     await pumpButton(
       tester,
-      ParadiseButton(label: 'ادامه', onPressed: null),
+      const ParadiseButton(label: 'ادامه', onPressed: null),
     );
     await tester.tap(find.text('ادامه'));
     expect(tapped, isFalse);

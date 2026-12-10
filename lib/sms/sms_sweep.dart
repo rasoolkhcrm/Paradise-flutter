@@ -14,8 +14,8 @@
 /// is still applied once.
 library;
 
-import 'sms_checkpoint.dart';
-import 'sms_models.dart';
+import 'package:paradise/sms/sms_checkpoint.dart';
+import 'package:paradise/sms/sms_models.dart';
 
 class SmsSweep {
   SmsSweep({

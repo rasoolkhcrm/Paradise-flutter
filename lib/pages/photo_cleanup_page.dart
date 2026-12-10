@@ -28,7 +28,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:paradise/phase5/phase5_models.dart';
 import 'package:paradise/phase5/phase5_store.dart';
 import 'package:paradise/storage/photo_cleanup.dart';
-import 'package:paradise/ui/paradise_format.dart';
 import 'package:paradise/ui/paradise_ui.dart';
 
 /// SharedPreferences key for the photo-retention policy (old

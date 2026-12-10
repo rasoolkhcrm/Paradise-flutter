@@ -203,7 +203,7 @@ class _SharePageState extends State<SharePage> {
                     if (hasCoordinates) ...[
                       const SizedBox(height: ParadiseSpacing.sm),
                       SwitchListTile(
-                        title: Text('نمایش موقعیت مکانی در صفحهٔ عمومی'),
+                        title: const Text('نمایش موقعیت مکانی در صفحهٔ عمومی'),
                         value: _allowLocation,
                         onChanged: (v) =>
                             setState(() => _allowLocation = v),

@@ -98,24 +98,24 @@ import 'package:paradise/sync/persistent_outbox.dart';
 import 'package:paradise/sync/sync_payloads.dart';
 import 'package:paradise/sync/sync_scheduler.dart';
 
-import '../accounting/accounting_models.dart';
-import '../accounting/ledger_store.dart';
-import '../accounting/shared_preferences_store.dart';
-import '../sms/account_discovery.dart';
-import '../sms/bank_detector.dart' hide isFaLocale;
-import '../sms/sms_checkpoint.dart';
-import '../sms/sms_models.dart';
-import '../sms/sms_parser.dart';
-import '../sms/sms_service.dart';
-import '../sms/sms_sweep.dart';
-import '../ui/paradise_ui.dart';
+import 'package:paradise/accounting/accounting_models.dart';
+import 'package:paradise/accounting/ledger_store.dart';
+import 'package:paradise/accounting/shared_preferences_store.dart';
+import 'package:paradise/sms/account_discovery.dart';
+import 'package:paradise/sms/bank_detector.dart' hide isFaLocale;
+import 'package:paradise/sms/sms_checkpoint.dart';
+import 'package:paradise/sms/sms_models.dart';
+import 'package:paradise/sms/sms_parser.dart';
+import 'package:paradise/sms/sms_service.dart';
+import 'package:paradise/sms/sms_sweep.dart';
+import 'package:paradise/ui/paradise_ui.dart';
 import 'package:paradise/pages/reason_sheet.dart';
 import 'package:paradise/pages/settings_page.dart';
 import 'package:paradise/phase5/phase5_store.dart';
 
-import 'account_discovery_page.dart';
-import 'account_history_page.dart';
-import 'bank_sms_page.dart';
+import 'package:paradise/pages/account_discovery_page.dart';
+import 'package:paradise/pages/account_history_page.dart';
+import 'package:paradise/pages/bank_sms_page.dart';
 
 /// Bank accounts list. Accounts arrive only through SMS detection
 /// (R-033); there is no manual "new account" button.
@@ -1176,7 +1176,7 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
           final rowIndex = index - header.length;
           if (rowIndex < rowCount) {
             if (_transactions.isEmpty) {
-              return Padding(
+              return const Padding(
                 padding: EdgeInsets.symmetric(vertical: ParadiseSpacing.lg),
                 child: ParadiseEmptyState(
                   icon: Icons.receipt_long,

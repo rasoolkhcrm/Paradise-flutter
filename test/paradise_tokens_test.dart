@@ -19,7 +19,7 @@ double contrastRatio(Color foreground, Color background) {
 
 void main() {
   test('light gold passes WCAG AA on surface and on goldSoft', () {
-    final p = paradiseLightPalette;
+    const p = paradiseLightPalette;
     expect(contrastRatio(p.gold, p.surface), greaterThanOrEqualTo(4.5));
     expect(contrastRatio(p.gold, p.goldSoft), greaterThanOrEqualTo(4.5));
     expect(contrastRatio(p.gold, p.background), greaterThanOrEqualTo(4.5));
@@ -129,7 +129,7 @@ void main() {
   });
 
   test('typography has Persian line heights and no letter spacing', () {
-    final p = paradiseLightPalette;
+    const p = paradiseLightPalette;
     expect(ParadiseTypography.body(p).height, 1.6);
     expect(ParadiseTypography.caption(p).height, 1.5);
     expect(ParadiseTypography.display(p).height, 1.3);

@@ -120,7 +120,7 @@ class _AccountingPageState extends State<AccountingPage>
     final stamp = _periodKind == 'fiscalYear'
         ? 'fy-${now.jy}'
         : _periodKind == 'custom'
-            ? '${_reportJy}-${_reportJm.toString().padLeft(2, '0')}'
+            ? '$_reportJy-${_reportJm.toString().padLeft(2, '0')}'
             : _periodKind == 'customRange' &&
                     _customFrom != null &&
                     _customTo != null
@@ -296,6 +296,7 @@ class _AccountingPageState extends State<AccountingPage>
       ),
     );
     if (saved != true) return;
+    if (!mounted) return;
     final amount = readTomanField(context, amountController);
     if (amount == null) return;
     final now = DateTime.now().millisecondsSinceEpoch;

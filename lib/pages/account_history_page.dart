@@ -52,14 +52,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../accounting/accounting_models.dart';
-import '../accounting/ledger_store.dart';
-import '../accounting/shared_preferences_store.dart';
-import '../sms/bank_detector.dart' hide isFaLocale;
-import '../sync/persistent_outbox.dart';
-import '../sync/sync_payloads.dart';
-import '../sync/sync_scheduler.dart';
-import '../ui/paradise_ui.dart';
+import 'package:paradise/accounting/accounting_models.dart';
+import 'package:paradise/accounting/ledger_store.dart';
+import 'package:paradise/accounting/shared_preferences_store.dart';
+import 'package:paradise/sms/bank_detector.dart' hide isFaLocale;
+import 'package:paradise/sync/persistent_outbox.dart';
+import 'package:paradise/sync/sync_payloads.dart';
+import 'package:paradise/sync/sync_scheduler.dart';
+import 'package:paradise/ui/paradise_ui.dart';
 
 /// History of one bank account, read only from its ledger documents
 /// (R-039). Newest first; each row shows the document kind, the signed

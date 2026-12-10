@@ -338,7 +338,7 @@ void main() {
       final backend = MemoryLedgerBackend();
       final ledger = LedgerStore(backend: backend);
       final accountId = syncUuidForLocalId('acc-1');
-      final docId = 'doc-abc';
+      const docId = 'doc-abc';
       final pull = SyncPullService(ledgerStore: ledger);
       final result = await pull.applySnapshot({
         'bank_accounts': [
@@ -493,7 +493,7 @@ void main() {
           return {'url': 'https://example.invalid/signed-1'};
         },
       );
-      final ref = 'property-photos/abc/file.jpg';
+      const ref = 'property-photos/abc/file.jpg';
       expect(await service.signedUrl(ref), 'https://example.invalid/signed-1');
       expect(await service.signedUrl(ref), 'https://example.invalid/signed-1');
       expect(invoked, 1);

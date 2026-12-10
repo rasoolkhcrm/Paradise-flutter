@@ -261,6 +261,7 @@ class _ObligationsPageState extends State<ObligationsPage>
       ),
     );
     if (saved != true) return;
+    if (!mounted) return;
     final amount = readTomanField(context, amountController);
     if (amount == null) return;
     final installmentCount =
@@ -342,6 +343,7 @@ class _ObligationsPageState extends State<ObligationsPage>
       ),
     );
     if (saved != true) return;
+    if (!mounted) return;
     final amount = readTomanField(context, amountController);
     if (amount == null) return;
     try {

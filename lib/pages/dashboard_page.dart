@@ -560,7 +560,7 @@ class _DashboardPageState extends State<DashboardPage> {
                     '${formatTomanWithUnit(latestOut.amountRial.abs())} — ${phase5Date(latestOut.smsDateMillis ?? latestOut.createdAtMillis)}',
                   ),
                 if (latestIn == null && latestOut == null)
-                  Text('هنوز تراکنشی ثبت نشده است.'),
+                  const Text('هنوز تراکنشی ثبت نشده است.'),
               ],
             ),
           ),

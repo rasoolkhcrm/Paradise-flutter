@@ -126,7 +126,7 @@ int _div(int a, int b) => (a / b).truncate();
 int _mod(int a, int b) => a - (a / b).truncate() * b;
 
 ({int leap, int gy, int march}) _jalCal(int jy) {
-  var gy = jy + 621;
+  final gy = jy + 621;
   var leapJ = -14;
   var jp = _breaks[0];
   var jump = 0;

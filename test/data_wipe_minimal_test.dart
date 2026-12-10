@@ -33,10 +33,10 @@ class MemoryPinStore implements PinStore {
 
 void main() {
   testWidgets('minimal DataWipePage pump settles', (tester) async {
-    print('WIPE-MIN start');
+
     SharedPreferences.setMockInitialValues(<String, Object>{});
     final prefs = await SharedPreferences.getInstance();
-    print('WIPE-MIN prefs ready');
+
     final dataDir = Directory.systemTemp.createTempSync(
       'paradise-wipe-min',
     );
@@ -51,7 +51,7 @@ void main() {
       stopBackgroundService: () async {},
       dataDirectory: () async => dataDir,
     );
-    print('WIPE-MIN wipe built');
+
     await tester.pumpWidget(
       MaterialApp(
         locale: const Locale('fa'),
@@ -59,10 +59,10 @@ void main() {
         home: DataWipePage(wipe: wipe),
       ),
     );
-    print('WIPE-MIN pumped');
+
     await tester.pumpAndSettle();
-    print('WIPE-MIN settled');
+
     expect(find.text('چه چیزی پاک می‌شود'), findsOneWidget);
-    print('WIPE-MIN done');
+
   });
 }

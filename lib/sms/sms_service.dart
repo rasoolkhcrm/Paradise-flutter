@@ -3,7 +3,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:permission_handler/permission_handler.dart';
 
-import 'sms_models.dart';
+import 'package:paradise/sms/sms_models.dart';
 
 /// The only file that imports permission_handler. Every call is guarded
 /// with an Android check and try/catch, so Windows never crashes and a

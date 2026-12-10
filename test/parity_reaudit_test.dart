@@ -22,7 +22,6 @@ import 'package:paradise/phase5/phase5_models.dart';
 import 'package:paradise/phase5/phase5_store.dart';
 import 'package:paradise/phase5/price_history.dart';
 import 'package:paradise/phase5/tgju_prices.dart';
-import 'package:paradise/ui/paradise_theme.dart';
 import 'package:paradise/ui/paradise_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -381,7 +380,7 @@ void main() {
   group('R-167 due reminders count in the bell badge', () {
     test('dueBadgeCount adds due reminders to obligation alerts', () {
       final now = DateTime.now().millisecondsSinceEpoch;
-      final day = 86400000;
+      const day = 86400000;
       final obligations = [
         Obligation(
           id: 'obl-1',
@@ -584,7 +583,7 @@ void main() {
   });
 
   group('R-212f tab tap scrolls the page to the top', () {
-    Future<Phase5Store> _seedProperties(int count) async {
+    Future<Phase5Store> seedProperties(int count) async {
       SharedPreferences.setMockInitialValues({});
       final store = Phase5Store(JsonStore());
       await store.saveProperties([
@@ -603,7 +602,7 @@ void main() {
     }
 
     testWidgets('properties page scrolls to top on the signal', (tester) async {
-      final store = await _seedProperties(20);
+      final store = await seedProperties(20);
       final signal = ValueNotifier<int>(0);
       await tester.pumpWidget(
         _wrap(PropertiesPage(store: store, scrollToTopSignal: signal)),
@@ -627,7 +626,7 @@ void main() {
 
     testWidgets('re-tapping the current home-shell tab scrolls to top',
         (tester) async {
-      await _seedProperties(20);
+      await seedProperties(20);
       await tester.pumpWidget(
         const MaterialApp(
           locale: Locale('fa'),

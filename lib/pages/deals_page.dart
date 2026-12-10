@@ -983,6 +983,7 @@ class _DealDetailPageState extends State<DealDetailPage> {
       ),
     );
     if (saved != true) return;
+    if (!mounted) return;
     final amount = readTomanField(context, amountController);
     if (amount == null) return;
     if (!_deal.canAddReceipt(amount)) {

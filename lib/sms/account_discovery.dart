@@ -31,11 +31,11 @@ import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../accounting/accounting_models.dart';
-import '../accounting/ledger_store.dart';
-import 'bank_detector.dart' hide isFaLocale;
-import 'sms_models.dart';
-import 'sms_parser.dart';
+import 'package:paradise/accounting/accounting_models.dart';
+import 'package:paradise/accounting/ledger_store.dart';
+import 'package:paradise/sms/bank_detector.dart' hide isFaLocale;
+import 'package:paradise/sms/sms_models.dart';
+import 'package:paradise/sms/sms_parser.dart';
 
 /// A bank account the inbox scan discovered but the owner has not
 /// confirmed yet.

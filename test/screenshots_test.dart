@@ -128,11 +128,11 @@ const Size _windows = Size(1280, 800);
 /// Fixed "today" for every seeded date, so the goldens are stable.
 final DateTime _today = DateTime(2026, 12, 10, 12, 0);
 int get _now => _today.millisecondsSinceEpoch;
-int get _day => Duration(days: 1).inMilliseconds;
+int get _day => const Duration(days: 1).inMilliseconds;
 
 /// The capture target: everything under it is one RepaintBoundary,
 /// so matchesGoldenFile captures the whole screen.
-const Key _shotKey = const Key('screenshot-shot');
+const Key _shotKey = Key('screenshot-shot');
 
 /// Pumps [screen] at [size] in [mode] and waits for animations
 /// (count-up money, staggered entrances) to settle. A never-settling
@@ -240,7 +240,7 @@ class _Seed {
 /// Dates are relative to the fixed [_today] so Jalali labels are
 /// stable. Nothing here is the owner's real data: names, numbers
 /// and amounts are invented.
-Future<_Seed> seedScreenshotData({bool withData = true}) async {
+Future<_Seed> _seedScreenshotData({bool withData = true}) async {
   final store = Phase5Store(JsonStore());
   final ledger = LedgerStore(backend: JsonStore());
   if (!withData) return _Seed(store: store, ledger: ledger);
@@ -779,7 +779,7 @@ void main() {
           testWidgets(
             '${size.width.toInt()}x${size.height.toInt()} ${mode.name}',
             (tester) async {
-              final seed = await seedScreenshotData(withData: spec.withData);
+              final seed = await _seedScreenshotData(withData: spec.withData);
               final screen = await spec.build(seed);
               await _pumpScreen(
                 tester,
@@ -794,7 +794,7 @@ void main() {
       }
       if (spec.windows) {
         testWidgets('1280x800 light', (tester) async {
-          final seed = await seedScreenshotData(withData: spec.withData);
+          final seed = await _seedScreenshotData(withData: spec.withData);
           final screen = await spec.build(seed);
           await _pumpScreen(
             tester,
@@ -930,7 +930,7 @@ void main() {
   group('bank_sms_tabs', () {
     for (final mode in [ThemeMode.light, ThemeMode.dark]) {
       testWidgets('recorded tab 360x800 ${mode.name}', (tester) async {
-        final seed = await seedScreenshotData();
+        final seed = await _seedScreenshotData();
         await _pumpScreen(
           tester,
           BankSmsPage(ledger: seed.ledger, phase5Store: seed.store),
@@ -942,7 +942,7 @@ void main() {
         await _shot(tester, 'bank_sms_recorded_${mode.name}_360x800');
       });
       testWidgets('rejected tab 360x800 ${mode.name}', (tester) async {
-        final seed = await seedScreenshotData();
+        final seed = await _seedScreenshotData();
         await _pumpScreen(
           tester,
           BankSmsPage(ledger: seed.ledger, phase5Store: seed.store),
@@ -960,7 +960,7 @@ void main() {
     for (final mode in [ThemeMode.light, ThemeMode.dark]) {
       testWidgets('installments tab 360x800 ${mode.name}',
           (tester) async {
-        final seed = await seedScreenshotData();
+        final seed = await _seedScreenshotData();
         await _pumpScreen(
           tester,
           ObligationsPage(store: seed.store),
@@ -975,7 +975,7 @@ void main() {
         );
       });
       testWidgets('debts tab 360x800 ${mode.name}', (tester) async {
-        final seed = await seedScreenshotData();
+        final seed = await _seedScreenshotData();
         await _pumpScreen(
           tester,
           ObligationsPage(store: seed.store),
@@ -992,7 +992,7 @@ void main() {
   group('accounting_reports', () {
     for (final mode in [ThemeMode.light, ThemeMode.dark]) {
       testWidgets('reports tab 360x800 ${mode.name}', (tester) async {
-        final seed = await seedScreenshotData();
+        final seed = await _seedScreenshotData();
         await _pumpScreen(
           tester,
           AccountingPage(store: seed.store),
@@ -1010,7 +1010,7 @@ void main() {
     for (final mode in [ThemeMode.light, ThemeMode.dark]) {
       testWidgets('open over Bank SMS 360x800 ${mode.name}',
           (tester) async {
-        final seed = await seedScreenshotData();
+        final seed = await _seedScreenshotData();
         await _pumpScreen(
           tester,
           BankSmsPage(ledger: seed.ledger, phase5Store: seed.store),

@@ -250,13 +250,13 @@ class _PermissionGateState extends State<PermissionGate>
     if (steps == null) {
       // Skeleton mirroring the gate layout (header card + four step
       // rows) instead of a bare spinner on a blank screen.
-      return Scaffold(
+      return const Scaffold(
         body: ParadiseSafePage(
           child: SingleChildScrollView(
             child: Padding(
-              padding: const EdgeInsets.all(ParadiseSpacing.pagePadding),
+              padding: EdgeInsets.all(ParadiseSpacing.pagePadding),
               child: Column(
-                children: const [
+                children: [
                   SizedBox(height: ParadiseSpacing.xxl),
                   ParadiseSkeletonCard(),
                   SizedBox(height: ParadiseSpacing.cardGap),

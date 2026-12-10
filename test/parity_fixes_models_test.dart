@@ -238,7 +238,7 @@ void main() {
     final now = DateTime(2026, 12, 10, 15, 30).millisecondsSinceEpoch;
     final todayStart =
         DateTime(2026, 12, 10).millisecondsSinceEpoch;
-    final day = 24 * 60 * 60 * 1000;
+    const day = 24 * 60 * 60 * 1000;
 
     test('today covers only today', () {
       final bounds = dueRangeBounds('today', now);
@@ -482,7 +482,7 @@ void main() {
   });
 
   group('R-045 aged deal photos', () {
-    final day = 24 * 60 * 60 * 1000;
+    const day = 24 * 60 * 60 * 1000;
     final now = DateTime(2026, 12, 10).millisecondsSinceEpoch;
     final properties = [
       PropertyFile(

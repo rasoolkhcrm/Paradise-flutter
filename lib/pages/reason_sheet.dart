@@ -24,7 +24,6 @@ import 'package:flutter/services.dart';
 import 'package:paradise/accounting/ledger_store.dart';
 import 'package:paradise/phase5/phase5_models.dart';
 import 'package:paradise/phase5/phase5_store.dart';
-import 'package:paradise/ui/paradise_format.dart';
 import 'package:paradise/ui/paradise_ui.dart';
 
 /// Direction-aware reason presets (R-101, R-126): the money-in

@@ -41,7 +41,6 @@ import 'package:paradise/pages/settings_page.dart';
 import 'package:paradise/permissions/permission_gate.dart';
 import 'package:paradise/sms/sms_models.dart';
 import 'package:paradise/sms/sms_service.dart';
-import 'package:paradise/ui/paradise_theme.dart';
 import 'package:paradise/ui/paradise_ui.dart';
 
 import 'permission_channel_mock.dart';

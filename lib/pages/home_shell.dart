@@ -18,7 +18,6 @@ import 'package:paradise/pages/obligations_page.dart';
 import 'package:paradise/pages/properties_page.dart';
 import 'package:paradise/sync/persistent_outbox.dart';
 import 'package:paradise/sync/sync_scheduler.dart';
-import 'package:paradise/ui/paradise_motion.dart';
 import 'package:paradise/ui/paradise_ui.dart';
 
 class HomeShell extends StatefulWidget {

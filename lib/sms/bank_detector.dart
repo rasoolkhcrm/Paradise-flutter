@@ -7,8 +7,8 @@
 // PARADISE CHANGE: Locket imported isFaLocale from its core/format.dart,
 // which is not part of the SMS engine bundle. The helper is defined
 // locally here with the same meaning (locale starts with 'fa').
-import 'sms_models.dart';
-import 'sms_parser.dart';
+import 'package:paradise/sms/sms_models.dart';
+import 'package:paradise/sms/sms_parser.dart';
 
 /// True when [locale] is Persian (starts with 'fa').
 bool isFaLocale(String locale) => locale.toLowerCase().startsWith('fa');

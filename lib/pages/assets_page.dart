@@ -31,7 +31,6 @@ import 'package:paradise/pages/phase5_helpers.dart';
 import 'package:paradise/pages/reason_sheet.dart';
 import 'package:paradise/sms/bank_detector.dart' hide isFaLocale;
 import 'package:paradise/sms/sms_parser.dart';
-import 'package:paradise/ui/paradise_format.dart';
 import 'package:paradise/ui/paradise_ui.dart';
 
 const Map<String, String> _kindLabels = {

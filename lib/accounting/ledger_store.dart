@@ -59,10 +59,10 @@ import 'dart:math' as math;
 
 import 'package:crypto/crypto.dart';
 
-import '../sms/bank_detector.dart';
-import '../sms/sms_parser.dart';
-import 'accounting_models.dart';
-import 'storage.dart';
+import 'package:paradise/sms/bank_detector.dart';
+import 'package:paradise/sms/sms_parser.dart';
+import 'package:paradise/accounting/accounting_models.dart';
+import 'package:paradise/accounting/storage.dart';
 
 /// One ledger document for a bank account. The balance shown on a card
 /// is always the sum of its account's documents (R-032, R-039); there
