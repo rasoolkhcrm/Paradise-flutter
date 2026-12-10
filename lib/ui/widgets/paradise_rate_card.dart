@@ -33,12 +33,6 @@ import 'package:paradise/ui/widgets/paradise_card.dart';
 import 'package:paradise/ui/widgets/paradise_chip.dart';
 import 'package:paradise/ui/widgets/paradise_empty_state.dart';
 
-/// TGJU rate key for the US dollar (rial).
-const String dollarRateKey = 'price_dollar_rl';
-
-/// TGJU rate key for one gram of 18-karat gold (rial).
-const String goldRateKey = 'geram18';
-
 /// Compact daily-rate summary: dollar and gold with sparklines.
 class ParadiseRateCard extends StatelessWidget {
   const ParadiseRateCard({
@@ -161,9 +155,12 @@ class ParadiseRateCard extends StatelessWidget {
           if (fetchedAt != null) ...[
             const SizedBox(height: ParadiseSpacing.sm),
             Text(
+              // R-271: a stale price is never shown without its
+              // time — the caption says exactly when this last
+              // known rate was fetched, in Jalali date + time.
               isLive
                   ? 'TGJU — ${formatDateTimeMillis(fetchedAt, 'fa')}'
-                  : 'TGJU — ${formatDateTimeMillis(fetchedAt, 'fa')} • آخرین قیمت شناخته‌شده',
+                  : 'آخرین نرخ TGJU — ${formatDateTimeMillis(fetchedAt, 'fa')}',
               style: ParadiseTypography.caption(palette),
             ),
           ],
