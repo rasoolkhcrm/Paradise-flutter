@@ -388,3 +388,12 @@ This file records the important technical and design decisions, with the reasons
 - Alternatives considered: Trust the Phase 7 audit and release v1.1.0 (rejected: the re-audit proved 6 of its Done rows wrong and found a fail-open security bug in the permission gate).
 - Known limitation: the R-123 Kotlin paging change (ParadiseSmsChannel.kt, `DATE <= ?`) is uncompiled — no Android SDK on this VM, it must compile once before an Android build. Screenshot goldens drift with the real clock (reminder rem-2 falls due 11 Dec 2026 12:00 and will shift dashboard goldens again). Four fix agents worked concurrently in one workspace; several pushes hit 409 (stale SHA) and were retried.
 - Related requirements: all 148 carried-over old rows; new R-021, R-011, R-027, R-244
+
+### D-045: Test release v1.1.0 at the owner's explicit request
+- Date: 2026-12-10
+- Status: Active
+- Decision: The owner explicitly asked for a version to be built now so he can test on his real phone ("build a version now so I can test these things"). Release v1.1.0 (pubspec 1.1.0+9, versionCode 9) is built from main as a TEST release, containing the UI/UX redesign (R-243), golden palm icon (R-158) and live notification + daily-rate card (R-244). This one release overrides the D-044 "release only with zero Partial/Missing" condition — the owner gave his explicit say-so for this release. It is honestly labelled a test release: parity audit V2 still shows 11 In progress + 2 Planned (docs/PARITY_AUDIT_V2.md), and the 12 blocking items are still open. The standing rule is unchanged: any future release still needs the owner's explicit word.
+- Reason: The owner needs a real build on his phone to test device registration, SMS reading, the background engine, the new notification and icon, and phone-to-Windows sync — none of which can be verified on the build machine.
+- Alternatives considered: Wait until the audit is fully clean (rejected: the owner explicitly asked for a test build now, and real-device testing is itself how several blocking items get verified).
+- Known limitation: the R-123 Kotlin paging change is uncompiled on this VM (no Android SDK) — the Actions Android build is the compile check; if it fails, the release is fixed and retagged, not claimed.
+- Related requirements: R-245, R-243, R-158, R-244
