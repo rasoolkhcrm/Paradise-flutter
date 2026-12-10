@@ -220,6 +220,7 @@ This file records the important technical and design decisions, with the reasons
 - Decision: A property's location is stored as latitude/longitude typed into two optional coordinate fields in the form. No map library (flutter_map / google_maps_flutter) is bundled and no online tile service is used. The form says so plainly. The old requirement (old R-041: pick by tapping a point on a map) is therefore only partly rebuilt: the coordinates are stored the same way, but the tap-on-map picker is not.
 - Reason: A map SDK would add a heavy dependency and an online tile service to an offline-first app, for a field the owner rarely needs on the phone; coordinates cover the data model and a picker can be added later without a migration.
 - 2026-12-10 update (Phase 7, D-036): partly superseded — the tap-on-map picker IS now built (flutter_map + OpenStreetMap, D-036). The manual coordinate fields stay as the offline fallback, so the "no manual entry" clause of old R-085 is deliberately not followed.
+- 2026-12-10 update (owner decision, D-054): fully superseded — the manual coordinate fields are REMOVED; offline, the form and the picker ask the owner to go online instead.
 - Alternatives considered: flutter_map with OpenStreetMap tiles (rejected for now: online tiles + a new dependency for one optional field); a "pick on map" web view (rejected: same online dependency).
 - Related requirements: old R-041, R-015
 
@@ -433,3 +434,80 @@ This file records the important technical and design decisions, with the reasons
 - Alternatives considered: Keep the launcher icon and let Android tint it (rejected: that is exactly what produced the broken circle). A monochrome app-icon redraw by hand (rejected: the silhouette derived from the approved palm artwork is the same mark).
 - Known limitation: Real lock-screen rendering can only be confirmed by the owner on his phone after the next release; a notification channel's name/description only applies when first created, so phones that already have the old English channels keep those names until app data is cleared. The Kotlin change is uncompiled on this VM (no Android SDK) — the Actions Android build is the compile check.
 - Related requirements: R-250, R-244, R-248
+
+### D-050: Epoch-millis local date storage is accepted (R-049)
+- Date: 2026-12-10
+- Status: Active
+- Decision: Local dates stay stored as epoch millis. No ISO-string migration is done and no date storage code is touched. The requirement is closed as Done on this basis: display is always in the Jalali calendar, and server payloads are already ISO-8601 UTC, so the epoch-millis local form loses nothing the app or the server needs.
+- Reason: The owner decided Jalali display is what matters and the rest does not. Migrating local storage to ISO strings would touch every date read/write for no user-visible benefit.
+- Alternatives considered: Migrate local date storage to ISO-8601 strings (rejected: high-risk, zero user-visible benefit; the server contract is already ISO-8601 UTC).
+- Known limitation: None — local storage code was deliberately left untouched.
+- Related requirements: R-049
+
+### D-051: Persian UI strings stay hardcoded in code — no locale files (R-000)
+- Date: 2026-12-10
+- Status: Active
+- Decision: Persian user-visible strings stay hardcoded in Dart code. No locale-file refactor is done and no locales/fa.json is created. The TODO in lib/permissions/permission_gate.dart is closed with a comment recording this decision, and the matching stale reference in lib/notifications/paradise_notifications.dart is updated the same way. The R-000 row is closed by this owner decision; its status in REQUIREMENTS.md stays Verified because only the owner changes it.
+- Reason: The owner said "whichever is better, you decide". The app is Persian-only (English support was removed by owner decision, D-052), so a locale-file refactor has no benefit — there is no second language to switch to — and only adds risk across ~40 files.
+- Alternatives considered: Move every user-visible string into locales/fa.json as AGENTS.md section 10 prescribes (rejected: pure churn with no second locale; the only consumer would be the same Persian text).
+- Known limitation: AGENTS.md section 10 and docs/PERSIAN_RTL.md still prescribe locale files for user-visible text; they were not rewritten in this change — this decision (D-051) is the record that overrides them for this app, and they should be updated if the rule is ever revisited.
+- Related requirements: R-000, R-053
+
+### D-052: English support removed — the app is Persian-only (R-053)
+- Date: 2026-12-10
+- Status: Active
+- Decision: English support is NOT needed. The English locale is removed: supportedLocales in lib/main.dart is now const [Locale('fa')], and the screenshot test harness in test/screenshots_test.dart — which mirrored the app's MaterialApp locale config — is updated the same way. No English strings ever existed in the app, so nothing else had to change: the Persian locale setup (locale: Locale('fa'), the Global*Localizations delegates, RTL layout) is untouched, as is all Persian text. The R-053 row is closed as Done (not-needed) on this basis.
+- Reason: Owner decision — English support is not needed for this app.
+- Alternatives considered: Keep the English locale in supportedLocales (rejected: it advertised a language the app cannot actually serve — no English strings exist); build real English strings (rejected: the owner does not want English support).
+- Known limitation: None.
+- Related requirements: R-053, R-000
+
+### D-053: Bank-card swipe is RTL — `reverse` removed from the pager (R-212b)
+
+- Date: 2026-12-10
+- Status: Active
+- Decision: The bank-cards pager swipes RIGHT TO LEFT, the Persian RTL standard, and that wins over the minimal-card rule (R-175): the cards themselves stay minimal (bank/name/balance/last-update only), only the swipe direction changes. The fix is removing `reverse: isFaLocale(...)` from the PageView in `lib/pages/bank_accounts_page.dart` — Flutter's default under an RTL Directionality already is RTL-natural (first card on the right, next card to its left, drag-right advances). A scratch probe proved `reverse: true` did the opposite (next card on the right, drag-left advances — LTR behaviour inside a Persian page), which is the "reversed swipe" the owner reported. The photo pagers (`lib/pages/properties_page.dart` detail, `lib/pages/phase5_helpers.dart` viewer) never had `reverse`, so they already follow ambient RTL; a comment now records that on purpose. A widget test (`test/bank_cards_rtl_swipe_test.dart`, 3 tests) pumps the real page with three seeded accounts and proves the RTL order and both drag directions in a Persian (fa) environment.
+- Reason: The owner decided RTL swipe wins over R-175.
+- Alternatives considered: Keep `reverse: true` (rejected: measured LTR behaviour, not RTL); mirror the cards some other way (rejected: no other change is needed — the default is already RTL).
+- Known limitation: Verified in widget tests only; the feel of the swipe on a real phone is the owner's check.
+- Related requirements: R-212(b), R-175
+
+### D-054: Manual coordinate fields removed; offline asks the owner to go online (R-085)
+
+- Date: 2026-12-10
+- Status: Active
+- Decision: The manual latitude/longitude text inputs are REMOVED from the property form (`lib/pages/properties_page.dart`: the `_latitude`/`_longitude` controllers, the two fields, and the old hint text are gone). Coordinates come only from tapping the map picker (`lib/pages/map_picker_page.dart`); the picked point is kept as two plain doubles on the form state and stored on the model exactly as before (latitude/longitude fields on PropertyFile, validation, sync payloads and the detail page are untouched). Owner's rule applied: any part that cannot continue offline must ASK the user to go online — so when offline (map tiles need the internet) the form's location section shows a warning banner asking the owner to go online with a retry button, and the map picker shows an empty state asking the same with a retry button that re-checks connectivity. Both checks share one helper (`lib/sync/online_check.dart`, injectable for tests, fails open when connectivity cannot be determined) and use only design-system widgets. The map-picker hint text now says to go online and retry instead of entering coordinates in the form. Ardabil/Sarein defaults and the single address field are unchanged. Six new widget tests (`test/map_location_offline_test.dart`) prove there is no manual coordinate input and that the offline ask + retry works; grep over `lib/` confirms no manual-coordinate string remains.
+- Reason: The owner decided the manual fields go, and that offline the app must ask him to go online rather than offer a manual workaround.
+- Alternatives considered: Keep the manual fields as the offline fallback (rejected by the owner — this decision replaces D-024's fallback); disable the map button offline with no explanation (rejected: the owner's rule is to ASK, not to silently block).
+- Known limitation: Real map tiles need real internet; the offline/online switch was verified only with faked connectivity in widget tests, not on a device with the network actually off/on.
+- Related requirements: R-085, old R-041, D-024
+
+### D-055: Assets top tabs, bank-card carousel, no letter badge (R-252, R-253, R-254)
+
+- Date: 2026-12-10
+- Status: Active
+- Decision: The Assets page is two SEPARATE sections switched from the top with a premium segmented pill control (`ParadiseSegmentedTabs`, new component in `lib/ui/widgets/paradise_segmented_tabs.dart`): a soft track with a sliding primary pill, icons + labels, 48 dp targets, press feedback, RTL-correct (first tab on the right), reduced-motion respected. It is deliberately not the Obligations page's plain text TabBar (underlined labels, no track, no pill) — the owner said the tabs must be better than that. Only one section shows at a time (AnimatedSwitcher, one scroll controller per tab, FAB only on the personal tab). The bank tab is a swipeable carousel (PageView, viewportFraction 0.92, windowed dots + tappable "۱ از ۴" counter opening the full list), RTL swipe per D-053, and the transactions below belong to the shown card. The gold circular letter badge is gone from every bank card (and from the dashboard account rows): the bank NAME in text is the identifier; the card keeps its per-bank gradient, masked number, Toman balance and last-update line, with a larger name and eye/refresh buttons on soft white discs. The now-unused `bankAvatarInitial` helper is deleted.
+- Reason: Owner correction on v1.2.0 — the stacked layout was one long scroll, not two sections; the cards must change by swiping, not stack; the gold letter badge is not needed.
+- Alternatives considered: Keep the stacked layout and add a scroll-to-section jump (rejected: the owner explicitly wants two separate sections, not one scroll); reuse the Obligations TabBar as-is (rejected: the owner said to improve the UI, not copy it); keep a small logo mark on the card (rejected: the owner said no badge or logo mark at all).
+- Known limitation: The carousel height is fixed (240 dp) rather than measured from the cards; verified only in widget tests and goldens, not on the owner's phone yet.
+- Related requirements: R-252, R-253, R-254, R-247 (Superseded), R-212(b), D-053
+
+### D-056: Notification shows the LIVE connection state, the count is pruned everywhere it is computed, no large icon (R-255, R-256, R-257)
+
+- Date: 2026-12-10
+- Status: Active
+- Decision: (1) LIVE connection state (R-255): `SupabaseBootstrap` now listens to `SupabaseService.isConnected` and refreshes the persistent notification the moment it flips to connected — previously nothing listened to it, so the lock-screen text stayed "آفلاین" until the next page load, and the background SMS engine's refresh (which never initialised Supabase, so it always read offline) overwrote a good "متصل به سوپابیس" text with "آفلاین" whenever a bank SMS arrived while the app was closed. The engine now attempts a best-effort Supabase connect (5-second cap, never throws, never delays the SMS work) before refreshing, so a background refresh reports connected honestly when the network is up. The offline text is kept honest: nothing ever claims "connected" without a successful `Supabase.initialize()`. The server side was verified healthy (Paradise-Flutter ACTIVE_HEALTHY), so a stuck "آفلاین" on the owner's phone means the app's own connect is failing on his network (Iran + VPN, supabase.co slow/blocked) — the bootstrap retry backoff (5/15/30/60/120 s) keeps trying in the background. (2) Notification count (R-256): the historical-pending prune (`pruneHistoricalPendingReasons`) existed but only ran from the standalone BankAccountsPage; the Dashboard (first screen at every launch), the Assets page and the refresher's own count path all read the raw pending list, so the 81 historical entries from v1.1.0's auto-scan were re-counted on every launch. The prune now also runs inside `ServiceNotificationRefresher.refresh()` (no-count path), `DashboardPage._load` and `AssetsPage._loadBankData`, before any count — so the count is only post-install transactions still without a reason, wherever it is computed. (3) Icons (R-257): the white palm small icon is redrawn bigger and bolder — it used to cover only ~55-70% of the canvas (xxxhdpi bbox 54 px of 96), now ~83-88% (light thickening + scale to 85% of the canvas) at all five densities, verified by a pixel test (pure white, coverage >= 75% width). The large icon is removed entirely: both `setLargeIcon` calls and the `largeIcon()` helper are gone from `ParadiseForegroundService.kt`, the `ic_notification_large.png` resource is deleted, and no notification sets one. Emerald accent, BigTextStyle, real title and the "مشاهده" action are unchanged; still no amounts or account/card numbers in any notification.
+- Reason: Owner report from his v1.2.0 lock-screen screenshot (2026-12-10, 19:43): notification said "آفلاین" and "۸۱ تراکنش جدید", small icon too small, large palm logo unwanted on the right.
+- Alternatives considered: Keep the offline text until a page load refreshes it (rejected: the owner asked why it says offline when the server is up — the text must follow the live state); fake "connected" when init is merely attempted (rejected: dishonest, and the owner must be able to trust the status line); prune only in the refresher (rejected: the Dashboard and Assets page also mark/count "new" from the raw list, so they would still show 81); keep a smaller large icon (rejected: the owner said no large icon at all).
+- Known limitation: The Kotlin notification change is uncompiled on this VM (no Android SDK — the Actions Android build is the compile check); the real lock-screen rendering (icon size, no large icon, live status text) can only be confirmed by the owner on his phone after the next release he approves. No release was built or tagged for this fix.
+- Related requirements: R-255, R-256, R-257, R-250 (large-icon clause superseded), R-248, R-244, D-049
+
+### D-057: PIN screen — LTR dialer keypad, auto-submit, fingerprint unlock (R-258)
+
+- Date: 2026-12-10
+- Status: Active
+- Decision: (1) The keypad is a fixed left-to-right telephone dialer (1-2-3, 4-5-6, 7-8-9, 0), wrapped in an LTR Directionality so the RTL app never mirrors it; the old plain Row rendered 3-2-1, which is the "reversed" layout the owner reported from his screenshot. Keys are 76 dp circles with 28 dp Persian digits (ParadiseKeypad tokens). (2) No confirm button: the PIN auto-submits on the last digit. The PIN length is stored on the record (PinRecord.pinLength, set at setup, migrated on the next successful verify), and PinAuth.expectedPinLength tells the screen when the entry is complete. Records without a length fall back to submitting one second after the last keystroke. The setup screen auto-submits when the confirmation reaches the first entry's length. A wrong PIN still shows the field error, counts toward the 5-failure lockout, and clears the field. (3) Fingerprint unlock via local_auth 3.0.2 (new injectable seam lib/auth/biometric_auth.dart; MainActivity is now FlutterFragmentActivity; AndroidManifest gains USE_BIOMETRIC): a fingerprint button under the keypad when biometrics are enrolled; success unlocks exactly like a correct PIN, but only when a device sync key is already stored from an earlier PIN unlock — without one the owner must enter the PIN once first, so biometrics can never skip device registration. Failure falls back to the PIN keypad. No auto-prompt on screen entry: the button is the entry point, keeping the flow deterministic.
+- Reason: Owner feedback from his real v1.2.0 PIN screenshot: digits reversed and too small, the bottom button is an extra tap, and fingerprint unlock is needed.
+- Alternatives considered: Keep the confirm button and submit on tap (rejected: the owner explicitly asked for immediate unlock on the last digit); store the PIN length as a separate key (rejected: the versioned record JSON already carries it, one place); auto-prompt the biometric dialog on every lock-screen entry (rejected: less predictable, and the button alone satisfies the request); verify-by-debounce only, without storing the length (rejected: a slow typist pausing mid-PIN would burn a failure attempt every time).
+- Known limitation: Real fingerprint hardware can only be confirmed by the owner on his phone after the next release; the Windows build of local_auth (Windows Hello) is compiled by CI, not on this VM.
+- Related requirements: R-258, R-014, D-022, D-033
