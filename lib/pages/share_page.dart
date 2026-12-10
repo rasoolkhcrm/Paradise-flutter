@@ -161,15 +161,15 @@ class _SharePageState extends State<SharePage> {
     final hasCoordinates =
         widget.file.latitude != null && widget.file.longitude != null;
     return Scaffold(
-      appBar: AppBar(title: const Text('اشتراک‌گذاری فایل')),
+      appBar: AppBar(title: Text('اشتراک‌گذاری فایل')),
       body: _loading
           ? const Center(child: ParadiseSkeletonList())
           : ListView(
               padding: const EdgeInsets.all(ParadiseSpacing.pagePadding),
               children: [
-                const Text(
+                Text(
                   'مشتری با این لینک فقط اطلاعات عمومی و عکس‌های انتخاب‌شده را می‌بیند؛ نام مالک، کد فایل، آدرس و مختصات در آن نیست.',
-                  style: ParadiseTypography.caption,
+                  style: ParadiseTypography.caption(context.paradisePalette),
                 ),
                 const SizedBox(height: ParadiseSpacing.md),
                 const ParadiseSectionHeader(title: 'لینک جدید'),
@@ -188,7 +188,7 @@ class _SharePageState extends State<SharePage> {
                 if (hasCoordinates) ...[
                   const SizedBox(height: ParadiseSpacing.sm),
                   SwitchListTile(
-                    title: const Text('نمایش موقعیت مکانی در صفحهٔ عمومی'),
+                    title: Text('نمایش موقعیت مکانی در صفحهٔ عمومی'),
                     value: _allowLocation,
                     onChanged: (v) =>
                         setState(() => _allowLocation = v),
@@ -196,7 +196,7 @@ class _SharePageState extends State<SharePage> {
                 ],
                 if (_uploadedPhotos.isNotEmpty) ...[
                   const SizedBox(height: ParadiseSpacing.sm),
-                  const Text('عکس‌های این لینک'),
+                  Text('عکس‌های این لینک'),
                   for (final ref in _uploadedPhotos)
                     CheckboxListTile(
                       title: Text(
@@ -218,7 +218,7 @@ class _SharePageState extends State<SharePage> {
                     padding: const EdgeInsets.only(top: ParadiseSpacing.sm),
                     child: Text(
                       '${toFaDigits('${_localOnlyPhotos.length}')} عکس هنوز فقط روی گوشی است و بعد از بارگذاری اینترنتی قابل اشتراک می‌شود.',
-                      style: ParadiseTypography.caption,
+                      style: ParadiseTypography.caption(context.paradisePalette),
                     ),
                   ),
                 const SizedBox(height: ParadiseSpacing.md),
@@ -236,9 +236,9 @@ class _SharePageState extends State<SharePage> {
                 const ParadiseSectionHeader(title: 'لینک‌های این فایل'),
                 const SizedBox(height: ParadiseSpacing.sm),
                 if (_links.isEmpty)
-                  const Text(
+                  Text(
                     'هنوز لینکی ساخته نشده است.',
-                    style: ParadiseTypography.caption,
+                    style: ParadiseTypography.caption(context.paradisePalette),
                   ),
                 for (final link in _links)
                   ParadiseCard(
@@ -256,7 +256,7 @@ class _SharePageState extends State<SharePage> {
                               ),
                             ),
                             IconButton(
-                              icon: const Icon(Icons.copy_outlined),
+                              icon: Icon(Icons.copy_outlined),
                               tooltip: 'کپی لینک',
                               onPressed: () => _copy(link.url),
                             ),
@@ -264,7 +264,7 @@ class _SharePageState extends State<SharePage> {
                         ),
                         Text(
                           '${_expiryText(link)} • ${link.allowLocation ? 'با موقعیت مکانی' : 'بدون موقعیت مکانی'} • ${toFaDigits('${link.photoRefs.length}')} عکس',
-                          style: ParadiseTypography.caption,
+                          style: ParadiseTypography.caption(context.paradisePalette),
                         ),
                         const SizedBox(height: ParadiseSpacing.sm),
                         Row(
@@ -282,7 +282,7 @@ class _SharePageState extends State<SharePage> {
                             if (link.enabled)
                               TextButton(
                                 onPressed: () => _revoke(link),
-                                child: const Text('لغو لینک'),
+                                child: Text('لغو لینک'),
                               ),
                           ],
                         ),
