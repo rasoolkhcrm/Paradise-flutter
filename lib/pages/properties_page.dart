@@ -16,12 +16,15 @@
 // viewer with previous/next (old R-162). Deleted files go to trash
 // and purge after one month (old R-047).
 //
-// Location (old R-041, R-085; D-024 partly superseded): the form
-// has latitude/longitude fields AND a tap-to-place map picker
-// (lib/pages/map_picker_page.dart, OpenStreetMap tiles, Sarein
-// default) that fills them; the manual fields stay as the offline
-// fallback, because the tiles need the internet. The coordinates
-// are stored the same way and shown on the detail page.
+// Location (old R-041, R-085; D-024 superseded by the owner
+// decision 2026-12-10): coordinates come ONLY from tapping the
+// map picker (lib/pages/map_picker_page.dart, OpenStreetMap tiles,
+// Sarein default) — there is no manual latitude/longitude input
+// anywhere in the form. The picked point is kept as two plain
+// doubles on the form state and stored on the model the same way
+// as before. The map tiles need the internet: when offline the
+// form and the picker ask the owner to go online and retry,
+// instead of offering manual entry.
 library;
 
 import 'dart:async';
@@ -35,6 +38,7 @@ import 'package:paradise/pages/more_page.dart';
 import 'package:paradise/phase5/phase5_models.dart';
 import 'package:paradise/phase5/phase5_store.dart';
 import 'package:paradise/pages/share_page.dart';
+import 'package:paradise/sync/online_check.dart';
 import 'package:paradise/sync/photo_upload.dart';
 import 'package:paradise/sync/share_links.dart';
 import 'package:paradise/ui/paradise_ui.dart';
@@ -426,9 +430,7 @@ class _PropertiesPageState extends State<PropertiesPage> {
                         // shown, no numbered pages.
                         child: ListView.builder(
                           controller: _scroll,
-                          padding: const EdgeInsets.all(
-                            ParadiseSpacing.pagePadding,
-                          ),
+                          padding: ParadiseSafeZone.pageInsets(context),
                           itemCount: visible.length,
                           itemBuilder: (context, index) {
                             final file = visible[index];
@@ -609,15 +611,12 @@ class _PropertiesPageState extends State<PropertiesPage> {
         ],
       ),
       // Thumb-reachable primary action pinned to the bottom.
-      bottomNavigationBar: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(ParadiseSpacing.pagePadding),
-          child: ParadiseButton(
-            label: 'فایل جدید',
-            icon: Icons.add,
-            onPressed: () => _openForm(),
-            fullWidth: true,
-          ),
+      bottomNavigationBar: ParadiseSafeBottomBar(
+        child: ParadiseButton(
+          label: 'فایل جدید',
+          icon: Icons.add,
+          onPressed: () => _openForm(),
+          fullWidth: true,
         ),
       ),
     );
@@ -628,10 +627,19 @@ class _PropertiesPageState extends State<PropertiesPage> {
 /// financial, address and map, images, main owner, internal,
 /// description always last. All fields optional (old R-039).
 class PropertyFormPage extends StatefulWidget {
-  const PropertyFormPage({super.key, required this.store, this.existing});
+  const PropertyFormPage({
+    super.key,
+    required this.store,
+    this.existing,
+    this.checkOnline,
+  });
 
   final Phase5Store store;
   final PropertyFile? existing;
+
+  /// Injectable connectivity check, so widget tests can fake
+  /// offline/online. Defaults to the real device check.
+  final Future<bool> Function()? checkOnline;
 
   @override
   State<PropertyFormPage> createState() => _PropertyFormPageState();
@@ -658,13 +666,19 @@ class _PropertyFormPageState extends State<PropertyFormPage> {
   final _totalPrice = TextEditingController();
   final _deposit = TextEditingController();
   final _monthlyRent = TextEditingController();
-  final _latitude = TextEditingController();
-  final _longitude = TextEditingController();
+  // Coordinates come only from the map picker (R-085): plain
+  // doubles, never text fields — there is no manual coordinate
+  // input in this form.
+  double? _latitude;
+  double? _longitude;
   final _ownerName = TextEditingController();
   final _ownerPhone = TextEditingController();
   final _description = TextEditingController();
   List<String> _photoPaths = [];
   bool _saving = false;
+
+  /// Null while the connectivity check is still running.
+  bool? _mapOnline;
 
   @override
   void initState() {
@@ -699,12 +713,20 @@ class _PropertyFormPageState extends State<PropertyFormPage> {
       _monthlyRent.text = existing.monthlyRentRial == null
           ? ''
           : (existing.monthlyRentRial! ~/ 10).toString();
-      _latitude.text = existing.latitude?.toString() ?? '';
-      _longitude.text = existing.longitude?.toString() ?? '';
+      _latitude = existing.latitude;
+      _longitude = existing.longitude;
       _ownerName.text = existing.ownerName;
       _ownerPhone.text = existing.ownerPhone;
       _description.text = existing.description;
       _photoPaths = List.of(existing.photoPaths);
+    }
+    _refreshMapOnline();
+  }
+
+  Future<void> _refreshMapOnline() async {
+    final online = await isDeviceOnline(checkOnline: widget.checkOnline);
+    if (mounted) {
+      setState(() => _mapOnline = online);
     }
   }
 
@@ -726,8 +748,6 @@ class _PropertyFormPageState extends State<PropertyFormPage> {
       _totalPrice,
       _deposit,
       _monthlyRent,
-      _latitude,
-      _longitude,
       _ownerName,
       _ownerPhone,
       _description,
@@ -825,8 +845,8 @@ class _PropertyFormPageState extends State<PropertyFormPage> {
       totalPriceRial: readTomanField(context, _totalPrice, required: false),
       rentDepositRial: readTomanField(context, _deposit, required: false),
       monthlyRentRial: readTomanField(context, _monthlyRent, required: false),
-      latitude: _doubleField(_latitude),
-      longitude: _doubleField(_longitude),
+      latitude: _latitude,
+      longitude: _longitude,
       ownerName: _ownerName.text.trim(),
       ownerPhone: normalizeDigits(_ownerPhone.text.trim()),
       description: _description.text.trim(),
@@ -1005,24 +1025,26 @@ class _PropertyFormPageState extends State<PropertyFormPage> {
             maxLines: 2,
           ),
           const SizedBox(height: ParadiseSpacing.md),
-          ParadiseTextField(
-            label: 'عرض جغرافیایی (اختیاری)',
-            controller: _latitude,
-            keyboardType: TextInputType.number,
-            normalizeDigits: true,
-          ),
-          const SizedBox(height: ParadiseSpacing.md),
-          ParadiseTextField(
-            label: 'طول جغرافیایی (اختیاری)',
-            controller: _longitude,
-            keyboardType: TextInputType.number,
-            normalizeDigits: true,
-          ),
-          const SizedBox(height: ParadiseSpacing.md),
           // Tap-on-map picker (old R-041, R-085): opens the map and
-          // fills the two fields above with the picked point. The
-          // fields stay as the offline fallback — the map tiles
-          // need the internet (D-024).
+          // keeps the picked point as the form's coordinates. There
+          // is no manual coordinate input: when offline the banner
+          // below asks the owner to go online, and the picker
+          // itself asks the same — the map tiles need the internet.
+          if (_latitude != null && _longitude != null) ...[
+            Text(
+              'موقعیت انتخاب‌شده: ${toFaDigits(_latitude!.toStringAsFixed(5))} ، ${toFaDigits(_longitude!.toStringAsFixed(5))}',
+              style: ParadiseTypography.body(context.paradisePalette),
+            ),
+            const SizedBox(height: ParadiseSpacing.md),
+          ],
+          if (_mapOnline == false)
+            ParadiseBanner(
+              message:
+                  'برای انتخاب موقعیت روی نقشه به اینترنت نیاز است. لطفاً آنلاین شوید و بعد روی «انتخاب روی نقشه» بزنید.',
+              actionLabel: 'تلاش دوباره',
+              onAction: _refreshMapOnline,
+            ),
+          if (_mapOnline == false) const SizedBox(height: ParadiseSpacing.md),
           ParadiseButton(
             label: 'انتخاب روی نقشه',
             icon: Icons.map_outlined,
@@ -1032,21 +1054,22 @@ class _PropertyFormPageState extends State<PropertyFormPage> {
               final picked = await Navigator.of(context).push<LatLng>(
                 paradisePageRoute(
                   (_) => MapPickerPage(
-                    initialLatitude: _doubleField(_latitude),
-                    initialLongitude: _doubleField(_longitude),
+                    initialLatitude: _latitude,
+                    initialLongitude: _longitude,
+                    checkOnline: widget.checkOnline,
                   ),
                 ),
               );
               if (picked == null || !mounted) return;
               setState(() {
-                _latitude.text = picked.latitude.toStringAsFixed(6);
-                _longitude.text = picked.longitude.toStringAsFixed(6);
+                _latitude = picked.latitude;
+                _longitude = picked.longitude;
               });
             },
           ),
           const SizedBox(height: ParadiseSpacing.sm),
           Text(
-            'می‌توانید موقعیت را روی نقشه انتخاب کنید یا مختصات را دستی وارد کنید؛ بدون اینترنت، نقشه خالی می‌ماند و مختصات دستی کار می‌کند.',
+            'موقعیت ملک فقط با زدن روی نقشه انتخاب می‌شود؛ برای نمایش نقشه اینترنت لازم است.',
             style: ParadiseTypography.caption(context.paradisePalette),
           ),
           const SizedBox(height: ParadiseSpacing.lg),
@@ -1207,6 +1230,10 @@ class PropertyDetailPage extends StatelessWidget {
               child: SizedBox(
                 height: 220,
                 child: PageView.builder(
+                  // No `reverse`: the default follows the ambient
+                  // RTL Directionality (R-212b), like the bank
+                  // cards — first photo on the right, next on the
+                  // left.
                   itemCount: photos.length,
                   itemBuilder: (context, i) {
                     final source = photos[i];
