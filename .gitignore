@@ -34,3 +34,6 @@ build/
 *.iml
 .idea/
 .vscode/
+
+# Golden-test failure diffs are transient debug artifacts.
+test/failures/
