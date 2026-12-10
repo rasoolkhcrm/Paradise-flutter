@@ -1,0 +1,541 @@
+// Wipe-all-data orchestrator (owner-only "delete everything").
+//
+// The wipe is a deliberate, multi-gate operation and never runs on
+// its own: it only starts from DataWipePage, after the owner has
+// walked the three confirmation steps there (warning, explicit
+// checkbox, PIN). The order below is the safety contract:
+//
+//   1. Verify the PIN. A wrong PIN or a locked PIN aborts and
+//      deletes NOTHING.
+//   2. Check the device is online. Offline aborts and deletes
+//      NOTHING locally: a silent local-only wipe would leave the
+//      server copy alive while the owner believes everything is
+//      gone, so the wipe refuses to run offline at all.
+//   3. Call the `wipe-data` Edge Function. A throw (or a response
+//      without the expected `deleted` counts) aborts and deletes
+//      NOTHING: the server wipe is not confirmed.
+//   4. Only then delete all local business data, stop the Android
+//      foreground service (so no SMS is applied mid-wipe), delete
+//      the on-disk property photos, and clear the PIN record — so
+//      the next launch is a fresh setup that asks for a new PIN.
+//
+// User preferences are NOT business data and are kept: theme,
+// auto-start confirmation, Windows auto-start, and the photo
+// retention setting. Counts never include account or card numbers:
+// only how many records exist in each category.
+library;
+
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:paradise/accounting/ledger_store.dart';
+import 'package:paradise/accounting/shared_preferences_store.dart';
+import 'package:paradise/auth/pin_auth.dart';
+import 'package:paradise/auth/pin_store.dart';
+import 'package:paradise/background/background_service.dart';
+import 'package:paradise/notifications/due_alerts.dart';
+import 'package:paradise/phase5/phase5_store.dart';
+import 'package:paradise/phase5/price_history.dart';
+import 'package:paradise/sms/account_discovery.dart';
+import 'package:paradise/sms/sms_checkpoint.dart';
+import 'package:paradise/storage/paradise_paths.dart';
+import 'package:paradise/supabase/device_auth.dart';
+import 'package:paradise/supabase/edge_functions.dart';
+import 'package:paradise/sync/online_check.dart';
+import 'package:paradise/sync/persistent_outbox.dart';
+import 'package:paradise/sync/photo_upload.dart';
+import 'package:paradise/ui/widgets/paradise_rate_card.dart';
+
+/// How many local records exist in each business category. Counts
+/// only — no account numbers, card numbers, names or amounts.
+class LocalDataCounts {
+  const LocalDataCounts({
+    this.bankAccounts = 0,
+    this.transactions = 0,
+    this.properties = 0,
+    this.people = 0,
+    this.deals = 0,
+    this.obligations = 0,
+    this.personalAssets = 0,
+    this.journalEntries = 0,
+    this.reminders = 0,
+    this.trashRecords = 0,
+    this.queuedOutboxEntries = 0,
+    this.discoveredAccounts = 0,
+    this.pendingPhotoUploads = 0,
+    this.photoFiles = 0,
+    this.priceHistoryEntries = 0,
+    this.processedSms = 0,
+    this.pendingReasons = 0,
+    this.pendingBalanceChecks = 0,
+    this.dueAlerts = 0,
+  });
+
+  final int bankAccounts;
+  final int transactions;
+  final int properties;
+  final int people;
+  final int deals;
+  final int obligations;
+  final int personalAssets;
+  final int journalEntries;
+  final int reminders;
+  final int trashRecords;
+  final int queuedOutboxEntries;
+  final int discoveredAccounts;
+  final int pendingPhotoUploads;
+  final int photoFiles;
+  final int priceHistoryEntries;
+  final int processedSms;
+  final int pendingReasons;
+  final int pendingBalanceChecks;
+  final int dueAlerts;
+
+  /// True when there is no local business data at all.
+  bool get isEmpty => totalRecords == 0;
+
+  /// Total local business records, across every category.
+  int get totalRecords =>
+      bankAccounts +
+      transactions +
+      properties +
+      people +
+      deals +
+      obligations +
+      personalAssets +
+      journalEntries +
+      reminders +
+      trashRecords +
+      queuedOutboxEntries +
+      discoveredAccounts +
+      pendingPhotoUploads +
+      photoFiles +
+      priceHistoryEntries +
+      processedSms +
+      pendingReasons +
+      pendingBalanceChecks +
+      dueAlerts;
+}
+
+/// What the server reports it deleted, per table, from the
+/// `wipe-data` Edge Function response. All counts, no record
+/// content.
+class ServerDeletedCounts {
+  const ServerDeletedCounts({
+    this.bankAccounts = 0,
+    this.transactions = 0,
+    this.syncOutbox = 0,
+    this.properties = 0,
+    this.people = 0,
+    this.deals = 0,
+    this.obligations = 0,
+    this.personalAssets = 0,
+    this.journalEntries = 0,
+    this.phase5Trash = 0,
+    this.shareLinks = 0,
+    this.deviceAuth = 0,
+    this.propertyPhotos = 0,
+  });
+
+  factory ServerDeletedCounts.fromJson(Map<String, dynamic> json) {
+    int count(String key) {
+      final value = json[key];
+      return value is int ? value : 0;
+    }
+
+    return ServerDeletedCounts(
+      bankAccounts: count('bank_accounts'),
+      transactions: count('transactions'),
+      syncOutbox: count('sync_outbox'),
+      properties: count('properties'),
+      people: count('people'),
+      deals: count('deals'),
+      obligations: count('obligations'),
+      personalAssets: count('personal_assets'),
+      journalEntries: count('journal_entries'),
+      phase5Trash: count('phase5_trash'),
+      shareLinks: count('share_links'),
+      deviceAuth: count('device_auth'),
+      propertyPhotos: count('property_photos'),
+    );
+  }
+
+  final int bankAccounts;
+  final int transactions;
+  final int syncOutbox;
+  final int properties;
+  final int people;
+  final int deals;
+  final int obligations;
+  final int personalAssets;
+  final int journalEntries;
+  final int phase5Trash;
+  final int shareLinks;
+  final int deviceAuth;
+  final int propertyPhotos;
+
+  /// Total records the server reports deleted.
+  int get total =>
+      bankAccounts +
+      transactions +
+      syncOutbox +
+      properties +
+      people +
+      deals +
+      obligations +
+      personalAssets +
+      journalEntries +
+      phase5Trash +
+      shareLinks +
+      deviceAuth +
+      propertyPhotos;
+}
+
+/// Outcome of one wipe attempt.
+enum WipeOutcome {
+  /// Server wipe confirmed and all local business data deleted.
+  success,
+
+  /// The PIN was wrong; nothing was deleted.
+  wrongPin,
+
+  /// The PIN screen is locked; nothing was deleted.
+  locked,
+
+  /// The device is offline; nothing was deleted.
+  offline,
+
+  /// The server wipe was not confirmed (call failed or the
+  /// response was malformed); nothing was deleted.
+  serverFailed,
+
+  /// The entered text is not a 4-8 digit PIN; nothing was deleted.
+  invalidPin,
+
+  /// No PIN is set on this device; nothing was deleted.
+  pinNotSet,
+}
+
+/// Result of one wipe attempt. For [WipeOutcome.wrongPin],
+/// [remainingAttempts] says how many tries are left before the
+/// lockout; for [WipeOutcome.locked], [retryAfterSeconds] says how
+/// long to wait. For [WipeOutcome.success], [serverDeleted] holds
+/// the server's per-table counts.
+class WipeResult {
+  const WipeResult({
+    required this.outcome,
+    this.remainingAttempts = 0,
+    this.retryAfterSeconds = 0,
+    this.serverDeleted = const ServerDeletedCounts(),
+  });
+
+  final WipeOutcome outcome;
+  final int remainingAttempts;
+  final int retryAfterSeconds;
+  final ServerDeletedCounts serverDeleted;
+
+  bool get succeeded => outcome == WipeOutcome.success;
+}
+
+/// Deletes every local business record plus the server copy, only
+/// after the PIN, the online check and the server confirmation have
+/// all passed. Injectable for tests: the PIN store, the Edge
+/// Function invoker, the online check, the preferences instance,
+/// the background-service stop, and the data directory.
+class DataWipe {
+  DataWipe({
+    required PinAuth pinAuth,
+    EdgeFunctionInvoker? invoke,
+    Future<bool> Function()? isOnline,
+    SharedPreferences? prefs,
+    Future<void> Function()? stopBackgroundService,
+    Future<Directory> Function()? dataDirectory,
+  })  : _pinAuth = pinAuth,
+        _invoke = invoke ?? invokeEdgeFunction,
+        _isOnline = isOnline ?? isDeviceOnline,
+        _prefs = prefs,
+        _stopBackgroundService =
+            stopBackgroundService ?? BackgroundService.stop,
+        _dataDirectory = dataDirectory ?? paradiseDataDirectory;
+
+  final PinAuth _pinAuth;
+  final EdgeFunctionInvoker _invoke;
+  final Future<bool> Function() _isOnline;
+  final SharedPreferences? _prefs;
+  final Future<void> Function() _stopBackgroundService;
+  final Future<Directory> Function() _dataDirectory;
+
+  SharedPreferences? _cachedPrefs;
+
+  /// Every SharedPreferences key holding business data. Deleted
+  /// only after the server wipe is confirmed. Kept preferences
+  /// ([keptPreferenceKeys]) are deliberately not in this list.
+  static const List<String> businessDataKeys = [
+    // Ledger (lib/accounting/ledger_store.dart).
+    LedgerStore.accountsKey,
+    LedgerStore.documentsKey,
+    LedgerStore.processedSmsKey,
+    LedgerStore.monitoredSendersKey,
+    LedgerStore.ignoredSendersKey,
+    LedgerStore.pendingReasonsKey,
+    LedgerStore.installMomentKey,
+    LedgerStore.pendingBalanceChecksKey,
+    // Phase 5 records (lib/phase5/phase5_store.dart).
+    Phase5Store.propertiesKey,
+    Phase5Store.peopleKey,
+    Phase5Store.dealsKey,
+    Phase5Store.obligationsKey,
+    Phase5Store.assetsKey,
+    Phase5Store.journalKey,
+    Phase5Store.trashKey,
+    Phase5Store.remindersKey,
+    // Sync queues.
+    PersistentOutbox.storageKey,
+    PhotoUploadQueue.storageKey,
+    // Discovered bank-account candidates (lib/sms/account_discovery.dart).
+    AccountDiscoveryStore.storeKey,
+    // Cached rates and rate history.
+    tgjuHistoryKey,
+    dollarRateKey,
+    goldRateKey,
+    // Due-alert notification record.
+    DueAlertService.storageKey,
+    // SMS sweep checkpoint: the scan state, not a preference. The
+    // next launch re-scans the whole inbox from scratch, which is
+    // only safe once this is gone.
+    SharedPreferencesSmsCheckpointStore.maxDateKey,
+    SharedPreferencesSmsCheckpointStore.processedCountKey,
+    // Device sync keys (lib/supabase/device_auth.dart): the wiped
+    // device must never authenticate as the old device again.
+    syncKeyHexKey,
+    syncKeyHexPrevKey,
+    syncKeyRegisteredKey,
+  ];
+
+  /// Preference keys that are NOT business data and are kept
+  /// through a wipe: the theme choice, the auto-start
+  /// confirmations, and the photo retention setting.
+  static const List<String> keptPreferenceKeys = [
+    'theme_mode',
+    'autostart_confirmed',
+    'windows_autostart',
+    'photo_retention_days',
+  ];
+
+  /// Length of the set PIN, in digits, or null when no PIN is set.
+  /// The confirmation page auto-submits when the typed PIN reaches
+  /// this length.
+  Future<int?> expectedPinLength() => _pinAuth.expectedPinLength;
+
+  Future<SharedPreferences> _store() async {
+    return _cachedPrefs ??= _prefs ?? await SharedPreferences.getInstance();
+  }
+
+  /// Counts the local business data, per category. Counts only —
+  /// no account or card numbers, no names, no amounts. A corrupt
+  /// list counts as 0 for its category instead of failing the
+  /// whole count: the warning sheet must still open.
+  Future<LocalDataCounts> countLocalData() async {
+    final prefs = await _store();
+    final backend = JsonStore(prefs: prefs);
+    final ledger = LedgerStore(backend: backend);
+    final phase5 = Phase5Store(backend);
+
+    Future<int> countList(
+      Future<List<Object>> Function() load,
+    ) async {
+      try {
+        return (await load()).length;
+      } catch (_) {
+        return 0;
+      }
+    }
+
+    Future<int> countStringList(String key) async {
+      try {
+        return (await backend.loadStringList(key)).length;
+      } catch (_) {
+        return 0;
+      }
+    }
+
+    // A stored JSON list under [key]: its length, or 0 when the
+    // key is missing or unreadable.
+    int countJsonList(String key) {
+      try {
+        final raw = prefs.getString(key);
+        if (raw == null || raw.isEmpty) return 0;
+        final decoded = jsonDecode(raw);
+        return decoded is List ? decoded.length : 0;
+      } catch (_) {
+        return 0;
+      }
+    }
+
+    // A stored JSON object under [key]: its entry count, or 0.
+    int countJsonMap(String key) {
+      try {
+        final raw = prefs.getString(key);
+        if (raw == null || raw.isEmpty) return 0;
+        final decoded = jsonDecode(raw);
+        return decoded is Map ? decoded.length : 0;
+      } catch (_) {
+        return 0;
+      }
+    }
+
+    final outbox = PersistentOutbox(prefs: prefs);
+    final photoQueue = PhotoUploadQueue(prefs: prefs);
+    final priceHistory = await loadPriceHistory(prefs: prefs);
+
+    var photoFiles = 0;
+    try {
+      // Synchronous listing on purpose: this runs inside
+      // [countLocalData], which the confirmation page awaits
+      // during its first pump — a real async directory stream
+      // must never be what the first frame waits on.
+      final dir = await _photosDirectory();
+      if (dir.existsSync()) {
+        photoFiles = dir.listSync().whereType<File>().length;
+      }
+    } catch (_) {
+      photoFiles = 0;
+    }
+
+    return LocalDataCounts(
+      bankAccounts: await countList(ledger.loadAccounts),
+      transactions: await countList(ledger.loadDocuments),
+      properties: await countList(phase5.loadProperties),
+      people: await countList(phase5.loadPeople),
+      deals: await countList(phase5.loadDeals),
+      obligations: await countList(phase5.loadObligations),
+      personalAssets: await countList(phase5.loadAssets),
+      journalEntries: await countList(phase5.loadJournal),
+      reminders: await countList(phase5.loadReminders),
+      trashRecords: await countList(phase5.loadTrash),
+      queuedOutboxEntries: outbox.pendingCount,
+      discoveredAccounts: countJsonList(AccountDiscoveryStore.storeKey),
+      pendingPhotoUploads: photoQueue.pendingCount,
+      photoFiles: photoFiles,
+      priceHistoryEntries: priceHistory.length,
+      processedSms: await countStringList(LedgerStore.processedSmsKey),
+      pendingReasons: await countStringList(LedgerStore.pendingReasonsKey),
+      pendingBalanceChecks:
+          await countStringList(LedgerStore.pendingBalanceChecksKey),
+      dueAlerts: countJsonMap(DueAlertService.storageKey),
+    );
+  }
+
+  /// Runs the wipe in the safe order: PIN, online, server confirm,
+  /// then local delete. Any failure before the local delete aborts
+  /// with NOTHING deleted. The PIN itself is never logged or kept.
+  Future<WipeResult> wipeAll({required String pin}) async {
+    // (a) PIN first: a wrong or locked PIN deletes nothing.
+    final check = await _pinAuth.verify(pin);
+    switch (check.result) {
+      case PinVerifyResult.ok:
+        break;
+      case PinVerifyResult.wrong:
+        return WipeResult(
+          outcome: WipeOutcome.wrongPin,
+          remainingAttempts: check.remainingAttempts,
+        );
+      case PinVerifyResult.locked:
+        return WipeResult(
+          outcome: WipeOutcome.locked,
+          retryAfterSeconds: check.retryAfterSeconds,
+        );
+      case PinVerifyResult.invalidFormat:
+        return const WipeResult(outcome: WipeOutcome.invalidPin);
+      case PinVerifyResult.notSet:
+        return const WipeResult(outcome: WipeOutcome.pinNotSet);
+    }
+
+    // (b) Offline aborts: no silent local-only wipe. The owner
+    // must be online so the server copy is deleted too.
+    final online = await _isOnline();
+    if (!online) {
+      return const WipeResult(outcome: WipeOutcome.offline);
+    }
+
+    // (c) Server wipe first. A throw or a malformed response means
+    // "not confirmed": delete nothing locally.
+    late final Map<String, dynamic> response;
+    try {
+      response = await _invoke('wipe-data', const <String, dynamic>{});
+    } catch (_) {
+      return const WipeResult(outcome: WipeOutcome.serverFailed);
+    }
+    final deletedJson = response['deleted'];
+    if (deletedJson is! Map<String, dynamic>) {
+      return const WipeResult(outcome: WipeOutcome.serverFailed);
+    }
+    final serverDeleted = ServerDeletedCounts.fromJson(deletedJson);
+
+    // (d) Only now delete locally. The foreground service stops
+    // first so no SMS is applied while the stores are emptied.
+    try {
+      await _stopBackgroundService();
+    } catch (_) {
+      // A service that cannot stop must not block the wipe.
+    }
+    final prefs = await _store();
+    for (final key in businessDataKeys) {
+      try {
+        await prefs.remove(key);
+      } catch (_) {
+        // One failed key must not stop the rest of the wipe.
+      }
+    }
+    // The PIN record itself: the next launch is a fresh setup
+    // that asks for a new PIN.
+    try {
+      await _pinAuth.clear();
+    } catch (_) {
+      try {
+        await prefs.remove(pinRecordKey);
+      } catch (_) {
+        // The record is already gone from the key list above in
+        // the normal path; this is only a fallback.
+      }
+    }
+    await _deletePhotoFiles();
+
+    return WipeResult(
+      outcome: WipeOutcome.success,
+      serverDeleted: serverDeleted,
+    );
+  }
+
+  /// The on-disk property photos live in `paradise_photos` under
+  /// the app data directory (see lib/pages/properties_page.dart).
+  /// The whole folder goes, plus the planned local database file,
+  /// so no business file survives the wipe on disk.
+  Future<Directory> _photosDirectory() async {
+    final dir = await _dataDirectory();
+    return Directory('${dir.path}/paradise_photos');
+  }
+
+  Future<void> _deletePhotoFiles() async {
+    try {
+      // Synchronous calls on purpose: this runs at the end of a
+      // wipe the confirmation page awaits, and sync calls never
+      // depend on the event loop.
+      final dir = await _dataDirectory();
+      final photos = Directory('${dir.path}/paradise_photos');
+      if (photos.existsSync()) {
+        photos.deleteSync(recursive: true);
+      }
+      final localDb = File('${dir.path}/paradise_local.json');
+      if (localDb.existsSync()) {
+        localDb.deleteSync();
+      }
+    } catch (_) {
+      // On-disk cleanup is best-effort: the records themselves
+      // are already gone, so a leftover file cannot resurrect
+      // them, and it must not fail the wipe.
+    }
+  }
+}
