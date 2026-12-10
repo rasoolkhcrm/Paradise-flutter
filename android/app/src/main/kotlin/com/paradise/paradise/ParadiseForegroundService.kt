@@ -1,11 +1,19 @@
-// Paradise foreground service — Android side (R-020, D-021).
+// Paradise foreground service — Android side (R-020, D-021, R-244).
 //
 // The app must always run in the background so the SMS listener
 // keeps working. A foreground service with a persistent notification
-// ("Paradise is running") keeps Android from killing the app
-// process. The service is started from Dart (BackgroundService)
-// only after the permission gate passes, and restarted after a
-// reboot by ParadiseBootReceiver.
+// keeps Android from killing the app process. The service is
+// started from Dart (BackgroundService) only after the permission
+// gate passes, and restarted after a reboot by ParadiseBootReceiver.
+//
+// The persistent notification's text is LIVE (R-244): Dart
+// rebuilds it from the real state — Supabase connected or not,
+// and how many new bank SMS transactions have no reason assigned
+// yet — and pushes it through updateNotification(). Tapping it
+// opens the Bank SMS review page, never the home tab. The text is
+// stored in SharedPreferences so a service restart (START_STICKY,
+// reboot) restores the last text instead of a stale default; the
+// default before any update is the honest offline line.
 //
 // What this service does NOT do: it keeps the app process alive so
 // the existing in-app SMS listener keeps running. SMS received
@@ -28,8 +36,10 @@
 
 package com.paradise.paradise
 
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -60,6 +70,104 @@ class ParadiseForegroundService : Service() {
         @Volatile
         var isRunning = false
             private set
+
+        /** Intent extra carrying the deep-link target (R-244). */
+        const val EXTRA_OPEN_TARGET = "paradise_open_target"
+
+        /** Deep-link target: open the Bank SMS review page. */
+        const val TARGET_BANK_SMS = "bank_sms"
+
+        /** Stored persistent-notification text (R-244): the last
+         * text Dart pushed, so a service restart restores it. */
+        private const val PREFS_NAME = "paradise_service_notification"
+        private const val PREF_TITLE = "title"
+        private const val PREF_BODY = "body"
+
+        /** Default text before any Dart update: the honest offline
+         * line. The old "running" text is gone by owner order
+         * (R-244) and must never come back. */
+        const val DEFAULT_TITLE = "پارادایس"
+        const val DEFAULT_BODY = "آفلاین — به‌محض اتصال همگام می‌شود"
+
+        /** The live service instance, so updateNotification can
+         * re-post through startForeground. Null when stopped. */
+        @Volatile
+        private var instance: ParadiseForegroundService? = null
+
+        /** Tap target for the persistent notification and for
+         * transaction alerts (R-244): opens MainActivity with
+         * the Bank SMS review target. FLAG_IMMUTABLE: the intent
+         * carries no mutable extras. */
+        fun contentIntent(context: Context): PendingIntent {
+            val intent = Intent(context, MainActivity::class.java).apply {
+                action = "com.paradise.paradise.OPEN_BANK_SMS"
+                putExtra(EXTRA_OPEN_TARGET, TARGET_BANK_SMS)
+            }
+            return PendingIntent.getActivity(
+                context,
+                0,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+        }
+
+        /** The persistent notification for [title] and [body],
+         * ongoing so the owner cannot swipe it away. */
+        fun buildServiceNotification(
+            context: Context,
+            title: String,
+            body: String
+        ): Notification {
+            return NotificationCompat.Builder(context, CHANNEL_ID_BACKGROUND)
+                .setContentTitle(title)
+                .setContentText(body)
+                .setSmallIcon(smallIcon(context))
+                .setContentIntent(contentIntent(context))
+                .setOngoing(true)
+                .build()
+        }
+
+        /** The last stored persistent-notification text, or the
+         * honest offline default when nothing was stored yet. */
+        fun storedText(context: Context): Pair<String, String> {
+            val prefs = context.getSharedPreferences(
+                PREFS_NAME,
+                Context.MODE_PRIVATE
+            )
+            val title = prefs.getString(PREF_TITLE, DEFAULT_TITLE)
+                ?: DEFAULT_TITLE
+            val body = prefs.getString(PREF_BODY, DEFAULT_BODY)
+                ?: DEFAULT_BODY
+            return title to body
+        }
+
+        /** Replaces the persistent notification's text (R-244).
+         * Stores it first, then re-posts it: through the live
+         * service when it exists, otherwise straight through the
+         * notification manager. Never throws. */
+        fun updateNotification(context: Context, title: String, body: String) {
+            try {
+                context.getSharedPreferences(
+                    PREFS_NAME,
+                    Context.MODE_PRIVATE
+                ).edit()
+                    .putString(PREF_TITLE, title)
+                    .putString(PREF_BODY, body)
+                    .apply()
+                val notification = buildServiceNotification(context, title, body)
+                val live = instance
+                if (live != null) {
+                    live.startForeground(NOTIFICATION_ID_SERVICE, notification)
+                } else {
+                    val manager = context.getSystemService(
+                        Context.NOTIFICATION_SERVICE
+                    ) as? NotificationManager ?: return
+                    manager.notify(NOTIFICATION_ID_SERVICE, notification)
+                }
+            } catch (_: Exception) {
+                // Best-effort: the notification keeps its old text.
+            }
+        }
 
         /** Starts the service. Safe to call repeatedly: an already
          * running service just receives another start command. */
@@ -160,6 +268,10 @@ class ParadiseForegroundService : Service() {
                     .setContentTitle(title)
                     .setContentText(body)
                     .setSmallIcon(smallIcon(context))
+                    // Tapping an alert opens the Bank SMS review
+                    // page (R-244), the same target as the
+                    // persistent notification.
+                    .setContentIntent(contentIntent(context))
                     .setAutoCancel(true)
                     .build()
                 val manager =
@@ -183,6 +295,7 @@ class ParadiseForegroundService : Service() {
     override fun onCreate() {
         super.onCreate()
         isRunning = true
+        instance = this
         createChannels(this)
     }
 
@@ -195,12 +308,11 @@ class ParadiseForegroundService : Service() {
         // swipe it away and Android cannot kill the service silently.
         // The type (dataSync) is declared on the service in the
         // manifest; the two-argument startForeground uses it.
-        val notification = NotificationCompat.Builder(this, CHANNEL_ID_BACKGROUND)
-            .setContentTitle("پارادایس")
-            .setContentText("پارادایس در حال اجراست — پیامک‌های بانکی بررسی می‌شوند")
-            .setSmallIcon(smallIcon(this))
-            .setOngoing(true)
-            .build()
+        // The text is the last one Dart pushed (or the honest
+        // offline default before any update) — the old "running"
+        // text is gone by owner order (R-244).
+        val (title, body) = storedText(this)
+        val notification = buildServiceNotification(this, title, body)
         startForeground(NOTIFICATION_ID_SERVICE, notification)
         // A bank SMS arrived while the UI engine was dead: run the
         // background Flutter engine once (BackgroundSmsEngine).
@@ -215,6 +327,9 @@ class ParadiseForegroundService : Service() {
 
     override fun onDestroy() {
         isRunning = false
+        if (instance === this) {
+            instance = null
+        }
         super.onDestroy()
     }
 
