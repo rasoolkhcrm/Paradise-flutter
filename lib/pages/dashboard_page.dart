@@ -329,7 +329,31 @@ class _DashboardPageState extends State<DashboardPage> {
             ),
           ),
           const SizedBox(height: ParadiseSpacing.cardGap),
-          // Quick-access actions (old R-174): new deal, new file,
+          // Needs-action comes BEFORE quick actions (old R-174):
+          // what needs the owner's attention outranks shortcuts.
+          if (needsAction.isNotEmpty) ...[
+            const ParadiseSectionHeader(title: 'نیاز به اقدام'),
+            const SizedBox(height: ParadiseSpacing.sm),
+            ParadiseCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (final item in needsAction)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 2),
+                      child: _needsActionRow(item),
+                    ),
+                  const SizedBox(height: ParadiseSpacing.sm),
+                  ParadiseTextButton(
+                    label: 'مشاهدهٔ تعهدات',
+                    onPressed: () => widget.onOpenTab(3),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: ParadiseSpacing.cardGap),
+          ],
+          // Quick-access actions: new deal, new file,
           // scan SMS. New deal opens the Deals page; new file opens
           // the Properties tab; scanning SMS opens the Bank Accounts
           // page, which re-scans the inbox on open.
@@ -370,28 +394,6 @@ class _DashboardPageState extends State<DashboardPage> {
             ),
           ),
           const SizedBox(height: ParadiseSpacing.cardGap),
-          if (needsAction.isNotEmpty) ...[
-            const ParadiseSectionHeader(title: 'نیاز به اقدام'),
-            const SizedBox(height: ParadiseSpacing.sm),
-            ParadiseCard(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  for (final item in needsAction)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 2),
-                      child: _needsActionRow(item),
-                    ),
-                  const SizedBox(height: ParadiseSpacing.sm),
-                  ParadiseTextButton(
-                    label: 'مشاهدهٔ تعهدات',
-                    onPressed: () => widget.onOpenTab(3),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: ParadiseSpacing.cardGap),
-          ],
           const ParadiseSectionHeader(title: 'حساب‌های بانکی'),
           const SizedBox(height: ParadiseSpacing.sm),
           if (_accounts.isEmpty)
