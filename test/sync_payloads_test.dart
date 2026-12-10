@@ -62,9 +62,17 @@ void main() {
       // Rial is sent as-is: 21,775,398 Rial keeps its remainder.
       expect(payload['balance_rial'], 21775398);
       // Exactly the keys the function allows — no more, no fewer.
+      // holder_name rides along (old R-072); the server's
+      // sync-ingest v5 accepts it.
       expect(
         payload.keys.toSet(),
-        {'id', 'bank_name', 'account_number_last4', 'balance_rial'},
+        {
+          'id',
+          'bank_name',
+          'account_number_last4',
+          'balance_rial',
+          'holder_name',
+        },
       );
     });
 
