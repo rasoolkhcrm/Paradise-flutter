@@ -1,5 +1,5 @@
 // PIN lock screen — the gate between the permission gate and the
-// app (R-014, D-022).
+// app (R-014, D-022, R-252).
 //
 // Placement in the flow (lib/main.dart):
 //   PermissionGate -> PinLock -> SupabaseBootstrap -> BankAccountsPage
@@ -17,6 +17,31 @@
 // unlock, the PIN screen shows again. A short switch away (checking
 // a message and coming back) does not re-lock.
 //
+// Auto-submit (R-252): there is no confirm button. The moment the
+// last digit is typed the PIN is checked: the expected length is
+// stored with the PIN record (see PinAuth.expectedPinLength), so a
+// complete entry submits at once. Records written before the
+// length was stored fall back to submitting one second after the
+// last keystroke, and a successful unlock migrates the record.
+// The setup screen auto-submits the same way, when the
+// confirmation matches the first entry in length.
+//
+// Keypad (R-252): the on-screen keypad is a telephone dialer and
+// is NEVER mirrored: its rows always read 1-2-3, 4-5-6, 7-8-9,
+// 0 left-to-right, like the phone's own lock screen, even though
+// the rest of the app is RTL. The keys are 76 dp with 28 dp
+// digits. The digits are still shown as Persian digits.
+//
+// Fingerprint (R-252): when the device has biometrics enrolled,
+// a fingerprint button sits under the keypad. A successful
+// biometric unlock opens the app exactly like a correct PIN —
+// including starting the background service — but only when a
+// device sync key is already stored from an earlier PIN unlock,
+// so biometrics can never skip device registration. Without a
+// stored key the owner must enter the PIN once first. The PIN
+// keypad is always the fallback; a failed biometric just shows
+// an error and leaves the keypad usable.
+//
 // The PIN itself is never shown on screen: the fields obscure it,
 // and the widget never logs it. A wrong PIN shows how many tries
 // are left; the 5th wrong attempt locks the screen and a countdown
@@ -27,6 +52,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'package:paradise/auth/biometric_auth.dart';
 import 'package:paradise/auth/pin_auth.dart';
 import 'package:paradise/auth/pin_store.dart';
 import 'package:paradise/background/background_service.dart';
@@ -58,6 +84,7 @@ class PinLock extends StatefulWidget {
     super.key,
     required this.child,
     this.auth,
+    this.biometrics,
     this.lockTimeout = defaultPinLockTimeout,
     this.now,
     this.onUnlocked,
@@ -69,6 +96,11 @@ class PinLock extends StatefulWidget {
   /// PIN logic. Defaults to the SharedPreferences-backed store.
   /// Injectable so tests can use a fast in-memory store.
   final PinAuth? auth;
+
+  /// Biometric authentication. Defaults to the real
+  /// [LocalAuthBiometricAuth]; injectable so tests can fake the
+  /// sensor. Null means "use the real one".
+  final BiometricAuth? biometrics;
 
   /// Idle time after which a resume from the background re-locks.
   final Duration lockTimeout;
@@ -106,6 +138,26 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
   Timer? _lockoutTimer;
   bool _busy = false;
 
+  /// Expected PIN length, from the stored record. Null when no PIN
+  /// is set yet, or when the record predates the length field —
+  /// then auto-submit falls back to a short pause after the last
+  /// keystroke (see _maybeAutoSubmit).
+  int? _expectedPinLength;
+
+  /// Debounce for the legacy auto-submit fallback (unknown PIN
+  /// length): fires one second after the last keystroke.
+  Timer? _autoSubmitTimer;
+
+  /// Whether this device offers biometric unlock. Null while the
+  /// check is still running; false on devices without biometrics.
+  bool? _biometricsAvailable;
+
+  /// A biometric prompt is showing right now.
+  bool _biometricBusy = false;
+
+  BiometricAuth get _biometrics =>
+      widget.biometrics ?? LocalAuthBiometricAuth();
+
   /// Which field the on-screen keypad types into during setup:
   /// the last field the owner edited. The lock screen has one
   /// field, so the keypad always targets it there.
@@ -126,11 +178,17 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
       isSet = false;
     }
     int retryAfter = 0;
+    int? expectedLength;
     if (isSet) {
       try {
         retryAfter = await _auth.remainingLockoutSeconds();
       } catch (_) {
         retryAfter = 0;
+      }
+      try {
+        expectedLength = await _auth.expectedPinLength;
+      } catch (_) {
+        expectedLength = null;
       }
     }
     if (!mounted) {
@@ -139,16 +197,37 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
     setState(() {
       _phase = isSet ? _PinPhase.locked : _PinPhase.setup;
       _retryAfterSeconds = retryAfter;
+      _expectedPinLength = expectedLength;
     });
     if (retryAfter > 0) {
       _startLockoutCountdown();
     }
+    if (isSet) {
+      _checkBiometrics();
+    }
+  }
+
+  /// Asks the OS whether biometric unlock is available. Never
+  /// throws and never blocks the PIN screen: on any failure the
+  /// answer is simply "no biometrics", and the keypad stays.
+  Future<void> _checkBiometrics() async {
+    bool available = false;
+    try {
+      available = await _biometrics.isAvailable;
+    } catch (_) {
+      available = false;
+    }
+    if (!mounted) {
+      return;
+    }
+    setState(() => _biometricsAvailable = available);
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _lockoutTimer?.cancel();
+    _autoSubmitTimer?.cancel();
     _pinController.dispose();
     _confirmController.dispose();
     super.dispose();
@@ -173,6 +252,7 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
   /// after a PIN unlock this launch, and stopping it would lose
   /// the SMS listener the owner already unlocked for.
   Future<void> _relock() async {
+    _autoSubmitTimer?.cancel();
     _pinController.clear();
     _confirmController.clear();
     int retryAfter = 0;
@@ -265,6 +345,7 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
     if (_busy) {
       return;
     }
+    _autoSubmitTimer?.cancel();
     setState(() {
       _busy = true;
       _error = null;
@@ -293,6 +374,10 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
           _error = 'رمز باید ۴ تا ۸ رقم باشد.';
         });
       case PinSetupResult.mismatch:
+        // A fresh attempt: clear both fields so the owner starts
+        // clean instead of editing a wrong confirmation.
+        _pinController.clear();
+        _confirmController.clear();
         setState(() {
           _error = 'دو رمز واردشده یکی نیست؛ دوباره وارد کنید.';
         });
@@ -312,6 +397,7 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
     if (_busy || _retryAfterSeconds > 0) {
       return;
     }
+    _autoSubmitTimer?.cancel();
     setState(() {
       _busy = true;
       _error = null;
@@ -325,15 +411,24 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
       case PinVerifyResult.ok:
         final pin = _pinController.text;
         _pinController.clear();
+        // A successful unlock migrates a legacy record: the
+        // length is now known, so the next unlock auto-submits
+        // on the last digit.
+        _expectedPinLength = await _auth.expectedPinLength;
         // Fire-and-forget, as above: unlock never waits on it.
         _storeDeviceKey(pin);
         await _unlock();
       case PinVerifyResult.wrong:
+        // Clear the field: with auto-submit, a wrong entry is a
+        // finished attempt, and the owner starts the next one
+        // clean instead of appending to a wrong PIN.
+        _pinController.clear();
         setState(() {
           _error =
               'رمز اشتباه است. ${toFaDigits('${check.remainingAttempts}')} تلاش باقی مانده است.';
         });
       case PinVerifyResult.locked:
+        _pinController.clear();
         setState(() {
           _retryAfterSeconds = check.retryAfterSeconds;
           _error =
@@ -352,6 +447,105 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
     }
   }
 
+  /// Auto-submit: called after every keystroke (keypad or system
+  /// keyboard). There is no confirm button anymore — the PIN is
+  /// checked the moment the entry is complete.
+  ///
+  /// Locked screen: when the expected length is known, the check
+  /// fires the moment the typed PIN reaches it. When it is
+  /// unknown (a record written before the length was stored), the
+  /// check fires one second after the last keystroke, once at
+  /// least 4 digits are typed — a pause that long means the owner
+  /// stopped typing. A successful unlock migrates the record, so
+  /// the fallback only ever applies once.
+  ///
+  /// Setup screen: the check fires when the confirmation reaches
+  /// the same length as the first entry (and at least 4 digits).
+  void _maybeAutoSubmit() {
+    if (_busy || _retryAfterSeconds > 0) {
+      return;
+    }
+    if (_phase == _PinPhase.locked) {
+      final text = _pinController.text;
+      if (text.isEmpty) {
+        return;
+      }
+      final expected = _expectedPinLength;
+      if (expected != null) {
+        if (text.length == expected) {
+          _submitUnlock();
+        }
+        return;
+      }
+      if (text.length < pinMinLength) {
+        return;
+      }
+      _autoSubmitTimer?.cancel();
+      _autoSubmitTimer = Timer(
+        const Duration(seconds: 1),
+        () {
+          if (mounted && _phase == _PinPhase.locked) {
+            _submitUnlock();
+          }
+        },
+      );
+      return;
+    }
+    if (_phase == _PinPhase.setup) {
+      if (_pinController.text.length >= pinMinLength &&
+          _confirmController.text.length == _pinController.text.length) {
+        _submitSetup();
+      }
+    }
+  }
+
+  /// Fingerprint unlock (locked screen only). A success opens the
+  /// app exactly like a correct PIN — but only when a device sync
+  /// key is already stored from an earlier PIN unlock. The key is
+  /// what the server registration uses, so without one the owner
+  /// must enter the PIN once first; biometrics can never skip
+  /// device registration. A failure just shows an error and leaves
+  /// the PIN keypad usable.
+  Future<void> _tryBiometric() async {
+    if (_busy || _biometricBusy || _retryAfterSeconds > 0) {
+      return;
+    }
+    setState(() => _biometricBusy = true);
+    bool ok = false;
+    try {
+      ok = await _biometrics.authenticate();
+    } catch (_) {
+      ok = false;
+    }
+    if (!mounted) {
+      return;
+    }
+    setState(() => _biometricBusy = false);
+    if (!ok) {
+      setState(() {
+        _error = 'اثر انگشت شناسایی نشد؛ رمز را وارد کنید.';
+      });
+      return;
+    }
+    String? storedKey;
+    try {
+      storedKey = await DeviceAuth().loadKeyHex();
+    } catch (_) {
+      storedKey = null;
+    }
+    if (storedKey == null) {
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _error =
+            'برای فعال‌سازی اثر انگشت، اول یک بار با رمز وارد شوید.';
+      });
+      return;
+    }
+    await _unlock();
+  }
+
   /// The on-screen keypad types into the field the owner last
   /// edited (setup has two fields; the lock screen has one).
   TextEditingController get _keypadController =>
@@ -360,6 +554,9 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
           : _pinController;
 
   void _appendKeypadDigit(String digit) {
+    if (_busy || _retryAfterSeconds > 0) {
+      return;
+    }
     final controller = _keypadController;
     if (controller.text.length >= pinMaxLength) {
       return;
@@ -368,6 +565,13 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
     controller.selection = TextSelection.collapsed(
       offset: controller.text.length,
     );
+    // A fresh keystroke clears the previous error at once, and a
+    // complete entry submits by itself — there is no confirm
+    // button anymore.
+    if (_error != null) {
+      setState(() => _error = null);
+    }
+    _maybeAutoSubmit();
   }
 
   void _backspaceKeypad() {
@@ -375,6 +579,7 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
     if (controller.text.isEmpty) {
       return;
     }
+    _autoSubmitTimer?.cancel();
     controller.text = controller.text.substring(
       0,
       controller.text.length - 1,
@@ -389,10 +594,10 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
     switch (_phase) {
       case _PinPhase.checking:
         // Skeleton mirroring the PIN layout (brand mark, title
-        // line, two field lines, button) instead of a bare
+        // line, two field lines, keypad) instead of a bare
         // spinner on a blank screen.
         return Scaffold(
-          body: SafeArea(
+          body: ParadiseSafePage(
             child: SingleChildScrollView(
               child: Center(
                 child: ConstrainedBox(
@@ -444,8 +649,6 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
               onSubmitted: (_) => _submitSetup(),
             ),
           ],
-          buttonLabel: 'ذخیره رمز',
-          onPressed: _submitSetup,
         );
       case _PinPhase.locked:
         return _buildPinScaffold(
@@ -461,8 +664,6 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
               onSubmitted: (_) => _submitUnlock(),
             ),
           ],
-          buttonLabel: 'باز کردن',
-          onPressed: _submitUnlock,
         );
       case _PinPhase.unlocked:
         return widget.child;
@@ -496,6 +697,9 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
         if (_error != null) {
           setState(() => _error = null);
         }
+        // A complete entry submits by itself — there is no
+        // confirm button anymore.
+        _maybeAutoSubmit();
       },
       onSubmitted: onSubmitted,
       semanticLabel: label,
@@ -506,129 +710,155 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
     required String title,
     required String intro,
     required List<Widget> fields,
-    required String buttonLabel,
-    required VoidCallback onPressed,
   }) {
     final palette = context.paradisePalette;
-    // The primary button is pinned at the bottom, always visible
-    // and thumb-reachable; the header, fields and keypad scroll
-    // above it, so nothing clips on a short phone.
+    // There is no confirm button anymore (R-252): a complete PIN
+    // submits by itself. The header, fields, keypad and the
+    // fingerprint button scroll together, so nothing clips on a
+    // short phone.
     final lockedOut = _phase == _PinPhase.locked && _retryAfterSeconds > 0;
+    final showFingerprint =
+        _phase == _PinPhase.locked &&
+        !lockedOut &&
+        _biometricsAvailable == true;
     return Scaffold(
-      body: SafeArea(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Expanded(
-              child: SingleChildScrollView(
-                child: Center(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 560),
-                    child: Padding(
-                      padding: const EdgeInsets.all(
-                        ParadiseSpacing.pagePadding,
+      body: ParadiseSafePage(
+        child: SingleChildScrollView(
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 560),
+              child: Padding(
+                padding: const EdgeInsets.all(
+                  ParadiseSpacing.pagePadding,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const SizedBox(height: ParadiseSpacing.lg),
+                    ParadiseStaggeredEntrance(
+                      index: 0,
+                      child: Center(
+                        child: Container(
+                          width: ParadiseSpacing.xxl * 2,
+                          height: ParadiseSpacing.xxl * 2,
+                          decoration: const BoxDecoration(
+                            color: ParadiseColors.brandGold,
+                            shape: BoxShape.circle,
+                          ),
+                          alignment: Alignment.center,
+                          child: const Icon(
+                            Icons.lock_outline,
+                            size: ParadiseIconSizes.xl,
+                            color: ParadiseColors.brandDeep,
+                          ),
+                        ),
                       ),
+                    ),
+                    const SizedBox(height: ParadiseSpacing.lg),
+                    ParadiseStaggeredEntrance(
+                      index: 1,
+                      child: Text(
+                        title,
+                        style: ParadiseTypography.title(palette),
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
+                    const SizedBox(height: ParadiseSpacing.sm),
+                    ParadiseStaggeredEntrance(
+                      index: 2,
+                      child: Text(
+                        intro,
+                        style: ParadiseTypography.body(palette),
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
+                    const SizedBox(height: ParadiseSpacing.xl),
+                    ParadiseStaggeredEntrance(
+                      index: 3,
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          const SizedBox(height: ParadiseSpacing.lg),
-                          ParadiseStaggeredEntrance(
-                            index: 0,
-                            child: Center(
-                              child: Container(
-                                width: ParadiseSpacing.xxl * 2,
-                                height: ParadiseSpacing.xxl * 2,
-                                decoration: const BoxDecoration(
-                                  color: ParadiseColors.brandGold,
-                                  shape: BoxShape.circle,
-                                ),
-                                alignment: Alignment.center,
-                                child: const Icon(
-                                  Icons.lock_outline,
-                                  size: ParadiseIconSizes.xl,
-                                  color: ParadiseColors.brandDeep,
-                                ),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: ParadiseSpacing.lg),
-                          ParadiseStaggeredEntrance(
-                            index: 1,
-                            child: Text(
-                              title,
-                              style: ParadiseTypography.title(palette),
-                              textAlign: TextAlign.center,
-                            ),
-                          ),
-                          const SizedBox(height: ParadiseSpacing.sm),
-                          ParadiseStaggeredEntrance(
-                            index: 2,
-                            child: Text(
-                              intro,
-                              style: ParadiseTypography.body(palette),
-                              textAlign: TextAlign.center,
-                            ),
-                          ),
-                          const SizedBox(height: ParadiseSpacing.xl),
-                          ParadiseStaggeredEntrance(
-                            index: 3,
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: fields,
-                            ),
-                          ),
-                          if (lockedOut) ...[
-                            const SizedBox(height: ParadiseSpacing.lg),
-                            Center(
-                              child: ParadiseTag(
-                                label:
-                                    'قفل تا ${toFaDigits('$_retryAfterSeconds')} ثانیه دیگر',
-                                role: ParadiseTagRole.warning,
-                                icon: Icons.lock_clock_outlined,
-                              ),
-                            ),
-                          ] else ...[
-                            const SizedBox(height: ParadiseSpacing.lg),
-                            ParadiseStaggeredEntrance(
-                              index: 4,
-                              child: _keypad(),
-                            ),
-                          ],
-                          const SizedBox(height: ParadiseSpacing.lg),
-                        ],
+                        children: fields,
                       ),
                     ),
-                  ),
+                    if (lockedOut) ...[
+                      const SizedBox(height: ParadiseSpacing.lg),
+                      Center(
+                        child: ParadiseTag(
+                          label:
+                              'قفل تا ${toFaDigits('$_retryAfterSeconds')} ثانیه دیگر',
+                          role: ParadiseTagRole.warning,
+                          icon: Icons.lock_clock_outlined,
+                        ),
+                      ),
+                    ] else ...[
+                      const SizedBox(height: ParadiseSpacing.lg),
+                      ParadiseStaggeredEntrance(
+                        index: 4,
+                        child: _keypad(),
+                      ),
+                      if (showFingerprint) ...[
+                        const SizedBox(height: ParadiseSpacing.xl),
+                        ParadiseStaggeredEntrance(
+                          index: 5,
+                          child: _fingerprintButton(),
+                        ),
+                      ],
+                    ],
+                    const SizedBox(height: ParadiseSpacing.lg),
+                  ],
                 ),
               ),
             ),
-            Padding(
-              padding: const EdgeInsetsDirectional.only(
-                start: ParadiseSpacing.pagePadding,
-                end: ParadiseSpacing.pagePadding,
-                bottom: ParadiseSpacing.lg,
-              ),
-              child: Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 560),
-                  child: ParadiseStaggeredEntrance(
-                    index: 5,
-                    child: ParadiseButton(
-                      label: buttonLabel,
-                      loading: _busy,
-                      fullWidth: true,
-                      // While locked, the button stays disabled
-                      // until the countdown ends; while busy it
-                      // never fires twice.
-                      onPressed: _busy || lockedOut ? null : onPressed,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ],
+          ),
         ),
       ),
+    );
+  }
+
+  /// Fingerprint unlock button, shown under the keypad when the
+  /// device has biometrics enrolled. A failed attempt just shows
+  /// an error; the PIN keypad stays usable.
+  Widget _fingerprintButton() {
+    final palette = context.paradisePalette;
+    return Column(
+      children: [
+        ParadisePressScale(
+          onTap: _biometricBusy ? null : _tryBiometric,
+          child: Container(
+            width: ParadiseKeypad.keySize,
+            height: ParadiseKeypad.keySize,
+            decoration: BoxDecoration(
+              color: ParadiseColors.brandGold,
+              shape: BoxShape.circle,
+            ),
+            alignment: Alignment.center,
+            child: _biometricBusy
+                ? SizedBox(
+                    width: ParadiseIconSizes.lg,
+                    height: ParadiseIconSizes.lg,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: ParadiseColors.brandDeep,
+                    ),
+                  )
+                : Semantics(
+                    button: true,
+                    label: 'ورود با اثر انگشت',
+                    child: const Icon(
+                      Icons.fingerprint,
+                      size: ParadiseIconSizes.xl,
+                      color: ParadiseColors.brandDeep,
+                    ),
+                  ),
+          ),
+        ),
+        const SizedBox(height: ParadiseSpacing.sm),
+        Text(
+          'ورود با اثر انگشت',
+          style: ParadiseTypography.label(palette),
+          textAlign: TextAlign.center,
+        ),
+      ],
     );
   }
 
@@ -636,14 +866,22 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
   /// feedback, so the PIN can be entered without the system
   /// keyboard. It types into the same controllers as the fields,
   /// so typing and tapping stay in sync.
+  ///
+  /// The rows are wrapped in a left-to-right [Directionality]:
+  /// a telephone dialer is never mirrored. In the RTL app a plain
+  /// [Row] would lay the keys out right-to-left (3-2-1 on the top
+  /// row, which is exactly what the owner reported as reversed);
+  /// the dialer always reads 1-2-3, 4-5-6, 7-8-9, 0, like the
+  /// phone's own lock screen. The digits themselves are still
+  /// shown as Persian digits.
   Widget _keypad() {
     final palette = context.paradisePalette;
     Widget key(String digit) {
       return ParadisePressScale(
         onTap: () => _appendKeypadDigit(digit),
         child: Container(
-          width: ParadiseSpacing.xxl * 2,
-          height: ParadiseSpacing.xxl * 2,
+          width: ParadiseKeypad.keySize,
+          height: ParadiseKeypad.keySize,
           decoration: BoxDecoration(
             color: palette.surface2,
             shape: BoxShape.circle,
@@ -651,7 +889,7 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
           alignment: Alignment.center,
           child: Text(
             toFaDigits(digit),
-            style: ParadiseTypography.title(palette),
+            style: ParadiseTypography.display(palette),
             textAlign: TextAlign.center,
           ),
         ),
@@ -662,8 +900,8 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
       return ParadisePressScale(
         onTap: _backspaceKeypad,
         child: Container(
-          width: ParadiseSpacing.xxl * 2,
-          height: ParadiseSpacing.xxl * 2,
+          width: ParadiseKeypad.keySize,
+          height: ParadiseKeypad.keySize,
           decoration: BoxDecoration(
             color: palette.surface2,
             shape: BoxShape.circle,
@@ -684,57 +922,37 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
 
     Widget spacerKey() {
       return const SizedBox(
-        width: ParadiseSpacing.xxl * 2,
-        height: ParadiseSpacing.xxl * 2,
+        width: ParadiseKeypad.keySize,
+        height: ParadiseKeypad.keySize,
       );
     }
 
-    return Column(
-      children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            key('1'),
-            const SizedBox(width: ParadiseSpacing.md),
-            key('2'),
-            const SizedBox(width: ParadiseSpacing.md),
-            key('3'),
-          ],
-        ),
-        const SizedBox(height: ParadiseSpacing.md),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            key('4'),
-            const SizedBox(width: ParadiseSpacing.md),
-            key('5'),
-            const SizedBox(width: ParadiseSpacing.md),
-            key('6'),
-          ],
-        ),
-        const SizedBox(height: ParadiseSpacing.md),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            key('7'),
-            const SizedBox(width: ParadiseSpacing.md),
-            key('8'),
-            const SizedBox(width: ParadiseSpacing.md),
-            key('9'),
-          ],
-        ),
-        const SizedBox(height: ParadiseSpacing.md),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            spacerKey(),
-            const SizedBox(width: ParadiseSpacing.md),
-            key('0'),
-            const SizedBox(width: ParadiseSpacing.md),
-            backspaceKey(),
-          ],
-        ),
-      ],
+    Widget row(List<Widget> keys) {
+      return Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          keys[0],
+          const SizedBox(width: ParadiseKeypad.keyGap),
+          keys[1],
+          const SizedBox(width: ParadiseKeypad.keyGap),
+          keys[2],
+        ],
+      );
+    }
+
+    return Directionality(
+      textDirection: TextDirection.ltr,
+      child: Column(
+        children: [
+          row([key('1'), key('2'), key('3')]),
+          const SizedBox(height: ParadiseKeypad.keyGap),
+          row([key('4'), key('5'), key('6')]),
+          const SizedBox(height: ParadiseKeypad.keyGap),
+          row([key('7'), key('8'), key('9')]),
+          const SizedBox(height: ParadiseKeypad.keyGap),
+          row([spacerKey(), key('0'), backspaceKey()]),
+        ],
+      ),
     );
   }
 }
