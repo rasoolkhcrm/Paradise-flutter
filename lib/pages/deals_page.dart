@@ -13,6 +13,8 @@
 library;
 
 import 'package:flutter/material.dart';
+import 'package:paradise/accounting/ledger_store.dart';
+import 'package:paradise/accounting/shared_preferences_store.dart';
 import 'package:paradise/phase5/phase5_models.dart';
 import 'package:paradise/phase5/phase5_store.dart';
 import 'package:paradise/ui/paradise_ui.dart';
@@ -360,6 +362,16 @@ class _DealsPageState extends State<DealsPage> {
                                             const SizedBox(
                                               height: ParadiseSpacing.xs,
                                             ),
+                                            Text(
+                                              'تاریخ: ${phase5Date(deal.createdAtMillis)}',
+                                              style: ParadiseTypography
+                                                  .caption(
+                                                context.paradisePalette,
+                                              ),
+                                            ),
+                                            const SizedBox(
+                                              height: ParadiseSpacing.xs,
+                                            ),
                                             // Label + amount as a Wrap, not
                                             // a Row: a large final price
                                             // (billions of Toman) does not
@@ -459,16 +471,35 @@ class _DealsPageState extends State<DealsPage> {
   }
 }
 
-/// Simple deal form (old R-097).
+/// Deal form (old R-097, R-042, R-102, R-103).
+///
+/// Creates a new deal, or edits an existing draft: the total
+/// commission stays editable on a draft (old R-103), so a partial
+/// SMS commission can grow to its real total. The deal date is
+/// settable with a picker (old R-042) instead of always "now".
+/// The owner can also pick an unlinked accepted commission
+/// transaction from the ledger (old R-102, reverse flow): the
+/// picked transaction becomes the deal's first bank receipt and is
+/// linked to the deal, instead of always creating a new draft
+/// from an SMS.
 class DealFormPage extends StatefulWidget {
   const DealFormPage({
     super.key,
     required this.store,
     required this.properties,
+    this.existing,
+    this.ledger,
   });
 
   final Phase5Store store;
   final List<PropertyFile> properties;
+
+  /// The draft being edited; null for a new deal.
+  final Deal? existing;
+
+  /// Ledger for the commission-transaction picker. Defaults to the
+  /// SharedPreferences-backed store.
+  final LedgerStore? ledger;
 
   @override
   State<DealFormPage> createState() => _DealFormPageState();
@@ -484,10 +515,33 @@ class _DealFormPageState extends State<DealFormPage> {
   final _notes = TextEditingController();
   bool _saving = false;
 
+  /// The deal date (old R-042): settable, defaults to today (or
+  /// the draft's date when editing).
+  late DateTime _dealDate;
+
+  /// The ledger transaction picked as this deal's commission
+  /// (old R-102, reverse flow); null when none is picked.
+  LedgerDocument? _linkedDoc;
+
+  LedgerStore get _ledger =>
+      widget.ledger ?? LedgerStore(backend: JsonStore());
+
   @override
   void initState() {
     super.initState();
-    _propertyId = widget.properties.first.id;
+    final existing = widget.existing;
+    _propertyId = existing?.propertyId ?? widget.properties.first.id;
+    _kind = existing?.kind ?? 'sell';
+    _dealDate = existing == null
+        ? DateTime.now()
+        : DateTime.fromMillisecondsSinceEpoch(existing.createdAtMillis);
+    if (existing != null) {
+      _finalPrice.text = (existing.finalPriceRial ~/ 10).toString();
+      _commission.text = (existing.totalCommissionRial ~/ 10).toString();
+      _buyer.text = existing.buyerName;
+      _seller.text = existing.sellerName;
+      _notes.text = existing.notes;
+    }
   }
 
   @override
@@ -500,41 +554,153 @@ class _DealFormPageState extends State<DealFormPage> {
     super.dispose();
   }
 
+  /// Picks an unlinked accepted commission transaction from the
+  /// ledger (old R-102): the picked amount seeds the total
+  /// commission, which stays editable afterwards (old R-103).
+  Future<void> _pickCommissionTransaction() async {
+    final docs = await _ledger.loadUnlinkedCommissionTransactions();
+    if (!mounted) return;
+    if (docs.isEmpty) {
+      showParadiseSnackBar(
+        context,
+        'تراکنش کمیسیونِ بدون اتصال نیست.',
+        isError: true,
+      );
+      return;
+    }
+    final picked = await showParadiseDialog<LedgerDocument>(
+      context: context,
+      builder: (context) => ParadiseDialog(
+        title: 'تراکنش کمیسیون',
+        content: SizedBox(
+          width: double.maxFinite,
+          child: ListView.builder(
+            shrinkWrap: true,
+            itemCount: docs.length,
+            itemBuilder: (context, index) {
+              final doc = docs[index];
+              return ListTile(
+                title: Text(formatTomanWithUnit(doc.amountRial)),
+                subtitle: Text(
+                  '${phase5Date(doc.smsDateMillis ?? doc.createdAtMillis)}'
+                  '${doc.reason.isNotEmpty ? ' • ${doc.reason}' : ''}'
+                  '${doc.description.isNotEmpty ? ' • ${doc.description}' : ''}',
+                ),
+                onTap: () => Navigator.of(context).pop(doc),
+              );
+            },
+          ),
+        ),
+        actions: [
+          ParadiseButton(
+            label: 'انصراف',
+            variant: ParadiseButtonVariant.secondary,
+            onPressed: () => Navigator.of(context).pop(),
+          ),
+        ],
+      ),
+    );
+    if (picked == null) return;
+    setState(() {
+      _linkedDoc = picked;
+      _commission.text = (picked.amountRial ~/ 10).toString();
+    });
+  }
+
   Future<void> _save() async {
     if (_saving) return;
     final finalPrice = readTomanField(context, _finalPrice);
     if (finalPrice == null) return;
     final commission = readTomanField(context, _commission);
     if (commission == null) return;
-    final property =
-        widget.properties.firstWhere((p) => p.id == _propertyId);
+    final existing = widget.existing;
     final now = DateTime.now().millisecondsSinceEpoch;
-    setState(() => _saving = true);
-    await widget.store.upsertDeal(
-      Deal(
-        id: newPhase5Id('deal'),
-        propertyId: property.id,
-        propertyCode: property.code,
-        kind: _kind,
-        finalPriceRial: finalPrice,
-        totalCommissionRial: commission,
-        buyerName: _buyer.text.trim(),
-        sellerName: _seller.text.trim(),
-        notes: _notes.text.trim(),
-        status: 'active',
-        createdAtMillis: now,
-        updatedAtMillis: now,
-      ),
+    final dealDateMillis =
+        DateTime(_dealDate.year, _dealDate.month, _dealDate.day)
+            .millisecondsSinceEpoch;
+    // The total can never drop below what was already received
+    // (old R-103).
+    final alreadyReceived = existing?.receivedCommissionRial ?? 0;
+    if (commission < alreadyReceived) {
+      showParadiseSnackBar(
+        context,
+        'کمیسیون کل نمی‌تواند کمتر از دریافتی باشد.',
+        isError: true,
+      );
+      return;
+    }
+    final linked = _linkedDoc;
+    if (linked != null &&
+        linked.amountRial > commission - alreadyReceived) {
+      showParadiseSnackBar(
+        context,
+        'مبلغ تراکنش انتخاب‌شده بیشتر از ماندهٔ کمیسیون است.',
+        isError: true,
+      );
+      return;
+    }
+    final property = widget.properties.firstWhere(
+      (p) => p.id == (existing?.propertyId ?? _propertyId),
+      orElse: () => widget.properties.first,
     );
+    final receipts = <CommissionReceipt>[
+      ...?existing?.receipts,
+      if (linked != null)
+        CommissionReceipt(
+          id: newPhase5Id('rcpt'),
+          amountRial: linked.amountRial,
+          dateMillis: linked.smsDateMillis ?? now,
+          kind: 'bank',
+          transactionId: linked.id,
+        ),
+    ];
+    setState(() => _saving = true);
+    final deal = existing?.copyWith(
+          kind: _kind,
+          finalPriceRial: finalPrice,
+          totalCommissionRial: commission,
+          buyerName: _buyer.text.trim(),
+          sellerName: _seller.text.trim(),
+          notes: _notes.text.trim(),
+          receipts: receipts,
+          createdAtMillis: dealDateMillis,
+          updatedAtMillis: now,
+        ) ??
+        Deal(
+          id: newPhase5Id('deal'),
+          propertyId: property.id,
+          propertyCode: property.code,
+          kind: _kind,
+          finalPriceRial: finalPrice,
+          totalCommissionRial: commission,
+          buyerName: _buyer.text.trim(),
+          sellerName: _seller.text.trim(),
+          notes: _notes.text.trim(),
+          status: 'active',
+          receipts: receipts,
+          createdAtMillis: dealDateMillis,
+          updatedAtMillis: now,
+        );
+    await widget.store.upsertDeal(deal);
+    if (linked != null) {
+      await _ledger.setDocumentLink(linked.id, dealId: deal.id);
+    }
     if (!mounted) return;
     Navigator.of(context).pop(true);
   }
 
   @override
   Widget build(BuildContext context) {
-    final property =
-        widget.properties.firstWhere((p) => p.id == _propertyId);
+    final existing = widget.existing;
+    final property = widget.properties.firstWhere(
+      (p) => p.id == (existing?.propertyId ?? _propertyId),
+      orElse: () => widget.properties.first,
+    );
     final commission = parseTomanInput(_commission.text);
+    // Local copy of the linked transaction (same pattern as the
+    // save path below): a nullable field is not promoted across
+    // the widget tree, so the null check below reads the local.
+    final linkedDoc = _linkedDoc;
     final (firstHalf, secondHalf) = commission == null
         ? (0, 0)
         : Deal(
@@ -546,41 +712,49 @@ class _DealFormPageState extends State<DealFormPage> {
             totalCommissionRial: commission,
           ).commissionSplit();
     return Scaffold(
-      appBar: const ParadiseAppBar(title: 'معاملهٔ جدید'),
+      appBar: ParadiseAppBar(
+        title: existing == null ? 'معاملهٔ جدید' : 'ویرایش پیش‌نویس معامله',
+      ),
       body: ListView(
         padding: const EdgeInsets.all(ParadiseSpacing.pagePadding),
         children: [
-          // The property dropdown shows the file title + code; a long
-          // title sizes an unexpanded dropdown to its widest item
-          // (700 px on a 360 px phone). isExpanded pins the button
-          // to the available width and the selected value is a
-          // one-line ellipsis; the menu itself keeps the full titles
-          // (see docs/SCREENSHOT_REVIEW.md).
-          DropdownButtonFormField<String>(
-            value: _propertyId,
-            isExpanded: true,
-            decoration: const InputDecoration(labelText: 'فایل ملکی'),
-            items: widget.properties
-                .map(
-                  (p) => DropdownMenuItem(
-                    value: p.id,
-                    child: Text(
-                      '${p.title.isEmpty ? p.type : p.title} — ${toFaDigits(p.code)}',
+          if (existing == null)
+            // The property dropdown shows the file title + code; a long
+            // title sizes an unexpanded dropdown to its widest item
+            // (700 px on a 360 px phone). isExpanded pins the button
+            // to the available width and the selected value is a
+            // one-line ellipsis; the menu itself keeps the full titles
+            // (see docs/SCREENSHOT_REVIEW.md).
+            DropdownButtonFormField<String>(
+              value: _propertyId,
+              isExpanded: true,
+              decoration: const InputDecoration(labelText: 'فایل ملکی'),
+              items: widget.properties
+                  .map(
+                    (p) => DropdownMenuItem(
+                      value: p.id,
+                      child: Text(
+                        '${p.title.isEmpty ? p.type : p.title} — ${toFaDigits(p.code)}',
+                      ),
                     ),
-                  ),
-                )
-                .toList(),
-            selectedItemBuilder: (context) => widget.properties
-                .map(
-                  (p) => Text(
-                    '${p.title.isEmpty ? p.type : p.title} — ${toFaDigits(p.code)}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                )
-                .toList(),
-            onChanged: (v) => setState(() => _propertyId = v ?? _propertyId),
-          ),
+                  )
+                  .toList(),
+              selectedItemBuilder: (context) => widget.properties
+                  .map(
+                    (p) => Text(
+                      '${p.title.isEmpty ? p.type : p.title} — ${toFaDigits(p.code)}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  )
+                  .toList(),
+              onChanged: (v) => setState(() => _propertyId = v ?? _propertyId),
+            )
+          else
+            Text(
+              'فایل: ${property.title.isEmpty ? property.type : property.title} — ${toFaDigits(property.code)}',
+              style: ParadiseTypography.body(context.paradisePalette),
+            ),
           const SizedBox(height: ParadiseSpacing.md),
           DropdownButtonFormField<String>(
             value: _kind,
@@ -589,6 +763,31 @@ class _DealFormPageState extends State<DealFormPage> {
                 .map((e) => DropdownMenuItem(value: e.key, child: Text(e.value)))
                 .toList(),
             onChanged: (v) => setState(() => _kind = v ?? 'sell'),
+          ),
+          const SizedBox(height: ParadiseSpacing.md),
+          // Deal date (old R-042): settable with a picker.
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'تاریخ معامله: ${phase5Date(_dealDate.millisecondsSinceEpoch)}',
+                ),
+              ),
+              ParadiseTextButton(
+                label: 'تغییر',
+                onPressed: () async {
+                  final picked = await showDatePicker(
+                    context: context,
+                    initialDate: _dealDate,
+                    firstDate: DateTime(2000),
+                    lastDate: DateTime.now(),
+                  );
+                  if (picked != null) {
+                    setState(() => _dealDate = picked);
+                  }
+                },
+              ),
+            ],
           ),
           const SizedBox(height: ParadiseSpacing.md),
           ParadiseTextField(
@@ -637,6 +836,39 @@ class _DealFormPageState extends State<DealFormPage> {
                 ParadiseBalanceText(
                   amountRial: secondHalf,
                   style: ParadiseTypography.body(context.paradisePalette),
+                ),
+              ],
+            ),
+          if (existing != null) ...[
+            const SizedBox(height: ParadiseSpacing.sm),
+            Text(
+              'دریافتی تا اینجا: ${formatTomanWithUnit(existing.receivedCommissionRial)}؛ کمیسیون کل نمی‌تواند کمتر از آن باشد.',
+              style: ParadiseTypography.caption(context.paradisePalette),
+            ),
+          ],
+          const SizedBox(height: ParadiseSpacing.md),
+          // Reverse commission link (old R-102): pick an unlinked
+          // accepted commission transaction from the ledger.
+          if (linkedDoc == null)
+            ParadiseButton(
+              label: 'انتخاب تراکنش کمیسیون از دفتر',
+              icon: Icons.account_balance_outlined,
+              variant: ParadiseButtonVariant.secondary,
+              fullWidth: true,
+              onPressed: _pickCommissionTransaction,
+            )
+          else
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'تراکنش متصل: ${formatTomanWithUnit(linkedDoc.amountRial)} • ${phase5Date(linkedDoc.smsDateMillis ?? linkedDoc.createdAtMillis)}',
+                    style: ParadiseTypography.body(context.paradisePalette),
+                  ),
+                ),
+                ParadiseTextButton(
+                  label: 'حذف اتصال',
+                  onPressed: () => setState(() => _linkedDoc = null),
                 ),
               ],
             ),
@@ -902,6 +1134,38 @@ class _DealDetailPageState extends State<DealDetailPage> {
     Navigator.of(context).pop(true);
   }
 
+  /// Opens the form to edit this draft (old R-103): the total
+  /// commission stays editable, so a partial SMS commission can
+  /// grow to its real total.
+  Future<void> _editDraft() async {
+    final files = await widget.store.loadProperties();
+    final file = files.where((f) => f.id == _deal.propertyId).firstOrNull;
+    if (file == null) {
+      if (!mounted) return;
+      showParadiseSnackBar(
+        context,
+        'فایل این معامله پیدا نشد.',
+        isError: true,
+      );
+      return;
+    }
+    if (!mounted) return;
+    final changed = await Navigator.of(context).push<bool>(
+      paradisePageRoute(
+        (_) => DealFormPage(
+          store: widget.store,
+          properties: [file],
+          existing: _deal,
+        ),
+      ),
+    );
+    if (changed != true) return;
+    final deals = await widget.store.loadDeals();
+    final updated = deals.where((d) => d.id == _deal.id).firstOrNull;
+    if (updated == null || !mounted) return;
+    setState(() => _deal = updated);
+  }
+
   @override
   Widget build(BuildContext context) {
     final (firstHalf, secondHalf) = _deal.commissionSplit();
@@ -911,6 +1175,12 @@ class _DealDetailPageState extends State<DealDetailPage> {
         title:
             '${_kindLabels[_deal.kind] ?? _deal.kind} — فایل ${toFaDigits(_deal.propertyCode)}',
         actions: [
+          if (_deal.status == 'draft')
+            ParadiseIconButton(
+              icon: Icons.edit_outlined,
+              tooltip: 'ویرایش پیش‌نویس',
+              onPressed: _editDraft,
+            ),
           ParadiseIconButton(
             icon: Icons.delete_outline,
             tooltip: 'حذف معامله',
