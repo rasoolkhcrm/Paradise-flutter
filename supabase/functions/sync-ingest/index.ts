@@ -16,10 +16,12 @@
 //   name starting with `SUPABASE_` (verified 2026-12-10: 400
 //   "Secret name must not start with the SUPABASE_ prefix").
 //   It is never hard-coded, never logged and never returned.
-// - Owner PIN / authenticated access is a later phase; this function
-//   currently trusts any caller that presents a valid anon-key JWT
-//   (the Supabase gateway verifies the JWT before the function runs).
-//   Do not treat this as full authentication.
+// - Device authentication (D-033): the caller must also prove it
+//   knows the device sync key (derived from the owner's PIN) with
+//   the X-Sync-Timestamp / X-Sync-Proof headers. The anon-key JWT
+//   alone is no longer enough: without a valid proof the function
+//   answers 401 and writes nothing. See
+//   supabase/functions/_shared/device_auth.ts.
 //
 // Behaviour:
 // - Accepts POST { entries: [{ entity, entity_id, payload }] }.
@@ -43,6 +45,7 @@
 
 import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { verifyDeviceAuth } from "../_shared/device_auth.ts";
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -53,6 +56,7 @@ const BANK_ACCOUNT_KEYS = [
   "bank_name",
   "account_number_last4",
   "balance_rial",
+  "holder_name",
 ] as const;
 const PROPERTY_KEYS = [
   "id", "code", "type", "purpose", "title", "province", "city",
@@ -205,6 +209,12 @@ function validateBankAccount(
   }
   if (!isInt(payload.balance_rial) || payload.balance_rial < 0) {
     return `${where}: balance_rial must be an integer >= 0`;
+  }
+  if (
+    payload.holder_name !== undefined &&
+    typeof payload.holder_name !== "string"
+  ) {
+    return `${where}: holder_name must be text`;
   }
   return null;
 }
@@ -411,9 +421,25 @@ serve(async (req: Request) => {
     });
   }
 
+  const supabase = createClient(supabaseUrl, serviceRoleKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+
+  // Device authentication (D-033): the proof is computed over the
+  // exact raw body bytes, so the body is read as text first.
+  const rawBody = await req.text();
+  const deviceCheck = await verifyDeviceAuth(req, supabase, rawBody);
+  if (!deviceCheck.ok) {
+    return jsonResponse(401, {
+      applied: 0,
+      skipped: 0,
+      errors: [deviceCheck.error ?? "device authentication failed"],
+    });
+  }
+
   let body: unknown;
   try {
-    body = await req.json();
+    body = JSON.parse(rawBody);
   } catch {
     return jsonResponse(400, {
       applied: 0,
@@ -511,10 +537,6 @@ serve(async (req: Request) => {
   if (errors.length > 0) {
     return jsonResponse(400, { applied: 0, skipped: 0, errors });
   }
-
-  const supabase = createClient(supabaseUrl, serviceRoleKey, {
-    auth: { persistSession: false, autoRefreshToken: false },
-  });
 
   // A transaction references a bank account through a foreign key.
   // Check the referenced accounts exist (in the database or in this
