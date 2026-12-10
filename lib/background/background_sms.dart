@@ -11,6 +11,8 @@
 // engine when the work is done (see ParadiseForegroundService).
 library;
 
+import 'dart:async';
+
 import 'package:paradise/accounting/ledger_store.dart';
 import 'package:paradise/accounting/shared_preferences_store.dart';
 import 'package:paradise/notifications/service_notification_refresher.dart';
@@ -19,6 +21,7 @@ import 'package:paradise/sms/sms_checkpoint.dart';
 import 'package:paradise/sms/sms_models.dart';
 import 'package:paradise/sms/sms_service.dart';
 import 'package:paradise/sms/sms_sweep.dart';
+import 'package:paradise/supabase/supabase_service.dart';
 
 /// Applies the whole inbox to the ledger from a background engine.
 /// Returns the number of messages that changed an account. Never
@@ -58,8 +61,26 @@ Future<int> backgroundSmsMain({SmsService? smsService}) async {
     if (changed > 0) {
       // New transactions landed while the app was closed (R-244):
       // the persistent notification must show the new count even
-      // though no screen is open. The engine never initialises
-      // Supabase, so the status honestly reads offline here.
+      // though no screen is open.
+      //
+      // R-255: this engine used to never initialise Supabase, so
+      // its isolate always read isConnected == false and every
+      // background refresh OVERWROTE a good "متصل به سوپابیس"
+      // text with an "آفلاین" one — that is how the owner's
+      // lock screen went back to offline after a bank SMS arrived
+      // while the app was closed. So before refreshing, the engine
+      // now attempts a best-effort Supabase connect (5-second
+      // cap, never throws): when the network is up the refresh
+      // honestly reports connected, and when it is not, the
+      // offline text is honest too. The SMS work above never
+      // waits for this.
+      try {
+        await SupabaseService.instance
+            .initialize()
+            .timeout(const Duration(seconds: 5));
+      } catch (_) {
+        // Offline: the refresh below reports offline honestly.
+      }
       // Best-effort: the refresher never throws.
       await ServiceNotificationRefresher().refresh();
     }
