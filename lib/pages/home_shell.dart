@@ -37,6 +37,11 @@ class _HomeShellState extends State<HomeShell>
     with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   int _index = 0;
 
+  /// Scroll-to-top signal (R-212f): bumped whenever a bottom-nav
+  /// tab is tapped; every tab page listens and scrolls its own
+  /// list to the top, keeping the other tabs' positions.
+  final _scrollToTopSignal = ValueNotifier<int>(0);
+
   /// Fades the content on a tab change; the single IndexedStack
   /// below stays mounted so no tab ever loses its state.
   late final AnimationController _tabFade = AnimationController(
@@ -111,13 +116,20 @@ class _HomeShellState extends State<HomeShell>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _scrollToTopSignal.dispose();
     _tabFade.dispose();
     super.dispose();
   }
 
   void _setIndex(int index) {
-    if (index == _index) return;
+    if (index == _index) {
+      // Re-tapping the current tab scrolls it to the top (R-212f).
+      _scrollToTopSignal.value++;
+      return;
+    }
     setState(() => _index = index);
+    // The newly shown tab opens scrolled to the top (R-212f).
+    _scrollToTopSignal.value++;
     // A short fade on the tab change (the old IndexedStack
     // switched instantly). Skipped entirely when animations are
     // disabled.
@@ -142,11 +154,12 @@ class _HomeShellState extends State<HomeShell>
         store: _store,
         onOpenTab: _setIndex,
         onOpenBankAccounts: _openBankAccounts,
+        scrollToTopSignal: _scrollToTopSignal,
       ),
-      AssetsPage(store: _store),
-      PropertiesPage(store: _store),
-      ObligationsPage(store: _store),
-      MorePage(store: _store),
+      AssetsPage(store: _store, scrollToTopSignal: _scrollToTopSignal),
+      PropertiesPage(store: _store, scrollToTopSignal: _scrollToTopSignal),
+      ObligationsPage(store: _store, scrollToTopSignal: _scrollToTopSignal),
+      MorePage(store: _store, scrollToTopSignal: _scrollToTopSignal),
     ];
     return Scaffold(
       // The tab change fades instead of snapping (the old
