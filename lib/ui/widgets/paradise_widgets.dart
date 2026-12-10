@@ -36,10 +36,10 @@ class ParadiseCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final card = Container(
       padding: padding,
-      decoration: const BoxDecoration(
-        color: ParadiseColors.surface,
+      decoration: BoxDecoration(
+        color: context.paradisePalette.surface,
         borderRadius: BorderRadius.all(Radius.circular(ParadiseRadii.card)),
-        border: Border.fromBorderSide(BorderSide(color: ParadiseColors.border)),
+        border: Border.fromBorderSide(BorderSide(color: context.paradisePalette.border)),
       ),
       child: child,
     );
@@ -62,7 +62,7 @@ class ParadiseSectionHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Text(title, style: ParadiseTypography.title);
+    return Text(title, style: ParadiseTypography.title(context.paradisePalette));
   }
 }
 
@@ -110,11 +110,11 @@ class ParadiseBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final background = isWarning
-        ? ParadiseColors.warningSoft
-        : ParadiseColors.primarySoft;
+        ? context.paradisePalette.warningSoft
+        : context.paradisePalette.primarySoft;
     final foreground = isWarning
-        ? ParadiseColors.warning
-        : ParadiseColors.primary;
+        ? context.paradisePalette.warning
+        : context.paradisePalette.primary;
     return Container(
       padding: const EdgeInsets.all(ParadiseSpacing.md),
       decoration: BoxDecoration(
@@ -133,7 +133,7 @@ class ParadiseBanner extends StatelessWidget {
           Expanded(
             child: Text(
               message,
-              style: ParadiseTypography.body.copyWith(color: foreground),
+              style: ParadiseTypography.body(context.paradisePalette).copyWith(color: foreground),
             ),
           ),
           if (actionLabel != null && onAction != null) ...[
@@ -164,18 +164,18 @@ class ParadiseEmptyState extends StatelessWidget {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(icon, size: 48, color: ParadiseColors.textTertiary),
+        Icon(icon, size: 48, color: context.paradisePalette.textTertiary),
         const SizedBox(height: ParadiseSpacing.md),
         Text(
           title,
-          style: ParadiseTypography.cardTitle,
+          style: ParadiseTypography.cardTitle(context.paradisePalette),
           textAlign: TextAlign.center,
         ),
         if (message != null) ...[
           const SizedBox(height: ParadiseSpacing.sm),
           Text(
             message!,
-            style: ParadiseTypography.body,
+            style: ParadiseTypography.body(context.paradisePalette),
             textAlign: TextAlign.center,
           ),
         ],
@@ -197,14 +197,14 @@ class ParadiseMoneyText extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final color = amountRial < 0
-        ? ParadiseColors.danger
-        : ParadiseColors.success;
+        ? context.paradisePalette.danger
+        : context.paradisePalette.success;
     final sign = amountRial < 0 ? '−' : '+';
     return Directionality(
       textDirection: TextDirection.ltr,
       child: Text(
         '$sign${formatToman(amountRial.abs())}',
-        style: (style ?? ParadiseTypography.balanceSmall).copyWith(
+        style: (style ?? ParadiseTypography.balanceSmall(context.paradisePalette)).copyWith(
           color: color,
         ),
         maxLines: 1,
@@ -214,31 +214,52 @@ class ParadiseMoneyText extends StatelessWidget {
 }
 
 /// One bank account card, as shown in the top pager of the Bank
-/// Accounts page. Fixed deep-emerald brand gradient in both themes
-/// (R-207 hero card), white text, avatar initial from the
-/// distinctive word of the bank name ("بانک تجارت" -> "ت").
-class ParadiseBankCard extends StatelessWidget {
+/// Accounts page. The card takes its OWN bank's brand colour as a
+/// full-card gradient (old R-206, exact pairs from index.css);
+/// banks without a pair take the hero gradient. White text on top.
+/// The avatar initial comes from the distinctive word of the bank
+/// name ("بانک تجارت" -> "ت").
+class ParadiseBankCard extends StatefulWidget {
   const ParadiseBankCard({
     super.key,
     required this.account,
     required this.locale,
     this.onTap,
+    this.onRefresh,
   });
 
   final BankAccount account;
   final String locale;
   final VoidCallback? onTap;
 
+  /// Re-scans the inbox (old R-070: the card's refresh action).
+  final VoidCallback? onRefresh;
+
+  @override
+  State<ParadiseBankCard> createState() => _ParadiseBankCardState();
+}
+
+class _ParadiseBankCardState extends State<ParadiseBankCard> {
+  /// Numbers are masked by default (old R-070); the eye toggle
+  /// reveals them grouped in fours (old R-071, R-074).
+  bool _showNumbers = false;
+
   @override
   Widget build(BuildContext context) {
+    final account = widget.account;
+    final locale = widget.locale;
     final name = account.bankName.isEmpty ? '··· ثبت نشده' : account.bankName;
     final number = account.cardNumber.isNotEmpty
         ? account.cardNumber
         : account.accountNumber;
+    // The bank's own brand gradient (old R-206); digital brands
+    // resolve to their parent bank (old R-076: Blu takes Saman's
+    // blue while still showing the Blu name).
+    final gradient = bankCardGradient(account.bankName);
     return Container(
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         gradient: LinearGradient(
-          colors: [ParadiseColors.heroFrom, ParadiseColors.heroTo],
+          colors: [gradient.$1, gradient.$2],
           begin: Alignment.topRight,
           end: Alignment.bottomLeft,
         ),
@@ -247,7 +268,7 @@ class ParadiseBankCard extends StatelessWidget {
       child: Material(
         color: Colors.transparent,
         child: InkWell(
-          onTap: onTap,
+          onTap: widget.onTap,
           borderRadius: const BorderRadius.all(
             Radius.circular(ParadiseRadii.card),
           ),
@@ -262,41 +283,81 @@ class ParadiseBankCard extends StatelessWidget {
                     Container(
                       width: 44,
                       height: 44,
-                      decoration: const BoxDecoration(
+                      decoration: BoxDecoration(
                         color: ParadiseColors.brandGold,
                         shape: BoxShape.circle,
                       ),
                       alignment: Alignment.center,
                       child: Text(
                         bankAvatarInitial(name),
-                        style: ParadiseTypography.title.copyWith(
+                        style: ParadiseTypography.title(context.paradisePalette).copyWith(
                           color: ParadiseColors.brandDeep,
                         ),
                       ),
                     ),
                     const SizedBox(width: ParadiseSpacing.md),
                     Expanded(
-                      child: Text(
-                        name,
-                        style: ParadiseTypography.cardTitle.copyWith(
-                          color: Colors.white,
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            name,
+                            style: ParadiseTypography.cardTitle(context.paradisePalette).copyWith(
+                              color: Colors.white,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          if (account.holderName.isNotEmpty)
+                            Text(
+                              account.holderName,
+                              style: ParadiseTypography.caption(context.paradisePalette).copyWith(
+                                color: Colors.white70,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                        ],
                       ),
                     ),
+                    // Eye toggle (old R-070) and refresh (old R-070).
+                    IconButton(
+                      icon: Icon(
+                        _showNumbers
+                            ? Icons.visibility_off_outlined
+                            : Icons.visibility_outlined,
+                        color: Colors.white70,
+                      ),
+                      tooltip: _showNumbers ? 'پنهان کردن' : 'نمایش شماره',
+                      onPressed: () {
+                        setState(() => _showNumbers = !_showNumbers);
+                      },
+                    ),
+                    if (widget.onRefresh != null)
+                      IconButton(
+                        icon: const Icon(
+                          Icons.refresh_outlined,
+                          color: Colors.white70,
+                        ),
+                        tooltip: 'به‌روزرسانی',
+                        onPressed: widget.onRefresh,
+                      ),
                   ],
                 ),
                 const SizedBox(height: ParadiseSpacing.md),
                 Text(
-                  number.isEmpty ? '··· ثبت نشده' : maskNumber(number, locale),
-                  style: ParadiseTypography.body.copyWith(
+                  number.isEmpty
+                      ? '··· ثبت نشده'
+                      : _showNumbers
+                          ? groupInFours(number)
+                          : maskNumber(number, locale),
+                  style: ParadiseTypography.body(context.paradisePalette).copyWith(
                     color: Colors.white70,
                   ),
                   textDirection: TextDirection.ltr,
                 ),
                 const SizedBox(height: ParadiseSpacing.sm),
-                const Text(
+                Text(
                   'موجودی فعلی',
                   style: TextStyle(
                     fontFamily: ParadiseTypography.fontFamily,
@@ -309,7 +370,7 @@ class ParadiseBankCard extends StatelessWidget {
                   alignment: AlignmentDirectional.centerStart,
                   child: Text(
                     formatTomanWithUnit(account.balanceRial),
-                    style: ParadiseTypography.balanceLarge.copyWith(
+                    style: ParadiseTypography.balanceLarge(context.paradisePalette).copyWith(
                       color: Colors.white,
                     ),
                     maxLines: 1,
@@ -357,6 +418,17 @@ class ParadiseTransactionRow extends StatelessWidget {
     } else if (!doc.isOwnTransfer) {
       detailLines.add('در انتظار دلیل');
     }
+    // Classification links (old R-128, R-154) and rejection
+    // (old R-179) are visible on the row.
+    if (doc.dealId.isNotEmpty) {
+      detailLines.add('متصل به معامله');
+    }
+    if (doc.dueId.isNotEmpty) {
+      detailLines.add('متصل به تعهد');
+    }
+    if (doc.rejected) {
+      detailLines.add('رد شده');
+    }
     return LayoutBuilder(
       builder: (context, constraints) {
         final amountMaxWidth = constraints.maxWidth < 340 ? 92.0 : 110.0;
@@ -373,14 +445,14 @@ class ParadiseTransactionRow extends StatelessWidget {
                   Container(
                     width: 40,
                     height: 40,
-                    decoration: const BoxDecoration(
-                      color: ParadiseColors.primarySoft,
+                    decoration: BoxDecoration(
+                      color: context.paradisePalette.primarySoft,
                       shape: BoxShape.circle,
                     ),
                     alignment: Alignment.center,
                     child: Icon(
                       incoming ? Icons.arrow_downward : Icons.arrow_upward,
-                      color: ParadiseColors.primary,
+                      color: context.paradisePalette.primary,
                       size: 20,
                     ),
                   ),
@@ -391,7 +463,7 @@ class ParadiseTransactionRow extends StatelessWidget {
                       children: [
                         Text(
                           title,
-                          style: ParadiseTypography.cardTitle,
+                          style: ParadiseTypography.cardTitle(context.paradisePalette),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                         ),
@@ -401,13 +473,13 @@ class ParadiseTransactionRow extends StatelessWidget {
                             doc.smsDateMillis ?? doc.createdAtMillis,
                             locale,
                           ),
-                          style: ParadiseTypography.caption,
+                          style: ParadiseTypography.caption(context.paradisePalette),
                         ),
                         if (detailLines.isNotEmpty) ...[
                           const SizedBox(height: ParadiseSpacing.hairline),
                           Text(
                             detailLines.join('\n'),
-                            style: ParadiseTypography.caption,
+                            style: ParadiseTypography.caption(context.paradisePalette),
                           ),
                         ],
                       ],
@@ -427,9 +499,9 @@ class ParadiseTransactionRow extends StatelessWidget {
                         ),
                         if (doc.source == 'manual') ...[
                           const SizedBox(height: ParadiseSpacing.hairline),
-                          const Text(
+                          Text(
                             'دستی',
-                            style: ParadiseTypography.caption,
+                            style: ParadiseTypography.caption(context.paradisePalette),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                           ),
@@ -457,7 +529,7 @@ class ParadiseSkeletonList extends StatelessWidget {
     return Column(
       children: List.generate(
         4,
-        (_) => const Padding(
+        (_) => Padding(
           padding: EdgeInsets.only(bottom: ParadiseSpacing.cardGap),
           child: ParadiseCard(
             child: SizedBox(height: 64, width: double.infinity),
