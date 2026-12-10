@@ -48,15 +48,20 @@ const Map<String, String> _propertyKindLabels = {
 };
 
 class AssetsPage extends StatefulWidget {
-  const AssetsPage({super.key, required this.store});
+  const AssetsPage({super.key, required this.store, this.scrollToTopSignal});
 
   final Phase5Store store;
+
+  /// Bumped by the home shell whenever its tab is tapped (R-212f):
+  /// the page scrolls its list to the top.
+  final ValueNotifier<int>? scrollToTopSignal;
 
   @override
   State<AssetsPage> createState() => _AssetsPageState();
 }
 
 class _AssetsPageState extends State<AssetsPage> {
+  final _scroll = ScrollController();
   List<PersonalAsset> _assets = [];
   TgjuPrices? _prices;
 
@@ -68,7 +73,25 @@ class _AssetsPageState extends State<AssetsPage> {
   @override
   void initState() {
     super.initState();
+    widget.scrollToTopSignal?.addListener(_scrollToTop);
     _load();
+  }
+
+  @override
+  void dispose() {
+    widget.scrollToTopSignal?.removeListener(_scrollToTop);
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  /// Scrolls the page to the top (R-212f).
+  void _scrollToTop() {
+    if (!_scroll.hasClients) return;
+    _scroll.animateTo(
+      0,
+      duration: ParadiseMotion.fast,
+      curve: ParadiseMotion.easeOut,
+    );
   }
 
   Future<void> _load() async {
@@ -420,6 +443,7 @@ class _AssetsPageState extends State<AssetsPage> {
       ),
       body: _loading
           ? ListView(
+              controller: _scroll,
               padding: const EdgeInsetsDirectional.all(
                 ParadiseSpacing.pagePadding,
               ),
@@ -430,6 +454,7 @@ class _AssetsPageState extends State<AssetsPage> {
               ],
             )
           : ListView(
+              controller: _scroll,
               // Bottom padding clears the floating action button
               // (R-209): the last asset must not slide under it.
               padding: const EdgeInsetsDirectional.fromSTEB(
