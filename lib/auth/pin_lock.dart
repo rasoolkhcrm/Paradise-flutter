@@ -29,6 +29,7 @@ import 'package:flutter/material.dart';
 import 'package:paradise/auth/pin_auth.dart';
 import 'package:paradise/auth/pin_store.dart';
 import 'package:paradise/background/background_service.dart';
+import 'package:paradise/supabase/device_auth.dart';
 import 'package:paradise/ui/paradise_format.dart';
 
 /// How long after an unlock the app may come back from the
@@ -224,6 +225,21 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
     widget.onUnlocked?.call();
   }
 
+  /// Stores the device sync key derived from the entered PIN
+  /// (D-033): the key is what the server checks on every sync
+  /// call. Pure local work (PBKDF2 + SharedPreferences), so it
+  /// runs before the app opens and never blocks the unlock; the
+  /// server registration itself happens later, at the first sync
+  /// upload attempt. Never throws.
+  Future<void> _storeDeviceKey(String pin) async {
+    try {
+      await DeviceAuth().storeDerivedKey(pin);
+    } catch (_) {
+      // The app still opens; sync proofs stay unsigned until the
+      // next unlock stores the key.
+    }
+  }
+
   /// Starts the foreground service once per launch, after the PIN
   /// (R-020, D-021). Best-effort: a failed start only loses the
   /// background service, never the app itself.
@@ -257,8 +273,14 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
     setState(() => _busy = false);
     switch (result) {
       case PinSetupResult.ok:
+        final pin = _pinController.text;
         _pinController.clear();
         _confirmController.clear();
+        // Fire-and-forget: the unlock must never wait on key
+        // storage (a slow or hung store must not keep the owner
+        // locked out). The server registration happens later, at
+        // the first sync upload, and retries there.
+        _storeDeviceKey(pin);
         await _unlock();
       case PinSetupResult.invalidFormat:
         setState(() {
@@ -295,7 +317,10 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
     setState(() => _busy = false);
     switch (check.result) {
       case PinVerifyResult.ok:
+        final pin = _pinController.text;
         _pinController.clear();
+        // Fire-and-forget, as above: unlock never waits on it.
+        _storeDeviceKey(pin);
         await _unlock();
       case PinVerifyResult.wrong:
         setState(() {
