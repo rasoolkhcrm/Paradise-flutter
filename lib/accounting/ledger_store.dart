@@ -81,6 +81,8 @@ class LedgerDocument {
     this.source = 'sms',
     this.isOwnTransfer = false,
     this.dueId = '',
+    this.dealId = '',
+    this.rejected = false,
   }) : updatedAtMillis = updatedAtMillis ?? createdAtMillis;
 
   final String id;
@@ -123,6 +125,18 @@ class LedgerDocument {
   /// documentation above the constructor).
   final String dueId;
 
+  /// The deal this transaction is linked to as a commission receipt
+  /// (old R-102, R-128, R-154), '' when unlinked. Set from the
+  /// reason sheet's link action; the deal itself carries the
+  /// SMS-sourced receipt.
+  final String dealId;
+
+  /// True when the owner rejected this SMS transaction in review
+  /// (old R-179): it stays visible under "rejected" and never
+  /// raises the reason banner again. Rejection is a review state
+  /// only — the ledger entry itself is unchanged.
+  final bool rejected;
+
   /// A copy with the given fields replaced. [reason] and [source]
   /// are covered so the reason flow (R-088) and manual entry
   /// (R-089) never need to rebuild a document by hand.
@@ -142,6 +156,8 @@ class LedgerDocument {
     String? source,
     bool? isOwnTransfer,
     String? dueId,
+    String? dealId,
+    bool? rejected,
   }) {
     return LedgerDocument(
       id: id ?? this.id,
@@ -157,6 +173,8 @@ class LedgerDocument {
       source: source ?? this.source,
       isOwnTransfer: isOwnTransfer ?? this.isOwnTransfer,
       dueId: dueId ?? this.dueId,
+      dealId: dealId ?? this.dealId,
+      rejected: rejected ?? this.rejected,
     );
   }
 
@@ -187,6 +205,8 @@ class LedgerDocument {
       // transactions keep counting in the totals.
       isOwnTransfer: json['isOwnTransfer'] as bool? ?? false,
       dueId: json['dueId'] as String? ?? '',
+      dealId: json['dealId'] as String? ?? '',
+      rejected: json['rejected'] as bool? ?? false,
     );
   }
 
@@ -212,6 +232,8 @@ class LedgerDocument {
       if (source != 'sms') 'source': source,
       if (isOwnTransfer) 'isOwnTransfer': true,
       if (dueId.isNotEmpty) 'dueId': dueId,
+      if (dealId.isNotEmpty) 'dealId': dealId,
+      if (rejected) 'rejected': true,
     };
   }
 }
@@ -653,6 +675,50 @@ class LedgerStore {
       updatedAtMillis: DateTime.now().millisecondsSinceEpoch,
     );
     return saveDocuments(documents);
+  }
+
+  /// Links one transaction document to a deal (commission, old
+  /// R-102/R-128/R-154) and/or an obligation (cheque/installment/
+  /// debt, old R-128/R-154). Pass null to leave a side unchanged,
+  /// '' to clear it. Bumps updatedAtMillis so the linked copy wins
+  /// the sync merge, like a reason edit.
+  Future<bool> setDocumentLink(
+    String docId, {
+    String? dealId,
+    String? dueId,
+  }) async {
+    final documents = await loadDocuments();
+    final index = documents.indexWhere((d) => d.id == docId);
+    if (index < 0) {
+      return false;
+    }
+    final current = documents[index];
+    documents[index] = current.copyWith(
+      dealId: dealId ?? current.dealId,
+      dueId: dueId ?? current.dueId,
+      updatedAtMillis: DateTime.now().millisecondsSinceEpoch,
+    );
+    return saveDocuments(documents);
+  }
+
+  /// Marks a transaction rejected (or un-rejects it) in SMS review
+  /// (old R-179). A rejected document leaves the pending-reason
+  /// list so it never raises the banner again.
+  Future<bool> setDocumentRejected(String docId, bool rejected) async {
+    final documents = await loadDocuments();
+    final index = documents.indexWhere((d) => d.id == docId);
+    if (index < 0) {
+      return false;
+    }
+    documents[index] = documents[index].copyWith(
+      rejected: rejected,
+      updatedAtMillis: DateTime.now().millisecondsSinceEpoch,
+    );
+    final saved = await saveDocuments(documents);
+    if (saved && rejected) {
+      await removePendingReason(docId);
+    }
+    return saved;
   }
 
   /// The most-used normalized reasons across the ledger, biggest
