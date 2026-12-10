@@ -70,6 +70,10 @@ class _DashboardPageState extends State<DashboardPage> {
   List<TgjuPrices> _priceHistory = [];
   bool _loading = true;
 
+  /// Retrying rate fetch (R-271): owned by this page, cancelled
+  /// in dispose so no backoff timer can outlive the page.
+  final _ratesRefresher = TgjuPriceRefresher();
+
   @override
   void initState() {
     super.initState();
@@ -80,6 +84,7 @@ class _DashboardPageState extends State<DashboardPage> {
   @override
   void dispose() {
     widget.scrollToTopSignal?.removeListener(_scrollToTop);
+    _ratesRefresher.cancel();
     _scroll.dispose();
     super.dispose();
   }
@@ -150,17 +155,30 @@ class _DashboardPageState extends State<DashboardPage> {
     // Live TGJU prices are best-effort (old R-036, R-067): when the
     // fetch fails the dashboard keeps the purchase-price values
     // and the rate card shows the last known price from history,
-    // clearly marked offline (R-244).
-    final prices = await fetchTgjuPrices();
+    // clearly marked offline (R-244). The fetch itself retries
+    // with backoff (R-271), and once it settles — fresh rates or
+    // the cached last-known ones — the notification is refreshed
+    // again with the rate summary, so the lock-screen text
+    // carries the daily rates too.
+    final prices = await _ratesRefresher.fetch();
     if (prices != null) {
       await recordPriceHistory(prices);
     }
-    if (mounted && prices != null) {
-      final updatedHistory = await loadPriceHistory();
+    final updatedHistory = await loadPriceHistory();
+    if (mounted) {
       setState(() {
         _prices = prices;
         _priceHistory = updatedHistory;
       });
+      final rates = prices ??
+          (updatedHistory.isEmpty ? null : updatedHistory.first);
+      unawaited(
+        ServiceNotificationRefresher().refresh(
+          newTransactionCount: pending.length,
+          rates: rates,
+          ratesFresh: prices != null,
+        ),
+      );
     }
   }
 
