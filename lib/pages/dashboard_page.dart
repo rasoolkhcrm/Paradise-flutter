@@ -24,6 +24,7 @@ import 'package:paradise/phase5/phase5_models.dart';
 import 'package:paradise/phase5/phase5_store.dart';
 import 'package:paradise/phase5/price_history.dart';
 import 'package:paradise/phase5/tgju_prices.dart';
+import 'package:paradise/pages/bank_sms_page.dart';
 import 'package:paradise/pages/deals_page.dart';
 import 'package:paradise/pages/phase5_helpers.dart';
 import 'package:paradise/sms/bank_detector.dart' hide isFaLocale;
@@ -151,38 +152,75 @@ class _DashboardPageState extends State<DashboardPage> {
     return docs;
   }
 
-  List<String> get _needsAction {
-    final items = <String>[];
+  /// Needs-action items. The pending-reasons item opens the Bank
+  /// SMS review page (R-184); the rest are information only and
+  /// the card's button opens Obligations.
+  List<({String text, bool opensSmsReview})> get _needsAction {
+    final items = <({String text, bool opensSmsReview})>[];
     final now = DateTime.now().millisecondsSinceEpoch;
     if (_pendingReasons > 0) {
       items.add(
-        '${toFaDigits('$_pendingReasons')} تراکنش بانکی در انتظار ثبت دلیل است.',
+        (
+          text:
+              '${toFaDigits('$_pendingReasons')} تراکنش بانکی در انتظار ثبت دلیل است.',
+          opensSmsReview: true,
+        ),
       );
     }
     final overdue =
         _obligations.where((o) => !o.isSettled && o.dueDateMillis < now).length;
     if (overdue > 0) {
-      items.add('${toFaDigits('$overdue')} تعهد سررسیدگذشته دارید.');
+      items.add(
+        (
+          text: '${toFaDigits('$overdue')} تعهد سررسیدگذشته دارید.',
+          opensSmsReview: false,
+        ),
+      );
     }
     final dueSoon = _obligations
         .where((o) =>
             !o.isSettled && o.dueWithin(7, now) && o.dueDateMillis >= now)
         .length;
     if (dueSoon > 0) {
-      items.add('${toFaDigits('$dueSoon')} تعهد در ۷ روز آینده سررسید می‌شود.');
+      items.add(
+        (
+          text:
+              '${toFaDigits('$dueSoon')} تعهد در ۷ روز آینده سررسید می‌شود.',
+          opensSmsReview: false,
+        ),
+      );
     }
     final dueReminders =
         _reminders.where((r) => !r.done && r.dueDateMillis <= now).length;
     if (dueReminders > 0) {
-      items.add('${toFaDigits('$dueReminders')} یادآوری سررسیده دارید.');
+      items.add(
+        (
+          text: '${toFaDigits('$dueReminders')} یادآوری سررسیده دارید.',
+          opensSmsReview: false,
+        ),
+      );
     }
     final incompleteDeals = _deals.where((d) => d.status == 'active').length;
     if (incompleteDeals > 0) {
       items.add(
-        '${toFaDigits('$incompleteDeals')} معاملهٔ ناتمام دارید.',
+        (
+          text: '${toFaDigits('$incompleteDeals')} معاملهٔ ناتمام دارید.',
+          opensSmsReview: false,
+        ),
       );
     }
     return items;
+  }
+
+  /// Opens the Bank SMS review page on the needs-review view
+  /// (R-184) — the same route the notification deep-link (R-244)
+  /// uses.
+  void _openSmsReview() {
+    Navigator.of(context).push(
+      paradisePageRoute(
+        (_) => BankSmsPage(phase5Store: widget.store, initialTab: 0),
+      ),
+    );
   }
 
   @override
@@ -344,18 +382,7 @@ class _DashboardPageState extends State<DashboardPage> {
                   for (final item in needsAction)
                     Padding(
                       padding: const EdgeInsets.symmetric(vertical: 2),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Icon(
-                            Icons.warning_amber_outlined,
-                            color: context.paradisePalette.warning,
-                            size: 18,
-                          ),
-                          const SizedBox(width: ParadiseSpacing.sm),
-                          Expanded(child: Text(item)),
-                        ],
-                      ),
+                      child: _needsActionRow(item),
                     ),
                   const SizedBox(height: ParadiseSpacing.sm),
                   ParadiseTextButton(
@@ -611,6 +638,32 @@ class _DashboardPageState extends State<DashboardPage> {
           ),
         ],
       ),
+    );
+  }
+
+  /// One needs-action row. The pending-reasons row opens the Bank
+  /// SMS review page (R-184) and carries a chevron; the rest are
+  /// plain information rows.
+  Widget _needsActionRow(({String text, bool opensSmsReview}) item) {
+    final row = Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(
+          Icons.warning_amber_outlined,
+          color: context.paradisePalette.warning,
+          size: 18,
+        ),
+        const SizedBox(width: ParadiseSpacing.sm),
+        Expanded(child: Text(item.text)),
+        if (item.opensSmsReview) const ParadiseForwardChevron(),
+      ],
+    );
+    if (!item.opensSmsReview) {
+      return row;
+    }
+    return InkWell(
+      onTap: _openSmsReview,
+      child: row,
     );
   }
 
