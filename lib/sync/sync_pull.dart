@@ -112,18 +112,6 @@ PropertyFile propertyFromServerRow(Map<String, dynamic> row) {
   );
 }
 
-Person personFromServerRow(Map<String, dynamic> row) {
-  return Person(
-    id: row['id'] as String? ?? '',
-    name: row['name'] as String? ?? '',
-    phone: row['phone'] as String? ?? '',
-    role: row['role'] as String? ?? '',
-    notes: row['notes'] as String? ?? '',
-    createdAtMillis: _millis(row['created_at'] as String?),
-    updatedAtMillis: _millis(row['updated_at'] as String?),
-  );
-}
-
 Deal dealFromServerRow(Map<String, dynamic> row) {
   return Deal(
     id: row['id'] as String? ?? '',
@@ -313,32 +301,7 @@ class SyncPullService {
       }
       await phase5.saveProperties(properties);
 
-      // People, deals, obligations, personal assets: same rule.
-      final people = await phase5.loadPeople();
-      for (final row in rowsOf('people')) {
-        try {
-          final server = personFromServerRow(row);
-          if (_hasPending(server.id)) {
-            skipped++;
-            continue;
-          }
-          final index = people.indexWhere((p) => _sameRecord(p.id, server.id));
-          if (index < 0) {
-            people.add(server);
-            inserted++;
-          } else if (server.updatedAtMillis >=
-              people[index].updatedAtMillis) {
-            people[index] = server;
-            updated++;
-          } else {
-            skipped++;
-          }
-        } catch (_) {
-          skipped++;
-        }
-      }
-      await phase5.savePeople(people);
-
+      // Deals, obligations, personal assets: same rule.
       final deals = await phase5.loadDeals();
       for (final row in rowsOf('deals')) {
         try {
@@ -511,17 +474,6 @@ class SyncPullService {
         }
         list.removeAt(index);
         await phase5.saveProperties(list);
-        return true;
-      }
-      case 'person': {
-        final list = await phase5.loadPeople();
-        final index = list.indexWhere((p) => matches(p.id));
-        if (index < 0) return false;
-        if (list[index].updatedAtMillis > record.deletedAtMillis) {
-          return false;
-        }
-        list.removeAt(index);
-        await phase5.savePeople(list);
         return true;
       }
       case 'deal': {

@@ -160,6 +160,24 @@ Future<SharedPreferences> _seedData() async {
   );
 
   final phase5 = Phase5Store(backend);
+  // Legacy People data (the People section was removed by owner
+  // order, so the store can no longer create it): a raw row under
+  // the legacy key, exactly what an upgraded install carries. The
+  // wipe must still clear it and an aborted wipe must keep it.
+  await prefs.setStringList(
+    Phase5Store.peopleKey,
+    [
+      jsonEncode({
+        'id': 'per1',
+        'name': 'Legacy Person',
+        'phone': '',
+        'role': '',
+        'notes': '',
+        'createdAtMillis': now,
+        'updatedAtMillis': now,
+      }),
+    ],
+  );
   await phase5.saveProperties([
     PropertyFile(
       id: 'prop1',
@@ -169,7 +187,6 @@ Future<SharedPreferences> _seedData() async {
       title: 'Test flat',
     ),
   ]);
-  await phase5.savePeople([Person(id: 'per1', name: 'Test Person')]);
   await phase5.saveDeals([
     Deal(
       id: 'deal1',
@@ -349,7 +366,6 @@ void main() {
       expect(counts.bankAccounts, 2);
       expect(counts.transactions, 3);
       expect(counts.properties, 1);
-      expect(counts.people, 1);
       expect(counts.deals, 1);
       expect(counts.obligations, 1);
       expect(counts.personalAssets, 1);
@@ -497,7 +513,10 @@ void main() {
       expect(result.outcome, WipeOutcome.success);
       expect(result.serverDeleted.bankAccounts, 2);
       expect(result.serverDeleted.transactions, 3);
-      expect(result.serverDeleted.total, 15);
+      // The server may still report a people count (the legacy
+      // table is dropped in a later DB phase); the app no longer
+      // counts it, so the total excludes it (15 - 1 people row).
+      expect(result.serverDeleted.total, 14);
       expect(lastInvokeName, 'wipe-data');
       expect(lastInvokeBody, isEmpty);
 

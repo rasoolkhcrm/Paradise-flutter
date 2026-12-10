@@ -4,11 +4,13 @@
 // sync-ingest Edge Function (see lib/sync/phase5_payloads.dart for
 // the payload shapes and supabase/functions/sync-ingest/index.ts
 // for the server validation). Every local create/update of a
-// property, person, deal, obligation, personal asset or journal
+// property, deal, obligation, personal asset or journal
 // entry becomes one upsert entry; every delete becomes TWO entries:
 // a trash_record (the deletion audit, old R-047) and a delete entry
 // that removes the server row, so the deletion reaches the other
-// device too.
+// device too. (The separate People register was removed by owner
+// order; 'people' stays in the delete-table lists so legacy queued
+// delete entries and old trashed person rows still resolve.)
 //
 // Entry ids are queue-local and deterministic ('sync-prop-<local
 // id>', ...), so re-enqueueing the same record replaces its payload
@@ -76,13 +78,6 @@ OutboxEntry propertySyncEntry(PropertyFile file) => _entry(
   'property',
   file.id,
   propertyPayload(file)['payload'] as Map<String, dynamic>,
-);
-
-OutboxEntry personSyncEntry(Person person) => _entry(
-  'sync-person-${person.id}',
-  'person',
-  person.id,
-  personPayload(person)['payload'] as Map<String, dynamic>,
 );
 
 OutboxEntry dealSyncEntry(Deal deal) => _entry(

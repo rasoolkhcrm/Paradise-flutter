@@ -54,6 +54,12 @@ class Phase5Store {
   }
 
   static const String propertiesKey = 'phase5_properties';
+
+  /// LEGACY ONLY (owner removed the People section): no new person
+  /// records are ever written. The key is kept so (a) the data wipe
+  /// still clears old person data and (b) restore code can no longer
+  /// resurrect it. Old trashed person records purge after 30 days
+  /// like every trash row.
   static const String peopleKey = 'phase5_people';
   static const String dealsKey = 'phase5_deals';
   static const String obligationsKey = 'phase5_obligations';
@@ -97,29 +103,6 @@ class Phase5Store {
     }
     final saved = await saveProperties(files);
     if (saved) _enqueue(propertySyncEntry(file));
-    return saved;
-  }
-
-  // -- people ----------------------------------------------------------
-
-  Future<List<Person>> loadPeople() async {
-    return _parse(await _load(peopleKey), Person.fromJson);
-  }
-
-  Future<bool> savePeople(List<Person> people) async {
-    return _save(peopleKey, people.map((p) => p.toJson()).toList());
-  }
-
-  Future<bool> upsertPerson(Person person) async {
-    final people = await loadPeople();
-    final index = people.indexWhere((p) => p.id == person.id);
-    if (index >= 0) {
-      people[index] = person;
-    } else {
-      people.add(person);
-    }
-    final saved = await savePeople(people);
-    if (saved) _enqueue(personSyncEntry(person));
     return saved;
   }
 
@@ -332,21 +315,6 @@ class Phase5Store {
     return true;
   }
 
-  Future<bool> deletePerson(Person person, String reason) async {
-    final people = await loadPeople();
-    people.removeWhere((p) => p.id == person.id);
-    if (!await savePeople(people)) return false;
-    final record = await moveToTrash(
-      'person',
-      person.id,
-      person.toJson(),
-      reason,
-    );
-    if (record == null) return false;
-    _enqueueAll(deleteEntriesForTrash(record));
-    return true;
-  }
-
   Future<bool> deleteDeal(Deal deal, String reason) async {
     final deals = await loadDeals();
     deals.removeWhere((d) => d.id == deal.id);
@@ -415,9 +383,10 @@ class Phase5Store {
       case 'property':
         restored = await upsertProperty(PropertyFile.fromJson(record.data));
         break;
-      case 'person':
-        restored = await upsertPerson(Person.fromJson(record.data));
-        break;
+      // 'person' records are NOT restorable any more: the People
+      // section was removed by owner order. The old trashed rows
+      // stay visible in the trash page and purge after 30 days
+      // like every trash row.
       case 'deal':
         restored = await upsertDeal(Deal.fromJson(record.data));
         break;

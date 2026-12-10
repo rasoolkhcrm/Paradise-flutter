@@ -637,76 +637,11 @@ String _searchKey(String text) {
 }
 
 // ---------------------------------------------------------------------------
-// People (old R-097: deals carry buyer/seller names as plain text;
-// people are a simple register the owner can keep separately)
-// ---------------------------------------------------------------------------
-
-class Person {
-  Person({
-    required this.id,
-    required this.name,
-    this.phone = '',
-    this.role = '',
-    this.notes = '',
-    this.createdAtMillis = 0,
-    this.updatedAtMillis = 0,
-  });
-
-  final String id;
-  final String name;
-  final String phone;
-
-  /// buyer / seller / owner / tenant / other — free text, single
-  /// manager only (D-018), so no role grants anything.
-  final String role;
-  final String notes;
-  final int createdAtMillis;
-  final int updatedAtMillis;
-
-  factory Person.fromJson(Map<String, dynamic> json) {
-    return Person(
-      id: json['id'] as String? ?? '',
-      name: json['name'] as String? ?? '',
-      phone: json['phone'] as String? ?? '',
-      role: json['role'] as String? ?? '',
-      notes: json['notes'] as String? ?? '',
-      createdAtMillis: (json['createdAtMillis'] as num?)?.toInt() ?? 0,
-      updatedAtMillis: (json['updatedAtMillis'] as num?)?.toInt() ?? 0,
-    );
-  }
-
-  Map<String, dynamic> toJson() {
-    return {
-      'id': id,
-      'name': name,
-      'phone': phone,
-      'role': role,
-      'notes': notes,
-      'createdAtMillis': createdAtMillis,
-      'updatedAtMillis': updatedAtMillis,
-    };
-  }
-
-  Person copyWith(
-      {String? name,
-      String? phone,
-      String? role,
-      String? notes,
-      int? updatedAtMillis}) {
-    return Person(
-      id: id,
-      name: name ?? this.name,
-      phone: phone ?? this.phone,
-      role: role ?? this.role,
-      notes: notes ?? this.notes,
-      createdAtMillis: createdAtMillis,
-      updatedAtMillis: updatedAtMillis ?? this.updatedAtMillis,
-    );
-  }
-}
-
-// ---------------------------------------------------------------------------
 // Deals (old R-042..R-044, R-097..R-100, R-102, R-103, R-169, R-177)
+// NOTE: the separate People register (old R-097) was removed by owner
+// order — deals, obligations and property files carry buyer/seller/
+// owner names as PLAIN TEXT fields, so nothing depends on person
+// records. Legacy person rows in trash keep their 30-day purge.
 // ---------------------------------------------------------------------------
 
 /// One commission receipt: a payment toward the deal's total

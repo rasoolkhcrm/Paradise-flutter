@@ -45,7 +45,6 @@ import 'package:paradise/pages/home_shell.dart';
 import 'package:paradise/pages/map_picker_page.dart';
 import 'package:paradise/pages/more_page.dart';
 import 'package:paradise/pages/obligations_page.dart';
-import 'package:paradise/pages/people_page.dart';
 import 'package:paradise/pages/photo_cleanup_page.dart';
 import 'package:paradise/pages/properties_page.dart';
 import 'package:paradise/pages/settings_page.dart';
@@ -403,30 +402,6 @@ Future<_Seed> seedScreenshotData({bool withData = true}) async {
     ),
   ];
   await store.saveProperties(properties);
-  await store.savePeople([
-    Person(
-      id: 'person-1',
-      name: 'علی محمدی',
-      phone: '09123456789',
-      role: 'buyer',
-      createdAtMillis: _now - 5 * _day,
-    ),
-    Person(
-      id: 'person-2',
-      name: 'سارا کریمی',
-      phone: '09129876543',
-      role: 'seller',
-      notes: 'فروشندهٔ فایل ۴۸۲۹۱۳',
-      createdAtMillis: _now - 4 * _day,
-    ),
-    Person(
-      id: 'person-3',
-      name: 'رضا احمدی',
-      phone: '09120001122',
-      role: 'tenant',
-      createdAtMillis: _now - 3 * _day,
-    ),
-  ]);
   await store.saveDeals([
     Deal(
       id: 'deal-1',
@@ -768,7 +743,6 @@ void main() {
       (seed) => AccountingPage(store: seed.store),
       windows: true,
     ),
-    _ScreenSpec('people', (seed) => PeoplePage(store: seed.store)),
     _ScreenSpec('assets', (seed) => AssetsPage(store: seed.store)),
     _ScreenSpec('settings', settingsPage, windows: true),
     _ScreenSpec('more', (seed) => MorePage(store: seed.store)),

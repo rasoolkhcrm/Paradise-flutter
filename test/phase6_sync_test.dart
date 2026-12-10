@@ -110,9 +110,6 @@ void main() {
     });
 
     test('upserting every kind enqueues its own entity', () async {
-      await store.upsertPerson(
-        Person(id: 'per-1', name: 'Ali', createdAtMillis: 1),
-      );
       await store.upsertDeal(_deal());
       await store.upsertObligation(_obligation());
       await store.upsertAsset(
@@ -128,7 +125,7 @@ void main() {
       await store.addJournalEntry(entry);
       expect(
         captured.map((e) => e.entity).toList(),
-        ['person', 'deal', 'obligation', 'personal_asset', 'journal_entry'],
+        ['deal', 'obligation', 'personal_asset', 'journal_entry'],
       );
     });
 

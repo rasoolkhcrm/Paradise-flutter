@@ -55,7 +55,6 @@ class LocalDataCounts {
     this.bankAccounts = 0,
     this.transactions = 0,
     this.properties = 0,
-    this.people = 0,
     this.deals = 0,
     this.obligations = 0,
     this.personalAssets = 0,
@@ -76,7 +75,6 @@ class LocalDataCounts {
   final int bankAccounts;
   final int transactions;
   final int properties;
-  final int people;
   final int deals;
   final int obligations;
   final int personalAssets;
@@ -101,7 +99,6 @@ class LocalDataCounts {
       bankAccounts +
       transactions +
       properties +
-      people +
       deals +
       obligations +
       personalAssets +
@@ -128,7 +125,6 @@ class ServerDeletedCounts {
     this.transactions = 0,
     this.syncOutbox = 0,
     this.properties = 0,
-    this.people = 0,
     this.deals = 0,
     this.obligations = 0,
     this.personalAssets = 0,
@@ -150,7 +146,6 @@ class ServerDeletedCounts {
       transactions: count('transactions'),
       syncOutbox: count('sync_outbox'),
       properties: count('properties'),
-      people: count('people'),
       deals: count('deals'),
       obligations: count('obligations'),
       personalAssets: count('personal_assets'),
@@ -166,7 +161,6 @@ class ServerDeletedCounts {
   final int transactions;
   final int syncOutbox;
   final int properties;
-  final int people;
   final int deals;
   final int obligations;
   final int personalAssets;
@@ -182,7 +176,6 @@ class ServerDeletedCounts {
       transactions +
       syncOutbox +
       properties +
-      people +
       deals +
       obligations +
       personalAssets +
@@ -408,7 +401,6 @@ class DataWipe {
       bankAccounts: await countList(ledger.loadAccounts),
       transactions: await countList(ledger.loadDocuments),
       properties: await countList(phase5.loadProperties),
-      people: await countList(phase5.loadPeople),
       deals: await countList(phase5.loadDeals),
       obligations: await countList(phase5.loadObligations),
       personalAssets: await countList(phase5.loadAssets),

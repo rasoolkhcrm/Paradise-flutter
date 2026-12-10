@@ -345,7 +345,6 @@ class _DataWipePageState extends State<DataWipePage> {
       ('حساب بانکی', counts.bankAccounts),
       ('تراکنش', counts.transactions),
       ('فایل ملکی', counts.properties),
-      ('شخص', counts.people),
       ('معامله', counts.deals),
       ('تعهد', counts.obligations),
       ('دارایی شخصی', counts.personalAssets),

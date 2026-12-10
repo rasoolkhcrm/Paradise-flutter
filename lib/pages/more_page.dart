@@ -1,8 +1,8 @@
 // More tab (old R-201: the fifth bottom-navigation tab) and the
 // trash page (old R-047).
 //
-// More gathers the modules that are not top-level tabs: people,
-// deals, accounting and reports, trash, and settings. Trash lists
+// More gathers the modules that are not top-level tabs: deals,
+// accounting and reports, trash, and settings. Trash lists
 // everything deleted, lets the owner restore it, and purges records
 // older than one month automatically when the page opens.
 library;
@@ -13,7 +13,6 @@ import 'package:paradise/phase5/phase5_store.dart';
 import 'package:paradise/pages/accounting_page.dart';
 import 'package:paradise/pages/data_wipe_page.dart';
 import 'package:paradise/pages/deals_page.dart';
-import 'package:paradise/pages/people_page.dart';
 import 'package:paradise/pages/phase5_helpers.dart';
 import 'package:paradise/pages/settings_page.dart';
 import 'package:paradise/ui/paradise_format.dart';
@@ -71,12 +70,6 @@ class _MorePageState extends State<MorePage> {
   Widget build(BuildContext context) {
     final store = widget.store;
     final entries = [
-      (
-        Icons.people_outlined,
-        'اشخاص',
-        'خریدار، فروشنده و مالک',
-        () => PeoplePage(store: store),
-      ),
       (
         Icons.handshake_outlined,
         'معامله‌ها',
@@ -336,27 +329,40 @@ class _TrashPageState extends State<TrashPage> {
                                   style: ParadiseTypography.caption(palette),
                                 ),
                               const SizedBox(height: ParadiseSpacing.sm),
-                              Row(
-                                children: [
-                                  ParadiseButton(
-                                    label: 'بازیابی',
-                                    icon: Icons.restore_outlined,
-                                    onPressed: () async {
-                                      final ok = await widget.store
-                                          .restoreTrash(record.id);
-                                      if (!mounted) return;
-                                      showParadiseSnackBar(
-                                        context,
-                                        ok
-                                            ? 'بازیابی شد.'
-                                            : 'بازیابی ممکن نشد.',
-                                        isError: !ok,
-                                      );
-                                      await _load();
-                                    },
+                              // The People section was removed by
+                              // owner order: old trashed person
+                              // rows cannot be restored — they
+                              // stay listed until the 30-day
+                              // purge removes them for good.
+                              if (record.kind == 'person')
+                                Text(
+                                  'بخش اشخاص حذف شده است؛ این مورد پس از یک ماه برای همیشه پاک می‌شود.',
+                                  style: ParadiseTypography.caption(
+                                    palette,
                                   ),
-                                ],
-                              ),
+                                )
+                              else
+                                Row(
+                                  children: [
+                                    ParadiseButton(
+                                      label: 'بازیابی',
+                                      icon: Icons.restore_outlined,
+                                      onPressed: () async {
+                                        final ok = await widget.store
+                                            .restoreTrash(record.id);
+                                        if (!mounted) return;
+                                        showParadiseSnackBar(
+                                          context,
+                                          ok
+                                              ? 'بازیابی شد.'
+                                              : 'بازیابی ممکن نشد.',
+                                          isError: !ok,
+                                        );
+                                        await _load();
+                                      },
+                                    ),
+                                  ],
+                                ),
                             ],
                           ),
                         ),

@@ -16,7 +16,6 @@ import 'package:paradise/pages/bank_sms_page.dart';
 import 'package:paradise/pages/dashboard_page.dart';
 import 'package:paradise/pages/home_shell.dart';
 import 'package:paradise/pages/obligations_page.dart';
-import 'package:paradise/pages/people_page.dart';
 import 'package:paradise/pages/phase5_helpers.dart';
 import 'package:paradise/pages/properties_page.dart';
 import 'package:paradise/phase5/phase5_models.dart';
@@ -185,27 +184,6 @@ void main() {
       await tester.tap(find.text('دارایی‌های شخصی'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
-      final list = tester.widget<ListView>(find.byType(ListView).first);
-      final padding = list.padding!.resolve(TextDirection.rtl);
-      expect(
-        padding.bottom,
-        ParadiseSpacing.pagePadding + ParadiseSpacing.fabClearance,
-      );
-    });
-
-    testWidgets('people list bottom padding clears the FAB', (tester) async {
-      SharedPreferences.setMockInitialValues({});
-      final store = Phase5Store(JsonStore());
-      await store.savePeople([
-        Person(
-          id: 'person-1',
-          name: 'علی محمدی',
-          createdAtMillis: DateTime.now().millisecondsSinceEpoch,
-        ),
-      ]);
-      await tester.pumpWidget(_wrap(PeoplePage(store: store)));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
       final list = tester.widget<ListView>(find.byType(ListView).first);
       final padding = list.padding!.resolve(TextDirection.rtl);
       expect(

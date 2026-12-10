@@ -2,8 +2,10 @@
 //
 // Turns local Phase 5 rows into the exact JSON the sync-ingest Edge
 // Function accepts (see supabase/functions/sync-ingest/index.ts):
-// property, person, deal, obligation, personal_asset,
-// journal_entry and trash_record. Every entry is validated by the
+// property, deal, obligation, personal_asset,
+// journal_entry and trash_record (the separate People register was
+// removed by owner order; legacy person rows are never synced
+// again). Every entry is validated by the
 // function before anything is written; an unbalanced journal entry
 // or a deal referencing an unknown property rejects the whole
 // request with 400.
@@ -73,18 +75,6 @@ Phase5SyncEntry propertyPayload(PropertyFile file) {
     'photo_urls': file.photoUrls,
     'created_at': _iso(file.createdAtMillis),
     'updated_at': _iso(file.updatedAtMillis),
-  });
-}
-
-Phase5SyncEntry personPayload(Person person) {
-  return _entry('person', person.id, {
-    'id': syncUuidForLocalId(person.id),
-    'name': person.name,
-    'phone': person.phone,
-    'role': person.role,
-    'notes': person.notes,
-    'created_at': _iso(person.createdAtMillis),
-    'updated_at': _iso(person.updatedAtMillis),
   });
 }
 
