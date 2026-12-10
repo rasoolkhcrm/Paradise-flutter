@@ -3,15 +3,17 @@
 //
 // One sheet for every place a bank SMS transaction is reviewed:
 // the Bank Accounts page's unified list, the Dashboard banner and
-// the Bank SMS review page. It offers the top-five reason chips
-// and the own-transfer chip, a free-text reason, and — when the
-// Phase 5 store is available — the classification links: a
-// commission creates a draft deal with an SMS-sourced receipt or
-// links to an existing deal (old R-102, R-043), and a cleared
-// cheque / installment / debt links the transaction to that
-// obligation — or to a newly created installment plan (old R-128,
-// R-154). The owner can also reject the transaction, which moves
-// it to the review page's rejected view (old R-179).
+// the Bank SMS review page. It offers a direction-aware LIST of
+// reason presets first — one list for money-in, another for
+// money-out — with free text only as the "Other" preset (tapping
+// it opens the free-text field), plus the own-transfer chip, and
+// — when the Phase 5 store is available — the classification
+// links: a commission creates a draft deal with an SMS-sourced
+// receipt or links to an existing deal (old R-102, R-043), and a
+// cleared cheque / installment / debt links the transaction to
+// that obligation — or to a newly created installment plan (old
+// R-128, R-154). The owner can also reject the transaction, which
+// moves it to the review page's rejected view (old R-179).
 //
 // Returns true when anything changed (reason, link or rejection),
 // so the caller reloads its lists.
@@ -25,6 +27,32 @@ import 'package:paradise/phase5/phase5_store.dart';
 import 'package:paradise/ui/paradise_format.dart';
 import 'package:paradise/ui/paradise_ui.dart';
 
+/// Direction-aware reason presets (R-101, R-126): the money-in
+/// list and the money-out list share no entry, so the sheet never
+/// offers a reason that points the wrong way. Free text is not a
+/// preset here: it appears only through [otherReasonPreset].
+const moneyInReasonPresets = <String>[
+  'فروش ملک',
+  'کمیسیون معامله',
+  'دریافت اجاره‌بها',
+  'بازپرداخت بدهی',
+  'دریافت قسط',
+];
+
+/// Direction-aware reason presets for money-out (R-101, R-126).
+const moneyOutReasonPresets = <String>[
+  'خرید روزانه',
+  'پرداخت اجاره‌بها',
+  'پرداخت قسط',
+  'پرداخت چک',
+  'قبض و خدمات',
+  'پرداخت بدهی',
+];
+
+/// The "Other" preset (R-101, R-126): the only way to reach the
+/// free-text reason field.
+const otherReasonPreset = 'سایر';
+
 /// Shows the reason sheet for one transaction. Returns true when
 /// the document changed.
 Future<bool> showTransactionReasonSheet({
@@ -33,8 +61,16 @@ Future<bool> showTransactionReasonSheet({
   required LedgerDocument doc,
   Phase5Store? phase5Store,
 }) async {
-  final topReasons = await ledger.mostUsedReasons();
+  // One preset list for money-in, a different one for money-out
+  // (R-101, R-126); a zero amount is not money-in.
+  final presets =
+      doc.amountRial > 0 ? moneyInReasonPresets : moneyOutReasonPresets;
   final controller = TextEditingController(text: doc.reason);
+  // A reason that is not one of the presets is free text, so the
+  // sheet opens with the "Other" preset selected and the field
+  // visible; a preset reason opens with that row selected.
+  var showFreeText =
+      doc.reason.isNotEmpty && !presets.contains(doc.reason);
   var ownTransfer = doc.isOwnTransfer;
   String? linkedDealId = doc.dealId.isEmpty ? null : doc.dealId;
   String? linkedDueId = doc.dueId.isEmpty ? null : doc.dueId;
@@ -165,32 +201,48 @@ Future<bool> showTransactionReasonSheet({
               ],
             ),
             const SizedBox(height: ParadiseSpacing.md),
-            ParadiseTextField(
-              controller: controller,
-              label: 'دلیل',
-              hint: 'مثلاً خرید روزانه',
-              inputFormatters: [
-                LengthLimitingTextInputFormatter(200),
-              ],
+            const ParadiseSectionHeader(title: 'دلیل'),
+            const SizedBox(height: ParadiseSpacing.sm),
+            // Direction-aware preset LIST (R-101, R-126): one list
+            // for money-in, a different one for money-out — never
+            // a cloud of chips, and free text only through the
+            // "Other" preset below.
+            ...presets.map(
+              (preset) => _ReasonPresetRow(
+                label: preset,
+                selected:
+                    !showFreeText && controller.text == preset,
+                onTap: () {
+                  setSheetState(() {
+                    controller.text = preset;
+                    showFreeText = false;
+                  });
+                },
+              ),
             ),
-            if (topReasons.isNotEmpty) ...[
+            _ReasonPresetRow(
+              label: otherReasonPreset,
+              selected: showFreeText,
+              onTap: () {
+                setSheetState(() {
+                  // A preset chosen before is not free text:
+                  // open the field empty instead of editing it.
+                  if (presets.contains(controller.text)) {
+                    controller.clear();
+                  }
+                  showFreeText = true;
+                });
+              },
+            ),
+            if (showFreeText) ...[
               const SizedBox(height: ParadiseSpacing.sm),
-              Wrap(
-                spacing: ParadiseSpacing.sm,
-                runSpacing: ParadiseSpacing.sm,
-                children: topReasons
-                    .map(
-                      (reason) => ParadiseChip(
-                        label: reason,
-                        selected: controller.text == reason,
-                        onSelected: (_) {
-                          setSheetState(() {
-                            controller.text = reason;
-                          });
-                        },
-                      ),
-                    )
-                    .toList(),
+              ParadiseTextField(
+                controller: controller,
+                label: 'دلیل',
+                hint: 'مثلاً خرید روزانه',
+                inputFormatters: [
+                  LengthLimitingTextInputFormatter(200),
+                ],
               ),
             ],
             const SizedBox(height: ParadiseSpacing.sm),
@@ -305,6 +357,59 @@ Future<bool> showTransactionReasonSheet({
     await ledger.removePendingReason(doc.id);
   }
   return true;
+}
+
+/// One row of the direction-aware reason preset list (R-101,
+/// R-126): a radio mark plus the preset label, full-width and
+/// tappable. A plain [RadioListTile] cannot be used here: the
+/// sheet body is a DecoratedBox without a Material ancestor, and
+/// ListTile asserts its ink would be invisible under it — so the
+/// row carries its own transparent Material for the ink splash.
+class _ReasonPresetRow extends StatelessWidget {
+  const _ReasonPresetRow({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.paradisePalette;
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(ParadiseRadii.card),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(
+            vertical: ParadiseSpacing.sm,
+          ),
+          child: Row(
+            children: [
+              Icon(
+                selected
+                    ? Icons.radio_button_checked
+                    : Icons.radio_button_unchecked,
+                color:
+                    selected ? palette.primary : palette.textSecondary,
+              ),
+              const SizedBox(width: ParadiseSpacing.sm),
+              Expanded(
+                child: Text(
+                  label,
+                  style: ParadiseTypography.body(palette),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 /// Picks a property file for the commission link (old R-102): the
