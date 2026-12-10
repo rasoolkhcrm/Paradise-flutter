@@ -165,3 +165,20 @@ class ParadiseTargets {
 
   static const double min = 48;
 }
+
+/// On-screen PIN keypad (R-252). The keys are deliberately much
+/// larger than the 48 dp minimum: the PIN is typed many times a
+/// day, on a small phone, often one-handed. The digit font is the
+/// display style (28 dp) from [ParadiseTypography].
+class ParadiseKeypad {
+  const ParadiseKeypad._();
+
+  /// Diameter of one round key.
+  static const double keySize = 76;
+
+  /// Gap between keys, in a row and between rows.
+  static const double keyGap = 16;
+
+  /// Width of one full keypad row (3 keys + 2 gaps).
+  static const double rowWidth = keySize * 3 + keyGap * 2;
+}
