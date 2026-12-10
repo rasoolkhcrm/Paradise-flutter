@@ -48,8 +48,16 @@
 // and a "مشاهده" action (R-250, R-257). No large icon is set:
 // the owner said the green-and-gold palm logo on the right of
 // the expanded notification is extra (R-257).
+//
+// Daily rates (R-271): the body also carries the public
+// dollar + gold summary when the dashboard knows one (fresh or
+// cached-with-time). Those are market rates, not the owner's
+// money, so the no-amount rule still holds — the summary is
+// built from the fetched quotes only, and a stale summary
+// always carries its fetch time.
 library;
 
+import 'package:paradise/phase5/tgju_prices.dart';
 import 'package:paradise/ui/paradise_format.dart';
 
 /// The title and body of the persistent service notification.
@@ -70,33 +78,81 @@ class ServiceNotificationContent {
 /// negative counts are treated as zero. The title is a headline
 /// (status, or "N تراکنش جدید"), never a repeated app name; the
 /// result never contains an amount or any account identifier.
+///
+/// [rateSummary] (R-271) is the public market-rate summary from
+/// [buildNotificationRateSummary] — dollar + gold, never the
+/// owner's money — appended to the body when known, omitted
+/// cleanly when null. A stale (cached) summary always carries
+/// its fetch time inside the summary itself, so a rate is never
+/// shown without its time when it is stale.
 ServiceNotificationContent buildServiceNotificationContent({
   required bool connected,
   required int newTransactionCount,
+  String? rateSummary,
 }) {
   final count = newTransactionCount < 0 ? 0 : newTransactionCount;
   final pending =
       count == 0 ? '' : '${toFaDigits('$count')} تراکنش جدید';
+  final rates = rateSummary == null || rateSummary.trim().isEmpty
+      ? ''
+      : ' • ${rateSummary.trim()}';
   if (connected) {
     if (count == 0) {
-      return const ServiceNotificationContent(
+      return ServiceNotificationContent(
         title: 'متصل به سوپابیس',
-        body: 'در حال بررسی پیامک‌ها',
+        body: 'در حال بررسی پیامک‌ها$rates',
       );
     }
     return ServiceNotificationContent(
       title: pending,
-      body: 'متصل به سوپابیس • در حال بررسی پیامک‌ها',
+      body: 'متصل به سوپابیس • در حال بررسی پیامک‌ها$rates',
     );
   }
   if (count == 0) {
-    return const ServiceNotificationContent(
+    return ServiceNotificationContent(
       title: 'آفلاین',
-      body: 'به‌محض اتصال همگام می‌شود',
+      body: 'به‌محض اتصال همگام می‌شود$rates',
     );
   }
   return ServiceNotificationContent(
     title: pending,
-    body: 'آفلاین — به‌محض اتصال همگام می‌شود',
+    body: 'آفلاین — به‌محض اتصال همگام می‌شود$rates',
   );
+}
+
+/// Short dollar + gold summary for the persistent notification
+/// (R-271), e.g. "دلار ۲۹۱٬۰۰۰ تومان • طلای ۱۸ عیار
+/// ۲۶٬۳۳۹٬۲۰۰ تومان". These are public market rates, not the
+/// owner's money, so they are allowed in a notification; no
+/// account identifier can appear here because the input is only
+/// the fetched quotes. Returns null when [rates] is null or
+/// holds neither quote, so the caller omits the line cleanly.
+/// A stale (cached, [fresh] false) summary always carries its
+/// fetch time — "آخرین نرخ: ۱۹ آذر، ۱۲:۳۴" — so a rate is never
+/// shown without its time when it is stale. A fresh summary
+/// needs no time: it was fetched a moment ago.
+String? buildNotificationRateSummary({
+  required TgjuPrices? rates,
+  required bool fresh,
+}) {
+  if (rates == null) {
+    return null;
+  }
+  final dollar = rates.priceRialFor(dollarRateKey);
+  final gold = rates.priceRialFor(goldRateKey);
+  if (dollar == null && gold == null) {
+    return null;
+  }
+  final parts = <String>[];
+  if (dollar != null) {
+    parts.add('دلار ${formatTomanWithUnit(dollar)}');
+  }
+  if (gold != null) {
+    parts.add('طلای ۱۸ عیار ${formatTomanWithUnit(gold)}');
+  }
+  final summary = parts.join(' • ');
+  if (fresh) {
+    return summary;
+  }
+  return '$summary • آخرین نرخ: ${formatDateTimeMillis(rates.fetchedAtMillis, 'fa')}';
 }
