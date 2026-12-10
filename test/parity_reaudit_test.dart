@@ -10,9 +10,11 @@ import 'package:paradise/accounting/accounting_models.dart';
 import 'package:paradise/accounting/ledger_store.dart';
 import 'package:paradise/accounting/shared_preferences_store.dart';
 import 'package:paradise/accounting/storage.dart';
+import 'package:paradise/pages/assets_page.dart';
 import 'package:paradise/pages/bank_sms_page.dart';
 import 'package:paradise/pages/dashboard_page.dart';
 import 'package:paradise/pages/obligations_page.dart';
+import 'package:paradise/pages/people_page.dart';
 import 'package:paradise/phase5/phase5_models.dart';
 import 'package:paradise/phase5/phase5_store.dart';
 import 'package:paradise/ui/paradise_theme.dart';
@@ -113,7 +115,7 @@ void main() {
       expect(find.text('خرید'), findsOneWidget);
     });
   });
-group('R-213 add button lives in the tabs row', () {
+  group('R-213 add button lives in the tabs row', () {
     testWidgets('no full-width add button at the bottom; + opens the dialog',
         (tester) async {
       SharedPreferences.setMockInitialValues({});
@@ -124,8 +126,7 @@ group('R-213 add button lives in the tabs row', () {
           kind: 'cheque',
           title: 'چک تست',
           amountRial: 10000000,
-          dueDateMillis:
-              DateTime.now().millisecondsSinceEpoch + 86400000,
+          dueDateMillis: DateTime.now().millisecondsSinceEpoch + 86400000,
           createdAtMillis: DateTime.now().millisecondsSinceEpoch,
         ),
       ]);
@@ -141,6 +142,55 @@ group('R-213 add button lives in the tabs row', () {
       await tester.pump(const Duration(milliseconds: 300));
       // The tap opened the add dialog for the current tab's kind.
       expect(find.text('چک جدید'), findsOneWidget);
+    });
+  });
+
+  group('R-209 last list item clears the FAB', () {
+    testWidgets('assets list bottom padding clears the FAB', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final store = Phase5Store(JsonStore());
+      await store.saveAssets([
+        PersonalAsset(
+          id: 'asset-1',
+          kind: 'gold',
+          name: 'طلای ۱۸ عیار',
+          amount: 10,
+          unit: 'گرم',
+          purchasePriceRial: 80000000,
+          createdAtMillis: DateTime.now().millisecondsSinceEpoch,
+        ),
+      ]);
+      await tester.pumpWidget(_wrap(AssetsPage(store: store)));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 500));
+      final list = tester.widget<ListView>(find.byType(ListView).first);
+      final padding = list.padding!.resolve(TextDirection.rtl);
+      expect(
+        padding.bottom,
+        ParadiseSpacing.pagePadding + ParadiseSpacing.fabClearance,
+      );
+    });
+
+    testWidgets('people list bottom padding clears the FAB', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final store = Phase5Store(JsonStore());
+      await store.savePeople([
+        Person(
+          id: 'person-1',
+          name: 'علی محمدی',
+          createdAtMillis: DateTime.now().millisecondsSinceEpoch,
+        ),
+      ]);
+      await tester.pumpWidget(_wrap(PeoplePage(store: store)));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      final list = tester.widget<ListView>(find.byType(ListView).first);
+      final padding = list.padding!.resolve(TextDirection.rtl);
+      expect(
+        padding.bottom,
+        ParadiseSpacing.pagePadding + ParadiseSpacing.fabClearance,
+      );
     });
   });
 }
