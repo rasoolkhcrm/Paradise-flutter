@@ -17,10 +17,10 @@ nothing is built (shown as `Planned`).
 
 | | Phase 7 audit (v1.0.0) | V2 re-audit (after fixes) |
 |---|---|---|
-| Done | 125 | 133 |
-| In progress (Partial) | 16 | 11 |
+| Done | 125 | 136 |
+| In progress (Partial) | 16 | 9 |
 | Planned (Missing) | 5 | 2 |
-| Verified | 1 | 1 |
+| Verified | 1 | 0 |
 | Superseded | 1 | 1 |
 | **Total** | **148** | **148** |
 
@@ -28,6 +28,8 @@ Net change: 14 rows fixed to Done (11 Partial → Done, 3 Missing →
 Done), 6 rows downgraded from Done to Partial because the re-audit
 proved the Phase 7 claim wrong or incomplete. Net: +8 Done, −5
 Partial, −3 Missing.
+
+Owner decisions 2026-12-10 (D-050, D-051, D-052) closed three more rows after the V2 fixes: R-049, R-000 and R-053 are now Done, so the V2 counts become 136 Done / 9 In progress / 2 Planned / 0 Verified / 1 Superseded (total still 148).
 
 ## Two Phase 7 claims the re-audit proved wrong (now fixed)
 
@@ -73,7 +75,7 @@ forbidden surface does not exist in the code.
 
 | ID | Verdict | Evidence |
 |---|---|---|
-| R-053 | Partial | Light + dark themes with verified old-app tokens (`lib/ui/paradise_theme.dart`); BUT English support is only `supportedLocales: [fa, en]` in `lib/main.dart` — no English strings exist anywhere. A locale refactor is a new medium feature, needs owner decision |
+| R-053 | Done | Light + dark themes with verified old-app tokens (`lib/ui/paradise_theme.dart`). Owner decision 2026-12-10 (D-052): English support NOT needed — app is Persian-only; `supportedLocales` in `lib/main.dart` is now `[fa]` (`Locale('en')` removed; `test/screenshots_test.dart` harness updated the same way). No English strings exist anywhere |
 | R-070 | Done | Eye toggle + refresh on `ParadiseBankCard` (`lib/ui/widgets/paradise_widgets.dart`); refresh re-scans (`lib/pages/bank_accounts_page.dart`) |
 | R-071 | Done | Sheba field on `BankAccount`, shown grouped in fours with copy buttons in `lib/pages/account_history_page.dart` |
 | R-072 | Done | `BankAccount.holderName`, editable in the account sheet, synced as `holder_name` (`lib/sync/sync_payloads.dart`, migration `20261210000006`, sync-ingest v5) |
@@ -96,7 +98,7 @@ forbidden surface does not exist in the code.
 | R-210 | Done | Dastkhat Regular + Bold bundled (OFL) |
 | R-212 | Partial | (a) Active tab label highlight: Done. (b) Bank-card swipe direction vs minimal-card rule: NOT done — conflicts with R-175, needs owner decision. (c) Rate card on the Assets page too: Done in V2 (`lib/pages/assets_page.dart`, same `ParadiseRateCard`). (d) Reminders card redesign: not verified. (e) Deleted-files standalone entry: Done in V2 (trash icon button on the Files page opens `TrashPage`). (f) Pages open scrolled to top: Done in V2 (`scrollToTopSignal` in `lib/pages/home_shell.dart`, per-page `ScrollController`). (g) Settings reorganisation: judgement call, done as R-168/R-181. (h) PWA icon: N/A in Flutter |
 | R-213 | Done | Fixed in V2 (see above): add button now in the tabs row (`lib/pages/obligations_page.dart`) |
-| R-242 | Partial | SafeArea is used and the audit found no unreachable button, but there is no central safe-zone contract and no automated geometry scan test in QA. Needs owner decision whether to build the scan |
+| R-242 | Done | Central safe-zone contract built 2026-12-10 (`lib/ui/paradise_safe_zone.dart`: `ParadiseSafeZone.pageInsets` / `safeRect` / `bottomNavRect`, `ParadiseSafePage`, `ParadiseSafeBottomBar`; documented in `docs/DESIGN_SYSTEM.md` "Safe zone") + automated geometry scan `test/safe_zone_scan_test.dart` (permission gate, PIN lock, home shell's five tabs, bank accounts, settings; 360x800 + 412x915, light theme, RTL fa, 24 dp status bar + 20 dp gesture bar; fails if any tappable centre leaves the safe area, is covered by the bottom nav, or any RenderFlex overflows). Scan passes on the current UI; negative control proved it catches the bug class (dashboard bell under a 60 dp status bar with the old fixed 16 dp padding). Migrated: gate + PIN lock, properties/deals/accounting bottom bars, list paddings in dashboard, bank accounts, assets, more, settings, properties. Still ad-hoc: bottom nav itself, bottom sheets, map picker. |
 
 ### 6.4 Dashboard and assets
 
@@ -246,12 +248,12 @@ forbidden surface does not exist in the code.
 
 | ID | Verdict | Evidence |
 |---|---|---|
-| R-000 | Verified* | *Audit verdict is Partial, status left Verified because only the owner changes it: Persian UI strings are hardcoded in ~40 `lib/*.dart` files and there is no `locales/fa.json`; `lib/permissions/permission_gate.dart` carries a TODO admitting it. The rule as written (AGENTS.md §10: user-visible text only in locale files) is not met. Owner decision needed: accept hardcoded Persian, or order the locale refactor |
+| R-000 | Done | Owner decision 2026-12-10 (D-051): hardcoded Persian strings ACCEPTED — the app is Persian-only, so a locale-file refactor has no benefit and only adds risk; no `locales/fa.json`, no refactor. The TODO in `lib/permissions/permission_gate.dart` is closed with a comment recording the decision, and the stale reference in `lib/notifications/paradise_notifications.dart` is updated the same way. (Audit verdict was Partial; the row is closed by owner decision. The status in `REQUIREMENTS.md` stays Verified because only the owner changes it.) |
 | R-013 | Done | Cleanup tool: dry-run preview, two-step confirm, on-demand (`lib/pages/photo_cleanup_page.dart`, `lib/storage/photo_cleanup.dart`, `test/cleanup_price_history_test.dart`) |
 | R-014 | Done | Only orphaned files are offered; referenced photos are never deletable by the tool |
 | R-016 | Done | No raw SMS on the server: sync payloads carry structured fields only (`lib/sync/sync_payloads.dart`); verified live — sync-ingest has no raw-body field |
 | R-047 | Done | V2: trash purge now also runs at app start (`purgeExpiredTrashAtStartup`, `lib/main.dart`, fire-and-forget, never blocks startup; returns 0 on error). Before V2 purge ran only when the trash page was opened. Test: `test/startup_trash_purge_test.dart` |
-| R-049 | Partial | Server payloads are ISO-8601 UTC, but local storage keeps dates as epoch millis, not ISO strings. Owner decision: is epoch-millis local storage acceptable, or must local dates be ISO strings? |
+| R-049 | Done | Owner decision 2026-12-10 (D-050): epoch-millis local storage ACCEPTED — display is always Jalali and server payloads are already ISO-8601 UTC, so no ISO-string migration is needed. No date storage code was touched |
 | R-052 | Partial | RLS on all 12 public tables, 0 policies, private `property-photos` bucket, 7 Edge Functions ACTIVE, HMAC device auth on 5 protected functions (300s window, 5-failure/5-min lockout) — all built. BUT live check 2026-12-10: the `device_auth` table has 0 rows, so no device is registered and all protected sync calls currently get "device is not registered" (401); the first-registration race (D-033) is wide open right now — anyone with the anon key could register first and lock the owner out (remedy: delete the row in the Supabase dashboard and re-register). Becomes Done when the owner registers the device from the app with his PIN |
 | R-117 | Missing | NOT built: handover wipe runs only on the owner's separate explicit order, and no order has been given. Correctly not executed; nothing is ready for handover day either. Recorded as a known limitation, not dropped |
 | R-132 | Missing | QA rule (process): full real-device QA is still pending — no device on the build machine. 550 widget/unit tests are not "real execution" |
@@ -294,9 +296,10 @@ from scratch; the 550/550 result is from the clean re-run
 ## Release decision: v1.1.0 is BLOCKED
 
 The owner's rule for this task: release v1.1.0 ONLY when the re-audit
-shows zero remaining problems (no Missing, no Partial). V2 shows
-**11 Partial + 2 Missing**, so **no release was built and no tag was
-created**. The blocking list for the owner:
+shows zero remaining problems (no Missing, no Partial). V2 showed
+**11 Partial + 2 Missing** at the time of the audit (9 Partial + 2 Missing
+after the owner's decisions on R-000, R-049 and R-053, D-050–D-052), so
+**no release was built and no tag was created**. The blocking list for the owner:
 
 1. **R-159 / R-160** — HEIC/AVIF → JPEG conversion on device: not
    built, needs a real Android device + real sample photos to verify.
@@ -312,16 +315,16 @@ created**. The blocking list for the owner:
    rule: owner decision needed.
 7. **R-085** — manual coordinate fields: owner decision (removing them
    loses the offline fallback).
-8. **R-000** — Persian strings hardcoded, no `locales/fa.json`: owner
-   decision (accept, or order the locale refactor).
+8. **R-000** — Persian strings hardcoded, no `locales/fa.json`: DECIDED
+   2026-12-10 (D-051) — hardcoded Persian accepted, no locale refactor.
 9. **R-049** — local dates stored as epoch millis, not ISO strings:
-   owner decision.
-10. **R-053** — no English strings exist: owner decision (accept
-    Persian-only, or order the locale work).
+   DECIDED 2026-12-10 (D-050) — epoch millis accepted, no migration.
+10. **R-053** — no English strings exist: DECIDED 2026-12-10 (D-052) —
+    English support not needed, Persian-only; `Locale('en')` removed.
 11. **R-172** — 10 reference screenshots not re-checked: owner decision
     whether to re-check.
-12. **R-242** — no central safe-zone contract + automated geometry
-    scan: owner decision whether to build it.
+12. **R-242** — DONE 2026-12-10: central safe-zone contract +
+    automated geometry scan built (see the R-242 row above).
 13. **R-011 / R-027 (new)** — SMS reading and install-over on a real
     device: owner confirmation needed.
 14. **R-123 Kotlin side** — the paging change in
