@@ -694,6 +694,7 @@ class CommissionReceipt {
     required this.dateMillis,
     this.kind = 'receipt',
     this.note = '',
+    this.transactionId = '',
   });
 
   final String id;
@@ -704,6 +705,11 @@ class CommissionReceipt {
   final String kind;
   final String note;
 
+  /// The bank SMS transaction this receipt came from (old R-102),
+  /// '' when the receipt was entered by hand. The server stores it
+  /// with the receipt; it is never required.
+  final String transactionId;
+
   factory CommissionReceipt.fromJson(Map<String, dynamic> json) {
     return CommissionReceipt(
       id: json['id'] as String? ?? '',
@@ -711,6 +717,7 @@ class CommissionReceipt {
       dateMillis: (json['dateMillis'] as num?)?.toInt() ?? 0,
       kind: json['kind'] as String? ?? 'receipt',
       note: json['note'] as String? ?? '',
+      transactionId: json['transactionId'] as String? ?? '',
     );
   }
 
@@ -721,6 +728,7 @@ class CommissionReceipt {
       'dateMillis': dateMillis,
       'kind': kind,
       'note': note,
+      if (transactionId.isNotEmpty) 'transactionId': transactionId,
     };
   }
 }
