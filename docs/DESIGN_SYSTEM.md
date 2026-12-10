@@ -113,7 +113,8 @@ Import from `package:paradise/ui/widgets/paradise_widgets.dart`
 | Widget | File | Constructor (key parameters) |
 |---|---|---|
 | `ParadiseButton` | paradise_button.dart | `ParadiseButton({label, onPressed, variant, icon, loading, fullWidth, semanticLabel})` — variants `primary` / `secondary` / `danger`; null `onPressed` disables; `loading` shows a spinner and ignores taps. `ParadiseTextButton({label, onPressed, danger})`. `ParadiseIconButton({icon, onPressed, tooltip, semanticLabel, color})` — 48 dp, labelled. No forward chevron exists in this design system any more (R-249): a tappable row needs no arrow mark. |
-| `ParadiseCard` | paradise_card.dart | `ParadiseCard({child, padding, onTap, elevation})` — standard shell, soft shadow. `ParadiseGradientCard({child, colors, padding, onTap})` — gradient shell. `ParadiseHeroCard({child, padding, onTap})` — brand hero gradient. `ParadiseBankCard({account, locale, onTap, onRefresh})` — per-bank gradient, masked numbers, eye toggle. |
+| `ParadiseCard` | paradise_card.dart | `ParadiseCard({child, padding, onTap, elevation})` — standard shell, soft shadow. `ParadiseGradientCard({child, colors, padding, onTap})` — gradient shell. `ParadiseHeroCard({child, padding, onTap})` — brand hero gradient. `ParadiseBankCard({account, locale, onTap, onRefresh})` — per-bank gradient, masked numbers, eye toggle. No letter badge (R-254): the bank NAME in text is the identifier; eye/refresh sit on soft white discs. |
+| `ParadiseSegmentedTabs` | paradise_segmented_tabs.dart | `ParadiseSegmentedTabs({tabs, selectedIndex, onChanged})`, `ParadiseSegmentedTab({label, icon})` — premium segmented pill control (R-252): soft track, sliding primary pill, 48 dp targets, press feedback, RTL-correct (first tab on the right), reduced-motion respected, Semantics selected state. Use it for top section switching instead of a plain text TabBar. |
 | `ParadiseTextField` | paradise_text_field.dart | `ParadiseTextField({controller, label, hint, errorText, keyboardType, obscureText, readOnly, maxLines, prefixIcon, suffixIcon, onChanged, onSubmitted, normalizeDigits, inputFormatters, semanticLabel, enabled})` — 14 px radius, 2 dp primary focus border. `normalizeDigits` converts Persian/Arabic-Indic digits to Latin as typed (`ParadiseDigitInputFormatter`, `paradiseDigitsToLatin`). |
 | `ParadiseSearchField` | paradise_search_field.dart | `ParadiseSearchField({controller, hint, onChanged, onSubmitted, semanticLabel})` — search icon + clear button (appears only with text). |
 | `ParadiseChip` / `ParadiseTag` | paradise_chip.dart | `ParadiseChip({label, selected, onSelected, icon})` — selected = primary soft fill + 2 dp primary border + check icon (never colour alone). `ParadiseTag({label, role, icon})` — roles `primary` / `success` / `danger` / `warning` / `info` / `gold`, text on its soft fill. |
@@ -193,6 +194,70 @@ Import from `package:paradise/ui/widgets/paradise_widgets.dart`
 10. New component? Add one file under `lib/ui/widgets/`, export
     it from `paradise_widgets.dart`, add a widget test in
     `test/`, and document it in the table above.
+11. Safe zone (R-242): use the contract in
+    `lib/ui/paradise_safe_zone.dart`, never an ad-hoc SafeArea or
+    padding — see "Safe zone" below.
+
+## Safe zone (R-242)
+
+One contract decides where content and tappables may sit, so a
+button can never end up where it cannot be tapped — under the
+notch, the status bar, the gesture bar, the bottom navigation
+bar, or a floating action button (owner field report 2026-11-27).
+The contract lives in `lib/ui/paradise_safe_zone.dart` (exported
+from `lib/ui/paradise_ui.dart`):
+
+| Piece | What it is |
+|---|---|
+| `ParadiseSafeZone.pagePadding` | Standard page padding: `ParadiseSpacing.pagePadding` (16 dp) on every side. Never invent another page padding. |
+| `ParadiseSafeZone.pageInsets(context, {underBottomNav, underFab})` | Padding for a scrollable page body (ListView, SingleChildScrollView): the page padding PLUS whatever system inset is actually present at each edge. Use INSTEAD of a SafeArea around the list — never both, or the inset is counted twice. `underFab: true` adds `ParadiseSpacing.fabClearance` (88 dp) so the last item never slides under the FAB. |
+| `ParadiseSafeZone.safeRect(context)` | The rect every tappable's centre must lie inside: the screen minus the status bar, notch, side insets and gesture bar. |
+| `ParadiseSafeZone.bottomNavRect(context)` / `bottomNavClearance(context)` | The rect the 64 dp bottom navigation bar occupies (bar + gesture bar below it). No page content may be tapped through it; the bar's own tabs are the one exception. Tab content ends above the bar — the Scaffold lays the body out above it, never use `extendBody` to draw under it. |
+| `ParadiseSafePage({child})` | Full-page wrapper for screens that own their Scaffold body and are not a scrollable list (permission gate, PIN lock): a SafeArea carrying the contract, so a button pinned at the foot of the page can never sit under the gesture bar. |
+| `ParadiseSafeBottomBar({child})` | Pinned bottom action bar for a Scaffold's `bottomNavigationBar` slot (properties, deals, accounting: one full-width primary button). SafeArea with `top: false` + standard page padding. |
+
+Rules:
+
+1. System insets are never ignored. A page either wraps its
+   content in `ParadiseSafePage` or gives its scrollable list
+   `pageInsets` — never neither, never both.
+2. No tappable element may sit under system UI: every button's
+   centre must lie inside `safeRect` and outside the bottom
+   navigation bar's rect. Touch targets stay ≥ 48 dp (rule 8
+   above).
+3. A Scaffold already removes the top inset when it has an
+   AppBar and the bottom inset when it has a
+   bottomNavigationBar, so `pageInsets` only ever adds what is
+   actually there.
+
+Enforcement: `test/safe_zone_scan_test.dart` renders the
+permission gate, the PIN lock setup, the home shell's five tabs,
+bank accounts and settings at 360x800 and 412x915 (light theme,
+RTL fa locale, 24 dp status bar + 20 dp gesture bar injected
+through MediaQuery), scrolls through each page's whole content,
+and fails if any tappable's centre leaves the safe rect, is
+covered by the bottom navigation bar, or any RenderFlex
+overflows. The scan was verified to catch the bug class: with
+the dashboard's old fixed 16 dp top padding and a 60 dp status
+bar it fails on the dashboard bell button at (40, 40).
+
+Migrated to the contract (2026-12-10): permission gate and PIN
+lock (`ParadiseSafePage`); properties, deals and accounting
+bottom bars (`ParadiseSafeBottomBar`); list paddings in
+dashboard, bank accounts, assets (personal tab keeps
+`underFab: true`), more, settings and properties
+(`pageInsets`). Before the migration the dashboard's top row
+started a fixed 16 dp from the screen top, so on a phone with
+a tall status bar / notch the title and bell sat under it —
+now the real system inset is added.
+
+Still ad-hoc (not migrated — the helper is not a clean swap
+there, migrate when the screen is next touched): the bottom
+navigation bar itself (`lib/ui/widgets/paradise_bottom_nav.dart`,
+its SafeArea IS the nav's inset handling), bottom sheets
+(`lib/ui/widgets/paradise_sheet.dart`), and the map picker
+(`lib/pages/map_picker_page.dart`, SafeArea around a full-screen
+map with its own overlay controls).
 
 ## Contrast (measured, WCAG AA ≥ 4.5:1 normal text)
 
@@ -215,8 +280,10 @@ are locked in `test/paradise_tokens_test.dart`).
 
 The hairline border measures 1.22:1 — it is decorative only
 (border, not text) and is fine. White on brand gold (2.17:1)
-is never used for text; the avatar uses brand-deep text on the
-gold circle (7.14:1).
+is never used for text. (The gold-circle avatar the old
+contrast note mentioned here is gone — R-254 removed the
+letter badge from every bank card, so no text sits on gold
+anywhere any more.)
 
 ## Before/after per screen
 
@@ -229,7 +296,8 @@ what moved to the design system. Do not invent entries.
 | Permission gate (`lib/permissions/permission_gate.dart`) | Bare `CircularProgressIndicator` while checking; plain `ListTile` steps with hard-coded `fontSize: 20` title; two `FilledButton`s at the end of a scrolling column | Skeleton (`ParadiseSkeletonCard` + `ParadiseSkeletonList`) while checking; gold-shield brand mark, `ParadiseTypography` title/body, emerald progress bar, one step at a time (granted = green check, current = numbered disc on a soft-emerald `ParadiseAnimatedContainer`, later = muted), staggered step entrances, `ParadiseButton` primary pinned at the bottom + secondary auto-start confirm | Same 4 steps in the same order, same Persian strings, same callbacks and persistence; no new strings. The pinned button keeps the primary action thumb-reachable on a short phone. |
 | PIN lock (`lib/auth/pin_lock.dart`) | Bare spinner while checking; raw `TextField` with hard-coded `fontSize: 24` / `letterSpacing: 8`; error as red `Text` (`Colors.red`); lockout countdown as plain text; `FilledButton` with an inline spinner | Skeleton mirroring the PIN layout while checking; `ParadiseTextField` (obscure, numeric, `normalizeDigits`, 8-digit limit) with the error as its `errorText`; on-screen numeric keypad (64 dp keys, `ParadisePressScale`, types into the same controllers as the fields); lockout countdown as a warning `ParadiseTag`; gold lock brand mark; `ParadiseButton` with `loading`, pinned at the bottom | Same setup/unlock/lockout flow, same strings, same 5-attempt lockout; the keypad targets the last-edited field in setup. No test changes needed — the fields are still `TextField`s underneath. |
 | Dashboard (`lib/pages/dashboard_page.dart`) | Bare `ParadiseSkeletonList` as the whole loading screen; hero built by hand (`Colors.white70` captions — failed AA — and `fontSize: 28/14` literals); red badge built by hand (`Colors.red`); three `OutlinedButton.icon` quick actions; hand-built activity rows; plain-text empty cards; `AlertDialog` + `FilledButton` for a new reminder; `MaterialPageRoute` | Loading mirrors the layout (`ParadiseSkeletonHero` + card + list); `ParadiseHeroCard` with `ParadiseCountUpMoney` (400 ms, never while loading) and pure-white captions; `ParadiseBadge` + `ParadiseIconButton` for the bell; three thumb-sized quick-action tiles (`ParadiseCard`, icon + label); accounts as staggered `ParadiseCard`s with `ParadiseBalanceText` (the chevron added here was removed again by R-249 — no arrow mark on tappable rows); recent activity as `ParadiseTransactionRow`s with the bank + last-4 label; `ParadiseEmptyState`s; reminder dialog via `showParadiseDialog` + `ParadiseDialog` + `ParadiseTextField`; `paradisePageRoute` | Same sections, strings, callbacks and data; hero chips now count up too (BalanceText forces the body text colour, so it cannot sit on the gradient — noted in code). The old activity rows showed no reason lines; the shared row adds the bank/reason lines, as on Bank Accounts. |
-| Bank accounts (`lib/pages/bank_accounts_page.dart`) | Loading was only `ParadiseSkeletonList`; scan button was `ParadisePrimaryButton` with a separate `LinearProgressIndicator`; `AppBar` + raw `IconButton`s; `MaterialPageRoute`s; `ScaffoldMessenger` snackbar; pager dots with literal 200/300 ms durations | Loading mirrors the layout (`ParadiseSkeletonHero` + list); empty state carries the one action (`بررسی پیامک`, same label/callback — still exactly one on the page); scan button is a `ParadiseButton` whose `loading` spinner replaces the progress bar; `ParadiseAppBar` + `ParadiseIconButton`s; `paradisePageRoute`; `showParadiseSnackBar(isError: true)`; dot timings from `ParadiseMotion`; transaction rows staggered (delay capped at 8 steps) | Same pager, dots, banners, flows and strings. `ParadiseBankCard` itself is unchanged. |
+| Bank accounts (`lib/pages/bank_accounts_page.dart`) | Loading was only `ParadiseSkeletonList`; scan button was `ParadisePrimaryButton` with a separate `LinearProgressIndicator`; `AppBar` + raw `IconButton`s; `MaterialPageRoute`s; `ScaffoldMessenger` snackbar; pager dots with literal 200/300 ms durations | Loading mirrors the layout (`ParadiseSkeletonHero` + list); empty state carries the one action (`بررسی پیامک`, same label/callback — still exactly one on the page); scan button is a `ParadiseButton` whose `loading` spinner replaces the progress bar; `ParadiseAppBar` + `ParadiseIconButton`s; `paradisePageRoute`; `showParadiseSnackBar(isError: true)`; dot timings from `ParadiseMotion`; transaction rows staggered (delay capped at 8 steps) | Same pager, dots, banners, flows and strings. `ParadiseBankCard` lost its gold letter badge in R-254 (name is the identifier now) but keeps its gradient, masked number, balance and last-update line. |
+| Assets (`lib/pages/assets_page.dart`) | One long scroll (R-247): bank cards stacked vertically, then ALL transactions, then the personal-assets footer — no way to switch sections, and the cards had a gold circular letter badge | Two separate sections switched from the top (R-252, D-055): a pinned `ParadiseSegmentedTabs` pill control (sliding primary pill, icons + labels, RTL-correct, reduced-motion respected) with exactly two tabs — bank accounts / personal assets — and an `AnimatedSwitcher` between two separate scroll views (one scroll controller per tab, FAB only on the personal tab). The bank tab is a swipeable carousel (R-253): one `ParadiseBankCard` at a time in a `PageView` (viewportFraction 0.92, peek of the next card), windowed dots + a tappable "۱ از ۴" counter opening the full list, RTL swipe (first card on the right, drag-right advances), and the transactions below belong to the shown card. The gold letter badge is gone from every bank card (R-254): the bank NAME is the identifier, larger, with eye/refresh on soft white discs | Same per-bank gradients, masked numbers, balance in Toman, last-update line, reason mechanism and cheque/installment links; same personal-assets content and empty state; the Obligations page's plain text TabBar was NOT copied or changed — only the idea (top switching) was taken and made better. |
 | Account history (`lib/pages/account_history_page.dart`) | No loading state — the empty state flashed while history loaded; load error was a `ParadiseBanner` above the empty state; raw `showModalBottomSheet` + `TextField`s for editing; `ScaffoldMessenger` snackbars; raw `IconButton` copy buttons and edit button; balance via `Text(formatTomanWithUnit(...))` | Skeleton (hero + list) while loading; load error is a `ParadiseErrorState` with retry; edit sheet via `showParadiseSheet` with `ParadiseTextField`s (Persian digits normalised on number fields, LTR Sheba field); `showParadiseSnackBar`; `ParadiseIconButton`s; `ParadiseBalanceText` for the balance; header/details/rows staggered (delay capped) | Same history, details, edit fields, save logic and strings; the balance is still never editable. |
 | Bank SMS review (`lib/pages/bank_sms_page.dart`) | Loading was a centred `ParadiseSkeletonList`; plain `AppBar` + `TabBar`; day header was a title + a single caption line (`ورودی X • خروجی Y`); rows unanimated | Loading mirrors the grouped list (card + rows); `ParadiseAppBar` with palette-coloured `TabBar`; day header uses `ParadiseTypography.heading` plus in/out `ParadiseStatChip`s (green in, red out, money style); rows staggered (delay capped) | Same 3 tabs, same counts, same Jalali-day grouping and per-day sums, same reason-sheet flow. The in/out words and values are unchanged, only laid out as chips. |
 | Home shell (`lib/pages/home_shell.dart`) | Framework `BottomNavigationBar`, instant tab switches, no badge | `ParadiseBottomNav` (5 tabs, same order/labels), 250 ms fade on tab change over one persistent `IndexedStack` (tabs keep state), due-alert count badge on the Obligations tab | `lib/main.dart` needed no change — `HomeShell` was already wired. Badge reuses the dashboard's `dueAlertCandidates` count. |
