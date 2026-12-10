@@ -18,7 +18,7 @@ The single owner of Paradise: a real estate manager who tracks properties, trans
 
 ## Current status
 
-The live status is in `STATUS.md`. In one line: Phase 7 (parity audit + v1.0.0) done — all 148 carried-over old requirements audited against the code, gaps closed (dark theme with verified tokens, Excel export, tap-on-map picker, Bank SMS review page, server-side device PIN auth), `flutter analyze` 0 errors and `flutter test` 276/276 passed; v1.0.0 in release.
+The live status is in `STATUS.md`. In one line: Phase 7 (parity audit + v1.0.0) done — all 148 carried-over old requirements audited against the code, gaps closed (dark theme with verified tokens, Excel export, tap-on-map picker, Bank SMS review page, server-side device PIN auth), `flutter analyze` 0 errors and `flutter test` 276/276 passed; v1.0.0 published: https://github.com/rasoolkhcrm/Paradise-flutter/releases/tag/v1.0.0 (Windows Portable x64 zip + Android APK ARMv8).
 
 ## How to run it
 
