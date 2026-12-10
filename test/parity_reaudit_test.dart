@@ -12,6 +12,8 @@ import 'package:paradise/accounting/shared_preferences_store.dart';
 import 'package:paradise/accounting/storage.dart';
 import 'package:paradise/pages/bank_sms_page.dart';
 import 'package:paradise/pages/dashboard_page.dart';
+import 'package:paradise/pages/obligations_page.dart';
+import 'package:paradise/phase5/phase5_models.dart';
 import 'package:paradise/phase5/phase5_store.dart';
 import 'package:paradise/ui/paradise_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -109,6 +111,36 @@ void main() {
       // transaction, not the empty state.
       expect(find.textContaining('نیازمند بررسی'), findsOneWidget);
       expect(find.text('خرید'), findsOneWidget);
+    });
+  });
+group('R-213 add button lives in the tabs row', () {
+    testWidgets('no full-width add button at the bottom; + opens the dialog',
+        (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final store = Phase5Store(JsonStore());
+      await store.saveObligations([
+        Obligation(
+          id: 'obl-1',
+          kind: 'cheque',
+          title: 'چک تست',
+          amountRial: 10000000,
+          dueDateMillis:
+              DateTime.now().millisecondsSinceEpoch + 86400000,
+          createdAtMillis: DateTime.now().millisecondsSinceEpoch,
+        ),
+      ]);
+      await tester.pumpWidget(_wrap(ObligationsPage(store: store)));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      // The tabs row carries a + button for the current kind…
+      expect(find.byTooltip('چک جدید'), findsOneWidget);
+      // …and there is no full-width button labelled with it.
+      expect(find.text('چک جدید'), findsNothing);
+      await tester.tap(find.byTooltip('چک جدید'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      // The tap opened the add dialog for the current tab's kind.
+      expect(find.text('چک جدید'), findsOneWidget);
     });
   });
 }
