@@ -662,21 +662,33 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
       expect(find.text('فایل‌های ملکی'), findsOneWidget);
-      // Scroll the files list down…
-      final lists = tester.widgetList<ListView>(find.byType(ListView));
-      final scrolled = lists
-          .where((l) => l.controller != null && l.controller!.hasClients)
-          .toList();
-      expect(scrolled, isNotEmpty);
-      await tester.drag(find.text('ملک 0'), const Offset(0, -600));
+      // The FILES tab's own vertical list: its controller is the
+      // one the tab-tap signal resets. Targeting the list directly
+      // keeps the test independent of how many rows the initial
+      // viewport happens to fit (which row is built first varies
+      // between Flutter SDK versions).
+      final filesList = find
+          .descendant(
+            of: find.byType(PropertiesPage),
+            matching: find.byWidgetPredicate(
+              (w) => w is ListView && w.scrollDirection == Axis.vertical,
+            ),
+          )
+          .first;
+      // Scroll the files list down by dragging the list itself.
+      await tester.drag(filesList, const Offset(0, -600));
       await tester.pump();
-      final offsetBefore = scrolled.first.controller?.offset ?? 0;
+      final offsetBefore =
+          tester.widget<ListView>(filesList).controller?.offset ?? 0;
       expect(offsetBefore, greaterThan(0));
       // …then re-tap the same tab: the list returns to the top.
       await tester.tap(find.text('فایل‌ها').first);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
-      expect(scrolled.first.controller?.offset ?? -1, 0);
+      expect(
+        tester.widget<ListView>(filesList).controller?.offset ?? -1,
+        0,
+      );
     });
   });
 
