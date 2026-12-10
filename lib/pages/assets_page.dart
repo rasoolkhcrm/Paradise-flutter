@@ -13,11 +13,13 @@ library;
 import 'package:flutter/material.dart';
 import 'package:paradise/phase5/phase5_models.dart';
 import 'package:paradise/phase5/phase5_store.dart';
+import 'package:paradise/phase5/price_history.dart';
 import 'package:paradise/phase5/tgju_prices.dart';
 import 'package:paradise/ui/paradise_format.dart';
 import 'package:paradise/ui/paradise_theme.dart';
 import 'package:paradise/ui/widgets/paradise_widgets.dart';
 import 'package:paradise/pages/bank_accounts_page.dart';
+import 'package:paradise/pages/bank_sms_page.dart';
 import 'package:paradise/pages/phase5_helpers.dart';
 
 const Map<String, String> _kindLabels = {
@@ -47,6 +49,9 @@ class AssetsPage extends StatefulWidget {
 class _AssetsPageState extends State<AssetsPage> {
   List<PersonalAsset> _assets = [];
   TgjuPrices? _prices;
+
+  /// Append-only price history (old R-005), newest first.
+  List<TgjuPrices> _priceHistory = [];
   bool _loading = true;
   bool _refreshingPrices = false;
 
@@ -58,9 +63,11 @@ class _AssetsPageState extends State<AssetsPage> {
 
   Future<void> _load() async {
     final assets = await widget.store.loadAssets();
+    final history = await loadPriceHistory();
     if (!mounted) return;
     setState(() {
       _assets = assets;
+      _priceHistory = history;
       _loading = false;
     });
     await _refreshPrices();
@@ -70,9 +77,15 @@ class _AssetsPageState extends State<AssetsPage> {
     if (_refreshingPrices) return;
     setState(() => _refreshingPrices = true);
     final prices = await fetchTgjuPrices();
+    if (prices != null) {
+      await recordPriceHistory(prices);
+    }
     if (!mounted) return;
     setState(() {
       _prices = prices;
+      _priceHistory = prices == null
+          ? _priceHistory
+          : [prices, ..._priceHistory].take(tgjuHistoryMaxEntries).toList();
       _refreshingPrices = false;
     });
   }
@@ -194,11 +207,11 @@ class _AssetsPageState extends State<AssetsPage> {
           actions: [
             TextButton(
               onPressed: () => Navigator.of(context).pop(false),
-              child: const Text('انصراف'),
+              child: Text('انصراف'),
             ),
             FilledButton(
               onPressed: () => Navigator.of(context).pop(true),
-              child: const Text('ذخیره'),
+              child: Text('ذخیره'),
             ),
           ],
         ),
@@ -296,7 +309,7 @@ class _AssetsPageState extends State<AssetsPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('دارایی‌ها'),
+        title: Text('دارایی‌ها'),
         actions: [
           IconButton(
             icon: _refreshingPrices
@@ -305,7 +318,7 @@ class _AssetsPageState extends State<AssetsPage> {
                     height: 20,
                     child: CircularProgressIndicator(strokeWidth: 2),
                   )
-                : const Icon(Icons.refresh_outlined),
+                : Icon(Icons.refresh_outlined),
             tooltip: 'به‌روزرسانی قیمت‌های زنده',
             onPressed: _refreshPrices,
           ),
@@ -319,20 +332,42 @@ class _AssetsPageState extends State<AssetsPage> {
                 ParadiseCard(
                   onTap: () => Navigator.of(context).push(
                     MaterialPageRoute(
-                      builder: (_) => const BankAccountsPage(),
+                      builder: (_) => BankAccountsPage(phase5Store: widget.store),
                     ),
                   ),
                   child: Row(
                     children: [
-                      const Icon(Icons.account_balance_outlined),
+                      Icon(Icons.account_balance_outlined),
                       const SizedBox(width: ParadiseSpacing.md),
-                      const Expanded(
+                      Expanded(
                         child: Text(
                           'حساب‌های بانکی',
-                          style: ParadiseTypography.cardTitle,
+                          style: ParadiseTypography.cardTitle(context.paradisePalette),
                         ),
                       ),
-                      const Icon(Icons.chevron_left),
+                      Icon(Icons.chevron_left),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: ParadiseSpacing.cardGap),
+                ParadiseCard(
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) =>
+                          BankSmsPage(phase5Store: widget.store),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(Icons.sms_outlined),
+                      const SizedBox(width: ParadiseSpacing.md),
+                      Expanded(
+                        child: Text(
+                          'پیامک‌های بانکی',
+                          style: ParadiseTypography.cardTitle(context.paradisePalette),
+                        ),
+                      ),
+                      Icon(Icons.chevron_left),
                     ],
                   ),
                 ),
@@ -348,17 +383,48 @@ class _AssetsPageState extends State<AssetsPage> {
                       if (_prices != null)
                         Text(
                           'قیمت‌های زنده: $tgjuSourceLabel — ${phase5Date(_prices!.fetchedAtMillis)}',
-                          style: ParadiseTypography.caption,
+                          style: ParadiseTypography.caption(context.paradisePalette),
                         )
                       else
-                        const Text(
+                        Text(
                           'قیمت زنده در دسترس نیست؛ ارزش‌ها با قیمت خرید محاسبه شده‌اند.',
-                          style: ParadiseTypography.caption,
+                          style: ParadiseTypography.caption(context.paradisePalette),
                         ),
                     ],
                   ),
                 ),
                 const SizedBox(height: ParadiseSpacing.cardGap),
+                if (_priceHistory.length > 1) ...[
+                  const ParadiseSectionHeader(title: 'سابقه قیمت‌ها'),
+                  const SizedBox(height: ParadiseSpacing.sm),
+                  for (final entry in _priceHistory.take(5))
+                    Padding(
+                      padding: const EdgeInsets.only(
+                        bottom: ParadiseSpacing.sm,
+                      ),
+                      child: ParadiseCard(
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(phase5Date(entry.fetchedAtMillis)),
+                            Text(
+                              [
+                                if (entry.priceRialFor('price_dollar_rl') !=
+                                    null)
+                                  'دلار ${formatToman(entry.priceRialFor('price_dollar_rl')!)}',
+                                if (entry.priceRialFor('geram18') != null)
+                                  'طلا ${formatToman(entry.priceRialFor('geram18')!)}',
+                              ].join(' • '),
+                              style: ParadiseTypography.caption(
+                                context.paradisePalette,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  const SizedBox(height: ParadiseSpacing.cardGap),
+                ],
                 const ParadiseSectionHeader(title: 'دارایی‌های شخصی'),
                 const SizedBox(height: ParadiseSpacing.sm),
                 if (_assets.isEmpty)
@@ -382,18 +448,18 @@ class _AssetsPageState extends State<AssetsPage> {
                                 children: [
                                   Text(
                                     asset.name,
-                                    style: ParadiseTypography.cardTitle,
+                                    style: ParadiseTypography.cardTitle(context.paradisePalette),
                                   ),
                                   Text(
                                     '${_kindLabels[asset.kind] ?? asset.kind} • ${toFaDigits('${asset.amount}')} ${asset.unit}',
-                                    style: ParadiseTypography.caption,
+                                    style: ParadiseTypography.caption(context.paradisePalette),
                                   ),
                                   if (asset.rateKey.isNotEmpty &&
                                       _prices?.priceRialFor(asset.rateKey) !=
                                           null)
                                     Text(
                                       'قیمت زندهٔ هر واحد: ${formatTomanWithUnit(_prices!.priceRialFor(asset.rateKey)!)} ($tgjuSourceLabel)',
-                                      style: ParadiseTypography.caption,
+                                      style: ParadiseTypography.caption(context.paradisePalette),
                                     ),
                                 ],
                               ),
@@ -406,14 +472,14 @@ class _AssetsPageState extends State<AssetsPage> {
                                     asset.purchaseValueRial() ??
                                     0,
                               ),
-                              style: ParadiseTypography.balanceSmall,
+                              style: ParadiseTypography.balanceSmall(context.paradisePalette),
                             ),
                             IconButton(
-                              icon: const Icon(Icons.edit_outlined),
+                              icon: Icon(Icons.edit_outlined),
                               onPressed: () => _editAsset(asset),
                             ),
                             IconButton(
-                              icon: const Icon(Icons.delete_outline),
+                              icon: Icon(Icons.delete_outline),
                               onPressed: () => _deleteAsset(asset),
                             ),
                           ],
@@ -424,7 +490,7 @@ class _AssetsPageState extends State<AssetsPage> {
             ),
       floatingActionButton: FloatingActionButton(
         onPressed: () => _editAsset(),
-        child: const Icon(Icons.add),
+        child: Icon(Icons.add),
       ),
     );
   }
