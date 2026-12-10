@@ -3,15 +3,18 @@
 // Tapping a point on the map stores its coordinates — the
 // Leaflet/OpenStreetMap picker of the old app, rebuilt with
 // flutter_map and OpenStreetMap tiles. The tiles need the
-// internet; when offline the map stays empty and the owner uses
-// the coordinate fields in the form instead (the offline
-// fallback, D-024). The picked point is returned through the
-// Navigator; null when the owner cancels.
+// internet. When offline there is NO manual coordinate entry
+// anywhere (R-085, owner decision 2026-12-10): the page asks the
+// owner to go online and retry, instead of offering a manual
+// workaround. The picked point is returned through the Navigator;
+// null when the owner cancels. The default centre is Sarein,
+// Ardabil (old R-085).
 library;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
+import 'package:paradise/sync/online_check.dart';
 import 'package:paradise/ui/paradise_ui.dart';
 
 /// Sarein, Ardabil — the app's default city (old R-085).
@@ -20,10 +23,19 @@ const double sareinLongitude = 48.0714;
 
 /// A full-screen map: tap to place the pin, confirm to return it.
 class MapPickerPage extends StatefulWidget {
-  const MapPickerPage({super.key, this.initialLatitude, this.initialLongitude});
+  const MapPickerPage({
+    super.key,
+    this.initialLatitude,
+    this.initialLongitude,
+    this.checkOnline,
+  });
 
   final double? initialLatitude;
   final double? initialLongitude;
+
+  /// Injectable connectivity check, so widget tests can fake
+  /// offline/online. Defaults to the real device check.
+  final Future<bool> Function()? checkOnline;
 
   @override
   State<MapPickerPage> createState() => _MapPickerPageState();
@@ -32,6 +44,9 @@ class MapPickerPage extends StatefulWidget {
 class _MapPickerPageState extends State<MapPickerPage> {
   LatLng? _picked;
 
+  /// Null while the connectivity check is still running.
+  bool? _online;
+
   @override
   void initState() {
     super.initState();
@@ -39,13 +54,21 @@ class _MapPickerPageState extends State<MapPickerPage> {
         widget.initialLongitude != null) {
       _picked = LatLng(widget.initialLatitude!, widget.initialLongitude!);
     }
+    _refreshOnline();
+  }
+
+  Future<void> _refreshOnline() async {
+    final online = await isDeviceOnline(checkOnline: widget.checkOnline);
+    if (mounted) {
+      setState(() => _online = online);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final palette = context.paradisePalette;
-    final center = _picked ??
-        const LatLng(sareinLatitude, sareinLongitude);
+    final center = _picked ?? const LatLng(sareinLatitude, sareinLongitude);
+    final offline = _online == false;
     return Scaffold(
       appBar: const ParadiseAppBar(title: 'انتخاب موقعیت روی نقشه'),
       body: Column(
@@ -54,50 +77,78 @@ class _MapPickerPageState extends State<MapPickerPage> {
             padding: const EdgeInsets.all(ParadiseSpacing.pagePadding),
             child: ParadiseBanner(
               message: _picked == null
-                  ? 'روی نقشه بزنید تا موقعیت ملک مشخص شود. برای نمایش نقشه اینترنت لازم است؛ بدون اینترنت، مختصات را در فرم وارد کنید.'
+                  ? 'روی نقشه بزنید تا موقعیت ملک مشخص شود. برای نمایش نقشه اینترنت لازم است؛ اگر آفلاین هستید، لطفاً آنلاین شوید و دوباره تلاش کنید.'
                   : 'موقعیت انتخاب‌شده: ${toFaDigits(_picked!.latitude.toStringAsFixed(5))} ، ${toFaDigits(_picked!.longitude.toStringAsFixed(5))}',
               isWarning: false,
             ),
           ),
           Expanded(
-            child: FlutterMap(
-              options: MapOptions(
-                initialCenter: center,
-                initialZoom: 14,
-                onTap: (_, latLng) {
-                  setState(() => _picked = latLng);
-                },
-              ),
-              children: [
-                TileLayer(
-                  urlTemplate:
-                      'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                  userAgentPackageName: 'com.paradise.paradise',
-                ),
-                if (_picked != null)
-                  MarkerLayer(
-                    markers: [
-                      Marker(
-                        point: _picked!,
-                        width: ParadiseTargets.min,
-                        height: ParadiseTargets.min,
-                        child: Icon(
-                          Icons.location_on,
-                          color: palette.danger,
-                          size: ParadiseIconSizes.xl,
-                        ),
+            child: offline
+                // Offline (R-085): no map tiles and no manual
+                // coordinate entry — ask the owner to go online
+                // and retry. The retry re-checks connectivity;
+                // the map appears as soon as the device is online.
+                ? Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(
+                        ParadiseSpacing.pagePadding,
                       ),
-                    ],
-                  ),
-                const RichAttributionWidget(
-                  attributions: [
-                    TextSourceAttribution(
-                      'OpenStreetMap contributors',
+                      child: ParadiseEmptyState(
+                        icon: Icons.wifi_off_outlined,
+                        title: 'برای نمایش نقشه به اینترنت نیاز است',
+                        message:
+                            'نقشه بدون اینترنت نمایش داده نمی‌شود. لطفاً به اینترنت وصل شوید و بعد دوباره تلاش کنید تا موقعیت ملک را روی نقشه انتخاب کنید.',
+                        actionLabel: 'تلاش دوباره',
+                        onAction: _refreshOnline,
+                      ),
                     ),
-                  ],
-                ),
-              ],
-            ),
+                  )
+                // While the check is still running (_online == null)
+                // the map is shown: the check resolves in a moment,
+                // and building the map on the first frame keeps the
+                // tile/attribution loading timing exactly as before
+                // (a spinner here delayed the map by one async hop
+                // and the attribution logo missed the screenshot
+                // capture). If the check then says offline, this
+                // branch is replaced by the ask-online state above.
+                : FlutterMap(
+                        options: MapOptions(
+                          initialCenter: center,
+                          initialZoom: 14,
+                          onTap: (_, latLng) {
+                            setState(() => _picked = latLng);
+                          },
+                        ),
+                        children: [
+                          TileLayer(
+                            urlTemplate:
+                                'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                            userAgentPackageName: 'com.paradise.paradise',
+                          ),
+                          if (_picked != null)
+                            MarkerLayer(
+                              markers: [
+                                Marker(
+                                  point: _picked!,
+                                  width: ParadiseTargets.min,
+                                  height: ParadiseTargets.min,
+                                  child: Icon(
+                                    Icons.location_on,
+                                    color: palette.danger,
+                                    size: ParadiseIconSizes.xl,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          const RichAttributionWidget(
+                            attributions: [
+                              TextSourceAttribution(
+                                'OpenStreetMap contributors',
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
           ),
           SafeArea(
             child: Padding(
