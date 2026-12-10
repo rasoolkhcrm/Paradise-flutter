@@ -223,8 +223,13 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
       await tester.pump(const Duration(milliseconds: 500));
-      // The rate card sits above the list, so scroll the card
-      // into view before tapping its edit button.
+      // The asset card sits in the footer of the lazy two-section
+      // list (R-247), so scroll it into view before tapping its
+      // edit button.
+      await tester.scrollUntilVisible(
+        find.byTooltip('ویرایش'),
+        300,
+      );
       await tester.ensureVisible(find.byTooltip('ویرایش'));
       await tester.pump();
       await tester.tap(find.byTooltip('ویرایش'));
@@ -266,8 +271,13 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
       await tester.pump(const Duration(milliseconds: 500));
-      // The rate card sits above the list, so scroll the card
-      // into view before tapping its edit button.
+      // The asset card sits in the footer of the lazy two-section
+      // list (R-247), so scroll it into view before tapping its
+      // edit button.
+      await tester.scrollUntilVisible(
+        find.byTooltip('ویرایش'),
+        300,
+      );
       await tester.ensureVisible(find.byTooltip('ویرایش'));
       await tester.pump();
       await tester.tap(find.byTooltip('ویرایش'));
@@ -326,8 +336,13 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
       await tester.pump(const Duration(milliseconds: 500));
-      // The rate card sits above the list, so scroll the card
-      // into view before tapping its edit button.
+      // The asset card sits in the footer of the lazy two-section
+      // list (R-247), so scroll it into view before tapping its
+      // edit button.
+      await tester.scrollUntilVisible(
+        find.byTooltip('ویرایش'),
+        300,
+      );
       await tester.ensureVisible(find.byTooltip('ویرایش'));
       await tester.pump();
       await tester.tap(find.byTooltip('ویرایش'));
@@ -544,6 +559,14 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
       await tester.pump(const Duration(milliseconds: 500));
+      // The rate card sits in the footer of the lazy two-section
+      // list (R-247), so scroll it into view before asserting on
+      // it. The card type is unique; its title text is not (the
+      // section header above it shares the same words).
+      await tester.scrollUntilVisible(
+        find.byType(ParadiseRateCard),
+        300,
+      );
       // The rate card is on the page: its title, both tiles and
       // the offline tag (the live fetch fails in tests, so the
       // seeded history shows as last known).
