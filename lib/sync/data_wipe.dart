@@ -58,7 +58,7 @@ import 'package:paradise/supabase/supabase_service.dart';
 import 'package:paradise/sync/online_check.dart';
 import 'package:paradise/sync/persistent_outbox.dart';
 import 'package:paradise/sync/photo_upload.dart';
-import 'package:paradise/ui/widgets/paradise_rate_card.dart';
+import 'package:paradise/phase5/tgju_prices.dart';
 
 /// How many local records exist in each business category. Counts
 /// only — no account numbers, card numbers, names or amounts.
