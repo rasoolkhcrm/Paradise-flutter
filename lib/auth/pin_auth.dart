@@ -163,6 +163,7 @@ class PinRecord {
     this.failedAttempts = 0,
     this.lockedUntilMillis,
     this.lockoutCount = 0,
+    this.pinLength,
   });
 
   factory PinRecord.fromJson(Map<String, dynamic> json) {
@@ -174,12 +175,14 @@ class PinRecord {
     final failed = json['failedAttempts'];
     final lockedUntil = json['lockedUntilMillis'];
     final lockouts = json['lockoutCount'];
+    final length = json['pinLength'];
     return PinRecord(
       saltHex: salt,
       hashHex: hash,
       failedAttempts: failed is int ? failed : 0,
       lockedUntilMillis: lockedUntil is int ? lockedUntil : null,
       lockoutCount: lockouts is int ? lockouts : 0,
+      pinLength: length is int ? length : null,
     );
   }
 
@@ -201,6 +204,14 @@ class PinRecord {
   /// Each lockout doubles the lockout length (up to the cap).
   final int lockoutCount;
 
+  /// Length of the PIN, in digits. Stored so the lock screen can
+  /// auto-submit the moment the last digit is typed: a variable
+  /// 4-8 digit PIN has no other "done" signal. The length alone
+  /// reveals nothing about the PIN itself. Null for records
+  /// written before this field existed; those are migrated on the
+  /// next successful verify (see [PinAuth.verify]).
+  final int? pinLength;
+
   Map<String, dynamic> toJson() => {
         'version': 1,
         'saltHex': saltHex,
@@ -208,6 +219,7 @@ class PinRecord {
         'failedAttempts': failedAttempts,
         'lockedUntilMillis': lockedUntilMillis,
         'lockoutCount': lockoutCount,
+        if (pinLength != null) 'pinLength': pinLength,
       };
 
   PinRecord copyWith({
@@ -216,6 +228,7 @@ class PinRecord {
     int? failedAttempts,
     int? lockedUntilMillis,
     int? lockoutCount,
+    int? pinLength,
     bool clearLock = false,
   }) {
     return PinRecord(
@@ -224,6 +237,7 @@ class PinRecord {
       failedAttempts: failedAttempts ?? this.failedAttempts,
       lockedUntilMillis: clearLock ? null : lockedUntilMillis ?? this.lockedUntilMillis,
       lockoutCount: lockoutCount ?? this.lockoutCount,
+      pinLength: pinLength ?? this.pinLength,
     );
   }
 }
@@ -343,6 +357,14 @@ class PinAuth {
     return record?.failedAttempts ?? 0;
   }
 
+  /// Length of the set PIN, in digits, or null when no PIN is set
+  /// or the record predates the length field. The lock screen
+  /// auto-submits when the typed PIN reaches this length.
+  Future<int?> get expectedPinLength async {
+    final record = await _load();
+    return record?.pinLength;
+  }
+
   /// Seconds until the lockout ends, or 0 when not locked.
   Future<int> remainingLockoutSeconds() async {
     final record = await _load();
@@ -405,11 +427,22 @@ class PinAuth {
       ),
     );
     if (constantTimeEqualHex(derived, current.hashHex)) {
-      await _store.writeRecord(
-        jsonEncode(
-          current.copyWith(failedAttempts: 0, lockoutCount: 0, clearLock: true).toJson(),
-        ),
-      );
+      // A correct PIN also migrates the record: a legacy record
+      // without a length gains one, so the next unlock can
+      // auto-submit on the last digit.
+      final migrated = current.pinLength == null
+          ? current.copyWith(
+              failedAttempts: 0,
+              lockoutCount: 0,
+              pinLength: normalized.length,
+              clearLock: true,
+            )
+          : current.copyWith(
+              failedAttempts: 0,
+              lockoutCount: 0,
+              clearLock: true,
+            );
+      await _store.writeRecord(jsonEncode(migrated.toJson()));
       return const PinCheck(result: PinVerifyResult.ok);
     }
     final failures = current.failedAttempts + 1;
@@ -509,6 +542,10 @@ class PinAuth {
         keyLength: pinKeyBytes,
       ),
     );
-    return PinRecord(saltHex: _bytesToHex(salt), hashHex: hash);
+    return PinRecord(
+      saltHex: _bytesToHex(salt),
+      hashHex: hash,
+      pinLength: normalizePinDigits(pin).length,
+    );
   }
 }
