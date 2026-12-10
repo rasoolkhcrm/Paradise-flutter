@@ -162,7 +162,27 @@ class _DashboardPageState extends State<DashboardPage> {
     return total;
   }
 
-  int get _totalWealthRial => _bankTotalRial + _assetsTotalRial;
+  int get _totalWealthRial =>
+      _bankTotalRial + _assetsTotalRial + _propertyFilesRial;
+
+  /// Value of the available property files (old R-030): the
+  /// total price of files still on the market. Sold, rented and
+  /// archived files do not count.
+  int get _propertyFilesRial => _properties
+      .where((p) => p.status == 'available')
+      .fold(0, (sum, p) => sum + (p.totalPriceRial ?? 0));
+
+  /// Total value of the personal assets of one kind (old R-030),
+  /// live-priced when possible, else at purchase price.
+  int _kindTotalRial(String kind) {
+    var total = 0;
+    for (final asset in _assets.where((a) => a.kind == kind)) {
+      total += asset.currentValueRial(_prices?.priceRialFor(asset.rateKey)) ??
+          asset.purchaseValueRial() ??
+          0;
+    }
+    return total;
+  }
 
   /// Last update of a bank account card (old R-175): the newer of
   /// the newest applied SMS date and the last account edit.
@@ -560,13 +580,33 @@ class _DashboardPageState extends State<DashboardPage> {
                   toFaDigits(
                       '${_assets.where((a) => a.kind == 'other').length} مورد'),
                 ),
-                phase5InfoRow(
-                  'طلا و سکه و ارز',
-                  formatTomanWithUnit(_assetsTotalRial),
-                ),
+                // Per-kind lines (old R-030): gold, coins and
+                // currency are broken out instead of one total.
+                if (_kindTotalRial('gold') > 0)
+                  phase5InfoRow(
+                    'طلا',
+                    formatTomanWithUnit(_kindTotalRial('gold')),
+                  ),
+                if (_kindTotalRial('coin') > 0)
+                  phase5InfoRow(
+                    'سکه',
+                    formatTomanWithUnit(_kindTotalRial('coin')),
+                  ),
+                if (_kindTotalRial('dollar') > 0)
+                  phase5InfoRow(
+                    'دلار',
+                    formatTomanWithUnit(_kindTotalRial('dollar')),
+                  ),
+                if (_kindTotalRial('cash') > 0)
+                  phase5InfoRow(
+                    'نقد',
+                    formatTomanWithUnit(_kindTotalRial('cash')),
+                  ),
                 phase5InfoRow(
                   'فایل‌های ملکی',
-                  '${toFaDigits('${_properties.length}')} فایل (${toFaDigits('${_properties.where((p) => p.status == 'available').length}')} فعال)',
+                  _propertyFilesRial > 0
+                      ? '${toFaDigits('${_properties.length}')} فایل (${toFaDigits('${_properties.where((p) => p.status == 'available').length}')} فعال) · ${formatTomanWithUnit(_propertyFilesRial)}'
+                      : '${toFaDigits('${_properties.length}')} فایل (${toFaDigits('${_properties.where((p) => p.status == 'available').length}')} فعال)',
                 ),
                 phase5InfoRow(
                   'معامله‌ها',
