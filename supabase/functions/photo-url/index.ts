@@ -4,7 +4,9 @@
 // <file>`) to a short-lived signed URL for display. The bucket is
 // private and the anon key cannot read it directly, so the app
 // asks this function (verify_jwt true) and the function signs the
-// URL with the service_role key (D-012).
+// URL with the service_role key (D-012). Device authentication
+// (D-033): the caller must also prove it knows the device sync key
+// with the X-Sync-Timestamp / X-Sync-Proof headers.
 //
 // Behaviour:
 // - Accepts POST { ref }.
@@ -17,6 +19,7 @@
 
 import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { verifyDeviceAuth } from "../_shared/device_auth.ts";
 
 const BUCKET = "property-photos";
 const EXPIRES_IN_SECONDS = 3600;
@@ -56,9 +59,21 @@ serve(async (req: Request) => {
     return jsonResponse(500, { errors: ["server is not configured"] });
   }
 
+  const supabase = createClient(supabaseUrl, serviceRoleKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+
+  // Device authentication (D-033): the proof is computed over the
+  // exact raw body bytes, so the body is read as text first.
+  const rawBody = await req.text();
+  const deviceCheck = await verifyDeviceAuth(req, supabase, rawBody);
+  if (!deviceCheck.ok) {
+    return jsonResponse(401, { errors: [deviceCheck.error ?? "device authentication failed"] });
+  }
+
   let body: unknown;
   try {
-    body = await req.json();
+    body = JSON.parse(rawBody);
   } catch {
     return jsonResponse(400, { errors: ["request body must be valid JSON"] });
   }
@@ -80,9 +95,7 @@ serve(async (req: Request) => {
     return jsonResponse(400, { errors: ["ref must be a plain object path"] });
   }
 
-  const supabase = createClient(supabaseUrl, serviceRoleKey, {
-    auth: { persistSession: false, autoRefreshToken: false },
-  });
+  
   const { data, error } = await supabase.storage
     .from(BUCKET)
     .createSignedUrl(objectPath, EXPIRES_IN_SECONDS);
