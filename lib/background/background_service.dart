@@ -151,9 +151,10 @@ class BackgroundService {
   /// no-amounts rule (R-020, D-020) is enforced by the caller
   /// (see lib/notifications/paradise_notifications.dart), which
   /// never puts an amount in either field. The native side
-  /// renders every kind with the premium layout (R-250): white
-  /// palm small icon, golden palm large icon, brand emerald
-  /// accent, BigTextStyle and a "مشاهده" action. Never throws.
+  /// renders every kind with the premium layout (R-250, R-257):
+  /// white palm small icon, brand emerald accent, BigTextStyle
+  /// and a "مشاهده" action. No large icon is set (R-257).
+  /// Never throws.
   static Future<void> showNotification({
     required String title,
     required String body,
