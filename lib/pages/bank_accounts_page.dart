@@ -760,59 +760,28 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
     });
   }
 
+  /// Pager dots (R-272): the shared [ParadisePagerIndicator] —
+  /// counter first in reading order beside the dots, fixed slots
+  /// so the row never shifts. The counter here is plain text (the
+  /// Assets counter is the one that opens this page); the dots
+  /// follow the page direction (RTL in Persian, LTR in English)
+  /// and each dot jumps to its page.
   Widget _pagerDots() {
     final locale = widget.locale;
     final pageLabel =
         '${toFaDigits('${_pageIndex + 1}')} / ${toFaDigits('${_accounts.length}')}';
-    // One dot per account overflows a narrow phone once there are
-    // ~10+ accounts, so only a window of dots around the current page
-    // is shown; the n / N label still shows the full count.
-    const maxVisibleDots = 7;
-    final total = _accounts.length;
-    final visibleCount = total <= maxVisibleDots ? total : maxVisibleDots;
-    var start = _pageIndex - visibleCount ~/ 2;
-    if (start < 0) {
-      start = 0;
-    }
-    if (start + visibleCount > total) {
-      start = total - visibleCount;
-    }
-    // The dots follow the page direction (RTL in Persian, LTR in
-    // English) and each dot jumps to its page.
     return Directionality(
       textDirection: isFaLocale(locale) ? TextDirection.rtl : TextDirection.ltr,
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          ...List.generate(visibleCount, (offset) {
-            final index = start + offset;
-            final active = index == _pageIndex;
-            return GestureDetector(
-              onTap: () => _pageController.animateToPage(
-                index,
-                duration: ParadiseMotion.standard,
-                curve: ParadiseMotion.easeInOut,
-              ),
-              child: AnimatedContainer(
-                duration: ParadiseMotion.fast,
-                width: active ? 24 : 8,
-                height: 8,
-                margin: const EdgeInsets.symmetric(
-                  horizontal: ParadiseSpacing.xs,
-                ),
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(ParadiseRadii.full),
-                  color: active
-                      ? context.paradisePalette.primary
-                      : context.paradisePalette.borderStrong,
-                ),
-              ),
-            );
-          }),
-          const SizedBox(width: ParadiseSpacing.md),
-          Text(pageLabel,
-              style: ParadiseTypography.label(context.paradisePalette)),
-        ],
+      child: ParadisePagerIndicator(
+        total: _accounts.length,
+        currentIndex: _pageIndex,
+        counterLabel: pageLabel,
+        dotKeyPrefix: 'bank-accounts-dot',
+        onDotTap: (index) => _pageController.animateToPage(
+          index,
+          duration: ParadiseMotion.standard,
+          curve: ParadiseMotion.easeInOut,
+        ),
       ),
     );
   }
