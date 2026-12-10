@@ -412,17 +412,23 @@ class _AccountingPageState extends State<AccountingPage>
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Icon(
-                    entry.kind == 'income'
+                  // The money-direction mark, now inside the
+                  // shared tile motif: the SAME arrows (deposit /
+                  // withdrawal direction, not chevrons — they are
+                  // explicitly untouched by R-249) on the fixed
+                  // financial tone (in = success, out = danger,
+                  // transfer = neutral).
+                  ParadiseIconTile(
+                    icon: entry.kind == 'income'
                         ? Icons.arrow_downward
                         : entry.kind == 'expense'
                             ? Icons.arrow_upward
                             : Icons.swap_horiz_outlined,
-                    color: entry.kind == 'income'
-                        ? palette.success
+                    tone: entry.kind == 'income'
+                        ? ParadiseTileTone.success
                         : entry.kind == 'expense'
-                            ? palette.danger
-                            : palette.textSecondary,
+                            ? ParadiseTileTone.danger
+                            : ParadiseTileTone.neutral,
                   ),
                   const SizedBox(width: ParadiseSpacing.sm),
                   Expanded(

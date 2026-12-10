@@ -21,6 +21,14 @@ const Map<String, String> _kindLabels = {
   'debt': 'بدهی',
 };
 
+/// Per-kind leading tile for an obligation card (Trigen visual
+/// structure): the kind reads by colour and shape before the tag.
+const Map<String, (IconData, ParadiseTileTone)> _kindTiles = {
+  'cheque': (Icons.receipt_outlined, ParadiseTileTone.primary),
+  'installment': (Icons.event_repeat_outlined, ParadiseTileTone.info),
+  'debt': (Icons.request_quote_outlined, ParadiseTileTone.warning),
+};
+
 const List<String> _kinds = ['cheque', 'installment', 'debt'];
 
 class ObligationsPage extends StatefulWidget {
@@ -694,6 +702,14 @@ class _ObligationsPageState extends State<ObligationsPage>
                   Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
+                      // The shared tile motif opens the card.
+                      ParadiseIconTile(
+                        icon: _kindTiles[kind]?.$1 ??
+                            Icons.receipt_long_outlined,
+                        tone: _kindTiles[kind]?.$2 ??
+                            ParadiseTileTone.primary,
+                      ),
+                      const SizedBox(width: ParadiseSpacing.md),
                       Expanded(
                         child: Text(
                           obligation.title,
