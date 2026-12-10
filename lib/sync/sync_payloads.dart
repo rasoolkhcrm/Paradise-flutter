@@ -106,6 +106,10 @@ Map<String, dynamic> bankAccountSyncPayload(BankAccount account) {
       account.accountNumber,
     ),
     'balance_rial': account.balanceRial,
+    // The holder name syncs (old R-068/R-072); card/account
+    // numbers and Sheba never leave the device — only the last
+    // four digits sync, as before.
+    'holder_name': account.holderName,
   };
 }
 
