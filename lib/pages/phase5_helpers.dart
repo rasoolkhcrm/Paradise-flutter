@@ -278,6 +278,9 @@ class _PhotoViewerPageState extends State<PhotoViewerPage> {
       ),
       body: PageView.builder(
         controller: _controller,
+        // No `reverse`: the default follows the ambient RTL
+        // Directionality (R-212b), like the bank cards — first
+        // photo on the right, next on the left.
         itemCount: widget.photos.length,
         onPageChanged: (i) => setState(() => _index = i),
         itemBuilder: (context, i) {
