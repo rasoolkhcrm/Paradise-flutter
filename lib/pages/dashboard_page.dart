@@ -58,6 +58,7 @@ class _DashboardPageState extends State<DashboardPage> {
   List<Obligation> _obligations = [];
   List<PersonalAsset> _assets = [];
   List<Reminder> _reminders = [];
+  List<JournalEntry> _journal = [];
   int _pendingReasons = 0;
   TgjuPrices? _prices;
   List<TgjuPrices> _priceHistory = [];
@@ -77,6 +78,7 @@ class _DashboardPageState extends State<DashboardPage> {
     final obligations = await widget.store.loadObligations();
     final assets = await widget.store.loadAssets();
     final reminders = await widget.store.loadReminders();
+    final journal = await widget.store.loadJournal();
     final pending = await _ledger.pendingReasonDocuments();
     final history = await loadPriceHistory();
     if (!mounted) return;
@@ -88,6 +90,7 @@ class _DashboardPageState extends State<DashboardPage> {
       _obligations = obligations;
       _assets = assets;
       _reminders = reminders;
+      _journal = journal;
       _pendingReasons = pending.length;
       _priceHistory = history;
       _loading = false;
@@ -246,6 +249,16 @@ class _DashboardPageState extends State<DashboardPage> {
     final latestOut =
         txs.where((d) => d.amountRial < 0 && !d.isOwnTransfer).firstOrNull;
     final needsAction = _needsAction;
+    // Hero chips (old R-196): income and expense of the CURRENT
+    // Jalali month, from the journal/ledger — transfers excluded
+    // (they are neither income nor expense).
+    final nowJalali = jalaliFromMillis(DateTime.now().millisecondsSinceEpoch);
+    final monthRange = jalaliMonthRange(nowJalali.jy, nowJalali.jm);
+    final monthFlow = cashFlowReport(
+      _journal,
+      monthRange.startMillis,
+      monthRange.endMillis,
+    );
     final dueCount = dueBadgeCount(
       _obligations,
       _reminders,
@@ -319,9 +332,9 @@ class _DashboardPageState extends State<DashboardPage> {
                   const SizedBox(height: ParadiseSpacing.md),
                   Row(
                     children: [
-                      _heroChip('بانک‌ها', _bankTotalRial),
+                      _heroChip('درآمد این ماه', monthFlow.incomeRial),
                       const SizedBox(width: ParadiseSpacing.sm),
-                      _heroChip('دارایی‌های شخصی', _assetsTotalRial),
+                      _heroChip('هزینهٔ این ماه', monthFlow.expenseRial),
                     ],
                   ),
                 ],
