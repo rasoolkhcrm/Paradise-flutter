@@ -86,7 +86,7 @@ void main() {
       final fields = find.byType(TextField);
       await tester.enterText(fields.at(0), '1234');
       await tester.enterText(fields.at(1), '4321');
-      await tester.tap(find.text('ذخیره رمز'));
+      // Auto-submit: the full confirmation submits by itself.
       await tester.pumpAndSettle();
       expect(find.text('دو رمز واردشده یکی نیست؛ دوباره وارد کنید.'),
           findsOneWidget);
@@ -112,7 +112,7 @@ void main() {
       final fields = find.byType(TextField);
       await tester.enterText(fields.at(0), '1234');
       await tester.enterText(fields.at(1), '1234');
-      await tester.tap(find.text('ذخیره رمز'));
+      // Auto-submit: the full confirmation submits by itself.
       await tester.pumpAndSettle();
       expect(find.text('bank accounts page'), findsOneWidget);
       expect(unlocked, isTrue);
@@ -154,7 +154,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField), '0000');
-      await tester.tap(find.text('باز کردن'));
+      // Auto-submit: the full PIN submits by itself.
       await tester.pumpAndSettle();
       expect(find.textContaining('رمز اشتباه است'), findsOneWidget);
       expect(find.text('bank accounts page'), findsNothing);
@@ -174,7 +174,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField), '1234');
-      await tester.tap(find.text('باز کردن'));
+      // Auto-submit: the full PIN submits by itself.
       await tester.pumpAndSettle();
       expect(find.text('bank accounts page'), findsOneWidget);
     });
@@ -198,7 +198,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField), '1234');
-      await tester.tap(find.text('باز کردن'));
+      // Auto-submit: the full PIN submits by itself.
       await tester.pumpAndSettle();
       expect(find.text('bank accounts page'), findsOneWidget);
       // Background, then forward the clock past the timeout.
@@ -230,7 +230,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField), '1234');
-      await tester.tap(find.text('باز کردن'));
+      // Auto-submit: the full PIN submits by itself.
       await tester.pumpAndSettle();
       expect(find.text('bank accounts page'), findsOneWidget);
       tester.binding.handleAppLifecycleStateChanged(
