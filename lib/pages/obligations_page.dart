@@ -57,8 +57,8 @@ class _ObligationsPageState extends State<ObligationsPage>
     super.initState();
     _tabs = TabController(length: 3, vsync: this);
     _tabs.addListener(() {
-      // The bottom action follows the visible tab; TabBarView
-      // swipes settle the index, taps animate to it.
+      // The tabs-row add action follows the visible tab;
+      // TabBarView swipes settle the index, taps animate to it.
       if (_tabs.index != _tabIndex) {
         setState(() => _tabIndex = _tabs.index);
       }
@@ -362,13 +362,33 @@ class _ObligationsPageState extends State<ObligationsPage>
     return Scaffold(
       appBar: ParadiseAppBar(
         title: 'تعهدات',
-        bottom: TabBar(
-          controller: _tabs,
-          tabs: const [
-            Tab(text: 'چک‌ها'),
-            Tab(text: 'اقساط'),
-            Tab(text: 'بدهی‌ها'),
-          ],
+        // The add button lives in the tabs row (old R-213), next
+        // to the tabs it acts on; it creates an obligation of the
+        // current tab's kind. It is not pinned full-width at the
+        // bottom.
+        bottom: PreferredSize(
+          // TabBar height (kTabHeight): the Row keeps the tabs'
+          // own height so the bar does not grow.
+          preferredSize: const Size.fromHeight(46),
+          child: Row(
+            children: [
+              Expanded(
+                child: TabBar(
+                  controller: _tabs,
+                  tabs: const [
+                    Tab(text: 'چک‌ها'),
+                    Tab(text: 'اقساط'),
+                    Tab(text: 'بدهی‌ها'),
+                  ],
+                ),
+              ),
+              ParadiseIconButton(
+                icon: Icons.add,
+                tooltip: '${_kindLabels[_currentKind]} جدید',
+                onPressed: _addObligation,
+              ),
+            ],
+          ),
         ),
       ),
       body: _loading
@@ -612,19 +632,6 @@ class _ObligationsPageState extends State<ObligationsPage>
                 ),
               ],
             ),
-      // Thumb-reachable primary action pinned to the bottom; it
-      // creates an obligation of the current tab's kind (old R-213).
-      bottomNavigationBar: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(ParadiseSpacing.pagePadding),
-          child: ParadiseButton(
-            label: '${_kindLabels[_currentKind]} جدید',
-            icon: Icons.add,
-            onPressed: _addObligation,
-            fullWidth: true,
-          ),
-        ),
-      ),
     );
   }
 
