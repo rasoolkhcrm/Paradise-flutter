@@ -28,10 +28,11 @@
 // only checks the permissions that exist on the current platform and
 // never blocks Windows forever.
 //
-// TODO: the Persian strings on the gate screen must move into locale
-// files (locales/fa.json) when the translation files exist, as
-// AGENTS.md requires. The app pages still hard-code Persian strings
-// too; that restructuring is a follow-up, not part of this gate.
+// NOTE (D-051, owner decision 2026-12-10): the Persian strings on the
+// gate screen — like all Persian UI strings in this app — stay hardcoded
+// in code on purpose. The app is Persian-only, so a locale-file refactor
+// (locales/fa.json) has no benefit and only adds risk; it will not be
+// done. See DECISIONS.md D-051.
 
 import 'dart:async';
 
@@ -250,7 +251,7 @@ class _PermissionGateState extends State<PermissionGate>
       // Skeleton mirroring the gate layout (header card + four step
       // rows) instead of a bare spinner on a blank screen.
       return Scaffold(
-        body: SafeArea(
+        body: ParadiseSafePage(
           child: SingleChildScrollView(
             child: Padding(
               padding: const EdgeInsets.all(ParadiseSpacing.pagePadding),
@@ -283,7 +284,7 @@ class _PermissionGateState extends State<PermissionGate>
     // 560 dp column so it also reads well on a wide Windows
     // window, while the phone layout wins.
     return Scaffold(
-      body: SafeArea(
+      body: ParadiseSafePage(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
