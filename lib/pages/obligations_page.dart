@@ -46,6 +46,12 @@ class _ObligationsPageState extends State<ObligationsPage>
   /// or by remaining amount.
   String _sort = 'dueSoon';
 
+  /// Due-range filter (old R-178): all / today / this week / this
+  /// month / a custom from-to range.
+  String _dueRange = 'all';
+  DateTime? _customFrom;
+  DateTime? _customTo;
+
   @override
   void initState() {
     super.initState();
@@ -80,8 +86,25 @@ class _ObligationsPageState extends State<ObligationsPage>
 
   List<Obligation> _visible(String kind) {
     final now = DateTime.now().millisecondsSinceEpoch;
+    final customStart = _customFrom == null
+        ? null
+        : DateTime(_customFrom!.year, _customFrom!.month, _customFrom!.day)
+            .millisecondsSinceEpoch;
+    final customEnd = _customTo == null
+        ? null
+        : DateTime(_customTo!.year, _customTo!.month, _customTo!.day)
+                .millisecondsSinceEpoch +
+            24 * 60 * 60 * 1000;
+    final inRange = filterObligationsByDueRange(
+      _obligations,
+      _dueRange,
+      now,
+      customStartMillis: customStart,
+      customEndMillis: customEnd,
+    ).map((o) => o.id).toSet();
     return _obligations.where((o) {
       if (o.kind != kind) return false;
+      if (!inRange.contains(o.id)) return false;
       if (_statusFilter == 'open' && o.isSettled) return false;
       if (_statusFilter == 'settled' && !o.isSettled) return false;
       if (_statusFilter == 'overdue' &&
@@ -115,6 +138,11 @@ class _ObligationsPageState extends State<ObligationsPage>
     final titleController = TextEditingController();
     final personController = TextEditingController();
     final amountController = TextEditingController();
+    // Per-kind fields (old R-152): cheque number + bank for
+    // cheques, installment count for installments.
+    final chequeNumberController = TextEditingController();
+    final bankController = TextEditingController();
+    final installmentCountController = TextEditingController();
     DateTime due = DateTime.now().add(const Duration(days: 30));
     final saved = await showParadiseDialog<bool>(
       context: context,
@@ -142,6 +170,29 @@ class _ObligationsPageState extends State<ObligationsPage>
                   keyboardType: TextInputType.number,
                   normalizeDigits: true,
                 ),
+                if (kind == 'cheque') ...[
+                  const SizedBox(height: ParadiseSpacing.md),
+                  ParadiseTextField(
+                    label: 'شمارهٔ چک',
+                    controller: chequeNumberController,
+                    keyboardType: TextInputType.number,
+                    normalizeDigits: true,
+                  ),
+                  const SizedBox(height: ParadiseSpacing.md),
+                  ParadiseTextField(
+                    label: 'بانک',
+                    controller: bankController,
+                  ),
+                ],
+                if (kind == 'installment') ...[
+                  const SizedBox(height: ParadiseSpacing.md),
+                  ParadiseTextField(
+                    label: 'تعداد اقساط',
+                    controller: installmentCountController,
+                    keyboardType: TextInputType.number,
+                    normalizeDigits: true,
+                  ),
+                ],
                 const SizedBox(height: ParadiseSpacing.md),
                 Row(
                   children: [
@@ -185,6 +236,8 @@ class _ObligationsPageState extends State<ObligationsPage>
     if (saved != true) return;
     final amount = readTomanField(context, amountController);
     if (amount == null) return;
+    final installmentCount =
+        int.tryParse(normalizeDigits(installmentCountController.text.trim()));
     final now = DateTime.now().millisecondsSinceEpoch;
     await widget.store.upsertObligation(
       Obligation(
@@ -196,6 +249,11 @@ class _ObligationsPageState extends State<ObligationsPage>
         amountRial: amount,
         dueDateMillis: due.millisecondsSinceEpoch,
         personName: personController.text.trim(),
+        chequeNumber: normalizeDigits(chequeNumberController.text.trim()),
+        bankName: bankController.text.trim(),
+        installmentCount: installmentCount != null && installmentCount > 0
+            ? installmentCount
+            : 0,
         createdAtMillis: now,
         updatedAtMillis: now,
       ),
@@ -294,6 +352,13 @@ class _ObligationsPageState extends State<ObligationsPage>
     }).length;
     final totalRemaining =
         upcoming.fold(0, (s, o) => s + o.remainingRial);
+    // Settled count (old R-178) and the monthly total (old R-165):
+    // the remaining balance of open obligations due this Jalali
+    // month.
+    final settledCount =
+        _obligations.where((o) => o.isSettled).length;
+    final monthlyRemaining =
+        monthlyObligationsRemaining(_obligations, now);
     return Scaffold(
       appBar: ParadiseAppBar(
         title: 'تعهدات',
@@ -358,6 +423,16 @@ class _ObligationsPageState extends State<ObligationsPage>
                               label: 'در راه',
                               value: toFaDigits('${upcoming.length}'),
                             ),
+                            ParadiseStatChip(
+                              label: 'تسویه‌شده',
+                              value: toFaDigits('$settledCount'),
+                              success: true,
+                            ),
+                            ParadiseStatChip(
+                              label: 'ماندهٔ این ماه',
+                              value: formatTomanWithUnit(monthlyRemaining),
+                              isMoney: true,
+                            ),
                           ],
                         ),
                       ],
@@ -375,6 +450,95 @@ class _ObligationsPageState extends State<ObligationsPage>
                     onChanged: (v) => setState(() => _query = v),
                   ),
                 ),
+                // Due-range filter (old R-178): today / this week /
+                // this month / a custom from-to range.
+                Padding(
+                  padding: const EdgeInsetsDirectional.fromSTEB(
+                    ParadiseSpacing.pagePadding,
+                    ParadiseSpacing.sm,
+                    ParadiseSpacing.pagePadding,
+                    0,
+                  ),
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        for (final range in [
+                          ('all', 'همه سررسیدها'),
+                          ('today', 'امروز'),
+                          ('week', 'این هفته'),
+                          ('month', 'این ماه'),
+                          ('custom', 'بازهٔ دلخواه'),
+                        ])
+                          Padding(
+                            padding: const EdgeInsetsDirectional.only(
+                              end: ParadiseSpacing.sm,
+                            ),
+                            child: ParadiseChip(
+                              label: range.$2,
+                              selected: _dueRange == range.$1,
+                              onSelected: (_) =>
+                                  setState(() => _dueRange = range.$1),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+                if (_dueRange == 'custom')
+                  Padding(
+                    padding: const EdgeInsetsDirectional.fromSTEB(
+                      ParadiseSpacing.pagePadding,
+                      ParadiseSpacing.sm,
+                      ParadiseSpacing.pagePadding,
+                      0,
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'از: ${_customFrom == null ? '—' : phase5Date(_customFrom!.millisecondsSinceEpoch)}',
+                          ),
+                        ),
+                        ParadiseTextButton(
+                          label: 'تغییر',
+                          onPressed: () async {
+                            final picked = await showDatePicker(
+                              context: context,
+                              initialDate: _customFrom ?? DateTime.now(),
+                              firstDate: DateTime(2000),
+                              lastDate: DateTime.now()
+                                  .add(const Duration(days: 3650)),
+                            );
+                            if (picked != null) {
+                              setState(() => _customFrom = picked);
+                            }
+                          },
+                        ),
+                        const SizedBox(width: ParadiseSpacing.sm),
+                        Expanded(
+                          child: Text(
+                            'تا: ${_customTo == null ? '—' : phase5Date(_customTo!.millisecondsSinceEpoch)}',
+                          ),
+                        ),
+                        ParadiseTextButton(
+                          label: 'تغییر',
+                          onPressed: () async {
+                            final picked = await showDatePicker(
+                              context: context,
+                              initialDate: _customTo ?? DateTime.now(),
+                              firstDate: DateTime(2000),
+                              lastDate: DateTime.now()
+                                  .add(const Duration(days: 3650)),
+                            );
+                            if (picked != null) {
+                              setState(() => _customTo = picked);
+                            }
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
                 Padding(
                   padding: const EdgeInsetsDirectional.symmetric(
                     horizontal: ParadiseSpacing.pagePadding,
@@ -556,6 +720,60 @@ class _ObligationsPageState extends State<ObligationsPage>
                       ),
                     ],
                   ),
+                  // Per-kind fields (old R-152).
+                  if (obligation.kind == 'cheque' &&
+                      obligation.chequeNumber.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(
+                        top: ParadiseSpacing.xs,
+                      ),
+                      child: Text(
+                        'شمارهٔ چک: ${toFaDigits(obligation.chequeNumber)}'
+                        '${obligation.bankName.isNotEmpty ? ' • ${obligation.bankName}' : ''}',
+                        style: ParadiseTypography.caption(palette),
+                      ),
+                    ),
+                  if (obligation.kind == 'installment' &&
+                      obligation.installmentCount > 0)
+                    Padding(
+                      padding: const EdgeInsets.only(
+                        top: ParadiseSpacing.xs,
+                      ),
+                      child: Text(
+                        'تعداد اقساط: ${toFaDigits('${obligation.installmentCount}')}',
+                        style: ParadiseTypography.caption(palette),
+                      ),
+                    ),
+                  // Settlement history (old R-178): every payment
+                  // with its date and amount.
+                  if (obligation.settlements.isNotEmpty) ...[
+                    const SizedBox(height: ParadiseSpacing.sm),
+                    Text(
+                      'سابقهٔ تسویه',
+                      style: ParadiseTypography.label(palette),
+                    ),
+                    for (final record in obligation.settlements)
+                      Padding(
+                        padding: const EdgeInsets.only(
+                          top: ParadiseSpacing.xs,
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                phase5Date(record.dateMillis),
+                                style:
+                                    ParadiseTypography.caption(palette),
+                              ),
+                            ),
+                            ParadiseBalanceText(
+                              amountRial: record.amountRial,
+                              style: ParadiseTypography.body(palette),
+                            ),
+                          ],
+                        ),
+                      ),
+                  ],
                   const SizedBox(height: ParadiseSpacing.md),
                   Row(
                     children: [
