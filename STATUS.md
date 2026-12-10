@@ -9,11 +9,11 @@ Updated by: PØKI (Muse)
 
 ## In one line
 
-Released: v1.0.0 is published on GitHub with exactly the two assets (Windows Portable x64 zip and Android APK ARMv8). UI/UX redesign (R-243), golden palm icon (R-158) and live notification + daily-rate card (R-244) are built and pushed to main, no release tagged. Parity re-audit V2 (docs/PARITY_AUDIT_V2.md) is DONE 2026-12-10: all 148 carried-over old requirements re-verified against the real code (not the Phase 7 claims) — 133 Done / 11 In progress / 2 Planned / 1 Verified / 1 Superseded (Phase 7 said 125 / 16 / 5 / 1 / 1); 14 rows fixed to Done, 6 rows downgraded because the re-audit proved the Phase 7 claim wrong or incomplete (two claims were flat wrong: R-073 failed-refresh price wipe, R-213 AppBar action — both now fixed). `flutter analyze --no-fatal-infos` 0 errors and 0 warnings, `flutter test` 550/550 passed (coordinator's own run). **Release v1.1.0 is BLOCKED and was NOT built**: the owner's rule for this task allows it only with zero Partial/Missing, and V2 shows 11 Partial + 2 Missing (HEIC/AVIF conversion, commit hash, handover wipe, real-device QA, device registration, owner decisions on R-212(b), R-085, R-000, R-049, R-053, R-172, R-242). See docs/PARITY_AUDIT_V2.md "Release decision" for the full blocking list.
+Released: v1.0.0 is published on GitHub with exactly the two assets (Windows Portable x64 zip and Android APK ARMv8). UI/UX redesign (R-243), golden palm icon (R-158) and live notification + daily-rate card (R-244) are built and pushed to main, no release tagged. Parity re-audit V2 (docs/PARITY_AUDIT_V2.md) is DONE 2026-12-10: all 148 carried-over old requirements re-verified against the real code (not the Phase 7 claims) — 133 Done / 11 In progress / 2 Planned / 1 Verified / 1 Superseded (Phase 7 said 125 / 16 / 5 / 1 / 1); 14 rows fixed to Done, 6 rows downgraded because the re-audit proved the Phase 7 claim wrong or incomplete (two claims were flat wrong: R-073 failed-refresh price wipe, R-213 AppBar action — both now fixed). `flutter analyze --no-fatal-infos` 0 errors and 0 warnings, `flutter test` 550/550 passed (coordinator's own run). **Release v1.1.0 is being built as a TEST release at the owner's explicit request** (2026-12-10: "build a version now so I can test these things") — pubspec 1.1.0+9, versionCode 9, so he can test device registration, SMS reading, the background engine, the live notification, the golden palm icon and phone-to-Windows sync on his real phone. It is honestly a test release: parity audit V2 still shows 11 Partial + 2 Missing (docs/PARITY_AUDIT_V2.md), and the 12 blocking items from D-044 are still open.
 
 ## Current phase
 
-Done — all 7 phases built. v1.0.0 published. UI/UX redesign (R-243), golden palm icon (R-158) and live notification + daily-rate card (R-244) built and pushed to main 2026-12-10, no release tagged yet. Parity re-audit V2 (docs/PARITY_AUDIT_V2.md, D-044) DONE 2026-12-10: 133 Done / 11 In progress / 2 Planned / 1 Verified / 1 Superseded; 14 rows fixed, 6 downgraded; `flutter analyze --no-fatal-infos` 0 errors and 0 warnings, `flutter test` 550/550 passed. **Release v1.1.0 BLOCKED — not built, no tag**: 11 Partial + 2 Missing remain (see docs/PARITY_AUDIT_V2.md "Release decision"). Next: the owner decides the 12 blocking items (listed under "Waiting on the owner") and confirms the real-device checks; only then can v1.1.0 be released.
+Done — all 7 phases built. v1.0.0 published. UI/UX redesign (R-243), golden palm icon (R-158) and live notification + daily-rate card (R-244) built and pushed to main 2026-12-10. Parity re-audit V2 (docs/PARITY_AUDIT_V2.md, D-044) DONE 2026-12-10: 133 Done / 11 In progress / 2 Planned / 1 Verified / 1 Superseded; 14 rows fixed, 6 downgraded; `flutter analyze --no-fatal-infos` 0 errors and 0 warnings, `flutter test` 550/550 passed. **Release v1.1.0 is being built as a TEST release at the owner's explicit request** (R-245, D-045): his say-so for this one release overrides the D-044 "release only with zero Partial/Missing" condition. Next: the owner installs v1.1.0 over v1.0.0 on phone and PC (no uninstall) and tests device registration with PIN, bank SMS reading, background engine, live notification, golden palm icon, phone-to-Windows sync and dark theme; the 12 blocking items (listed under "Waiting on the owner") stay open until decided or verified.
 
 ## Done
 
@@ -53,11 +53,11 @@ Done — all 7 phases built. v1.0.0 published. UI/UX redesign (R-243), golden pa
 
 ## In progress
 
-- Owner checks on a real phone and PC (no device on the build machine): install v1.0.0 over v0.3.0 (no uninstall) and confirm the data survives; confirm bank SMS are read and applied, the background engine applies SMS while the app is closed, the dark theme looks right, and a property created on the phone appears on Windows after sync.
+- Owner checks on a real phone and PC (no device on the build machine): install v1.1.0 over v1.0.0 (no uninstall) and confirm the data survives; register the device from the app with his PIN; confirm bank SMS are read and applied, the background engine applies SMS while the app is closed, the live notification and golden palm icon look right, the dark theme looks right, and a property created on the phone appears on Windows after sync.
 
 ## Next step (one clear action)
 
-The owner decides the 12 blocking items for v1.1.0 (see "Waiting on the owner" below) and does the real-device checks: register the device from the app with his PIN (so sync works — device_auth currently has 0 rows), install the next release over v1.0.0 on phone and PC (no uninstall), and confirm bank SMS are read and applied, the background engine works, and the data survives. Until the blocking list is cleared, **no v1.1.0 release is built**.
+The owner installs v1.1.0 (TEST release, R-245/D-045) over v1.0.0 on phone and PC (no uninstall) and tests: register the device from the app with his PIN (so sync works — device_auth currently has 0 rows), bank SMS reading, background engine while the app is closed, live notification text, golden palm icon, phone-to-Windows sync, dark theme, and that the data survives. The 12 blocking items (see "Waiting on the owner" below) stay open until decided or verified — they no longer block this test release, by the owner's explicit say-so.
 
 ## Known problems and risks
 
@@ -91,7 +91,7 @@ The owner decides the 12 blocking items for v1.1.0 (see "Waiting on the owner" b
 
 ## Waiting on the owner
 
-Questions or approvals I need before work can continue. These are the v1.1.0 blockers from the parity re-audit V2 (docs/PARITY_AUDIT_V2.md, D-044) — the release is built only when this list is cleared.
+Questions or approvals I need before work can continue. These are the v1.1.0 blockers from the parity re-audit V2 (docs/PARITY_AUDIT_V2.md, D-044) — they stay open, but they no longer block the v1.1.0 TEST release, by the owner's explicit say-so (R-245, D-045).
 
 - R-159/R-160: HEIC/AVIF → JPEG conversion needs a real Android device (API 28+ for HEIC, 31+ for AVIF) + real HEIC/AVIF sample photos to build and verify. There is no Android SDK on the build machine.
 - R-122: approve a workflow change so the app reports the exact git commit it was built from (currently only the version is shown).
