@@ -18,7 +18,7 @@ The single owner of Paradise: a real estate manager who tracks properties, trans
 
 ## Current status
 
-The live status is in `STATUS.md`. In one line: Building — documentation system done, SMS engine logic ported and tested, Supabase project and core schema created, Supabase wired into the app, Phase 3 (persistent sync outbox, automatic upload trigger, background service, notifications) done, Phase 4 (PIN authentication) done, Phase 5 (Properties / Transactions / Accounting) done, Phase 6 (Sync + Sharing) done, v0.3.0 in release.
+The live status is in `STATUS.md`. In one line: Phase 7 (parity audit + v1.0.0) done — all 148 carried-over old requirements audited against the code, gaps closed (dark theme with verified tokens, Excel export, tap-on-map picker, Bank SMS review page, server-side device PIN auth), `flutter analyze` 0 errors and `flutter test` 276/276 passed; v1.0.0 in release.
 
 ## How to run it
 
