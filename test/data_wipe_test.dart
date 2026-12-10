@@ -55,13 +55,19 @@ class MemoryPinStore implements PinStore {
 
 const _pin = '1234';
 
-/// A confirmed server wipe, deleting the seeded counts.
+/// A confirmed server wipe, deleting the seeded counts. The call
+/// arguments are recorded (not asserted here): the invoker runs
+/// from widget callbacks during pumping, where `expect` is not
+/// reliable — the test asserts the recorded call afterwards.
+String? lastInvokeName;
+Map<String, dynamic>? lastInvokeBody;
+
 Future<Map<String, dynamic>> _serverSuccess(
   String name,
   Map<String, dynamic> body,
 ) async {
-  expect(name, 'wipe-data');
-  expect(body, isEmpty);
+  lastInvokeName = name;
+  lastInvokeBody = body;
   return {
     'deleted': {
       'bank_accounts': 2,
@@ -492,6 +498,8 @@ void main() {
       expect(result.serverDeleted.bankAccounts, 2);
       expect(result.serverDeleted.transactions, 3);
       expect(result.serverDeleted.total, 15);
+      expect(lastInvokeName, 'wipe-data');
+      expect(lastInvokeBody, isEmpty);
 
       _expectBusinessDataGone(built.prefs);
       expect(await auth.isSet, isFalse);
@@ -592,6 +600,8 @@ void main() {
       // Success screen with the close-app button.
       expect(find.text('همهٔ اطلاعات پاک شد'), findsOneWidget);
       expect(find.text('بستن برنامه'), findsOneWidget);
+      expect(lastInvokeName, 'wipe-data');
+      expect(lastInvokeBody, isEmpty);
       expect(await auth.isSet, isFalse);
     });
 
