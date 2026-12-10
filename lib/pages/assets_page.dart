@@ -36,6 +36,17 @@ const Map<String, String> _coinLabels = {
   'rob': 'ربع‌سکه',
 };
 
+/// Property kinds for a personal real-estate asset (old R-119).
+const Map<String, String> _propertyKindLabels = {
+  'apartment': 'آپارتمان',
+  'house': 'خانه / ویلا',
+  'land': 'زمین',
+  'shop': 'مغازه',
+  'office': 'دفتر',
+  'garden': 'باغ',
+  'other': 'سایر',
+};
+
 class AssetsPage extends StatefulWidget {
   const AssetsPage({super.key, required this.store});
 
@@ -106,6 +117,10 @@ class _AssetsPageState extends State<AssetsPage> {
   Future<void> _editAsset([PersonalAsset? existing]) async {
     String kind = existing?.kind ?? 'gold';
     String coinKey = existing?.rateKey ?? 'sekee';
+    // An unset property kind shows as 'other' (سایر) in the
+    // dropdown; '' matches no menu item and would throw.
+    String propertyKind = existing?.propertyKind ?? '';
+    if (propertyKind.isEmpty) propertyKind = 'other';
     final nameController = TextEditingController(
       text: existing?.name ?? '',
     );
@@ -237,6 +252,21 @@ class _AssetsPageState extends State<AssetsPage> {
             // informational only, feeding no totals (old R-119).
             if (kind == 'other') ...[
               const SizedBox(height: ParadiseSpacing.md),
+              DropdownButtonFormField<String>(
+                value: propertyKind,
+                decoration: const InputDecoration(labelText: 'نوع ملک'),
+                items: _propertyKindLabels.entries
+                    .map(
+                      (e) => DropdownMenuItem(
+                        value: e.key,
+                        child: Text(e.value),
+                      ),
+                    )
+                    .toList(),
+                onChanged: (v) =>
+                    setDialogState(() => propertyKind = v ?? 'other'),
+              ),
+              const SizedBox(height: ParadiseSpacing.md),
               ParadiseTextField(
                 controller: salePriceController,
                 label: 'قیمت فروش تخمینی (تومان، اختیاری)',
@@ -339,6 +369,7 @@ class _AssetsPageState extends State<AssetsPage> {
             ? reasonController.text.trim()
             : (existing?.lastQuantityChangeReason ?? ''),
         estimatedSalePriceRial: estimatedSalePrice,
+        propertyKind: kind == 'other' ? propertyKind : '',
         createdAtMillis: existing?.createdAtMillis ?? now,
         updatedAtMillis: now,
       ),
@@ -574,7 +605,7 @@ class _AssetsPageState extends State<AssetsPage> {
                                       overflow: TextOverflow.ellipsis,
                                     ),
                                     Text(
-                                      '${_kindLabels[_assets[i].kind] ?? _assets[i].kind} • ${toFaDigits('${_assets[i].amount}')} ${_assets[i].unit}',
+                                      '${_kindLabels[_assets[i].kind] ?? _assets[i].kind}${_assets[i].kind == 'other' && _assets[i].propertyKind.isNotEmpty ? ' • ${_propertyKindLabels[_assets[i].propertyKind] ?? _assets[i].propertyKind}' : ''} • ${toFaDigits('${_assets[i].amount}')} ${_assets[i].unit}',
                                       style: ParadiseTypography.caption(
                                         palette,
                                       ),
