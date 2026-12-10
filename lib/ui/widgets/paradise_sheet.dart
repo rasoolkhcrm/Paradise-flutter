@@ -10,6 +10,12 @@ import 'package:paradise/ui/paradise_tokens.dart';
 // directly so every sheet matches.
 
 /// Shows a Paradise bottom sheet and returns its result.
+///
+/// Motion (R-264): the sheet animates over [ParadiseMotion.standard]
+/// in and out, and renders instantly when the user disables
+/// animations — Material's defaults never read
+/// `MediaQuery.disableAnimations`, so the route style is set
+/// explicitly here.
 Future<T?> showParadiseSheet<T>({
   required BuildContext context,
   required Widget child,
@@ -17,12 +23,19 @@ Future<T?> showParadiseSheet<T>({
   bool isDismissible = true,
   bool enableDrag = true,
 }) {
+  final disabled = MediaQuery.of(context).disableAnimations;
   return showModalBottomSheet<T>(
     context: context,
     isDismissible: isDismissible,
     enableDrag: enableDrag,
     isScrollControlled: true,
     backgroundColor: Colors.transparent,
+    sheetAnimationStyle: disabled
+        ? AnimationStyle.noAnimation
+        : const AnimationStyle(
+            duration: ParadiseMotion.standard,
+            reverseDuration: ParadiseMotion.standard,
+          ),
     builder: (context) => ParadiseSheet(title: title, child: child),
   );
 }

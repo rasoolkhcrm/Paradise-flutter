@@ -11,15 +11,35 @@ import 'package:paradise/ui/widgets/paradise_button.dart';
 // directly so every dialog matches.
 
 /// Shows a Paradise dialog and returns its result.
+///
+/// Motion (R-264): the route fades over Material's 150 ms dialog
+/// budget and renders instantly when the user disables animations —
+/// Material's `showDialog` never reads
+/// `MediaQuery.disableAnimations`, so the route is built here with
+/// an explicit [DialogRoute] and animation style, keeping the same
+/// theme capture and barrier behaviour as `showDialog`.
 Future<T?> showParadiseDialog<T>({
   required BuildContext context,
   required WidgetBuilder builder,
   bool barrierDismissible = true,
 }) {
-  return showDialog<T>(
-    context: context,
-    barrierDismissible: barrierDismissible,
-    builder: builder,
+  final disabled = MediaQuery.of(context).disableAnimations;
+  final navigator = Navigator.of(context, rootNavigator: true);
+  return navigator.push<T>(
+    DialogRoute<T>(
+      context: context,
+      themes: InheritedTheme.capture(from: context, to: navigator.context),
+      barrierDismissible: barrierDismissible,
+      barrierLabel: MaterialLocalizations.of(context)
+          .modalBarrierDismissLabel,
+      builder: builder,
+      animationStyle: disabled
+          ? AnimationStyle.noAnimation
+          : const AnimationStyle(
+              duration: Duration(milliseconds: 150),
+              reverseDuration: Duration(milliseconds: 150),
+            ),
+    ),
   );
 }
 
