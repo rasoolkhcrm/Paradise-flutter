@@ -77,6 +77,24 @@ String maskNumber(String number, String locale) {
   return '•••• ${isFaLocale(locale) ? toFaDigits(last4) : last4}';
 }
 
+/// Groups a number in fours for display ("1234 5678 ...", old
+/// R-071): card, account and Sheba numbers are all shown this
+/// way, at one unified size and weight (old R-074). Digits stay
+/// Latin inside the groups (the grouping is positional); the
+/// caller localizes the whole string when needed.
+String groupInFours(String number) {
+  final digits = number.replaceAll(RegExp(r'\s'), '');
+  if (digits.isEmpty) {
+    return '';
+  }
+  final groups = <String>[];
+  for (var i = 0; i < digits.length; i += 4) {
+    final end = i + 4 <= digits.length ? i + 4 : digits.length;
+    groups.add(digits.substring(i, end));
+  }
+  return groups.join(' ');
+}
+
 // ---------------------------------------------------------------------------
 // Jalali conversion (ported from Paradise jalali.ts).
 // ---------------------------------------------------------------------------
