@@ -8,11 +8,15 @@
 // required — see lib/sms/bank_detector.dart.
 
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'package:paradise/auth/pin_lock.dart';
+import 'package:paradise/background/background_sms.dart';
+import 'package:paradise/background/windows_autostart.dart';
 import 'package:paradise/notifications/due_alerts.dart';
 import 'package:paradise/notifications/paradise_notifications.dart';
 import 'package:paradise/pages/home_shell.dart';
@@ -24,9 +28,52 @@ import 'package:paradise/sync/photo_upload.dart';
 import 'package:paradise/sync/sync_coordinator.dart';
 import 'package:paradise/sync/sync_scheduler.dart';
 import 'package:paradise/ui/paradise_theme.dart';
+import 'package:paradise/ui/theme_mode_store.dart';
+
+/// Background SMS entry point (old R-020, D-021): the Android
+/// foreground service runs this Dart entry point in a background
+/// Flutter engine when an SMS arrives while the app process is
+/// dead, so the message is applied without opening the app. See
+/// lib/background/background_sms.dart.
+///
+/// When the work is done, Dart tells the native side through the
+/// `paradise/android/background` channel (`backgroundSmsDone`) so
+/// the service can destroy the engine; if that call fails, the
+/// native watchdog destroys it anyway.
+@pragma('vm:entry-point')
+Future<void> smsBackgroundMain() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await backgroundSmsMain();
+  try {
+    await const MethodChannel(
+      'paradise/android/background',
+    ).invokeMethod('backgroundSmsDone');
+  } catch (_) {
+    // The native watchdog destroys the engine when Dart never
+    // reports done; a missed notification is not an error.
+  }
+}
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // The theme mode (old R-053, R-207): system / light / dark,
+  // stored on the device; the app root listens to the controller.
+  try {
+    await ThemeModeController.instance.load();
+  } catch (_) {
+    // System mode stays; the app still opens.
+  }
+  // Windows autostart (Phase 7): re-apply the stored choice at
+  // every launch, so an in-place upgrade (new app path) keeps the
+  // registry entry pointing at the current install. Best-effort
+  // and Windows-only; the app opens whatever happens.
+  if (Platform.isWindows) {
+    try {
+      await WindowsAutostart().applyOnStart();
+    } catch (_) {
+      // The app still opens; the owner can re-enable it in Settings.
+    }
+  }
   // The durable sync outbox (R-019, D-019): load the queue the
   // previous launch left behind before the app starts, so nothing
   // queued offline is ever lost across a restart. A failed load
@@ -77,27 +124,29 @@ Future<void> main() async {
 
 /// Root widget: Persian locale first, RTL layout, Paradise theme
 /// (dark emerald + antique gold on warm stone neutrals, R-207).
+/// The theme follows the owner's stored choice (system / light /
+/// dark, old R-053) and rebuilds when the settings page changes it.
 class ParadiseApp extends StatelessWidget {
   const ParadiseApp({super.key});
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Paradise',
-      locale: const Locale('fa'),
-      supportedLocales: const [Locale('fa'), Locale('en')],
-      localizationsDelegates: const [
-        GlobalMaterialLocalizations.delegate,
-        GlobalCupertinoLocalizations.delegate,
-        GlobalWidgetsLocalizations.delegate,
-      ],
-      // MaterialApp sets the ambient Directionality from the locale,
-      // so the whole app lays out right-to-left for Persian.
-      theme: paradiseLightTheme(),
-      // TODO: add a dark theme once the dark R-207 tokens in
-      // lib/ui/paradise_theme.dart are verified against the web app's
-      // `.dark` block (see the note at the top of that file).
-      //
+    return ValueListenableBuilder<ThemeMode>(
+      valueListenable: ThemeModeController.instance.mode,
+      builder: (context, themeMode, _) => MaterialApp(
+        title: 'Paradise',
+        locale: const Locale('fa'),
+        supportedLocales: const [Locale('fa'), Locale('en')],
+        localizationsDelegates: const [
+          GlobalMaterialLocalizations.delegate,
+          GlobalCupertinoLocalizations.delegate,
+          GlobalWidgetsLocalizations.delegate,
+        ],
+        // MaterialApp sets the ambient Directionality from the locale,
+        // so the whole app lays out right-to-left for Persian.
+        theme: paradiseLightTheme(),
+        darkTheme: paradiseDarkTheme(),
+        themeMode: themeMode,
       // Permission gate (R-021, D-008): the app must NOT start working
       // until the owner has granted ALL permissions. BankAccountsPage
       // — and its SMS scanning — is only mounted after the gate passes.
@@ -128,6 +177,7 @@ class ParadiseApp extends StatelessWidget {
             child: const HomeShell(),
           ),
         ),
+      ),
       ),
     );
   }
