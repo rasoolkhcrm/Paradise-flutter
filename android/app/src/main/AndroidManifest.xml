@@ -64,6 +64,20 @@
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
             </intent-filter>
         </receiver>
+        <!-- SMS receiver (old R-020, D-021): applies bank SMS that
+             arrive while the UI engine is dead, by running the
+             background Flutter engine. Exported only to the system
+             (BROADCAST_SMS permission): no other app can trigger
+             it. When the app is open the receiver does nothing —
+             the in-app listener owns the message. -->
+        <receiver
+            android:name=".ParadiseSmsReceiver"
+            android:exported="true"
+            android:permission="android.permission.BROADCAST_SMS">
+            <intent-filter>
+                <action android:name="android.provider.Telephony.SMS_RECEIVED" />
+            </intent-filter>
+        </receiver>
     </application>
     <!-- Required to query activities that can process text, see:
          https://developer.android.com/training/package-visibility and
