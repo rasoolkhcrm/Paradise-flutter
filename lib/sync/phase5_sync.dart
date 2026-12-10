@@ -9,8 +9,11 @@
 // a trash_record (the deletion audit, old R-047) and a delete entry
 // that removes the server row, so the deletion reaches the other
 // device too. (The separate People register was removed by owner
-// order; 'people' stays in the delete-table lists so legacy queued
-// delete entries and old trashed person rows still resolve.)
+// order; a legacy trashed person row resolves LOCALLY now: its
+// trash_record still uploads — the server accepts any non-empty
+// trash kind — but no 'delete' entry for the dropped 'people'
+// table is ever queued, and any such entry already queued is
+// dropped by the uploader instead of retried (R-269).)
 //
 // Entry ids are queue-local and deterministic ('sync-prop-<local
 // id>', ...), so re-enqueueing the same record replaces its payload
@@ -35,10 +38,13 @@ import 'package:paradise/sync/sync_payloads.dart';
 
 /// Server tables a delete entry may remove. Only Phase 5 tables:
 /// ledger rows (bank accounts, transactions) are never deleted
-/// locally, so they are not here.
+/// locally, so they are not here. 'people' is deliberately NOT
+/// here any more (R-269): the table was dropped (R-266) and
+/// sync-ingest v6 rejects a 'people' delete with a clean 400, so
+/// [deleteSyncEntry] throws for it and no new legacy delete can
+/// be queued; entries already queued are dropped by the uploader.
 const List<String> deletableSyncTables = [
   'properties',
-  'people',
   'deals',
   'obligations',
   'personal_assets',
@@ -46,10 +52,13 @@ const List<String> deletableSyncTables = [
   'phase5_trash',
 ];
 
-/// Maps a trash kind ('property', 'person', ...) to its server table.
+/// Maps a trash kind ('property', 'deal', ...) to its server table.
+/// 'person' is deliberately NOT here any more (R-269): a legacy
+/// trashed person row resolves locally — [deleteEntriesForTrash]
+/// returns only its trash_record entry, with no server-row delete
+/// to upload.
 const Map<String, String> trashKindToSyncTable = {
   'property': 'properties',
-  'person': 'people',
   'deal': 'deals',
   'obligation': 'obligations',
   'asset': 'personal_assets',
