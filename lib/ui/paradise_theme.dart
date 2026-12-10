@@ -68,8 +68,12 @@ class ParadiseColors {
   static const Color heroFrom = Color(0xFF0D6E4B);
   static const Color heroTo = Color(0xFF032A1D);
 
-  // --gold / --gold-soft (highlights and brand moments only)
-  static const Color gold = Color(0xFF9A7B14);
+  // --gold / --gold-soft (highlights and brand moments only).
+  // Light gold was #9A7B14 (3.82:1 on surface — fails WCAG AA
+  // normal text); #7A5F0E keeps the antique-gold hue and measures
+  // 5.74:1 on surface, 4.91:1 on goldSoft, 5.35:1 on background.
+  // See docs/UI_AUDIT.md and docs/DESIGN_SYSTEM.md.
+  static const Color gold = Color(0xFF7A5F0E);
   static const Color goldSoft = Color(0xFFF1E7CB);
 
   // --success / --success-soft / --danger / --danger-soft /
@@ -332,59 +336,85 @@ class ParadiseTypography {
   static const String fontFamily = 'Dastkhat';
 
   /// Every style takes the palette so the same call renders the
-  /// right colour in the light and the dark theme.
+  /// right colour in the light and the dark theme. Line heights
+  /// follow docs/PERSIAN_RTL.md (about 1.6 for Persian body text);
+  /// display and money lockups stay tighter. No letter spacing
+  /// anywhere (Persian rule).
   static TextStyle display(ParadisePalette p) => TextStyle(
         fontFamily: fontFamily,
         fontSize: 28,
+        height: 1.3,
         fontWeight: FontWeight.w700,
         color: p.textHeading,
       );
   static TextStyle title(ParadisePalette p) => TextStyle(
         fontFamily: fontFamily,
         fontSize: 20,
+        height: 1.4,
+        fontWeight: FontWeight.w700,
+        color: p.textHeading,
+      );
+
+  /// Page/section heading between [title] and [cardTitle].
+  static TextStyle heading(ParadisePalette p) => TextStyle(
+        fontFamily: fontFamily,
+        fontSize: 18,
+        height: 1.4,
         fontWeight: FontWeight.w700,
         color: p.textHeading,
       );
   static TextStyle cardTitle(ParadisePalette p) => TextStyle(
         fontFamily: fontFamily,
         fontSize: 17,
+        height: 1.5,
         fontWeight: FontWeight.w700,
         color: p.text,
       );
   static TextStyle body(ParadisePalette p) => TextStyle(
         fontFamily: fontFamily,
         fontSize: 15,
+        height: 1.6,
         fontWeight: FontWeight.w400,
         color: p.text,
       );
   static TextStyle label(ParadisePalette p) => TextStyle(
         fontFamily: fontFamily,
         fontSize: 13,
+        height: 1.5,
         fontWeight: FontWeight.w600,
         color: p.textSecondary,
       );
   static TextStyle caption(ParadisePalette p) => TextStyle(
         fontFamily: fontFamily,
         fontSize: 12,
+        height: 1.5,
         fontWeight: FontWeight.w400,
         color: p.textTertiary,
       );
 
   /// Heavy numeral for a balance (Paradise hero money lockup).
-  static TextStyle balanceLarge(ParadisePalette p) => TextStyle(
+  static TextStyle moneyLarge(ParadisePalette p) => TextStyle(
         fontFamily: fontFamily,
         fontSize: 24,
+        height: 1.3,
         fontWeight: FontWeight.w800,
         color: p.text,
       );
 
   /// Signed transaction amount (R-093): heavy 20 px numeral.
-  static TextStyle balanceSmall(ParadisePalette p) => TextStyle(
+  static TextStyle money(ParadisePalette p) => TextStyle(
         fontFamily: fontFamily,
         fontSize: 20,
+        height: 1.3,
         fontWeight: FontWeight.w800,
         color: p.text,
       );
+
+  /// Heavy numeral for a balance (Paradise hero money lockup).
+  static TextStyle balanceLarge(ParadisePalette p) => moneyLarge(p);
+
+  /// Signed transaction amount (R-093): heavy 20 px numeral.
+  static TextStyle balanceSmall(ParadisePalette p) => money(p);
 }
 
 /// Builds a Paradise [ThemeData] from one palette. Cards cast no
@@ -409,6 +439,7 @@ ThemeData _paradiseTheme(ParadisePalette p, Brightness brightness) {
     textTheme: TextTheme(
       displayLarge: ParadiseTypography.display(p),
       titleLarge: ParadiseTypography.title(p),
+      headlineMedium: ParadiseTypography.heading(p),
       titleMedium: ParadiseTypography.cardTitle(p),
       bodyMedium: ParadiseTypography.body(p),
       labelMedium: ParadiseTypography.label(p),
