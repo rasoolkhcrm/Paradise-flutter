@@ -102,6 +102,47 @@ class BackgroundService {
     }
   }
 
+  /// Updates the persistent foreground-service notification's text
+  /// (Android only, R-244): the service keeps showing [title] and
+  /// [body] until the next update. The text comes from
+  /// buildServiceNotificationContent, so it is the real connection
+  /// state plus the new-transaction count — never an amount. The
+  /// native side also re-applies the tap target (Bank SMS review)
+  /// when it rebuilds the notification. Never throws.
+  static Future<void> updateServiceNotification({
+    required String title,
+    required String body,
+  }) async {
+    if (!_isAndroid) {
+      return;
+    }
+    try {
+      await _channel.invokeMethod<void>('updateServiceNotification', {
+        'title': title,
+        'body': body,
+      });
+    } catch (_) {
+      // No channel: the notification keeps its previous text.
+    }
+  }
+
+  /// The deep-link target the app was launched from, if any
+  /// (Android only, R-244): 'bank_sms' when the owner tapped the
+  /// persistent notification or a transaction alert. Returns the
+  /// target once and clears it, so a later launch does not
+  /// re-open the same page. Null when the app was launched
+  /// normally. Never throws.
+  static Future<String?> getLaunchTarget() async {
+    if (!_isAndroid) {
+      return null;
+    }
+    try {
+      return await _channel.invokeMethod<String>('getLaunchTarget');
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Shows a local notification through the native side (Android
   /// only). [kind] picks the notification channel and id:
   /// 'transaction' for a new bank transaction, 'sync' for a sync
