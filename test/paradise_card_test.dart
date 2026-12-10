@@ -63,6 +63,40 @@ void main() {
     expect(find.text('۲,۱۷۷,۵۳۹ تومان'), findsOneWidget);
   });
 
+  testWidgets('bank card shows the last-update line from the SMS date',
+      (tester) async {
+    final account = BankAccount(
+      bankName: 'Tejarat',
+      cardNumber: '6037991123456789',
+      accountNumber: '',
+      iban: '',
+      balanceRial: 1000,
+      lastSmsDateMillis: 1796000000000,
+      updatedAtMillis: 1795900000000,
+    );
+    await pumpCard(
+      tester,
+      ParadiseBankCard(account: account, locale: 'fa'),
+    );
+    expect(find.textContaining('آخرین به‌روزرسانی:'), findsOneWidget);
+  });
+
+  testWidgets('bank card hides the last-update line when unknown',
+      (tester) async {
+    final account = BankAccount(
+      bankName: 'Tejarat',
+      cardNumber: '6037991123456789',
+      accountNumber: '',
+      iban: '',
+      balanceRial: 1000,
+    );
+    await pumpCard(
+      tester,
+      ParadiseBankCard(account: account, locale: 'fa'),
+    );
+    expect(find.textContaining('آخرین به‌روزرسانی:'), findsNothing);
+  });
+
   testWidgets('bank card eye toggle reveals the grouped number',
       (tester) async {
     final account = BankAccount(
