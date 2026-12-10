@@ -318,6 +318,11 @@ _buildWipe({
     pinAuth: pinAuth,
     invoke: invoke ?? _serverSuccess,
     isOnline: online ?? () async => true,
+    // The registration step is faked as already-registered here:
+    // these tests prove the wipe order itself, and the
+    // registration paths have their own tests
+    // (test/wipe_registration_test.dart).
+    registerDevice: (_) async => DeviceRegistration.registered,
     prefs: prefs,
     stopBackgroundService: () async {},
     dataDirectory: () async => dataDir,
