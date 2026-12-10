@@ -102,7 +102,7 @@ void main() {
         bankName: 'بانک تجارت',
         moneyIn: true,
       );
-      expect(sentTitle, 'Paradise');
+      expect(sentTitle, 'تراکنش جدید');
       expect(sentKind, 'transaction');
       expect(sentBody, contains('بانک تجارت'));
       expect(sentBody, contains('واریز'));
@@ -160,7 +160,7 @@ void main() {
       expect(calls.single.method, 'showNotification');
       final args = calls.single.arguments as Map;
       expect(args['kind'], 'transaction');
-      expect(args['title'], 'Paradise');
+      expect(args['title'], 'تراکنش جدید');
       final body = args['body'] as String;
       expect(body, contains('بانک تجارت'));
       expect(body, contains('واریز'));
