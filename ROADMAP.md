@@ -98,7 +98,7 @@ Goal: The Flutter app contains every feature from the old web app (v1.0.0), with
 - [ ] Full test pass on Android and Windows on real devices (R-003) — releases built and published, but not yet installed and tried on a real phone and PC
 - [x] Release v1.0.0 with only two artifacts: Windows Portable x64 and Android APK ARMv8 (R-005) — published 2026-12-10, run 48446331730, versionCode 8 (pubspec 1.0.0+8); first attempt (run 48445107116) failed on the Windows unzip step, fixed (see D-013), tag recreated at the fixed commit
 - [x] Release v1.1.0 TEST release (R-245, D-045) — published 2026-12-10 at the owner's explicit request so he can test on his real phone; run 48554675434, versionCode 9 (pubspec 1.1.0+9), exactly two assets. Honestly a test release: parity audit V2 still shows 11 In progress + 2 Planned.
-- [ ] Release v1.2.0 (R-251, D-046..D-049) — explicitly authorised by the owner 2026-12-10: confirm-first account discovery, Assets two-section redesign, only post-install transactions need a reason, chevron removal, premium notification; pubspec 1.2.0+10, versionCode 10, exactly two assets. Honestly a test release: parity audit V2 still shows 11 In progress + 2 Planned.
+- [x] Release v1.2.0 (R-251, D-046..D-049) — published 2026-12-10 at the owner's explicit request: confirm-first account discovery, Assets two-section redesign, only post-install transactions need a reason, chevron removal, premium notification; pubspec 1.2.0+10, versionCode 10, run 48571623457, exactly two assets. First attempt (run 48569339899) failed on a Kotlin comment syntax error, fixed and retagged. Honestly a test release: parity audit V2 still shows 11 In progress + 2 Planned.
 
 ## Ideas parking lot
 
