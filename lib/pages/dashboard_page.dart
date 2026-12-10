@@ -23,11 +23,10 @@ import 'package:paradise/phase5/phase5_models.dart';
 import 'package:paradise/phase5/phase5_store.dart';
 import 'package:paradise/phase5/price_history.dart';
 import 'package:paradise/phase5/tgju_prices.dart';
-import 'package:paradise/ui/paradise_format.dart';
-import 'package:paradise/ui/paradise_theme.dart';
-import 'package:paradise/ui/widgets/paradise_widgets.dart';
 import 'package:paradise/pages/deals_page.dart';
 import 'package:paradise/pages/phase5_helpers.dart';
+import 'package:paradise/sms/bank_detector.dart' hide isFaLocale;
+import 'package:paradise/ui/paradise_ui.dart';
 
 /// Dashboard tab of the home shell. [onOpenTab] switches the shell's
 /// bottom-navigation tab (for example the needs-action card opens
@@ -104,8 +103,7 @@ class _DashboardPageState extends State<DashboardPage> {
     }
   }
 
-  int get _bankTotalRial =>
-      _accounts.fold(0, (sum, a) => sum + a.balanceRial);
+  int get _bankTotalRial => _accounts.fold(0, (sum, a) => sum + a.balanceRial);
 
   int get _assetsTotalRial {
     var total = 0;
@@ -140,19 +138,18 @@ class _DashboardPageState extends State<DashboardPage> {
       items.add('${toFaDigits('$overdue')} تعهد سررسیدگذشته دارید.');
     }
     final dueSoon = _obligations
-        .where((o) => !o.isSettled && o.dueWithin(7, now) && o.dueDateMillis >= now)
+        .where((o) =>
+            !o.isSettled && o.dueWithin(7, now) && o.dueDateMillis >= now)
         .length;
     if (dueSoon > 0) {
       items.add('${toFaDigits('$dueSoon')} تعهد در ۷ روز آینده سررسید می‌شود.');
     }
-    final dueReminders = _reminders
-        .where((r) => !r.done && r.dueDateMillis <= now)
-        .length;
+    final dueReminders =
+        _reminders.where((r) => !r.done && r.dueDateMillis <= now).length;
     if (dueReminders > 0) {
       items.add('${toFaDigits('$dueReminders')} یادآوری سررسیده دارید.');
     }
-    final incompleteDeals =
-        _deals.where((d) => d.status == 'active').length;
+    final incompleteDeals = _deals.where((d) => d.status == 'active').length;
     if (incompleteDeals > 0) {
       items.add(
         '${toFaDigits('$incompleteDeals')} معاملهٔ ناتمام دارید.',
@@ -164,7 +161,18 @@ class _DashboardPageState extends State<DashboardPage> {
   @override
   Widget build(BuildContext context) {
     if (_loading) {
-      return const Center(child: ParadiseSkeletonList());
+      // Skeleton mirroring the real layout (hero, one card, list
+      // rows) instead of a bare spinner on a blank screen.
+      return ListView(
+        padding: const EdgeInsets.all(ParadiseSpacing.pagePadding),
+        children: const [
+          ParadiseSkeletonHero(),
+          SizedBox(height: ParadiseSpacing.cardGap),
+          ParadiseSkeletonCard(),
+          SizedBox(height: ParadiseSpacing.cardGap),
+          ParadiseSkeletonList(itemCount: 4),
+        ],
+      );
     }
     final txs = _transactions;
     final latestIn = txs.where((d) => d.amountRial > 0).firstOrNull;
@@ -174,9 +182,8 @@ class _DashboardPageState extends State<DashboardPage> {
       _obligations,
       DateTime.now().millisecondsSinceEpoch,
     ).length;
-    final upcomingReminders =
-        _reminders.where((r) => !r.done).toList()
-          ..sort((a, b) => a.dueDateMillis.compareTo(b.dueDateMillis));
+    final upcomingReminders = _reminders.where((r) => !r.done).toList()
+      ..sort((a, b) => a.dueDateMillis.compareTo(b.dueDateMillis));
     return RefreshIndicator(
       onRefresh: _load,
       child: ListView(
@@ -196,90 +203,60 @@ class _DashboardPageState extends State<DashboardPage> {
               Stack(
                 clipBehavior: Clip.none,
                 children: [
-                  IconButton(
-                    icon: Icon(
-                      dueCount > 0
-                          ? Icons.notifications
-                          : Icons.notifications_outlined,
-                    ),
+                  ParadiseIconButton(
+                    icon: dueCount > 0
+                        ? Icons.notifications
+                        : Icons.notifications_outlined,
                     tooltip: 'سررسیدها',
                     onPressed: () => widget.onOpenTab(3),
                   ),
-                  if (dueCount > 0)
-                    Positioned(
-                      top: 2,
-                      left: 2,
-                      child: Container(
-                        padding: const EdgeInsets.all(3),
-                        decoration: BoxDecoration(
-                          color: Colors.red,
-                          shape: BoxShape.circle,
-                        ),
-                        constraints: const BoxConstraints(
-                          minWidth: 18,
-                          minHeight: 18,
-                        ),
-                        child: Text(
-                          toFaDigits('$dueCount'),
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 11,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      ),
+                  PositionedDirectional(
+                    top: ParadiseSpacing.hairline,
+                    end: ParadiseSpacing.hairline,
+                    child: ParadiseBadge(
+                      count: dueCount,
+                      semanticLabel: 'سررسیدها',
                     ),
+                  ),
                 ],
               ),
             ],
           ),
           const SizedBox(height: ParadiseSpacing.sm),
           // Hero: estimated total wealth (old R-196, R-204). The only
-          // brand-gradient card on the page.
-          Container(
-            padding: const EdgeInsets.all(ParadiseSpacing.lg),
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                colors: [ParadiseColors.heroFrom, ParadiseColors.heroTo],
-                begin: Alignment.topRight,
-                end: Alignment.bottomLeft,
-              ),
-              borderRadius: BorderRadius.all(
-                Radius.circular(ParadiseRadii.card),
-              ),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'مجموع دارایی (تخمینی)',
-                  style: TextStyle(color: Colors.white70, fontSize: 14),
-                ),
-                const SizedBox(height: ParadiseSpacing.sm),
-                Text(
-                  formatTomanWithUnit(_totalWealthRial),
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 28,
-                    fontWeight: FontWeight.w800,
+          // brand-gradient card on the page. The total counts up
+          // over 400 ms (never while loading — the skeleton covers
+          // loading); the captions are pure white, not white 70%.
+          ParadiseStaggeredEntrance(
+            index: 0,
+            child: ParadiseHeroCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'مجموع دارایی (تخمینی)',
+                    style: ParadiseTypography.body(
+                      context.paradisePalette,
+                    ).copyWith(color: Colors.white),
                   ),
-                ),
-                const SizedBox(height: ParadiseSpacing.md),
-                Row(
-                  children: [
-                    _heroChip(
-                      'بانک‌ها',
-                      formatTomanWithUnit(_bankTotalRial),
-                    ),
-                    const SizedBox(width: ParadiseSpacing.sm),
-                    _heroChip(
-                      'دارایی‌های شخصی',
-                      formatTomanWithUnit(_assetsTotalRial),
-                    ),
-                  ],
-                ),
-              ],
+                  const SizedBox(height: ParadiseSpacing.sm),
+                  ParadiseCountUpMoney(
+                    amountRial: _totalWealthRial,
+                    style: ParadiseTypography.display(
+                      context.paradisePalette,
+                    ).copyWith(color: Colors.white),
+                    withUnit: true,
+                  ),
+                  const SizedBox(height: ParadiseSpacing.md),
+                  Row(
+                    children: [
+                      _heroChip('بانک‌ها', _bankTotalRial),
+                      const SizedBox(width: ParadiseSpacing.sm),
+                      _heroChip('دارایی‌های شخصی', _assetsTotalRial),
+                    ],
+                  ),
+                ],
+              ),
             ),
           ),
           const SizedBox(height: ParadiseSpacing.cardGap),
@@ -289,38 +266,39 @@ class _DashboardPageState extends State<DashboardPage> {
           // page, which re-scans the inbox on open.
           const ParadiseSectionHeader(title: 'دسترسی سریع'),
           const SizedBox(height: ParadiseSpacing.sm),
-          Row(
-            children: [
-              Expanded(
-                child: OutlinedButton.icon(
-                  icon: const Icon(Icons.handshake_outlined),
-                  label: const Text('معامله جدید'),
+          ParadiseStaggeredEntrance(
+            index: 1,
+            // Three thumb-sized tiles instead of three cramped
+            // outlined buttons: the 15 px button labels overflowed
+            // a third of a small phone, while a tile's icon +
+            // 13 px label fits with room to spare.
+            child: Row(
+              children: [
+                _quickAction(
+                  icon: Icons.handshake_outlined,
+                  label: 'معامله جدید',
                   onPressed: () {
                     Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (_) => DealsPage(store: widget.store),
+                      paradisePageRoute(
+                        (_) => DealsPage(store: widget.store),
                       ),
                     );
                   },
                 ),
-              ),
-              const SizedBox(width: ParadiseSpacing.sm),
-              Expanded(
-                child: OutlinedButton.icon(
-                  icon: const Icon(Icons.folder_outlined),
-                  label: const Text('فایل جدید'),
+                const SizedBox(width: ParadiseSpacing.sm),
+                _quickAction(
+                  icon: Icons.folder_outlined,
+                  label: 'فایل جدید',
                   onPressed: () => widget.onOpenTab(2),
                 ),
-              ),
-              const SizedBox(width: ParadiseSpacing.sm),
-              Expanded(
-                child: OutlinedButton.icon(
-                  icon: const Icon(Icons.sms_outlined),
-                  label: const Text('اسکن پیامک'),
+                const SizedBox(width: ParadiseSpacing.sm),
+                _quickAction(
+                  icon: Icons.sms_outlined,
+                  label: 'اسکن پیامک',
                   onPressed: widget.onOpenBankAccounts,
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
           const SizedBox(height: ParadiseSpacing.cardGap),
           if (needsAction.isNotEmpty) ...[
@@ -347,9 +325,9 @@ class _DashboardPageState extends State<DashboardPage> {
                       ),
                     ),
                   const SizedBox(height: ParadiseSpacing.sm),
-                  TextButton(
+                  ParadiseTextButton(
+                    label: 'مشاهدهٔ تعهدات',
                     onPressed: () => widget.onOpenTab(3),
-                    child: Text('مشاهدهٔ تعهدات'),
                   ),
                 ],
               ),
@@ -359,47 +337,82 @@ class _DashboardPageState extends State<DashboardPage> {
           const ParadiseSectionHeader(title: 'حساب‌های بانکی'),
           const SizedBox(height: ParadiseSpacing.sm),
           if (_accounts.isEmpty)
-            const ParadiseCard(
-              child: Text('هنوز حسابی از پیامک بانکی ساخته نشده است.'),
+            ParadiseEmptyState(
+              icon: Icons.account_balance,
+              title: 'هنوز حسابی از پیامک بانکی ساخته نشده است.',
+              actionLabel: 'اسکن پیامک',
+              onAction: widget.onOpenBankAccounts,
             )
           else
-            for (final account in _accounts)
-              Padding(
-                padding: const EdgeInsets.only(bottom: ParadiseSpacing.sm),
-                child: ParadiseCard(
-                  onTap: widget.onOpenBankAccounts,
-                  child: Row(
-                    children: [
-                      CircleAvatar(
-                        backgroundColor: context.paradisePalette.primarySoft,
-                        child: Text(bankAvatarInitial(account.bankName)),
-                      ),
-                      const SizedBox(width: ParadiseSpacing.md),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              account.bankName,
-                              style: ParadiseTypography.cardTitle(context.paradisePalette),
+            for (final (index, account) in _accounts.indexed)
+              ParadiseStaggeredEntrance(
+                index: index,
+                child: Padding(
+                  padding: const EdgeInsets.only(bottom: ParadiseSpacing.sm),
+                  child: ParadiseCard(
+                    onTap: widget.onOpenBankAccounts,
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        Container(
+                          width: 44,
+                          height: 44,
+                          decoration: BoxDecoration(
+                            color: context.paradisePalette.primarySoft,
+                            shape: BoxShape.circle,
+                          ),
+                          alignment: Alignment.center,
+                          child: Text(
+                            bankAvatarInitial(account.bankName),
+                            style: ParadiseTypography.cardTitle(
+                              context.paradisePalette,
+                            ).copyWith(
+                              color: context.paradisePalette.primary,
                             ),
-                            Text(
-                              maskNumber(
-                                account.cardNumber.isNotEmpty
-                                    ? account.cardNumber
-                                    : account.accountNumber,
-                                'fa',
-                              ),
-                              style: ParadiseTypography.caption(context.paradisePalette),
-                            ),
-                          ],
+                          ),
                         ),
-                      ),
-                      Text(
-                        formatTomanWithUnit(account.balanceRial),
-                        style: ParadiseTypography.balanceSmall(context.paradisePalette),
-                      ),
-                    ],
+                        const SizedBox(width: ParadiseSpacing.md),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                account.bankName,
+                                style: ParadiseTypography.cardTitle(
+                                  context.paradisePalette,
+                                ),
+                              ),
+                              Text(
+                                maskNumber(
+                                  account.cardNumber.isNotEmpty
+                                      ? account.cardNumber
+                                      : account.accountNumber,
+                                  'fa',
+                                ),
+                                style: ParadiseTypography.caption(
+                                  context.paradisePalette,
+                                ),
+                              ),
+                              const SizedBox(height: ParadiseSpacing.xs),
+                              // The balance sits under the name, not
+                              // beside it: side by side, a realistic
+                              // balance (~1.2 billion Toman) took the
+                              // whole row and squeezed the bank name
+                              // into one letter per line on a 360 px
+                              // phone (screenshot-pass finding F-011).
+                              ParadiseBalanceText(
+                                amountRial: account.balanceRial,
+                                style: ParadiseTypography.balanceSmall(
+                                  context.paradisePalette,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: ParadiseSpacing.sm),
+                        const ParadiseForwardChevron(),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -434,7 +447,8 @@ class _DashboardPageState extends State<DashboardPage> {
               children: [
                 phase5InfoRow(
                   'ملک شخصی',
-                  toFaDigits('${_assets.where((a) => a.kind == 'other').length} مورد'),
+                  toFaDigits(
+                      '${_assets.where((a) => a.kind == 'other').length} مورد'),
                 ),
                 phase5InfoRow(
                   'طلا و سکه و ارز',
@@ -453,7 +467,8 @@ class _DashboardPageState extends State<DashboardPage> {
                     padding: const EdgeInsets.only(top: ParadiseSpacing.sm),
                     child: Text(
                       'قیمت‌های زنده: TGJU — ${phase5Date(_prices!.fetchedAtMillis)}',
-                      style: ParadiseTypography.caption(context.paradisePalette),
+                      style:
+                          ParadiseTypography.caption(context.paradisePalette),
                     ),
                   )
                 else
@@ -461,7 +476,8 @@ class _DashboardPageState extends State<DashboardPage> {
                     padding: EdgeInsets.only(top: ParadiseSpacing.sm),
                     child: Text(
                       'قیمت زنده در دسترس نیست؛ ارزش‌ها با قیمت خرید محاسبه شده‌اند.',
-                      style: ParadiseTypography.caption(context.paradisePalette),
+                      style:
+                          ParadiseTypography.caption(context.paradisePalette),
                     ),
                   ),
               ],
@@ -471,35 +487,22 @@ class _DashboardPageState extends State<DashboardPage> {
           const ParadiseSectionHeader(title: 'فعالیت‌های اخیر'),
           const SizedBox(height: ParadiseSpacing.sm),
           if (txs.isEmpty)
-            const ParadiseCard(child: Text('فعالیت اخیری نیست.'))
+            const ParadiseEmptyState(
+              icon: Icons.receipt_long,
+              title: 'فعالیت اخیری نیست.',
+            )
           else
-            for (final doc in txs.take(5))
-              Padding(
-                padding: const EdgeInsets.only(bottom: ParadiseSpacing.sm),
-                child: ParadiseCard(
-                  child: Row(
-                    children: [
-                      Icon(
-                        doc.amountRial > 0
-                            ? Icons.arrow_downward
-                            : Icons.arrow_upward,
-                        color: doc.amountRial > 0
-                            ? context.paradisePalette.success
-                            : context.paradisePalette.danger,
-                      ),
-                      const SizedBox(width: ParadiseSpacing.sm),
-                      Expanded(
-                        child: Text(
-                          doc.reason.isNotEmpty
-                              ? doc.reason
-                              : doc.description,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                      ParadiseMoneyText(amountRial: doc.amountRial),
-                    ],
-                  ),
+            for (final (index, doc) in txs.take(5).indexed)
+              ParadiseStaggeredEntrance(
+                index: index,
+                // The shared transaction row: direction icon,
+                // Jalali date, bank + account and reason lines,
+                // signed Toman amount — the same row as the Bank
+                // Accounts unified list.
+                child: ParadiseTransactionRow(
+                  doc: doc,
+                  accountLabel: _txAccountLabel(doc),
+                  locale: 'fa',
                 ),
               ),
           const SizedBox(height: ParadiseSpacing.cardGap),
@@ -511,7 +514,10 @@ class _DashboardPageState extends State<DashboardPage> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 if (upcomingReminders.isEmpty)
-                  Text('یادآوری فعالی نیست.')
+                  const ParadiseEmptyState(
+                    icon: Icons.notifications_outlined,
+                    title: 'یادآوری فعالی نیست.',
+                  )
                 else
                   for (final reminder in upcomingReminders.take(5))
                     Padding(
@@ -536,16 +542,19 @@ class _DashboardPageState extends State<DashboardPage> {
                           Expanded(child: Text(reminder.title)),
                           Text(
                             phase5Date(reminder.dueDateMillis),
-                            style: ParadiseTypography.caption(context.paradisePalette),
+                            style: ParadiseTypography.caption(
+                                context.paradisePalette),
                           ),
                         ],
                       ),
                     ),
                 const SizedBox(height: ParadiseSpacing.sm),
-                TextButton.icon(
+                ParadiseButton(
+                  label: 'یادآوری جدید',
+                  icon: Icons.add,
+                  variant: ParadiseButtonVariant.secondary,
+                  fullWidth: true,
                   onPressed: () => _addReminder(context),
-                  icon: Icon(Icons.add),
-                  label: Text('یادآوری جدید'),
                 ),
               ],
             ),
@@ -555,11 +564,66 @@ class _DashboardPageState extends State<DashboardPage> {
     );
   }
 
-  Widget _heroChip(String label, String value) {
+  /// One quick-action tile: icon above a one-line label, a full
+  /// ParadiseCard so it gets press feedback for free.
+  Widget _quickAction({
+    required IconData icon,
+    required String label,
+    required VoidCallback onPressed,
+  }) {
+    final palette = context.paradisePalette;
+    return Expanded(
+      child: ParadiseCard(
+        onTap: onPressed,
+        child: Column(
+          children: [
+            Icon(icon, color: palette.primary, size: ParadiseIconSizes.lg),
+            const SizedBox(height: ParadiseSpacing.sm),
+            Text(
+              label,
+              style: ParadiseTypography.label(palette),
+              textAlign: TextAlign.center,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Bank + masked-number label for a dashboard activity row, so
+  /// the row says which account the money moved on (same label as
+  /// the Bank Accounts unified list). Empty when the account is
+  /// gone, so the row simply shows no account line.
+  String _txAccountLabel(LedgerDocument doc) {
+    for (final account in _accounts) {
+      if (account.id != doc.accountId) {
+        continue;
+      }
+      final number = account.cardNumber.isNotEmpty
+          ? account.cardNumber
+          : account.accountNumber;
+      final masked = maskNumber(number, 'fa');
+      final name = bankDisplayName(account.bankName, 'fa');
+      if (name.isEmpty) {
+        return masked;
+      }
+      if (masked.isEmpty) {
+        return name;
+      }
+      return '$name • $masked';
+    }
+    return '';
+  }
+
+  Widget _heroChip(String label, int amountRial) {
     return Expanded(
       child: Container(
         padding: const EdgeInsets.all(ParadiseSpacing.sm),
         decoration: BoxDecoration(
+          // Translucent white scrim on the hero gradient; the
+          // text on top stays pure white (AA on the gradient).
           color: Colors.white.withValues(alpha: 0.12),
           borderRadius: const BorderRadius.all(
             Radius.circular(ParadiseRadii.small),
@@ -570,14 +634,23 @@ class _DashboardPageState extends State<DashboardPage> {
           children: [
             Text(
               label,
-              style: const TextStyle(color: Colors.white70, fontSize: 12),
+              style: ParadiseTypography.caption(
+                context.paradisePalette,
+              ).copyWith(color: Colors.white),
             ),
-            Text(
-              value,
-              style: const TextStyle(
-                color: Colors.white,
-                fontWeight: FontWeight.w700,
-              ),
+            // The chips count up with the hero total; CountUpMoney
+            // (unlike BalanceText, which forces the body text
+            // colour) keeps the passed white style, so the value
+            // stays readable on the gradient. No unit here: the
+            // hero total above already shows تومان, and the unit
+            // made the value truncate to "تو…" in the half-width
+            // chip on a 360 px phone (screenshot-pass finding).
+            ParadiseCountUpMoney(
+              amountRial: amountRial,
+              style: ParadiseTypography.body(
+                context.paradisePalette,
+              ).copyWith(color: Colors.white, fontWeight: FontWeight.w700),
+              withUnit: false,
             ),
           ],
         ),
@@ -588,19 +661,32 @@ class _DashboardPageState extends State<DashboardPage> {
   Future<void> _addReminder(BuildContext context) async {
     final titleController = TextEditingController();
     DateTime due = DateTime.now().add(const Duration(days: 1));
-    final saved = await showDialog<bool>(
+    final saved = await showParadiseDialog<bool>(
       context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          title: Text('یادآوری جدید'),
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => ParadiseDialog(
+          title: 'یادآوری جدید',
           content: Column(
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              phase5Field(label: 'عنوان', controller: titleController),
+              ParadiseTextField(
+                controller: titleController,
+                label: 'عنوان',
+              ),
+              const SizedBox(height: ParadiseSpacing.md),
               Row(
                 children: [
-                  Text('سررسید: ${phase5Date(due.millisecondsSinceEpoch)}'),
-                  TextButton(
+                  Expanded(
+                    child: Text(
+                      'سررسید: ${phase5Date(due.millisecondsSinceEpoch)}',
+                      style: ParadiseTypography.body(
+                        context.paradisePalette,
+                      ),
+                    ),
+                  ),
+                  ParadiseTextButton(
+                    label: 'تغییر',
                     onPressed: () async {
                       final picked = await showDatePicker(
                         context: context,
@@ -614,20 +700,20 @@ class _DashboardPageState extends State<DashboardPage> {
                         setDialogState(() => due = picked);
                       }
                     },
-                    child: Text('تغییر'),
                   ),
                 ],
               ),
             ],
           ),
           actions: [
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(false),
-              child: Text('انصراف'),
+            ParadiseButton(
+              label: 'انصراف',
+              variant: ParadiseButtonVariant.secondary,
+              onPressed: () => Navigator.of(dialogContext).pop(false),
             ),
-            FilledButton(
-              onPressed: () => Navigator.of(context).pop(true),
-              child: Text('ذخیره'),
+            ParadiseButton(
+              label: 'ذخیره',
+              onPressed: () => Navigator.of(dialogContext).pop(true),
             ),
           ],
         ),
