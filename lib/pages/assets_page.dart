@@ -812,71 +812,31 @@ class _AssetsPageState extends State<AssetsPage> {
     );
   }
 
-  /// Carousel indicator (R-253): dots around the current page
-  /// plus the "۱ از ۴" counter. Tapping the counter opens the
-  /// full account list (BankAccountsPage). The dots follow the
-  /// page direction (RTL in Persian) and each dot jumps to its
-  /// page — same pattern as BankAccountsPage.
+  /// Carousel indicator (R-253, R-272): the shared
+  /// [ParadisePagerIndicator] — counter first in reading order
+  /// beside the dots, fixed slots so the row never shifts. Tapping
+  /// the counter opens the full account list (BankAccountsPage).
   Widget _bankIndicator() {
     final total = _bankAccounts.length;
     final pageLabel =
         '${toFaDigits('${_bankPageIndex + 1}')} از ${toFaDigits('$total')}';
-    // One dot per account overflows a narrow phone once there are
-    // ~10+ accounts, so only a window of dots around the current
-    // page is shown; the counter still shows the full count.
-    const maxVisibleDots = 7;
-    final visibleCount = total <= maxVisibleDots ? total : maxVisibleDots;
-    var start = _bankPageIndex - visibleCount ~/ 2;
-    if (start < 0) {
-      start = 0;
-    }
-    if (start + visibleCount > total) {
-      start = total - visibleCount;
-    }
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        ...List.generate(visibleCount, (offset) {
-          final index = start + offset;
-          final active = index == _bankPageIndex;
-          return GestureDetector(
-            key: ValueKey('assets-carousel-dot-$index'),
-            onTap: () => _bankPageController.animateToPage(
-              index,
-              duration: ParadiseMotion.standard,
-              curve: ParadiseMotion.easeInOut,
-            ),
-            child: AnimatedContainer(
-              duration: ParadiseMotion.fast,
-              width: active ? 24 : 8,
-              height: 8,
-              margin: const EdgeInsets.symmetric(
-                horizontal: ParadiseSpacing.xs,
-              ),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(ParadiseRadii.full),
-                color: active
-                    ? context.paradisePalette.primary
-                    : context.paradisePalette.borderStrong,
-              ),
-            ),
-          );
-        }),
-        const SizedBox(width: ParadiseSpacing.md),
-        GestureDetector(
-          onTap: () {
-            Navigator.of(context).push(
-              paradisePageRoute(
-                (_) => BankAccountsPage(phase5Store: widget.store),
-              ),
-            );
-          },
-          child: Text(
-            pageLabel,
-            style: ParadiseTypography.label(context.paradisePalette),
+    return ParadisePagerIndicator(
+      total: total,
+      currentIndex: _bankPageIndex,
+      counterLabel: pageLabel,
+      dotKeyPrefix: 'assets-carousel-dot',
+      onDotTap: (index) => _bankPageController.animateToPage(
+        index,
+        duration: ParadiseMotion.standard,
+        curve: ParadiseMotion.easeInOut,
+      ),
+      onCounterTap: () {
+        Navigator.of(context).push(
+          paradisePageRoute(
+            (_) => BankAccountsPage(phase5Store: widget.store),
           ),
-        ),
-      ],
+        );
+      },
     );
   }
 
