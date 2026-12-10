@@ -157,16 +157,21 @@ class ParadiseHeroCard extends StatelessWidget {
 }
 
 /// One bank account card, as shown in the top pager of the Bank
-/// Accounts page. The card takes its OWN bank's brand colour as a
-/// full-card gradient (old R-206, exact pairs from index.css);
-/// banks without a pair take the hero gradient. White text on top.
+/// Accounts page and in the Assets bank tab carousel. The card
+/// takes its OWN bank's brand colour as a full-card gradient
+/// (old R-206, exact pairs from index.css); banks without a pair
+/// take the hero gradient. White text on top.
 ///
 /// Contrast note (docs/UI_AUDIT.md): secondary text on the card
 /// is pure white, not white 70% — white 70% measured 3.26–3.96:1
 /// on the gradient stops (fails WCAG AA normal text), while pure
 /// white measures 4.99:1 even on the lightest stop (Saman).
-/// The avatar initial comes from the distinctive word of the bank
-/// name ("بانک تجارت" -> "ت").
+///
+/// No letter badge (R-254, owner correction 2026-12-10): the
+/// gold circle with the bank's initial is gone — the bank NAME
+/// in text is the identifier, with the gradient behind it. The
+/// eye and refresh buttons sit on a soft white disc so they read
+/// on every gradient without a hard outline.
 class ParadiseBankCard extends StatefulWidget {
   const ParadiseBankCard({
     super.key,
@@ -222,29 +227,16 @@ class _ParadiseBankCardState extends State<ParadiseBankCard> {
         children: [
           Row(
             children: [
-              Container(
-                width: 44,
-                height: 44,
-                decoration: const BoxDecoration(
-                  color: ParadiseColors.brandGold,
-                  shape: BoxShape.circle,
-                ),
-                alignment: Alignment.center,
-                child: Text(
-                  bankAvatarInitial(name),
-                  style: ParadiseTypography.title(
-                    context.paradisePalette,
-                  ).copyWith(color: ParadiseColors.brandDeep),
-                ),
-              ),
-              const SizedBox(width: ParadiseSpacing.md),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    // The bank NAME is the identifier — no letter
+                    // badge (R-254). It is the largest text on
+                    // the card so it reads first.
                     Text(
                       name,
-                      style: ParadiseTypography.cardTitle(
+                      style: ParadiseTypography.title(
                         context.paradisePalette,
                       ).copyWith(color: Colors.white),
                       maxLines: 1,
@@ -262,8 +254,14 @@ class _ParadiseBankCardState extends State<ParadiseBankCard> {
                   ],
                 ),
               ),
-              // Eye toggle (old R-070) and refresh (old R-070).
+              const SizedBox(width: ParadiseSpacing.sm),
+              // Eye toggle (old R-070) and refresh (old R-070),
+              // each on a soft white disc so the white icon
+              // reads on every gradient.
               IconButton(
+                style: IconButton.styleFrom(
+                  backgroundColor: Colors.white.withValues(alpha: 0.12),
+                ),
                 icon: Icon(
                   _showNumbers
                       ? Icons.visibility_off_outlined
@@ -275,8 +273,12 @@ class _ParadiseBankCardState extends State<ParadiseBankCard> {
                   setState(() => _showNumbers = !_showNumbers);
                 },
               ),
-              if (widget.onRefresh != null)
+              if (widget.onRefresh != null) ...[
+                const SizedBox(width: ParadiseSpacing.xs),
                 IconButton(
+                  style: IconButton.styleFrom(
+                    backgroundColor: Colors.white.withValues(alpha: 0.12),
+                  ),
                   icon: const Icon(
                     Icons.refresh_outlined,
                     color: Colors.white,
@@ -284,9 +286,10 @@ class _ParadiseBankCardState extends State<ParadiseBankCard> {
                   tooltip: 'به‌روزرسانی',
                   onPressed: widget.onRefresh,
                 ),
+              ],
             ],
           ),
-          const SizedBox(height: ParadiseSpacing.md),
+          const SizedBox(height: ParadiseSpacing.lg),
           Text(
             number.isEmpty
                 ? '··· ثبت نشده'
@@ -298,7 +301,7 @@ class _ParadiseBankCardState extends State<ParadiseBankCard> {
             ).copyWith(color: Colors.white),
             textDirection: TextDirection.ltr,
           ),
-          const SizedBox(height: ParadiseSpacing.sm),
+          const SizedBox(height: ParadiseSpacing.md),
           const Text(
             'موجودی فعلی',
             style: TextStyle(
@@ -307,6 +310,7 @@ class _ParadiseBankCardState extends State<ParadiseBankCard> {
               color: Colors.white,
             ),
           ),
+          const SizedBox(height: ParadiseSpacing.hairline),
           FittedBox(
             fit: BoxFit.scaleDown,
             alignment: AlignmentDirectional.centerStart,
@@ -321,7 +325,7 @@ class _ParadiseBankCardState extends State<ParadiseBankCard> {
           // Last update (old R-175): the newest applied SMS date,
           // else the last account edit. Hidden when neither exists.
           if (_lastUpdateMillis > 0) ...[
-            const SizedBox(height: ParadiseSpacing.xs),
+            const SizedBox(height: ParadiseSpacing.sm),
             Text(
               'آخرین به‌روزرسانی: ${formatDateTimeMillis(_lastUpdateMillis, locale)}',
               style: ParadiseTypography.caption(
