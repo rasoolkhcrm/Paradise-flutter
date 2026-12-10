@@ -146,6 +146,51 @@ class Phase5Store {
     return saved;
   }
 
+  /// Creates a draft deal from an accepted SMS commission
+  /// transaction (old R-102): the SMS amount becomes the total
+  /// commission and its first receipt (kind 'bank', linked to the
+  /// transaction), the deal stays 'draft' until the owner completes
+  /// it on the Deals page. The file must be picked by the owner in
+  /// the link flow — a deal without a file cannot sync (the server
+  /// needs a property_id or null, and null means "no file yet",
+  /// which the Deals page then asks for). Returns the created deal,
+  /// or null when it could not be saved.
+  Future<Deal?> createDraftDealFromSms({
+    required String propertyId,
+    required String propertyCode,
+    required int amountRial,
+    required int dateMillis,
+    required String transactionId,
+  }) async {
+    if (amountRial <= 0) {
+      return null;
+    }
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final deal = Deal(
+      id: newPhase5Id('deal'),
+      propertyId: propertyId,
+      propertyCode: propertyCode,
+      kind: 'sell',
+      finalPriceRial: 0,
+      totalCommissionRial: amountRial,
+      notes: 'Created from a bank SMS commission.',
+      status: 'draft',
+      receipts: [
+        CommissionReceipt(
+          id: newPhase5Id('rcpt'),
+          amountRial: amountRial,
+          dateMillis: dateMillis,
+          kind: 'bank',
+          transactionId: transactionId,
+        ),
+      ],
+      createdAtMillis: now,
+      updatedAtMillis: now,
+    );
+    final ok = await upsertDeal(deal);
+    return ok ? deal : null;
+  }
+
   // -- obligations ------------------------------------------------------
 
   Future<List<Obligation>> loadObligations() async {
