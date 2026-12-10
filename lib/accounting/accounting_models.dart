@@ -17,32 +17,12 @@
 /// - `toJson` writes Rial keys only. `fromJson` still accepts the legacy
 ///   Locket `*Toman` keys and multiplies them by 10 — a one-time
 ///   migration for rows written by Locket, clearly marked below.
-/// - The `package:material_ui/material_ui.dart` import is removed. It
-///   was only used for the `characters` extension in
-///   [bankAvatarInitial]; the first character is now taken from the
-///   string's first rune instead, which is identical for Persian and
-///   Latin initials (the only inputs this function ever sees).
 /// - No money DISPLAY code lives here: display in Toman (truncating
 ///   toward zero) lives in `lib/ui/paradise_format.dart`. This file is
 ///   storage only.
+/// - The bank avatar-initial helper is gone (R-254): no letter badge
+///   exists anywhere any more; the bank name in text is the identifier.
 library;
-
-/// The avatar letter for a bank display name. In Persian mode every
-/// bank name starts with "بانک", so the first letter is always "ب"
-/// and every card looks identical (U-M5). Use the first letter of the
-/// distinctive word instead: "بانک تجارت" -> "ت", "Tejarat" -> "T".
-String bankAvatarInitial(String displayName) {
-  final words = displayName.trim().split(RegExp(r'\s+'));
-  final distinctive = words.length > 1 && words.first == 'بانک'
-      ? words[1]
-      : words.first;
-  // First rune, not first UTF-16 code unit: identical to Locket's
-  // `characters.first` for Persian/Latin initials, with no dependency
-  // on package:characters (which Locket reached via material_ui).
-  return distinctive.isNotEmpty
-      ? String.fromCharCode(distinctive.runes.first)
-      : '?';
-}
 
 /// A bank account stored locally. Accounts are created only through SMS
 /// detection, never by hand (R-033). [balanceRial] is a cached copy of
