@@ -20,12 +20,25 @@ class ParadiseTransactionRow extends StatelessWidget {
     required this.accountLabel,
     required this.locale,
     this.onTap,
+    this.bankGradient,
+    this.isNew = false,
   });
 
   final LedgerDocument doc;
   final String accountLabel;
   final String locale;
   final VoidCallback? onTap;
+
+  /// The account's per-bank brand gradient (R-247): when given,
+  /// the leading circle carries the bank's own colours, so the
+  /// bank is obvious at a glance. Null keeps the plain
+  /// primary-coloured circle (the Dashboard and Bank Accounts
+  /// rows).
+  final (Color, Color)? bankGradient;
+
+  /// A NEW transaction (R-247): still waiting for a reason, so it
+  /// gets a "جدید" mark next to its title. False by default.
+  final bool isNew;
 
   @override
   Widget build(BuildContext context) {
@@ -71,13 +84,24 @@ class ParadiseTransactionRow extends StatelessWidget {
                     width: 40,
                     height: 40,
                     decoration: BoxDecoration(
-                      color: palette.primarySoft,
+                      color: bankGradient == null
+                          ? palette.primarySoft
+                          : null,
+                      gradient: bankGradient == null
+                          ? null
+                          : LinearGradient(
+                              colors: [bankGradient!.$1, bankGradient!.$2],
+                              begin: Alignment.topRight,
+                              end: Alignment.bottomLeft,
+                            ),
                       shape: BoxShape.circle,
                     ),
                     alignment: Alignment.center,
                     child: Icon(
                       incoming ? Icons.arrow_downward : Icons.arrow_upward,
-                      color: palette.primary,
+                      color: bankGradient == null
+                          ? palette.primary
+                          : Colors.white,
                       size: ParadiseIconSizes.md,
                     ),
                   ),
@@ -86,11 +110,38 @@ class ParadiseTransactionRow extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          title,
-                          style: ParadiseTypography.cardTitle(palette),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                title,
+                                style: ParadiseTypography.cardTitle(palette),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            if (isNew) ...[
+                              const SizedBox(width: ParadiseSpacing.sm),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: ParadiseSpacing.sm,
+                                  vertical: ParadiseSpacing.xs,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: palette.primarySoft,
+                                  borderRadius: BorderRadius.circular(
+                                    ParadiseRadii.full,
+                                  ),
+                                ),
+                                child: Text(
+                                  'جدید',
+                                  style: ParadiseTypography.label(
+                                    palette,
+                                  ).copyWith(color: palette.primary),
+                                ),
+                              ),
+                            ],
+                          ],
                         ),
                         const SizedBox(height: ParadiseSpacing.hairline),
                         Text(
