@@ -539,8 +539,6 @@ class _DashboardPageState extends State<DashboardPage> {
                             ],
                           ),
                         ),
-                        const SizedBox(width: ParadiseSpacing.sm),
-                        const ParadiseForwardChevron(),
                       ],
                     ),
                   ),
@@ -721,8 +719,9 @@ class _DashboardPageState extends State<DashboardPage> {
   }
 
   /// One needs-action row. The pending-reasons row opens the Bank
-  /// SMS review page (R-184) and carries a chevron; the rest are
-  /// plain information rows.
+  /// SMS review page (R-184); the rest are plain information rows.
+  /// No chevron anywhere (R-249): a tappable row needs no arrow
+  /// affordance.
   Widget _needsActionRow(({String text, bool opensSmsReview}) item) {
     final row = Row(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -734,7 +733,6 @@ class _DashboardPageState extends State<DashboardPage> {
         ),
         const SizedBox(width: ParadiseSpacing.sm),
         Expanded(child: Text(item.text)),
-        if (item.opensSmsReview) const ParadiseForwardChevron(),
       ],
     );
     if (!item.opensSmsReview) {
