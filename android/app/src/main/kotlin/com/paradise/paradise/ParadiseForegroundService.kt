@@ -339,19 +339,6 @@ class ParadiseForegroundService : Service() {
             }
         }
 
-        /** The notification small icon (R-250): a WHITE palm
-         * silhouette on transparent background. Android draws a
-         * small icon using only its alpha channel and tints it
-         * with the notification colour, so a full-colour launcher
-         * icon renders as a broken light-blue circle with a dark
-         * square — exactly what the owner saw on his lock screen.
-         * The icon lives in res/drawable-*/ic_notification.png
-         * (24/36/48/72/96 px per density), derived from the
-         * golden palm artwork. */
-        private fun smallIcon(context: Context): Int {
-            return R.drawable.ic_notification
-        }
-
         /** The notification large icon (R-250): the golden palm
          * launcher icon (192 px), shown in the expanded
          * notification. Null when the resource cannot be decoded
