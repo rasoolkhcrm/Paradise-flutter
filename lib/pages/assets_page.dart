@@ -529,6 +529,19 @@ class _AssetsPageState extends State<AssetsPage> {
                   ),
                 ),
                 const SizedBox(height: ParadiseSpacing.cardGap),
+                // Daily-rate card (R-212c): the same ParadiseRateCard
+                // as on the dashboard — live prices plus history
+                // already load on this page.
+                const ParadiseSectionHeader(title: 'نرخ روز'),
+                const SizedBox(height: ParadiseSpacing.sm),
+                ParadiseStaggeredEntrance(
+                  index: 3,
+                  child: ParadiseRateCard(
+                    prices: _prices,
+                    history: _priceHistory,
+                  ),
+                ),
+                const SizedBox(height: ParadiseSpacing.cardGap),
                 if (_priceHistory.length > 1) ...[
                   const ParadiseSectionHeader(title: 'سابقه قیمت‌ها'),
                   const SizedBox(height: ParadiseSpacing.sm),
