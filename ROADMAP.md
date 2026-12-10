@@ -96,7 +96,7 @@ Goal: The Flutter app contains every feature from the old web app (v1.0.0), with
 - [x] Settings regroup, photo cleanup, price history, Windows autostart, deals/obligations filters (old R-129, R-168, R-181, R-013, R-014, R-005, R-177, R-178, R-213, R-174) — built 2026-12-10 (D-038, D-040)
 - [x] Background Flutter engine for SMS while the process is dead (D-021 limit) — built 2026-12-10 (D-037): receiver + engine, compile-verified only; inbox re-scan remains the fallback
 - [ ] Full test pass on Android and Windows on real devices (R-003) — releases built and published, but not yet installed and tried on a real phone and PC
-- [ ] Release v1.0.0 with only two artifacts: Windows Portable x64 and Android APK ARMv8 (R-005)
+- [x] Release v1.0.0 with only two artifacts: Windows Portable x64 and Android APK ARMv8 (R-005) — published 2026-12-10, run 48446331730, versionCode 8 (pubspec 1.0.0+8); first attempt (run 48445107116) failed on the Windows unzip step, fixed (see D-013), tag recreated at the fixed commit
 
 ## Ideas parking lot
 
