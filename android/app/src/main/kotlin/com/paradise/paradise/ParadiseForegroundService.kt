@@ -32,12 +32,14 @@
 // Notifications (R-020, D-020) are also posted from here:
 // showNotification() only ever shows the title and body Dart gives
 // it, and Dart never puts an amount in either field — bank name and
-// direction only. Premium rendering (R-250): the small icon is a
-// white palm silhouette (a full-colour launcher icon renders as a
-// broken blue circle on the lock screen), the large icon is the
-// golden palm, the accent is the brand emerald, the expanded text
-// uses BigTextStyle, and every notification carries a "مشاهده"
-// action that opens the Bank SMS review page.
+// direction only. Premium rendering (R-250, R-257): the small icon
+// is a white palm silhouette (a full-colour launcher icon renders
+// as a broken blue circle on the lock screen), the accent is the
+// brand emerald, the expanded text uses BigTextStyle, and every
+// notification carries a "مشاهده" action that opens the Bank SMS
+// review page. There is NO large icon: the owner said the
+// green-and-gold palm logo on the right of the expanded
+// notification is extra, so no notification sets one (R-257).
 
 package com.paradise.paradise
 
@@ -48,8 +50,6 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.os.Build
 import android.os.IBinder
@@ -132,13 +132,13 @@ class ParadiseForegroundService : Service() {
 
         /** The persistent notification for [title] and [body],
          * ongoing so the owner cannot swipe it away. Premium
-         * layout (R-250): BigTextStyle so the expanded text is
+         * layout (R-250, R-257): BigTextStyle so the expanded text is
          * fully readable, the white palm small icon on the brand
-         * emerald accent, the golden palm large icon, and a
-         * "مشاهده" action that opens the Bank SMS review page.
-         * The title is a real headline (status or "N تراکنش
-         * جدید"), never a repeated app name — Android already
-         * shows "Paradise" in the notification header. */
+         * emerald accent, and a "مشاهده" action that opens the Bank
+         * SMS review page. No large icon is set (R-257). The title
+         * is a real headline (status or "N تراکنش جدید"), never a
+         * repeated app name — Android already shows "Paradise" in
+         * the notification header. */
         fun buildServiceNotification(
             context: Context,
             title: String,
@@ -149,7 +149,6 @@ class ParadiseForegroundService : Service() {
                 .setContentText(body)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(body))
                 .setSmallIcon(R.drawable.ic_notification)
-                .setLargeIcon(largeIcon(context))
                 .setColor(NOTIFICATION_COLOR)
                 .setContentIntent(contentIntent(context))
                 .addAction(
@@ -291,10 +290,10 @@ class ParadiseForegroundService : Service() {
          * and 'due' for a due obligation; the kinds get different
          * ids so none replaces another. The [title] and [body]
          * come from Dart, which never puts an amount in either
-         * field (R-020, D-020). Premium layout (R-250), same as
-         * the persistent notification: BigTextStyle, white palm
-         * small icon, golden palm large icon, brand emerald
-         * accent, and a "مشاهده" action. */
+         * field (R-020, D-020). Premium layout (R-250, R-257),
+         * same as the persistent notification: BigTextStyle,
+         * white palm small icon, brand emerald accent, and a
+         * "مشاهده" action. No large icon is set (R-257). */
         fun showNotification(
             context: Context,
             kind: String,
@@ -316,7 +315,6 @@ class ParadiseForegroundService : Service() {
                     .setContentText(body)
                     .setStyle(NotificationCompat.BigTextStyle().bigText(body))
                     .setSmallIcon(R.drawable.ic_notification)
-                    .setLargeIcon(largeIcon(context))
                     .setColor(NOTIFICATION_COLOR)
                     // Tapping an alert opens the Bank SMS review
                     // page (R-244), the same target as the
@@ -339,20 +337,13 @@ class ParadiseForegroundService : Service() {
             }
         }
 
-        /** The notification large icon (R-250): the golden palm
-         * launcher icon (192 px), shown in the expanded
-         * notification. Null when the resource cannot be decoded
-         * — the notification still posts without it. */
-        private fun largeIcon(context: Context): Bitmap? {
-            return try {
-                BitmapFactory.decodeResource(
-                    context.resources,
-                    R.drawable.ic_notification_large
-                )
-            } catch (_: Exception) {
-                null
-            }
-        }
+        /** The notification large icon was removed entirely
+         * (R-257): the owner said the green-and-gold palm logo
+         * on the right of the expanded notification is extra.
+         * No notification sets a large icon; the white palm
+         * small icon and the brand emerald accent are the only
+         * artwork. The ic_notification_large.png resource was
+         * deleted with it. */
     }
 
     override fun onCreate() {
