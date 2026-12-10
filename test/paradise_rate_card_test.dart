@@ -100,6 +100,22 @@ void main() {
     expect(find.textContaining('۱۰.۰٪'), findsWidgets);
   });
 
+  testWidgets('footer shows the fetch time, not just the date',
+      (tester) async {
+    await tester.pumpWidget(
+      _wrap(
+        ParadiseRateCard(
+          prices: _pricesAt(1796000000000, 10000000, 50000000),
+          history: const [],
+        ),
+      ),
+    );
+    await tester.pump();
+    // The footer is date + time ("۱۹ آبان ۱۴۰۵، ۲۱:۲۱"): the
+    // Arabic comma separator only appears in the date-time form.
+    expect(find.textContaining('،'), findsOneWidget);
+  });
+
   testWidgets('one history point draws no trend chip', (tester) async {
     await tester.pumpWidget(
       _wrap(
