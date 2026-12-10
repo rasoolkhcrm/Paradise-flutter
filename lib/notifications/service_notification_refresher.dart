@@ -9,6 +9,24 @@
 // service_notification.dart), so no amount or account identifier
 // can reach a notification through this path.
 //
+// THE COUNT BUG (R-256, found 2026-12-10 from the owner's
+// screenshot showing "۸۱ تراکنش جدید" on v1.2.0): the install
+// moment was recorded and historical pending reasons were pruned
+// ONLY in BankAccountsPage._load and in the background engine.
+// The Dashboard — the first screen at every launch — counted the
+// raw pending list and pushed it to the notification, and the
+// Assets page never pruned either, so the 81 historical entries
+// enqueued by v1.1.0's auto-scan were never pruned on the owner's
+// phone and every launch re-pushed 81. The prune logic itself was
+// correct; it just never ran on his path. So this refresher now
+// records the install moment and prunes historical pending
+// reasons BEFORE counting, whenever it counts from the ledger:
+// every refresh path (dashboard launch, connect, background SMS,
+// bank page) now counts the pruned set. Callers that pass an
+// explicit count are responsible for pruning first (the Dashboard
+// and BankAccountsPage do), so this step is skipped then.
+// Best-effort: a prune failure never blocks the refresh.
+//
 // Call it whenever the state it shows may have changed: when
 // Supabase connects, when a bank SMS is applied, and when the
 // review queue changes. It is best-effort and never throws: a
@@ -54,7 +72,10 @@ class ServiceNotificationRefresher {
   /// Rebuilds and pushes the notification text. When
   /// [newTransactionCount] is given it is used as-is (callers that
   /// already counted, like the dashboard, pass it to avoid a
-  /// second ledger read); otherwise the pending-reason set is
+  /// second ledger read — those callers prune first, see
+  /// DashboardPage and BankAccountsPage); otherwise the
+  /// install moment is recorded and historical pending reasons
+  /// are pruned first (R-256), then the pending-reason set is
   /// counted from the ledger. Never throws.
   Future<void> refresh({int? newTransactionCount}) async {
     try {
@@ -62,8 +83,15 @@ class ServiceNotificationRefresher {
       if (newTransactionCount != null) {
         count = newTransactionCount;
       } else {
-        final pending = await (_ledger ?? LedgerStore(backend: JsonStore()))
-            .pendingReasonDocuments();
+        final ledger = _ledger ?? LedgerStore(backend: JsonStore());
+        try {
+          await ledger.recordInstallMomentIfAbsent();
+          await ledger.pruneHistoricalPendingReasons();
+        } catch (_) {
+          // A prune failure must never block the refresh: the
+          // count below is then the unpruned set, as before.
+        }
+        final pending = await ledger.pendingReasonDocuments();
         count = pending.length;
       }
       final content = buildServiceNotificationContent(
