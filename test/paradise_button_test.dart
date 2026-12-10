@@ -104,25 +104,7 @@ void main() {
     expect(find.byTooltip('به‌روزرسانی'), findsOneWidget);
   });
 
-  testWidgets('forward chevron points left in RTL', (tester) async {
-    await pumpButton(
-      tester,
-      const Directionality(
-        textDirection: TextDirection.rtl,
-        child: ParadiseForwardChevron(),
-      ),
-    );
-    expect(find.byIcon(Icons.chevron_left), findsOneWidget);
-  });
-
-  testWidgets('forward chevron points right in LTR', (tester) async {
-    await pumpButton(
-      tester,
-      const Directionality(
-        textDirection: TextDirection.ltr,
-        child: ParadiseForwardChevron(),
-      ),
-    );
-    expect(find.byIcon(Icons.chevron_right), findsOneWidget);
-  });
+  // No chevron tests any more (R-249, D-048): the forward
+  // chevron was removed from the whole app at the owner's
+  // request, so there is nothing left to point anywhere.
 }
