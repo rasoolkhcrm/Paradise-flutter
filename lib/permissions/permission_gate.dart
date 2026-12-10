@@ -40,6 +40,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:paradise/sms/sms_service.dart';
+import 'package:paradise/ui/paradise_ui.dart';
 
 /// SharedPreferences key for the owner's auto-start confirmation
 /// (R-030, D-017). Auto-start has no system state the app can query,
@@ -217,8 +218,24 @@ class _PermissionGateState extends State<PermissionGate>
   Widget build(BuildContext context) {
     final steps = _steps;
     if (steps == null) {
-      return const Scaffold(
-        body: Center(child: CircularProgressIndicator()),
+      // Skeleton mirroring the gate layout (header card + four step
+      // rows) instead of a bare spinner on a blank screen.
+      return Scaffold(
+        body: SafeArea(
+          child: SingleChildScrollView(
+            child: Padding(
+              padding: const EdgeInsets.all(ParadiseSpacing.pagePadding),
+              child: Column(
+                children: const [
+                  SizedBox(height: ParadiseSpacing.xxl),
+                  ParadiseSkeletonCard(),
+                  SizedBox(height: ParadiseSpacing.cardGap),
+                  ParadiseSkeletonList(itemCount: 4),
+                ],
+              ),
+            ),
+          ),
+        ),
       );
     }
     if (_allGranted) {
@@ -226,76 +243,233 @@ class _PermissionGateState extends State<PermissionGate>
     }
     final nextIndex = steps.indexWhere((granted) => !granted);
     final nextStep = PermissionStep.values[nextIndex];
+    final grantedCount = steps.where((granted) => granted).length;
+    final palette = context.paradisePalette;
     // Scrollable (R-030 fix): the gate content is taller than a
     // short screen, and a fixed Column overflowed by 29 px on the
     // 800x600 test viewport — the overflow failed the widget test
-    // and would clip the buttons on a small phone. Scrolling keeps
-    // every step and button reachable on any screen height.
+    // and would clip the buttons on a small phone. The steps scroll
+    // while the primary button stays pinned at the bottom, always
+    // visible and thumb-reachable. The content is centred in a
+    // 560 dp column so it also reads well on a wide Windows
+    // window, while the phone layout wins.
     return Scaffold(
-      body: SingleChildScrollView(
-        child: Center(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Text(
-                  'مجوزهای لازم',
-                  style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
-                ),
-                const SizedBox(height: 16),
-                const Text(
-                  'برای اینکه پارادایس همیشه فعال بماند و هیچ پیامک بانکی را از دست ندهد، باید همه مجوزها را بدهید. تا وقتی همه مجوزها داده نشوند، برنامه شروع به کار نمی‌کند.',
-                  textAlign: TextAlign.center,
-                ),
-                const SizedBox(height: 24),
-                ...PermissionStep.values.map((step) {
-                  final granted = steps[step.index];
-                  return ListTile(
-                    leading: Icon(
-                      granted ? Icons.check_circle : Icons.circle_outlined,
+      body: SafeArea(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(
+              child: SingleChildScrollView(
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 560),
+                    child: Padding(
+                      padding: const EdgeInsets.all(
+                        ParadiseSpacing.pagePadding,
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          const SizedBox(height: ParadiseSpacing.lg),
+                          // Brand mark: the gold shield on the deep
+                          // emerald circle is the first thing the owner
+                          // sees, so the gate reads as Paradise asking —
+                          // not the system nagging.
+                          Center(
+                            child: Container(
+                              width: ParadiseSpacing.xxl * 2,
+                              height: ParadiseSpacing.xxl * 2,
+                              decoration: const BoxDecoration(
+                                color: ParadiseColors.brandGold,
+                                shape: BoxShape.circle,
+                              ),
+                              alignment: Alignment.center,
+                              child: const Icon(
+                                Icons.shield_outlined,
+                                size: ParadiseIconSizes.xl,
+                                color: ParadiseColors.brandDeep,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: ParadiseSpacing.lg),
+                          Text(
+                            'مجوزهای لازم',
+                            style: ParadiseTypography.title(palette),
+                            textAlign: TextAlign.center,
+                          ),
+                          const SizedBox(height: ParadiseSpacing.sm),
+                          Text(
+                            'برای اینکه پارادایس همیشه فعال بماند و هیچ پیامک بانکی را از دست ندهد، باید همه مجوزها را بدهید. تا وقتی همه مجوزها داده نشوند، برنامه شروع به کار نمی‌کند.',
+                            style: ParadiseTypography.body(palette),
+                            textAlign: TextAlign.center,
+                          ),
+                          const SizedBox(height: ParadiseSpacing.lg),
+                          // Progress: a thin emerald bar plus the four
+                          // steps below it, one step at a time — the
+                          // current step is highlighted, granted steps
+                          // show a green check, later steps stay muted.
+                          ClipRRect(
+                            borderRadius: const BorderRadius.all(
+                              Radius.circular(ParadiseRadii.full),
+                            ),
+                            child: LinearProgressIndicator(
+                              value:
+                                  grantedCount / PermissionStep.values.length,
+                              color: palette.primary,
+                              backgroundColor: palette.surface2,
+                              minHeight: ParadiseSpacing.sm,
+                            ),
+                          ),
+                          const SizedBox(height: ParadiseSpacing.lg),
+                          ...PermissionStep.values.indexed.map((entry) {
+                            final index = entry.$1;
+                            final step = entry.$2;
+                            final granted = steps[step.index];
+                            final isCurrent = index == nextIndex;
+                            return ParadiseStaggeredEntrance(
+                              index: index,
+                              child: Padding(
+                                padding: const EdgeInsets.only(
+                                  bottom: ParadiseSpacing.cardGap,
+                                ),
+                                child: _stepRow(step, granted, isCurrent),
+                              ),
+                            );
+                          }),
+                          if (nextStep == PermissionStep.autoStart) ...[
+                            const SizedBox(height: ParadiseSpacing.sm),
+                            ParadiseCard(
+                              child: Text(
+                                'شروع خودکار را خودتان در تنظیمات گوشی فعال کنید: تنظیمات گوشی، برنامه‌ها، پارادایس، شروع خودکار را روشن کنید. در گوشی‌های شیائومی، اوپو، ویوو و هواوی مسیر دقیق ممکن است فرق کند.',
+                                style: ParadiseTypography.body(palette),
+                                textAlign: TextAlign.center,
+                              ),
+                            ),
+                            const SizedBox(height: ParadiseSpacing.cardGap),
+                            ParadiseButton(
+                              label: 'شروع خودکار را فعال کردم',
+                              icon: Icons.check,
+                              variant: ParadiseButtonVariant.secondary,
+                              fullWidth: true,
+                              onPressed: () async {
+                                // Persist first (R-030, D-017): the gate must not
+                                // ask again on the next launch. A failed write
+                                // still counts for this launch, so the owner is
+                                // never blocked by a storage error.
+                                try {
+                                  final prefs =
+                                      await SharedPreferences.getInstance();
+                                  await prefs.setBool(
+                                      autoStartConfirmedKey, true);
+                                } catch (_) {
+                                  // Keep going with the in-memory confirmation.
+                                }
+                                setState(() => _autoStartConfirmed = true);
+                                await _check();
+                              },
+                            ),
+                            const SizedBox(height: ParadiseSpacing.lg),
+                          ],
+                        ],
+                      ),
                     ),
-                    title: Text(_stepLabels[step]!),
-                  );
-                }),
-                if (nextStep == PermissionStep.autoStart) ...[
-                  const SizedBox(height: 8),
-                  const Text(
-                    'شروع خودکار را خودتان در تنظیمات گوشی فعال کنید: تنظیمات گوشی، برنامه‌ها، پارادایس، شروع خودکار را روشن کنید. در گوشی‌های شیائومی، اوپو، ویوو و هواوی مسیر دقیق ممکن است فرق کند.',
-                    textAlign: TextAlign.center,
                   ),
-                  const SizedBox(height: 12),
-                  FilledButton(
-                    onPressed: () async {
-                      // Persist first (R-030, D-017): the gate must not
-                      // ask again on the next launch. A failed write
-                      // still counts for this launch, so the owner is
-                      // never blocked by a storage error.
-                      try {
-                        final prefs = await SharedPreferences.getInstance();
-                        await prefs.setBool(autoStartConfirmedKey, true);
-                      } catch (_) {
-                        // Keep going with the in-memory confirmation.
-                      }
-                      setState(() => _autoStartConfirmed = true);
-                      await _check();
-                    },
-                    child: const Text('شروع خودکار را فعال کردم'),
-                  ),
-                  const SizedBox(height: 12),
-                ],
-                FilledButton(
-                  onPressed: _requestNext,
-                  child: Text(
-                    nextStep == PermissionStep.autoStart
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsetsDirectional.only(
+                start: ParadiseSpacing.pagePadding,
+                end: ParadiseSpacing.pagePadding,
+                bottom: ParadiseSpacing.lg,
+              ),
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 560),
+                  child: ParadiseButton(
+                    label: nextStep == PermissionStep.autoStart
                         ? 'باز کردن تنظیمات'
                         : 'اعطای مجوز بعدی',
+                    icon: nextStep == PermissionStep.autoStart
+                        ? Icons.settings_outlined
+                        : Icons.verified_outlined,
+                    fullWidth: true,
+                    onPressed: _requestNext,
                   ),
                 ),
-              ],
+              ),
             ),
-          ),
+          ],
         ),
+      ),
+    );
+  }
+
+  /// One permission step: granted steps get a green check, the
+  /// current step gets a numbered emerald disc on a soft emerald
+  /// card with a strong border, later steps stay muted.
+  Widget _stepRow(PermissionStep step, bool granted, bool isCurrent) {
+    final palette = context.paradisePalette;
+    final label = Text(
+      _stepLabels[step]!,
+      style: ParadiseTypography.cardTitle(palette).copyWith(
+        color: granted || isCurrent ? palette.text : palette.textTertiary,
+      ),
+    );
+    if (granted) {
+      return ParadiseCard(
+        child: Row(
+          children: [
+            Icon(
+              Icons.check_circle,
+              color: palette.success,
+              size: ParadiseIconSizes.lg,
+            ),
+            const SizedBox(width: ParadiseSpacing.md),
+            Expanded(child: label),
+          ],
+        ),
+      );
+    }
+    if (isCurrent) {
+      return ParadiseAnimatedContainer(
+        color: palette.primarySoft,
+        borderColor: palette.primary,
+        child: Row(
+          children: [
+            Container(
+              width: ParadiseSpacing.xxl,
+              height: ParadiseSpacing.xxl,
+              decoration: BoxDecoration(
+                color: palette.primary,
+                shape: BoxShape.circle,
+              ),
+              alignment: Alignment.center,
+              child: Text(
+                toFaDigits('${step.index + 1}'),
+                style: ParadiseTypography.label(
+                  palette,
+                ).copyWith(color: palette.onPrimary),
+                textAlign: TextAlign.center,
+              ),
+            ),
+            const SizedBox(width: ParadiseSpacing.md),
+            Expanded(child: label),
+          ],
+        ),
+      );
+    }
+    return ParadiseCard(
+      child: Row(
+        children: [
+          Icon(
+            Icons.circle_outlined,
+            color: palette.textTertiary,
+            size: ParadiseIconSizes.lg,
+          ),
+          const SizedBox(width: ParadiseSpacing.md),
+          Expanded(child: label),
+        ],
       ),
     );
   }
