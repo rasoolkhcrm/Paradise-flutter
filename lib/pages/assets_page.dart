@@ -81,7 +81,11 @@ class _AssetsPageState extends State<AssetsPage> {
     }
     if (!mounted) return;
     setState(() {
-      _prices = prices;
+      // A failed refresh keeps the last known prices (old R-073):
+      // wiping them would hide the live values and their time.
+      if (prices != null) {
+        _prices = prices;
+      }
       _priceHistory = prices == null
           ? _priceHistory
           : [prices, ..._priceHistory].take(tgjuHistoryMaxEntries).toList();
@@ -443,7 +447,7 @@ class _AssetsPageState extends State<AssetsPage> {
                         const SizedBox(height: ParadiseSpacing.sm),
                         Text(
                           _prices != null
-                              ? 'قیمت‌های زنده: $tgjuSourceLabel — ${phase5Date(_prices!.fetchedAtMillis)}'
+                              ? 'قیمت‌های زنده: $tgjuSourceLabel — ${formatDateTimeMillis(_prices!.fetchedAtMillis, 'fa')}'
                               : 'قیمت زنده در دسترس نیست؛ ارزش‌ها با قیمت خرید محاسبه شده‌اند.',
                           style: ParadiseTypography.caption(
                             palette,
