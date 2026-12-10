@@ -64,14 +64,17 @@ class ParadiseNotifications {
   /// (for example 'بانک تجارت'), [moneyIn] is true for a deposit and
   /// false for a withdrawal. There is deliberately no amount
   /// parameter: no amount may ever appear in a notification.
+  /// The title is the headline "تراکنش جدید" (R-250): Android
+  /// already shows the app name in the notification header, so
+  /// repeating "Paradise" as the title wastes the line.
   Future<void> showTransaction({
     required String bankName,
     required bool moneyIn,
   }) {
     final direction = moneyIn ? 'واریز' : 'برداشت';
     return _sender(
-      title: 'Paradise',
-      body: 'تراکنش جدید — $bankName • $direction',
+      title: 'تراکنش جدید',
+      body: '$bankName • $direction',
       kind: 'transaction',
     );
   }
@@ -85,7 +88,7 @@ class ParadiseNotifications {
         ? 'یک مورد'
         : '$failedCount مورد';
     return _sender(
-      title: 'Paradise',
+      title: 'همگام‌سازی',
       body:
           'همگام‌سازی با مشکل روبرو شد؛ $count هنوز ارسال نشده و روی گوشی محفوظ است.',
       kind: 'sync',
@@ -104,7 +107,7 @@ class ParadiseNotifications {
         ? 'سررسید نزدیک است: $soonestTitle'
         : '$count تعهد در روزهای آینده سررسید می‌شود؛ اولین: $soonestTitle';
     return _sender(
-      title: 'Paradise',
+      title: 'سررسید نزدیک است',
       body: body,
       kind: 'due',
     );
