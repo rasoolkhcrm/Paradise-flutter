@@ -32,6 +32,12 @@
 // - Ledger symbols use the Rial rename map: amountRial, balanceRial,
 //   statedBalanceRial. Method names are unchanged
 //   (documentsForAccount, ...).
+// - Phase 7 (old R-068, R-071, R-072, R-074): the account details
+//   are editable here (holder name, bank name, card number, account
+//   number, Sheba) through an edit sheet; the detail card shows
+//   card, account and Sheba grouped in fours at one size, each with
+//   a copy button. The balance is never editable — it is the ledger
+//   sum and only bank SMS move it (old R-069).
 //
 // GAPS — pieces Locket's page referenced that are NOT in this bundle:
 // - SessionNotice / AppStrings: replaced by Persian literals in this
@@ -44,11 +50,15 @@
 //   Accounts page's unified list (tap a row) or the Dashboard banner.
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../accounting/accounting_models.dart';
 import '../accounting/ledger_store.dart';
 import '../accounting/shared_preferences_store.dart';
 import '../sms/bank_detector.dart' hide isFaLocale;
+import '../sync/persistent_outbox.dart';
+import '../sync/sync_payloads.dart';
+import '../sync/sync_scheduler.dart';
 import '../ui/paradise_format.dart';
 import '../ui/paradise_theme.dart';
 import '../ui/widgets/paradise_widgets.dart';
@@ -78,6 +88,11 @@ class AccountHistoryPage extends StatefulWidget {
 class _AccountHistoryPageState extends State<AccountHistoryPage> {
   List<LedgerDocument> _documents = [];
   String? _loadError;
+
+  /// The account as edited on this page (old R-068): the header and
+  /// the detail card read from here, not from widget.account, so an
+  /// edit shows at once.
+  late BankAccount _account = widget.account;
 
   @override
   void initState() {
@@ -113,6 +128,185 @@ class _AccountHistoryPageState extends State<AccountHistoryPage> {
     return formatDateTimeMillis(millis, widget.locale);
   }
 
+  /// Copies a value to the clipboard (old R-071) and confirms.
+  /// Numbers copy without spaces; names copy as typed.
+  Future<void> _copyValue(String label, String value,
+      {bool isNumber = true}) async {
+    final text =
+        isNumber ? value.replaceAll(RegExp(r'\s'), '') : value.trim();
+    if (text.isEmpty) return;
+    await Clipboard.setData(ClipboardData(text: text));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('$label کپی شد.')),
+    );
+  }
+
+  /// One detail row: label, value, copy button beside it. Numbers
+  /// (card, account, Sheba) are grouped in fours (old R-071,
+  /// R-074); names are shown as-is. Empty values read as "not
+  /// registered" with no copy button.
+  Widget _detailRow(String label, String value, {bool isNumber = true}) {
+    final shown = isNumber ? groupInFours(value) : value.trim();
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 110,
+            child: Text(
+              label,
+              style: ParadiseTypography.label(context.paradisePalette),
+            ),
+          ),
+          Expanded(
+            child: Text(
+              shown.isEmpty ? '··· ثبت نشده' : shown,
+              style: ParadiseTypography.body(context.paradisePalette),
+              textDirection: isNumber ? TextDirection.ltr : null,
+              textAlign: TextAlign.left,
+            ),
+          ),
+          if (shown.isNotEmpty)
+            IconButton(
+              icon: const Icon(Icons.copy_outlined, size: 20),
+              tooltip: 'کپی $label',
+              onPressed: () =>
+                  _copyValue(label, value, isNumber: isNumber),
+            ),
+        ],
+      ),
+    );
+  }
+
+  /// Edit sheet for the account details (old R-068, R-072): holder
+  /// name, bank name, card number, account number and Sheba. The
+  /// balance is never editable — only bank SMS move it (old R-069).
+  /// Saving writes through LedgerStore.updateAccount and enqueues
+  /// the account for sync (holder name syncs; numbers stay local).
+  Future<void> _editAccount() async {
+    final holderController =
+        TextEditingController(text: _account.holderName);
+    final bankController = TextEditingController(text: _account.bankName);
+    final cardController =
+        TextEditingController(text: _account.cardNumber);
+    final accountController =
+        TextEditingController(text: _account.accountNumber);
+    final ibanController = TextEditingController(text: _account.iban);
+    final saved = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: context.paradisePalette.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(
+          top: Radius.circular(ParadiseRadii.card),
+        ),
+      ),
+      builder: (sheetContext) => Padding(
+        padding: EdgeInsets.only(
+          left: ParadiseSpacing.pagePadding,
+          right: ParadiseSpacing.pagePadding,
+          top: ParadiseSpacing.lg,
+          bottom: MediaQuery.of(sheetContext).viewInsets.bottom +
+              ParadiseSpacing.lg,
+        ),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const ParadiseSectionHeader(title: 'ویرایش مشخصات حساب'),
+              const SizedBox(height: ParadiseSpacing.sm),
+              TextField(
+                controller: holderController,
+                decoration: const InputDecoration(
+                  labelText: 'نام صاحب حساب',
+                ),
+              ),
+              const SizedBox(height: ParadiseSpacing.sm),
+              TextField(
+                controller: bankController,
+                decoration: const InputDecoration(labelText: 'نام بانک'),
+              ),
+              const SizedBox(height: ParadiseSpacing.sm),
+              TextField(
+                controller: cardController,
+                decoration: const InputDecoration(
+                  labelText: 'شماره کارت',
+                  hintText: '۱۶ رقم',
+                ),
+                keyboardType: TextInputType.number,
+                textDirection: TextDirection.ltr,
+              ),
+              const SizedBox(height: ParadiseSpacing.sm),
+              TextField(
+                controller: accountController,
+                decoration: const InputDecoration(labelText: 'شماره حساب'),
+                keyboardType: TextInputType.number,
+                textDirection: TextDirection.ltr,
+              ),
+              const SizedBox(height: ParadiseSpacing.sm),
+              TextField(
+                controller: ibanController,
+                decoration: const InputDecoration(
+                  labelText: 'شبا (IBAN)',
+                  hintText: 'IR...',
+                ),
+                textDirection: TextDirection.ltr,
+              ),
+              const SizedBox(height: ParadiseSpacing.sm),
+              Text(
+                'موجودی فقط از راه پیامک بانکی تغییر می‌کند و اینجا قابل ویرایش نیست.',
+                style: ParadiseTypography.caption(context.paradisePalette),
+              ),
+              const SizedBox(height: ParadiseSpacing.lg),
+              ParadisePrimaryButton(
+                label: 'ذخیره',
+                icon: Icons.check,
+                onPressed: () => Navigator.of(sheetContext).pop(true),
+              ),
+              const SizedBox(height: ParadiseSpacing.sm),
+              SizedBox(
+                width: double.infinity,
+                child: TextButton(
+                  onPressed: () => Navigator.of(sheetContext).pop(false),
+                  child: const Text('انصراف'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (saved != true || !mounted) return;
+    final store = widget.ledgerStore ?? LedgerStore(backend: JsonStore());
+    final updated = _account.copyWith(
+      holderName: holderController.text.trim(),
+      bankName: bankController.text.trim(),
+      cardNumber: cardController.text.replaceAll(RegExp(r'\D'), ''),
+      accountNumber: accountController.text.replaceAll(RegExp(r'\D'), ''),
+      iban: ibanController.text.replaceAll(RegExp(r'\s'), ''),
+      updatedAtMillis: DateTime.now().millisecondsSinceEpoch,
+    );
+    final ok = await store.updateAccount(updated);
+    if (!ok && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('ذخیرهٔ مشخصات ناموفق بود.')),
+      );
+      return;
+    }
+    // Enqueue for sync (old R-068/R-072): the holder name reaches
+    // the other device; numbers never leave this device.
+    try {
+      PersistentOutbox.instance.upsert(bankAccountOutboxEntry(updated));
+      SyncUploadScheduler.instanceOrNull?.notifyLocalChange();
+    } catch (_) {
+      // The edit is saved locally; the next re-scan re-enqueues it.
+    }
+    if (!mounted) return;
+    setState(() => _account = updated);
+  }
+
   String _kindLabel(String kind) {
     switch (kind) {
       case 'opening':
@@ -144,7 +338,18 @@ class _AccountHistoryPageState extends State<AccountHistoryPage> {
     return Directionality(
       textDirection: isFa ? TextDirection.rtl : TextDirection.ltr,
       child: Scaffold(
-        appBar: AppBar(title: const Text('سابقه حساب'), centerTitle: true),
+        appBar: AppBar(
+          title: Text('سابقه حساب'),
+          centerTitle: true,
+          actions: [
+            // Edit the account details (old R-068).
+            IconButton(
+              icon: const Icon(Icons.edit_outlined),
+              tooltip: 'ویرایش مشخصات',
+              onPressed: _editAccount,
+            ),
+          ],
+        ),
         body: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 560),
@@ -170,7 +375,7 @@ class _AccountHistoryPageState extends State<AccountHistoryPage> {
                   )
                 : ListView.builder(
                     padding: const EdgeInsets.all(ParadiseSpacing.pagePadding),
-                    itemCount: _documents.length + 1,
+                    itemCount: _documents.length + 2,
                     itemBuilder: (context, index) {
                       if (index == 0) {
                         // Account identity header: which account this
@@ -189,14 +394,14 @@ class _AccountHistoryPageState extends State<AccountHistoryPage> {
                                 Container(
                                   width: 44,
                                   height: 44,
-                                  decoration: const BoxDecoration(
-                                    color: ParadiseColors.primarySoft,
+                                  decoration: BoxDecoration(
+                                    color: context.paradisePalette.primarySoft,
                                     shape: BoxShape.circle,
                                   ),
                                   alignment: Alignment.center,
-                                  child: const Icon(
+                                  child: Icon(
                                     Icons.account_balance,
-                                    color: ParadiseColors.primary,
+                                    color: context.paradisePalette.primary,
                                     size: 22,
                                   ),
                                 ),
@@ -207,13 +412,13 @@ class _AccountHistoryPageState extends State<AccountHistoryPage> {
                                         CrossAxisAlignment.start,
                                     children: [
                                       Text(
-                                        widget.account.bankName.isEmpty
+                                        _account.bankName.isEmpty
                                             ? '··· ثبت نشده'
                                             : bankDisplayName(
-                                                widget.account.bankName,
+                                                _account.bankName,
                                                 locale,
                                               ),
-                                        style: ParadiseTypography.cardTitle,
+                                        style: ParadiseTypography.cardTitle(context.paradisePalette),
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
                                       ),
@@ -221,13 +426,13 @@ class _AccountHistoryPageState extends State<AccountHistoryPage> {
                                         height: ParadiseSpacing.hairline,
                                       ),
                                       Text(
-                                        widget.account.cardNumber.isEmpty
+                                        _account.cardNumber.isEmpty
                                             ? '··· ثبت نشده'
                                             : maskNumber(
-                                                widget.account.cardNumber,
+                                                _account.cardNumber,
                                                 locale,
                                               ),
-                                        style: ParadiseTypography.caption,
+                                        style: ParadiseTypography.caption(context.paradisePalette),
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
                                       ),
@@ -242,9 +447,9 @@ class _AccountHistoryPageState extends State<AccountHistoryPage> {
                                   child: Column(
                                     crossAxisAlignment: CrossAxisAlignment.end,
                                     children: [
-                                      const Text(
+                                      Text(
                                         'موجودی فعلی',
-                                        style: ParadiseTypography.caption,
+                                        style: ParadiseTypography.caption(context.paradisePalette),
                                       ),
                                       const SizedBox(
                                         height: ParadiseSpacing.hairline,
@@ -255,10 +460,10 @@ class _AccountHistoryPageState extends State<AccountHistoryPage> {
                                             AlignmentDirectional.centerEnd,
                                         child: Text(
                                           formatTomanWithUnit(
-                                            widget.account.balanceRial,
+                                            _account.balanceRial,
                                           ),
                                           style:
-                                              ParadiseTypography.balanceLarge,
+                                              ParadiseTypography.balanceLarge(context.paradisePalette),
                                           maxLines: 1,
                                         ),
                                       ),
@@ -270,7 +475,47 @@ class _AccountHistoryPageState extends State<AccountHistoryPage> {
                           ),
                         );
                       }
-                      final doc = _documents[index - 1];
+                      if (index == 1) {
+                        // Account details (old R-071, R-072, R-074):
+                        // holder name, card, account and Sheba,
+                        // grouped in fours at one size, each with a
+                        // copy button. The balance is never shown
+                        // here as editable — it lives in the header.
+                        return Padding(
+                          padding: const EdgeInsets.only(
+                            bottom: ParadiseSpacing.cardGap,
+                          ),
+                          child: ParadiseCard(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'مشخصات حساب',
+                                  style: ParadiseTypography.cardTitle(
+                                    context.paradisePalette,
+                                  ),
+                                ),
+                                const SizedBox(height: ParadiseSpacing.sm),
+                                _detailRow(
+                                  'نام صاحب حساب',
+                                  _account.holderName,
+                                  isNumber: false,
+                                ),
+                                _detailRow(
+                                  'شماره کارت',
+                                  _account.cardNumber,
+                                ),
+                                _detailRow(
+                                  'شماره حساب',
+                                  _account.accountNumber,
+                                ),
+                                _detailRow('شبا', _account.iban),
+                              ],
+                            ),
+                          ),
+                        );
+                      }
+                      final doc = _documents[index - 2];
                       // One document row: a Paradise card with a
                       // neutral icon tile. Opening, transaction and
                       // adjustment documents are told apart by icon,
@@ -335,14 +580,14 @@ class _AccountHistoryPageState extends State<AccountHistoryPage> {
                                     Container(
                                       width: 40,
                                       height: 40,
-                                      decoration: const BoxDecoration(
-                                        color: ParadiseColors.primarySoft,
+                                      decoration: BoxDecoration(
+                                        color: context.paradisePalette.primarySoft,
                                         shape: BoxShape.circle,
                                       ),
                                       alignment: Alignment.center,
                                       child: Icon(
                                         _kindIcon(doc.kind),
-                                        color: ParadiseColors.primary,
+                                        color: context.paradisePalette.primary,
                                         size: 20,
                                       ),
                                     ),
@@ -354,7 +599,7 @@ class _AccountHistoryPageState extends State<AccountHistoryPage> {
                                         children: [
                                           Text(
                                             title,
-                                            style: ParadiseTypography.cardTitle,
+                                            style: ParadiseTypography.cardTitle(context.paradisePalette),
                                             maxLines: 1,
                                             overflow: TextOverflow.ellipsis,
                                           ),
@@ -363,7 +608,7 @@ class _AccountHistoryPageState extends State<AccountHistoryPage> {
                                           ),
                                           Text(
                                             subtitle,
-                                            style: ParadiseTypography.caption,
+                                            style: ParadiseTypography.caption(context.paradisePalette),
                                           ),
                                           if (subtitleDetail != null) ...[
                                             const SizedBox(
@@ -371,7 +616,7 @@ class _AccountHistoryPageState extends State<AccountHistoryPage> {
                                             ),
                                             Text(
                                               subtitleDetail,
-                                              style: ParadiseTypography.caption,
+                                              style: ParadiseTypography.caption(context.paradisePalette),
                                             ),
                                           ],
                                         ],
@@ -408,9 +653,9 @@ class _AccountHistoryPageState extends State<AccountHistoryPage> {
                                             const SizedBox(
                                               height: ParadiseSpacing.hairline,
                                             ),
-                                            const Text(
+                                            Text(
                                               'دستی',
-                                              style: ParadiseTypography.caption,
+                                              style: ParadiseTypography.caption(context.paradisePalette),
                                               maxLines: 1,
                                               overflow: TextOverflow.ellipsis,
                                             ),
