@@ -11,10 +11,21 @@
 //      NOTHING locally: a silent local-only wipe would leave the
 //      server copy alive while the owner believes everything is
 //      gone, so the wipe refuses to run offline at all.
-//   3. Call the `wipe-data` Edge Function. A throw (or a response
+//   3. Register the device FIRST (R-267): derive the sync key
+//      from the PIN just entered and confirm it with pin-register.
+//      The wipe-data proof fails with 401 "device is not
+//      registered" when the device was never registered (live:
+//      device_auth had 0 rows), and registration only ever ran
+//      from the upload path — which never runs while the app
+//      cannot connect. So a wipe attempted with a proof known to
+//      fail is never sent: registration failure aborts with its
+//      own specific reason and deletes NOTHING.
+//   4. Call the `wipe-data` Edge Function. A throw (or a response
 //      without the expected `deleted` counts) aborts and deletes
-//      NOTHING: the server wipe is not confirmed.
-//   4. Only then delete all local business data, stop the Android
+//      NOTHING: the server wipe is not confirmed. The failure
+//      reason is specific (not registered / server status), never
+//      a generic "try again".
+//   5. Only then delete all local business data, stop the Android
 //      foreground service (so no SMS is applied mid-wipe), delete
 //      the on-disk property photos, and clear the PIN record — so
 //      the next launch is a fresh setup that asks for a new PIN.
@@ -43,6 +54,7 @@ import 'package:paradise/sms/sms_checkpoint.dart';
 import 'package:paradise/storage/paradise_paths.dart';
 import 'package:paradise/supabase/device_auth.dart';
 import 'package:paradise/supabase/edge_functions.dart';
+import 'package:paradise/supabase/supabase_service.dart';
 import 'package:paradise/sync/online_check.dart';
 import 'package:paradise/sync/persistent_outbox.dart';
 import 'package:paradise/sync/photo_upload.dart';
@@ -204,6 +216,13 @@ enum WipeOutcome {
   /// response was malformed); nothing was deleted.
   serverFailed,
 
+  /// The device is not registered on the server, so its wipe
+  /// proof would fail with 401; nothing was deleted. The owner
+  /// must unlock with the PIN (which registers the device) and
+  /// retry — the wipe is never attempted with a proof known to
+  /// fail (R-267).
+  notRegistered,
+
   /// The entered text is not a 4-8 digit PIN; nothing was deleted.
   invalidPin,
 
@@ -215,39 +234,67 @@ enum WipeOutcome {
 /// [remainingAttempts] says how many tries are left before the
 /// lockout; for [WipeOutcome.locked], [retryAfterSeconds] says how
 /// long to wait. For [WipeOutcome.success], [serverDeleted] holds
-/// the server's per-table counts.
+/// the server's per-table counts. For a failed server step,
+/// [serverStatus] holds the HTTP status when one was returned and
+/// [detail] holds a short English reason code (for example
+/// 'device-not-registered', 'supabase-unreachable',
+/// 'wipe-data-error') so the page can state the SPECIFIC reason
+/// instead of a generic retry message (R-267). Neither ever holds
+/// a secret, a PIN, or record content.
 class WipeResult {
   const WipeResult({
     required this.outcome,
     this.remainingAttempts = 0,
     this.retryAfterSeconds = 0,
     this.serverDeleted = const ServerDeletedCounts(),
+    this.serverStatus,
+    this.detail,
   });
 
   final WipeOutcome outcome;
   final int remainingAttempts;
   final int retryAfterSeconds;
   final ServerDeletedCounts serverDeleted;
+  final int? serverStatus;
+  final String? detail;
 
   bool get succeeded => outcome == WipeOutcome.success;
 }
 
+/// Outcome of the device-registration step that runs before the
+/// server wipe (R-267).
+enum DeviceRegistration {
+  /// pin-register confirmed the PIN-derived key.
+  registered,
+
+  /// The key could not be confirmed on the server (pin-register
+  /// rejected it or the call failed).
+  failed,
+
+  /// Supabase itself could not be reached, so registration was
+  /// not even attempted.
+  offline,
+}
+
 /// Deletes every local business record plus the server copy, only
-/// after the PIN, the online check and the server confirmation have
-/// all passed. Injectable for tests: the PIN store, the Edge
-/// Function invoker, the online check, the preferences instance,
-/// the background-service stop, and the data directory.
+/// after the PIN, the online check, the device registration and
+/// the server confirmation have all passed. Injectable for tests:
+/// the PIN store, the Edge Function invoker, the online check,
+/// the device registration, the preferences instance, the
+/// background-service stop, and the data directory.
 class DataWipe {
   DataWipe({
     required PinAuth pinAuth,
     EdgeFunctionInvoker? invoke,
     Future<bool> Function()? isOnline,
+    Future<DeviceRegistration> Function(String pin)? registerDevice,
     SharedPreferences? prefs,
     Future<void> Function()? stopBackgroundService,
     Future<Directory> Function()? dataDirectory,
   })  : _pinAuth = pinAuth,
         _invoke = invoke ?? invokeEdgeFunction,
         _isOnline = isOnline ?? isDeviceOnline,
+        _registerDevice = registerDevice ?? _defaultRegisterDevice,
         _prefs = prefs,
         _stopBackgroundService =
             stopBackgroundService ?? BackgroundService.stop,
@@ -256,6 +303,7 @@ class DataWipe {
   final PinAuth _pinAuth;
   final EdgeFunctionInvoker _invoke;
   final Future<bool> Function() _isOnline;
+  final Future<DeviceRegistration> Function(String) _registerDevice;
   final SharedPreferences? _prefs;
   final Future<void> Function() _stopBackgroundService;
   final Future<Directory> Function() _dataDirectory;
@@ -420,9 +468,35 @@ class DataWipe {
     );
   }
 
-  /// Runs the wipe in the safe order: PIN, online, server confirm,
-  /// then local delete. Any failure before the local delete aborts
-  /// with NOTHING deleted. The PIN itself is never logged or kept.
+  /// The real device registration (R-267): derives the sync key
+  /// from the PIN just entered — the wipe PIN IS the owner's PIN,
+  /// so this also repairs a key that was never stored or went
+  /// stale — then confirms it with pin-register. Supabase is
+  /// initialized first when it is not yet (the wipe refuses to
+  /// run offline, so an initialize failure here means the server
+  /// cannot be reached at all). Never throws.
+  static Future<DeviceRegistration> _defaultRegisterDevice(
+    String pin,
+  ) async {
+    try {
+      await DeviceAuth().storeDerivedKey(pin);
+      if (!SupabaseService.instance.isInitialized) {
+        final ok = await SupabaseService.instance.initialize();
+        if (!ok) {
+          return DeviceRegistration.offline;
+        }
+      }
+      final ok = await SupabaseService.instance.ensureDeviceRegistered();
+      return ok ? DeviceRegistration.registered : DeviceRegistration.failed;
+    } catch (_) {
+      return DeviceRegistration.failed;
+    }
+  }
+
+  /// Runs the wipe in the safe order: PIN, online, device
+  /// registration, server confirm, then local delete. Any failure
+  /// before the local delete aborts with NOTHING deleted. The PIN
+  /// itself is never logged or kept.
   Future<WipeResult> wipeAll({required String pin}) async {
     // (a) PIN first: a wrong or locked PIN deletes nothing.
     final check = await _pinAuth.verify(pin);
@@ -452,21 +526,62 @@ class DataWipe {
       return const WipeResult(outcome: WipeOutcome.offline);
     }
 
-    // (c) Server wipe first. A throw or a malformed response means
-    // "not confirmed": delete nothing locally.
+    // (c) Register the device FIRST, with the PIN-derived key
+    // (R-267). A wipe attempted with a proof known to fail (the
+    // device was never registered) is never sent: registration
+    // failure aborts here, with its own specific reason.
+    final registration = await _registerDevice(pin);
+    switch (registration) {
+      case DeviceRegistration.registered:
+        break;
+      case DeviceRegistration.failed:
+        return const WipeResult(
+          outcome: WipeOutcome.notRegistered,
+          detail: 'device-not-registered',
+        );
+      case DeviceRegistration.offline:
+        return const WipeResult(
+          outcome: WipeOutcome.offline,
+          detail: 'supabase-unreachable',
+        );
+    }
+
+    // (d) Server wipe first. A throw or a malformed response means
+    // "not confirmed": delete nothing locally. A 401 is the device
+    // proof being rejected, so it is reported as not-registered,
+    // not as a generic server failure; any other status keeps its
+    // status number so the page can state it.
     late final Map<String, dynamic> response;
     try {
       response = await _invoke('wipe-data', const <String, dynamic>{});
+    } on EdgeFunctionException catch (e) {
+      if (e.status == 401) {
+        return const WipeResult(
+          outcome: WipeOutcome.notRegistered,
+          detail: 'device-not-registered',
+        );
+      }
+      return WipeResult(
+        outcome: WipeOutcome.serverFailed,
+        serverStatus: e.status,
+        detail: 'wipe-data-error',
+      );
     } catch (_) {
-      return const WipeResult(outcome: WipeOutcome.serverFailed);
+      return const WipeResult(
+        outcome: WipeOutcome.serverFailed,
+        detail: 'wipe-data-error',
+      );
     }
     final deletedJson = response['deleted'];
     if (deletedJson is! Map<String, dynamic>) {
-      return const WipeResult(outcome: WipeOutcome.serverFailed);
+      return const WipeResult(
+        outcome: WipeOutcome.serverFailed,
+        detail: 'wipe-data-error',
+      );
     }
     final serverDeleted = ServerDeletedCounts.fromJson(deletedJson);
 
-    // (d) Only now delete locally. The foreground service stops
+    // (e) Only now delete locally. The foreground service stops
     // first so no SMS is applied while the stores are emptied.
     try {
       await _stopBackgroundService();
