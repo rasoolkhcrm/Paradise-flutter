@@ -59,6 +59,7 @@ import 'dart:math' as math;
 
 import 'package:crypto/crypto.dart';
 
+import '../sms/bank_detector.dart';
 import '../sms/sms_parser.dart';
 import 'accounting_models.dart';
 import 'storage.dart';
@@ -631,13 +632,20 @@ class LedgerStore {
   /// matches no known account routes nowhere: the message belongs to
   /// an account that has not been confirmed yet, and guessing would
   /// corrupt another account's balance.
+  /// Bank-level fallback (R-090, R-147): when the sender is unknown
+  /// — some banks never state an account or card number, so there
+  /// is no sender or clue to match on — the message still routes
+  /// when exactly ONE account exists for the bank detected from the
+  /// message body. With several accounts of that bank there is no
+  /// safe guess: null is returned and the caller creates or asks,
+  /// as before.
   Future<BankAccount?> findAccountForSms({
     required String sender,
     required String body,
   }) async {
     final sameSender = await findAccountsBySender(sender);
     if (sameSender.isEmpty) {
-      return null;
+      return _findSingleAccountForBank(sender, body);
     }
     final clue = extractAccountClue(body);
     if (clue != null) {
@@ -658,6 +666,28 @@ class LedgerStore {
       return null;
     }
     return sameSender.length == 1 ? sameSender.first : null;
+  }
+
+  /// The single account of the bank detected from [body] (R-090,
+  /// R-147), or null when the bank cannot be detected from the
+  /// message or when the bank has zero or several accounts. The
+  /// bank comes from the message body alone ([detectBank] with the
+  /// sender as a hint only — it may be empty); the fallback never
+  /// guesses between accounts of the same bank, so it can never
+  /// create a duplicate — it only returns an account that already
+  /// exists.
+  Future<BankAccount?> _findSingleAccountForBank(
+    String sender,
+    String body,
+  ) async {
+    final bank = detectBank(sender, body);
+    if (bank == null) {
+      return null;
+    }
+    final accounts = await loadAccounts();
+    final sameBank =
+        accounts.where((a) => a.bankName == bank.englishName).toList();
+    return sameBank.length == 1 ? sameBank.first : null;
   }
 
   Future<List<String>> loadMonitoredSenders() async {
