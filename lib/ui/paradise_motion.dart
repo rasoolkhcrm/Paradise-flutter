@@ -29,16 +29,14 @@ PageRoute<T> paradisePageRoute<T>(WidgetBuilder builder) {
     reverseTransitionDuration: ParadiseMotion.standard,
     pageBuilder: (context, animation, secondaryAnimation) => builder(context),
     transitionsBuilder: (context, animation, _, child) {
-      final isRtl =
-          Directionality.of(context) == TextDirection.rtl;
+      final isRtl = Directionality.of(context) == TextDirection.rtl;
       final begin = Offset(isRtl ? -1 : 1, 0);
-      final slide = Tween<Offset>(begin: begin, end: Offset.zero)
-          .animate(
-            CurvedAnimation(
-              parent: animation,
-              curve: ParadiseMotion.easeOut,
-            ),
-          );
+      final slide = Tween<Offset>(begin: begin, end: Offset.zero).animate(
+        CurvedAnimation(
+          parent: animation,
+          curve: ParadiseMotion.easeOut,
+        ),
+      );
       final fade = Tween<double>(begin: 0, end: 1).animate(
         CurvedAnimation(parent: animation, curve: Curves.easeOut),
       );
@@ -70,8 +68,7 @@ class ParadiseStaggeredEntrance extends StatefulWidget {
       _ParadiseStaggeredEntranceState();
 }
 
-class _ParadiseStaggeredEntranceState
-    extends State<ParadiseStaggeredEntrance>
+class _ParadiseStaggeredEntranceState extends State<ParadiseStaggeredEntrance>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller;
   late final Animation<double> _opacity;
@@ -94,13 +91,12 @@ class _ParadiseStaggeredEntranceState
       CurvedAnimation(parent: _controller, curve: Curves.easeOut),
     );
     _offset =
-        Tween<Offset>(begin: const Offset(0, 0.15), end: Offset.zero)
-            .animate(
-              CurvedAnimation(
-                parent: _controller,
-                curve: ParadiseMotion.easeOut,
-              ),
-            );
+        Tween<Offset>(begin: const Offset(0, 0.15), end: Offset.zero).animate(
+      CurvedAnimation(
+        parent: _controller,
+        curve: ParadiseMotion.easeOut,
+      ),
+    );
     final delay = ParadiseMotion.staggerStep * widget.index;
     if (delay == Duration.zero) {
       _controller.forward();
@@ -226,9 +222,8 @@ class ParadiseCountUpMoney extends StatelessWidget {
   Widget build(BuildContext context) {
     final style =
         this.style ?? ParadiseTypography.money(context.paradisePalette);
-    final text = withUnit
-        ? formatTomanWithUnit(amountRial)
-        : formatToman(amountRial);
+    final text =
+        withUnit ? formatTomanWithUnit(amountRial) : formatToman(amountRial);
     if (loading || !paradiseAnimationsEnabled(context)) {
       return Directionality(
         textDirection: TextDirection.ltr,
@@ -249,9 +244,8 @@ class ParadiseCountUpMoney extends StatelessWidget {
         duration: ParadiseMotion.slow,
         curve: ParadiseMotion.easeOut,
         builder: (context, value, _) {
-          final shown = withUnit
-              ? formatTomanWithUnit(value)
-              : formatToman(value);
+          final shown =
+              withUnit ? formatTomanWithUnit(value) : formatToman(value);
           return Text(
             shown,
             style: style,
@@ -428,9 +422,7 @@ class ParadiseAnimatedContainer extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = context.paradisePalette;
     final container = AnimatedContainer(
-      duration: paradiseAnimationsEnabled(context)
-          ? duration
-          : Duration.zero,
+      duration: paradiseAnimationsEnabled(context) ? duration : Duration.zero,
       curve: ParadiseMotion.easeInOut,
       padding: padding,
       decoration: BoxDecoration(
