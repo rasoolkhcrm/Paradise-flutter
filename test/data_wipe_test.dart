@@ -84,6 +84,11 @@ Future<Map<String, dynamic>> _serverSuccess(
       'device_auth': 1,
       'property_photos': 1,
     },
+    // The new wipe-data contract (F-05): every response carries
+    // the operation id, the resume token and the wipe state.
+    'operation_id': 'op-1',
+    'resume_token': 'tok-1',
+    'wipe_state': 'completed',
   };
 }
 
@@ -325,6 +330,9 @@ _buildWipe({
     registerDevice: (_) async => DeviceRegistration.registered,
     prefs: prefs,
     stopBackgroundService: () async {},
+    // The real secure-storage wipe has no implementation under
+    // widget tests (the call would never answer): a no-op here.
+    clearKeyMaterial: () async {},
     dataDirectory: () async => dataDir,
   );
   return (wipe: wipe, prefs: prefs, dataDir: dataDir);
