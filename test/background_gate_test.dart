@@ -70,18 +70,15 @@ void main() {
 
   group('BackgroundProcessingGate', () {
     test('disabled when the flag is absent', () async {
-      expect(await BackgroundProcessingGate.isEnabled(prefs: prefs),
-          isFalse);
+      expect(await BackgroundProcessingGate.isEnabled(prefs: prefs), isFalse);
     });
 
     test('disabled when the flag is set but no PIN is set', () async {
       await BackgroundProcessingGate.enable(prefs: prefs);
-      expect(await BackgroundProcessingGate.isEnabled(prefs: prefs),
-          isFalse);
+      expect(await BackgroundProcessingGate.isEnabled(prefs: prefs), isFalse);
     });
 
-    test('enabled after a PIN is set and the flag is enabled',
-        () async {
+    test('enabled after a PIN is set and the flag is enabled', () async {
       final pin = await setPin();
       await BackgroundProcessingGate.enable(prefs: prefs);
       expect(
@@ -93,8 +90,7 @@ void main() {
       );
     });
 
-    test('disabled when the PIN record is corrupt, flag or not',
-        () async {
+    test('disabled when the PIN record is corrupt, flag or not', () async {
       final pin = await setPin();
       await BackgroundProcessingGate.enable(prefs: prefs);
       expect(
@@ -116,8 +112,7 @@ void main() {
       );
     });
 
-    test('disabled after the PIN record is removed (wipe / reset)',
-        () async {
+    test('disabled after the PIN record is removed (wipe / reset)', () async {
       final pin = await setPin();
       await BackgroundProcessingGate.enable(prefs: prefs);
       expect(
@@ -161,8 +156,7 @@ void main() {
   });
 
   group('backgroundSmsMain gate', () {
-    test('does nothing when the gate is off, without touching SMS',
-        () async {
+    test('does nothing when the gate is off, without touching SMS', () async {
       final changed = await backgroundSmsMain(
         smsService: _ThrowingSmsService(),
       );
