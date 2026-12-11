@@ -26,6 +26,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import 'isolate_test_helpers.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:paradise/accounting/accounting_models.dart';
@@ -637,12 +639,42 @@ void main() {
         return null;
       },
     );
+    // The data-wipe page (with its default wipe) reads the PIN
+    // record from secure storage (P-03): the real channel has
+    // no implementation under widget tests, so a read would
+    // never answer and the page would stay on its loading
+    // spinner. Answer "no record" here, like an unset PIN.
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+      const MethodChannel(
+        'plugins.it_nomads.com/flutter_secure_storage',
+      ),
+      (MethodCall call) async {
+        if (call.method == 'read') {
+          return null;
+        }
+        if (call.method == 'containsKey') {
+          return false;
+        }
+        if (call.method == 'readAll') {
+          return <String, String>{};
+        }
+        return null;
+      },
+    );
   });
 
   Future<Widget> settingsPage(_Seed seed) async {
     final store = MemoryPinStore();
     final pin = PinAuth(store: store, iterations: 100, now: () => _today);
-    await pin.setPin('1234', '1234');
+    // setPin hashes on a worker isolate (P-09): real isolate
+    // work never completes inside a testWidgets body, only
+    // inside runAsync. This builder is called by the generic
+    // screenshot loop with no tester in scope, so it uses the
+    // test binding directly (it only ever runs inside a
+    // testWidgets body).
+    await TestWidgetsFlutterBinding.instance
+        .runAsync(() => pin.setPin('1234', '1234'));
     // P-3: the seeded ledger, so the counters show the real
     // numbers instead of all-zero from a fresh store.
     return SettingsPage(auth: pin, store: seed.store, ledger: seed.ledger);
@@ -897,7 +929,7 @@ void main() {
               iterations: 100,
               now: () => _today,
             );
-            await auth.setPin('1234', '1234');
+            await runIsolateWork(tester, () => auth.setPin('1234', '1234'));
             await _pumpScreen(
               tester,
               PinLock(
@@ -928,7 +960,7 @@ void main() {
           iterations: 100,
           now: () => _today,
         );
-        await auth.setPin('1234', '1234');
+        await runIsolateWork(tester, () => auth.setPin('1234', '1234'));
         await _pumpScreen(
           tester,
           PinLock(
@@ -939,11 +971,19 @@ void main() {
           size: _phone360,
           mode: mode,
         );
-        // Five wrong PINs trigger the 30-second lockout.
+        // Five wrong PINs trigger the 30-second lockout. Each
+        // verify runs on a worker isolate (P-09) and the next
+        // submit is dropped while one is busy, so every attempt
+        // waits for its failed attempt to land before the next.
         for (var i = 0; i < 5; i++) {
-          await tester.enterText(find.byType(TextField), '0000');
-          // Auto-submit: the full PIN submits by itself.
-          await tester.pumpAndSettle();
+          final before = store.record;
+          await runIsolateInteraction(
+            tester,
+            () async {
+              await tester.enterText(find.byType(TextField), '0000');
+            },
+            () => store.record != before,
+          );
         }
         await _shot(tester, 'pin_lockout_${mode.name}_360x800');
       });
