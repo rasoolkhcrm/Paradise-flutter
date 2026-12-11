@@ -26,12 +26,12 @@ void main() {
     BackgroundService.androidOverride = true;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (call) async {
-          calls.add(call);
-          if (call.method == 'isServiceRunning') {
-            return true;
-          }
-          return null;
-        });
+      calls.add(call);
+      if (call.method == 'isServiceRunning') {
+        return true;
+      }
+      return null;
+    });
   });
 
   tearDown(() {
