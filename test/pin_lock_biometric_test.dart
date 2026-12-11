@@ -16,7 +16,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:paradise/auth/biometric_auth.dart';
 import 'package:paradise/auth/pin_auth.dart';
 import 'package:paradise/auth/pin_lock.dart';
+import 'package:paradise/supabase/device_auth.dart';
 import 'package:paradise/ui/paradise_tokens.dart';
+
+import 'isolate_test_helpers.dart';
 
 /// In-memory [PinStore] so the widget tests never touch the device.
 class _MemoryPinStore implements PinStore {
@@ -111,7 +114,7 @@ void main() {
     testWidgets('the dialer reads 1-2-3 left to right, never mirrored',
         (tester) async {
       final store = _MemoryPinStore();
-      await auth(store).setPin('1234', '1234');
+      await runIsolateWork(tester, () => auth(store).setPin('1234', '1234'));
       await pumpLocked(tester, store);
       // Persian digits, left to right: 1 is left of 2, 2 left
       // of 3, 7 left of 9. In the old RTL Row this was reversed.
@@ -130,7 +133,7 @@ void main() {
 
     testWidgets('keys are 76 dp with the display digit style', (tester) async {
       final store = _MemoryPinStore();
-      await auth(store).setPin('1234', '1234');
+      await runIsolateWork(tester, () => auth(store).setPin('1234', '1234'));
       await pumpLocked(tester, store);
       // 10 digit keys + 1 backspace key, all 76 dp circles.
       // Container stores width/height as tight BoxConstraints.
@@ -160,7 +163,7 @@ void main() {
     testWidgets('there is no unlock button anywhere on the screen',
         (tester) async {
       final store = _MemoryPinStore();
-      await auth(store).setPin('1234', '1234');
+      await runIsolateWork(tester, () => auth(store).setPin('1234', '1234'));
       await pumpLocked(tester, store);
       expect(find.text('باز کردن'), findsNothing);
       expect(find.text('ذخیره رمز'), findsNothing);
@@ -169,14 +172,18 @@ void main() {
     testWidgets('tapping the full correct PIN on the keypad unlocks',
         (tester) async {
       final store = _MemoryPinStore();
-      await auth(store).setPin('1234', '1234');
+      await runIsolateWork(tester, () => auth(store).setPin('1234', '1234'));
       var unlocked = false;
       await pumpLocked(
         tester,
         store,
         onUnlocked: () => unlocked = true,
       );
-      await tapKeypad(tester, '1234');
+      await runIsolateInteraction(
+        tester,
+        () => tapKeypad(tester, '1234'),
+        () => unlocked,
+      );
       expect(find.text('bank accounts page'), findsOneWidget);
       expect(unlocked, isTrue);
     });
@@ -184,9 +191,16 @@ void main() {
     testWidgets('a wrong PIN typed on the keypad shows an error',
         (tester) async {
       final store = _MemoryPinStore();
-      await auth(store).setPin('1234', '1234');
+      await runIsolateWork(tester, () => auth(store).setPin('1234', '1234'));
       await pumpLocked(tester, store);
-      await tapKeypad(tester, '0000');
+      // A wrong verify writes the failed attempt back, so the
+      // record changing is the signal the isolate work landed.
+      final before = store.record;
+      await runIsolateInteraction(
+        tester,
+        () => tapKeypad(tester, '0000'),
+        () => store.record != before,
+      );
       expect(find.textContaining('رمز اشتباه است'), findsOneWidget);
       expect(find.text('bank accounts page'), findsNothing);
       // The field is cleared, so the next attempt starts clean.
@@ -200,14 +214,19 @@ void main() {
       // pinLength from the stored JSON.
       final store = _MemoryPinStore();
       final pin = auth(store);
-      await pin.setPin('1234', '1234');
+      await runIsolateWork(tester, () => pin.setPin('1234', '1234'));
       store.record = store.record!.replaceAll(
         RegExp(r',"pinLength":\d+'),
         '',
       );
       expect(await pin.expectedPinLength, isNull);
-      await pumpLocked(tester, store);
-      await tapKeypad(tester, '1234');
+      var unlocked = false;
+      await pumpLocked(tester, store, onUnlocked: () => unlocked = true);
+      await runIsolateInteraction(
+        tester,
+        () => tapKeypad(tester, '1234'),
+        () => unlocked,
+      );
       // The one-second pause fallback fires the submit.
       await tester.pump(const Duration(seconds: 1));
       await tester.pumpAndSettle();
@@ -221,7 +240,7 @@ void main() {
     testWidgets('the fingerprint button appears when biometrics exist',
         (tester) async {
       final store = _MemoryPinStore();
-      await auth(store).setPin('1234', '1234');
+      await runIsolateWork(tester, () => auth(store).setPin('1234', '1234'));
       await pumpLocked(
         tester,
         store,
@@ -234,7 +253,7 @@ void main() {
     testWidgets('no fingerprint button when biometrics are unavailable',
         (tester) async {
       final store = _MemoryPinStore();
-      await auth(store).setPin('1234', '1234');
+      await runIsolateWork(tester, () => auth(store).setPin('1234', '1234'));
       await pumpLocked(
         tester,
         store,
@@ -247,7 +266,7 @@ void main() {
     testWidgets('a biometric success without a stored device key stays locked',
         (tester) async {
       final store = _MemoryPinStore();
-      await auth(store).setPin('1234', '1234');
+      await runIsolateWork(tester, () => auth(store).setPin('1234', '1234'));
       final bio = _FakeBiometrics(available: true, result: true);
       await pumpLocked(tester, store, biometrics: bio);
       // The tap target is the gold fingerprint circle (the label
@@ -269,7 +288,7 @@ void main() {
     testWidgets('a biometric success unlocks once a device key is stored',
         (tester) async {
       final store = _MemoryPinStore();
-      await auth(store).setPin('1234', '1234');
+      await runIsolateWork(tester, () => auth(store).setPin('1234', '1234'));
       final bio = _FakeBiometrics(available: true, result: true);
       var unlocked = false;
       // First unlock with the PIN, so the device key is stored.
@@ -280,8 +299,22 @@ void main() {
         lockTimeout: const Duration(seconds: 1),
         onUnlocked: () => unlocked = true,
       );
-      await tapKeypad(tester, '1234');
+      await runIsolateInteraction(
+        tester,
+        () => tapKeypad(tester, '1234'),
+        () => unlocked,
+      );
       expect(find.text('bank accounts page'), findsOneWidget);
+      // The device key is stored fire-and-forget on a worker
+      // isolate (P-09, D-033): wait in real time until it lands,
+      // or the fingerprint check below reads "no key yet" and
+      // stays locked.
+      await runIsolateInteraction(
+        tester,
+        () async {},
+        () async => await DeviceAuth().loadKeyHex() != null,
+      );
+      expect(await DeviceAuth().loadKeyHex(), isNotNull);
       // Re-lock by resuming after the timeout.
       tester.binding.handleAppLifecycleStateChanged(
         AppLifecycleState.paused,
@@ -306,9 +339,15 @@ void main() {
     testWidgets('a failed biometric leaves the PIN keypad usable',
         (tester) async {
       final store = _MemoryPinStore();
-      await auth(store).setPin('1234', '1234');
+      await runIsolateWork(tester, () => auth(store).setPin('1234', '1234'));
       final bio = _FakeBiometrics(available: true, result: false);
-      await pumpLocked(tester, store, biometrics: bio);
+      var unlocked = false;
+      await pumpLocked(
+        tester,
+        store,
+        biometrics: bio,
+        onUnlocked: () => unlocked = true,
+      );
       // The tap target is the gold fingerprint circle (the label
       // below it is not tappable), so tap the icon itself.
       await tester.ensureVisible(find.byIcon(Icons.fingerprint));
@@ -321,7 +360,11 @@ void main() {
         findsOneWidget,
       );
       // The PIN still unlocks afterwards.
-      await tapKeypad(tester, '1234');
+      await runIsolateInteraction(
+        tester,
+        () => tapKeypad(tester, '1234'),
+        () => unlocked,
+      );
       expect(find.text('bank accounts page'), findsOneWidget);
     });
   });
