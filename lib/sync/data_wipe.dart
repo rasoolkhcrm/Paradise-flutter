@@ -216,6 +216,13 @@ enum WipeOutcome {
   /// response was malformed); nothing was deleted.
   serverFailed,
 
+  /// The server wipe PARTIALLY completed (F-05): the server
+  /// deleted some data and returned the counts, the operation id
+  /// and the resume token, so the wipe can be resumed instead of
+  /// started over. Local data is NOT deleted yet: the server copy
+  /// is not fully gone.
+  partial,
+
   /// The device is not registered on the server, so its wipe
   /// proof would fail with 401; nothing was deleted. The owner
   /// must unlock with the PIN (which registers the device) and
@@ -239,7 +246,10 @@ enum WipeOutcome {
 /// [detail] holds a short English reason code (for example
 /// 'device-not-registered', 'supabase-unreachable',
 /// 'wipe-data-error') so the page can state the SPECIFIC reason
-/// instead of a generic retry message (R-267). Neither ever holds
+/// instead of a generic retry message (R-267). For
+/// [WipeOutcome.partial], [operationId] and [resumeToken] are the
+/// values the page needs to resume the wipe, and [wipeState] is
+/// the server's state string ('failed'). Neither ever holds
 /// a secret, a PIN, or record content.
 class WipeResult {
   const WipeResult({
@@ -249,6 +259,9 @@ class WipeResult {
     this.serverDeleted = const ServerDeletedCounts(),
     this.serverStatus,
     this.detail,
+    this.operationId,
+    this.resumeToken,
+    this.wipeState,
   });
 
   final WipeOutcome outcome;
@@ -257,8 +270,27 @@ class WipeResult {
   final ServerDeletedCounts serverDeleted;
   final int? serverStatus;
   final String? detail;
+  final String? operationId;
+  final String? resumeToken;
+  final String? wipeState;
 
   bool get succeeded => outcome == WipeOutcome.success;
+  bool get isPartial => outcome == WipeOutcome.partial;
+
+  /// Same result, with the HTTP status attached (a partial wipe
+  /// built from an error body has no status until the caller
+  /// adds it).
+  WipeResult copyWithServerStatus(int? status) => WipeResult(
+        outcome: outcome,
+        remainingAttempts: remainingAttempts,
+        retryAfterSeconds: retryAfterSeconds,
+        serverDeleted: serverDeleted,
+        serverStatus: status,
+        detail: detail,
+        operationId: operationId,
+        resumeToken: resumeToken,
+        wipeState: wipeState,
+      );
 }
 
 /// Outcome of the device-registration step that runs before the
@@ -281,7 +313,11 @@ enum DeviceRegistration {
 /// the server confirmation have all passed. Injectable for tests:
 /// the PIN store, the Edge Function invoker, the online check,
 /// the device registration, the preferences instance, the
-/// background-service stop, and the data directory.
+/// background-service stop, the key-material clearing, and the
+/// data directory. The key-material clearer defaults to the real
+/// secure-storage wipe; tests inject a no-op because the real
+/// secure store has no implementation under widget tests (the
+/// call would never answer and pumpAndSettle would stall).
 class DataWipe {
   DataWipe({
     required PinAuth pinAuth,
@@ -290,6 +326,7 @@ class DataWipe {
     Future<DeviceRegistration> Function(String pin)? registerDevice,
     SharedPreferences? prefs,
     Future<void> Function()? stopBackgroundService,
+    Future<void> Function()? clearKeyMaterial,
     Future<Directory> Function()? dataDirectory,
   })  : _pinAuth = pinAuth,
         _invoke = invoke ?? invokeEdgeFunction,
@@ -298,6 +335,8 @@ class DataWipe {
         _prefs = prefs,
         _stopBackgroundService =
             stopBackgroundService ?? BackgroundService.stop,
+        _clearKeyMaterial =
+            clearKeyMaterial ?? (() => DeviceAuth().clearAllKeyMaterial()),
         _dataDirectory = dataDirectory ?? paradiseDataDirectory;
 
   final PinAuth _pinAuth;
@@ -306,6 +345,7 @@ class DataWipe {
   final Future<DeviceRegistration> Function(String) _registerDevice;
   final SharedPreferences? _prefs;
   final Future<void> Function() _stopBackgroundService;
+  final Future<void> Function() _clearKeyMaterial;
   final Future<Directory> Function() _dataDirectory;
 
   SharedPreferences? _cachedPrefs;
@@ -474,7 +514,9 @@ class DataWipe {
   /// stale — then confirms it with pin-register. Supabase is
   /// initialized first when it is not yet (the wipe refuses to
   /// run offline, so an initialize failure here means the server
-  /// cannot be reached at all). Never throws.
+  /// cannot be reached at all). Never throws. After a successful
+  /// registration, the key migration (F-08) is attempted
+  /// best-effort: a failed migration never fails the wipe.
   static Future<DeviceRegistration> _defaultRegisterDevice(
     String pin,
   ) async {
@@ -487,9 +529,50 @@ class DataWipe {
         }
       }
       final ok = await SupabaseService.instance.ensureDeviceRegistered();
-      return ok ? DeviceRegistration.registered : DeviceRegistration.failed;
+      if (!ok) {
+        return DeviceRegistration.failed;
+      }
+      await _tryMigrateSyncKey();
+      return DeviceRegistration.registered;
     } catch (_) {
       return DeviceRegistration.failed;
+    }
+  }
+
+  /// Migrates a legacy PIN-derived key to a random key (F-08):
+  /// stages a random pending key, rotates it server-side with a
+  /// proof keyed by the old key, and promotes it only after the
+  /// server confirms. Best-effort and silent: any failure leaves
+  /// the old key signing, so the owner is never locked out by a
+  /// failed migration. Never throws.
+  static Future<void> _tryMigrateSyncKey() async {
+    try {
+      final auth = DeviceAuth();
+      if (!await auth.needsKeyMigration) return;
+      final legacyKey = await auth.loadKeyHex();
+      if (legacyKey == null) return;
+      final pending = await auth.beginKeyMigration();
+      if (pending == null) return;
+      final bodyJson = jsonEncode({'syncKeyHex': pending});
+      final headers = await auth.rotationHeadersForOldKey(
+        legacyKey,
+        bodyJson,
+      );
+      final response =
+          await SupabaseService.instance.client.functions.invoke(
+        'pin-register',
+        body: bodyJson,
+        headers: {'Content-Type': 'application/json', ...headers},
+      );
+      final data = response.data;
+      final ok = response.status == 200 &&
+          data is Map &&
+          data['rotated'] == true;
+      if (ok) {
+        await auth.completeKeyMigration();
+      }
+    } catch (_) {
+      // The old key keeps signing; the next unlock retries.
     }
   }
 
@@ -550,7 +633,11 @@ class DataWipe {
     // "not confirmed": delete nothing locally. A 401 is the device
     // proof being rejected, so it is reported as not-registered,
     // not as a generic server failure; any other status keeps its
-    // status number so the page can state it.
+    // status number so the page can state it. A 500 WITH deleted
+    // counts in the error body is a PARTIAL wipe (F-05): the
+    // server deleted some data and returned the operation id and
+    // resume token, so the page offers a resume instead of
+    // claiming nothing was deleted.
     late final Map<String, dynamic> response;
     try {
       response = await _invoke('wipe-data', const <String, dynamic>{});
@@ -560,6 +647,10 @@ class DataWipe {
           outcome: WipeOutcome.notRegistered,
           detail: 'device-not-registered',
         );
+      }
+      final partial = _partialFromErrorBody(e.body);
+      if (partial != null) {
+        return partial.copyWithServerStatus(e.status);
       }
       return WipeResult(
         outcome: WipeOutcome.serverFailed,
@@ -580,9 +671,118 @@ class DataWipe {
       );
     }
     final serverDeleted = ServerDeletedCounts.fromJson(deletedJson);
+    if (response['wipe_state'] != 'completed') {
+      return WipeResult(
+        outcome: WipeOutcome.partial,
+        serverDeleted: serverDeleted,
+        operationId: response['operation_id'] as String?,
+        resumeToken: response['resume_token'] as String?,
+        wipeState: response['wipe_state'] as String?,
+        detail: 'wipe-data-error',
+      );
+    }
 
-    // (e) Only now delete locally. The foreground service stops
-    // first so no SMS is applied while the stores are emptied.
+    // (e) Only now delete locally.
+    await _deleteLocalData();
+
+    return WipeResult(
+      outcome: WipeOutcome.success,
+      serverDeleted: serverDeleted,
+    );
+  }
+
+  /// Builds a partial [WipeResult] from a wipe-data error body
+  /// (F-05), or null when the body carries no deleted counts at
+  /// all (a plain failure: nothing was deleted). The resume
+  /// token is never logged; it travels only in the result, to
+  /// the page's resume button.
+  WipeResult? _partialFromErrorBody(Map<String, dynamic>? body) {
+    if (body == null) return null;
+    final deletedJson = body['deleted'];
+    if (deletedJson is! Map<String, dynamic>) return null;
+    final deleted = ServerDeletedCounts.fromJson(deletedJson);
+    if (deleted.total == 0) return null;
+    return WipeResult(
+      outcome: WipeOutcome.partial,
+      serverDeleted: deleted,
+      operationId: body['operation_id'] as String?,
+      resumeToken: body['resume_token'] as String?,
+      wipeState: body['wipe_state'] as String?,
+      detail: 'wipe-data-error',
+    );
+  }
+
+  /// Resumes an interrupted wipe (F-05): the server already
+  /// deleted part of the data, so no PIN, online check or device
+  /// registration runs here — the one-time resume token is the
+  /// authentication, because the device_auth row is already gone.
+  /// On a completed response the local data is deleted, exactly
+  /// as after a fresh wipe. On another partial failure the new
+  /// counts and token are returned for the next resume.
+  Future<WipeResult> resumeWipe({
+    required String operationId,
+    required String resumeToken,
+  }) async {
+    late final Map<String, dynamic> response;
+    try {
+      response = await _invoke('wipe-data', {
+        'resume': true,
+        'operation_id': operationId,
+        'resume_token': resumeToken,
+      });
+    } on EdgeFunctionException catch (e) {
+      if (e.status == 401) {
+        return const WipeResult(
+          outcome: WipeOutcome.notRegistered,
+          detail: 'resume-token-invalid',
+        );
+      }
+      final partial = _partialFromErrorBody(e.body);
+      if (partial != null) {
+        return partial.copyWithServerStatus(e.status);
+      }
+      return WipeResult(
+        outcome: WipeOutcome.serverFailed,
+        serverStatus: e.status,
+        detail: 'wipe-data-error',
+      );
+    } catch (_) {
+      return const WipeResult(
+        outcome: WipeOutcome.serverFailed,
+        detail: 'wipe-data-error',
+      );
+    }
+    final deletedJson = response['deleted'];
+    if (deletedJson is! Map<String, dynamic>) {
+      return const WipeResult(
+        outcome: WipeOutcome.serverFailed,
+        detail: 'wipe-data-error',
+      );
+    }
+    final serverDeleted = ServerDeletedCounts.fromJson(deletedJson);
+    if (response['wipe_state'] != 'completed') {
+      return WipeResult(
+        outcome: WipeOutcome.partial,
+        serverDeleted: serverDeleted,
+        operationId: response['operation_id'] as String?,
+        resumeToken: response['resume_token'] as String?,
+        wipeState: response['wipe_state'] as String?,
+        detail: 'wipe-data-error',
+      );
+    }
+    await _deleteLocalData();
+    return WipeResult(
+      outcome: WipeOutcome.success,
+      serverDeleted: serverDeleted,
+    );
+  }
+
+  /// Deletes the local business data: stops the foreground service
+  /// first so no SMS is applied while the stores are emptied,
+  /// removes every business-data key, clears all key material
+  /// (secure + legacy) and the PIN record, and deletes the
+  /// on-disk photos. Shared by [wipeAll] and [resumeWipe].
+  Future<void> _deleteLocalData() async {
     try {
       await _stopBackgroundService();
     } catch (_) {
@@ -595,6 +795,12 @@ class DataWipe {
       } catch (_) {
         // One failed key must not stop the rest of the wipe.
       }
+    }
+    try {
+      await _clearKeyMaterial();
+    } catch (_) {
+      // The keys are already removed from SharedPreferences
+      // above; a secure-storage failure must not fail the wipe.
     }
     // The PIN record itself: the next launch is a fresh setup
     // that asks for a new PIN.
@@ -609,11 +815,6 @@ class DataWipe {
       }
     }
     await _deletePhotoFiles();
-
-    return WipeResult(
-      outcome: WipeOutcome.success,
-      serverDeleted: serverDeleted,
-    );
   }
 
   /// The on-disk property photos live in `paradise_photos` under
