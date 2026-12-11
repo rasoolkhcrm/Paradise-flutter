@@ -7,7 +7,7 @@
 # kept here. See README.md and lib/ui/paradise_format.dart.
 
 name: paradise
-description: Paradise SMS engine — Locket logic, Paradise Rial storage and UI.
+description: Paradise — Persian-first, offline-first real estate and accounting app (SMS engine, Rial storage).
 publish_to: none
 # Version: versionName+versionCode. versionName comes from the release
 # tag (v0.1.0 -> 0.1.0) and versionCode MUST increase by +1 on every
@@ -18,7 +18,7 @@ version: 1.4.0+13
 
 environment:
   sdk: ^3.4.0
-  flutter: '>=3.22.0'
+  flutter: '>=3.50.2'
 
 dependencies:
   flutter:
