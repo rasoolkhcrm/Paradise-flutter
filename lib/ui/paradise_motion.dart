@@ -404,7 +404,7 @@ class ParadiseAnimatedContainer extends StatelessWidget {
     this.borderColor,
     this.borderRadius = ParadiseRadii.card,
     this.padding = const EdgeInsets.all(ParadiseSpacing.lg),
-    this.shadows = ParadiseElevation.soft,
+    this.shadows = ParadiseElevation.none,
     this.duration = ParadiseMotion.fast,
     this.onTap,
   });

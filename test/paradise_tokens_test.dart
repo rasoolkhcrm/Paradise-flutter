@@ -124,7 +124,14 @@ void main() {
     expect(ParadiseSpacing.lg, 16);
     expect(ParadiseSpacing.xl, 24);
     expect(ParadiseSpacing.xxl, 32);
-    expect(ParadiseRadii.card, 14);
+    expect(ParadiseSpacing.pagePadding, 20);
+    expect(ParadiseSpacing.section, 24);
+    // R-329 corner scale: card 24, hero 28, bank 26; the
+    // Trigen nested-corner rule keeps inner = card - 8.
+    expect(ParadiseRadii.card, 24);
+    expect(ParadiseRadii.hero, 28);
+    expect(ParadiseRadii.bank, 26);
+    expect(ParadiseRadii.inner, 16);
     expect(ParadiseTargets.min, 48);
   });
 
@@ -138,6 +145,27 @@ void main() {
     expect(ParadiseTypography.money(p).fontSize, 20);
     expect(ParadiseTypography.moneyLarge(p).fontSize, 24);
     expect(ParadiseTypography.heading(p).fontSize, 18);
+    // R-329: money styles carry tabular figures (typography-only
+    // styling on top of paradise_format.dart, never a formatting
+    // change).
+    expect(
+      ParadiseTypography.money(p).fontFeatures,
+      contains(FontFeature.tabularFigures()),
+    );
+    expect(
+      ParadiseTypography.moneyLarge(p).fontFeatures,
+      contains(FontFeature.tabularFigures()),
+    );
+  });
+
+  test('the hero gradient is the R-329 deep-pine ramp', () {
+    expect(
+      ParadiseColors.paradiseHeroGradient.colors,
+      [ParadiseColors.heroFrom, ParadiseColors.heroMid, ParadiseColors.heroTo],
+    );
+    expect(ParadiseColors.heroFrom, const Color(0xFF14724F));
+    expect(ParadiseColors.heroMid, const Color(0xFF0E5B40));
+    expect(ParadiseColors.heroTo, const Color(0xFF06231A));
   });
 
   test('motion durations stay inside the 150-500 ms bounds', () {

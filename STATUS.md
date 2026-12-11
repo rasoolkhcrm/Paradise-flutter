@@ -3,7 +3,7 @@
 This is a live snapshot of the project. Anyone who reads it, human or AI, should quickly understand what's been done, what's happening now and what comes next. It's the most useful file when I switch from one assistant to another, so it gets updated at the end of every work session. It's written in English only.
 
 Last updated: 2026-12-12
-Updated by: Z.ai (owner phone-feedback fixes R-328 + release v1.6.0 PUBLISHED)
+Updated by: Z.ai (R-329 UI/UX redesign brief recorded; six-phase migration plan presented in chat, awaiting the owner's approval)
 
 ---
 
@@ -74,7 +74,7 @@ Owner phone-feedback round (R-328) complete on main: the false-offline verdicts 
 
 ## Next step (one clear action)
 
-The Actions queue is confirmed revived (the zombie-run cleanup was the fix) and v1.5.0 is published — the R-325 release data is recorded. Remaining watch item: the CI run on fde850b (compileSdk 37 fix); if its Android smoke build is green, the deep-update round R-327 is fully closed and main is green. Then the owner: (1) installs v1.5.0 over v1.4.0 on his phone (no uninstall) and tests connection, registration with the bootstrap code, the 85 pending outbox items, the wipe, the public-share link and fingerprint unlock; (2) confirms the keystore backup (R-322); (3) later authorizes the NEXT release, which will be the first to carry the deep-update dependency set (R-327 is not in v1.5.0).
+Executing R-329 Phase 1 (theme & design tokens) on 2026-12-12 after the owner approved the plan and answered the four questions (D-099): strings stay hardcoded, both themes kept, Dastkhat kept, phases one by one, prototype flaws fixed too, final screenshot QA pass at the end.
 
 ## Known problems and risks
 
@@ -134,6 +134,8 @@ Decided already (no longer waiting): R-212(b) RTL swipe (D-053), R-085 manual co
 Flutter SDK 3.50.2 is installed on this VM at ~/flutter (run it with `TAR_OPTIONS="--no-same-owner"` set, because the shell runs as root). `flutter analyze --no-fatal-infos` (0 errors, 0 warnings, 114 info), `flutter test` (821/821 passed), then `flutter run -d windows` or `flutter run -d android` (Android needs the Android SDK, not installed here). Pure Dart logic tests: `dart test test/` with the Dart SDK at ~/dart-sdk-full. Note: /tmp is a 512 MB tmpfs and each flutter test run leaves ~70 MB flutter_tools.* dirs there — a full /tmp makes the test compiler fail with "No space left on device" and the run hangs; set TMPDIR to a directory on the home disk (e.g. ~/.tmp) for test runs and delete stale /tmp/flutter_tools.* first.
 
 ## Session log
+
+- 2026-12-12 Z.ai: Start-of-session checklist read (README, AGENTS, REQUIREMENTS, STATUS, DECISIONS tail, ROADMAP, docs/PERSIAN_RTL.md); repo re-cloned at main 9b34df4 (v1.6.0 + 1). The owner's UI/UX redesign brief (flutter_reference tokens + the full web-prototype source as the visual/structural reference, six-phase migration, analyze+test after every phase) was recorded as R-329 in REQUIREMENTS.md with its constraints (business-logic dirs off-limits, paradise_format.dart untouched, no google_fonts / no new deps, responsive Android+Windows, bank accounts stay off Home) and two open questions added (Persian strings vs D-051; dark theme). The plan was presented in chat; NO code changed yet, per the owner's order. Only docs changed: REQUIREMENTS.md (R-329 row + change log + open questions), STATUS.md, ROADMAP.md (Phase 8 pending approval).
 
 - 2026-12-11 PØKI: Parity re-audit V3, PUSHED to main (R-282, R-283, D-065) — pipeline step 4 for v1.4.0, no release tagged. All 148 carried-over old requirements re-verified against the real code (two symbol sweeps, 96 + 39 checks): 139 Done / 6 In progress / 2 Planned / 0 Verified / 1 Superseded (V2 post-decision: 138 / 7 / 2 / 0 / 1 — the one move is old R-212, reminders card (d) now verified, to Done). Notification count verified exact: the "۷ تراکنش جدید" is the post-install pending set on every path (refresher, dashboard, assets, bank accounts, background engine, Bank SMS review, Settings), with the install-moment fallback covering the v1.1.0 upgrade. One code fix: R-283 — Assets "new" marks now read the resolved pending set (was the raw id list) + 1 regression test. Docs fixed: R-253 Superseded → Done (only the peek clause was superseded), DESIGN_SYSTEM.md stale People row, STATUS.md stale v1.0.0 line / v1.1.0 BLOCKED row / decided waiting items, ROADMAP.md v1.3.x releases, R-265 note. New live finding: the v1.3.0+11 workflow run FAILED and no v1.3.0 release was ever published (the tag form breaks the version gate) — v1.4.0 must use the plain tag v1.4.0 with pubspec 1.4.0+13. Live Supabase verified 2026-12-11 (11 tables, RLS on all, 0 policies, all 0 rows, 8 Edge Functions at the expected versions, people gone). Secret scan clean. `flutter analyze --no-fatal-infos` 0 errors and 0 warnings (112 info), `flutter test` 715/715 passed.
 

@@ -15,11 +15,12 @@ import 'package:paradise/ui/paradise_theme.dart';
 // adds the scales the theme did not have yet: elevation/shadows,
 // borders, icon sizes and motion.
 
-/// Elevation and shadow scale. Cards keep their hairline border
-/// (R-207) and gain a soft, emerald-tinted shadow so they stop
-/// looking flat/washed-out on the warm-stone background. Shadows
-/// are subtle by design: the border still does the separating,
-/// the shadow only lifts the card off the canvas.
+/// Elevation and shadow scale. R-329: the standard card is FLAT —
+/// surface on canvas + the hairline border is the separation, and
+/// [ParadiseCard] defaults to [none]. [soft] stays for raised
+/// elements (the segmented pill, the bottom nav), [strong] for
+/// dialogs and bottom sheets, and [hero] is the ONE lift the hero
+/// and bank gradient cards keep.
 class ParadiseElevation {
   const ParadiseElevation._();
 

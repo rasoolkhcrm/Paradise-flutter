@@ -8,22 +8,23 @@ import 'package:paradise/ui/paradise_tokens.dart';
 
 // Paradise card shells. Every card in the app is one of these:
 // [ParadiseCard] (standard), [ParadiseGradientCard] (hero and
-// bank cards), [ParadiseHeroCard] (the brand gradient). Cards
-// keep the hairline border (R-207) and gain the soft
-// emerald-tinted shadow from [ParadiseElevation] so they stop
-// looking flat on the warm-stone background.
+// bank cards), [ParadiseHeroCard] (the brand gradient).
+//
+// R-329: the standard card is FLAT — cream surface on the paper
+// canvas, the 1 px hairline does the separating, no shadow (end
+// of card-soup). Only the hero and bank cards keep a lift.
 
-/// A Paradise card: warm surface, hairline border, 14 px radius,
-/// soft emerald-tinted shadow, optional tap with press-scale
-/// feedback. The shadow is subtle by design — the border still
-/// does the separating.
+/// A Paradise card: cream surface, hairline border, 24 px radius
+/// (R-329), NO shadow by default. Tap feedback is a press-scale.
+/// Raised elements (the segmented pill, pressed sheets) may pass
+/// a stronger [elevation].
 class ParadiseCard extends StatelessWidget {
   const ParadiseCard({
     super.key,
     required this.child,
     this.padding = const EdgeInsets.all(ParadiseSpacing.lg),
     this.onTap,
-    this.elevation = ParadiseElevation.soft,
+    this.elevation = ParadiseElevation.none,
   });
 
   final Widget child;
@@ -67,38 +68,55 @@ class ParadiseCard extends StatelessWidget {
   }
 }
 
-/// A gradient card shell: full-card gradient, white text context,
-/// 14 px radius, hero shadow. Used by the dashboard hero
+/// A gradient card shell: full-card gradient, white text
+/// context, hero shadow. Used by the dashboard hero
 /// ([ParadiseHeroCard]) and by bank cards ([ParadiseBankCard]).
-/// The gradient is diagonal top-start to bottom-end so it reads
-/// the same in RTL and LTR.
+/// The gradient is physical top-right to bottom-left so the
+/// lighter stop sits at the reading start in RTL.
 class ParadiseGradientCard extends StatelessWidget {
   const ParadiseGradientCard({
     super.key,
     required this.child,
-    required this.colors,
+    this.colors,
+    this.gradient,
+    this.radius = ParadiseRadii.card,
     this.padding = const EdgeInsets.all(ParadiseSpacing.lg),
     this.onTap,
   });
 
   final Widget child;
-  final (Color, Color) colors;
+
+  /// Two-stop gradient (start/end). Optional when [gradient] is
+  /// given; exactly one of the two must be provided.
+  final (Color, Color)? colors;
+
+  /// A full gradient that overrides [colors] (R-329: the hero's
+  /// pine-600 -> pine-700 -> pine-950 ramp).
+  final LinearGradient? gradient;
+
+  /// Corner radius of the card (R-329: hero 28, bank 26).
+  final double radius;
+
   final EdgeInsetsGeometry padding;
   final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
+    final borderRadius = BorderRadius.all(Radius.circular(radius));
+    final twoStop = colors;
     final card = Container(
       padding: padding,
       decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: [colors.$1, colors.$2],
-          begin: Alignment.topRight,
-          end: Alignment.bottomLeft,
-        ),
-        borderRadius: const BorderRadius.all(
-          Radius.circular(ParadiseRadii.card),
-        ),
+        gradient: gradient ??
+            LinearGradient(
+              colors: [
+                twoStop?.$1 ?? ParadiseColors.heroFrom,
+                twoStop?.$2 ?? ParadiseColors.heroTo,
+              ],
+              begin: Alignment.topRight,
+              end: Alignment.bottomLeft,
+            ),
+        borderRadius: borderRadius,
         boxShadow: ParadiseElevation.hero,
       ),
       child: DefaultTextStyle(
@@ -120,9 +138,7 @@ class ParadiseGradientCard extends StatelessWidget {
         color: Colors.transparent,
         child: InkWell(
           onTap: onTap,
-          borderRadius: const BorderRadius.all(
-            Radius.circular(ParadiseRadii.card),
-          ),
+          borderRadius: borderRadius,
           child: card,
         ),
       ),
@@ -130,9 +146,10 @@ class ParadiseGradientCard extends StatelessWidget {
   }
 }
 
-/// The brand hero card: the fixed hero gradient
-/// ([ParadiseColors.heroFrom] to [ParadiseColors.heroTo]) with
-/// white text. One hero per screen at most.
+/// The brand hero card: the fixed hero gradient (R-329:
+/// pine-600 -> pine-700 -> pine-950, [ParadiseColors.heroFrom]
+/// through [heroMid] to [heroTo]) with white text and the 28 px
+/// hero radius. One hero per screen at most.
 class ParadiseHeroCard extends StatelessWidget {
   const ParadiseHeroCard({
     super.key,
@@ -148,7 +165,8 @@ class ParadiseHeroCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ParadiseGradientCard(
-      colors: (ParadiseColors.heroFrom, ParadiseColors.heroTo),
+      gradient: ParadiseColors.paradiseHeroGradient,
+      radius: ParadiseRadii.hero,
       padding: padding,
       onTap: onTap,
       child: child,
@@ -220,6 +238,7 @@ class _ParadiseBankCardState extends State<ParadiseBankCard> {
     final gradient = bankCardGradient(account.bankName);
     return ParadiseGradientCard(
       colors: gradient,
+      radius: ParadiseRadii.bank,
       onTap: widget.onTap,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

@@ -60,7 +60,7 @@ void main() {
       expect(paradiseDarkPalette.text, const Color(0xFFE4EAE0));
       expect(paradiseDarkPalette.primary, const Color(0xFF79D2AC));
       expect(paradiseDarkPalette.surface, const Color(0xFF141A15));
-      expect(paradiseLightPalette.background, const Color(0xFFF3F1EA));
+      expect(paradiseLightPalette.background, const Color(0xFFF4F2EC));
     });
 
     test('bank card gradients cover the main banks', () {
