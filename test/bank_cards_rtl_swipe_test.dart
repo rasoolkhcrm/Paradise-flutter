@@ -36,7 +36,8 @@ class _FakeSmsService extends SmsService {
   Future<List<SmsRecord>> readInbox({
     int limit = 500,
     int? beforeDateMillis,
-  }) async => const [];
+  }) async =>
+      const [];
 
   @override
   void startListening({required void Function(SmsRecord) onMessage}) {}
@@ -88,23 +89,22 @@ void main() {
       SharedPreferences.setMockInitialValues(<String, Object>{});
     });
 
-    testWidgets('page order is RTL: next card sits left of the first',
+    testWidgets('page 1 shows only the first card, no neighbour peek',
         (tester) async {
       await _seedThreeAccounts();
       await _pumpPage(tester);
 
-      // First card on the right, second card peeking on its left.
+      // M-5/P-1 (screenshot review V2): viewportFraction is 1.0,
+      // so the next card is not even built while page 1 shows —
+      // no peek strip, no cut-off neighbour text. The dots agree:
+      // page 1 of 3, in Persian digits.
       expect(find.text('Tejarat'), findsOneWidget);
-      expect(find.text('Melli'), findsOneWidget);
-      final firstX = tester.getCenter(find.text('Tejarat')).dx;
-      final nextX = tester.getCenter(find.text('Melli')).dx;
-      expect(nextX, lessThan(firstX));
-      // Dots label agrees: page 1 of 3, in Persian digits.
+      expect(find.text('Melli'), findsNothing);
+      expect(find.text('Blu'), findsNothing);
       expect(find.text('۱ / ۳'), findsOneWidget);
     });
 
-    testWidgets('dragging right advances to the next card',
-        (tester) async {
+    testWidgets('dragging right advances to the next card', (tester) async {
       await _seedThreeAccounts();
       await _pumpPage(tester);
 
