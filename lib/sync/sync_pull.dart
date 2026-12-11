@@ -128,8 +128,7 @@ Deal dealFromServerRow(Map<String, dynamic> row) {
     propertyCode: row['property_code'] as String? ?? '',
     kind: row['kind'] as String? ?? 'sell',
     finalPriceRial: (row['final_price_rial'] as num?)?.toInt() ?? 0,
-    totalCommissionRial:
-        (row['total_commission_rial'] as num?)?.toInt() ?? 0,
+    totalCommissionRial: (row['total_commission_rial'] as num?)?.toInt() ?? 0,
     buyerName: row['buyer_name'] as String? ?? '',
     sellerName: row['seller_name'] as String? ?? '',
     notes: row['notes'] as String? ?? '',
@@ -177,8 +176,7 @@ PersonalAsset personalAssetFromServerRow(Map<String, dynamic> row) {
     description: row['description'] as String? ?? '',
     lastQuantityChangeReason:
         row['last_quantity_change_reason'] as String? ?? '',
-    estimatedSalePriceRial:
-        (row['estimated_sale_price_rial'] as num?)?.toInt(),
+    estimatedSalePriceRial: (row['estimated_sale_price_rial'] as num?)?.toInt(),
     createdAtMillis: _millis(row['created_at'] as String?),
     updatedAtMillis: _millis(row['updated_at'] as String?),
   );
@@ -341,9 +339,7 @@ class SyncPullService {
     List<Map<String, dynamic>> rowsOf(String key) {
       final value = snapshot[key];
       if (value is! List) return const [];
-      return value
-          .whereType<Map<String, dynamic>>()
-          .toList();
+      return value.whereType<Map<String, dynamic>>().toList();
     }
 
     final phase5 = phase5Store;
@@ -357,7 +353,8 @@ class SyncPullService {
             skipped++;
             continue;
           }
-          final index = properties.indexWhere((p) => _sameRecord(p.id, server.id));
+          final index =
+              properties.indexWhere((p) => _sameRecord(p.id, server.id));
           if (index < 0) {
             properties.add(server);
             inserted++;
@@ -389,8 +386,7 @@ class SyncPullService {
           if (index < 0) {
             deals.add(server);
             inserted++;
-          } else if (server.updatedAtMillis >=
-              deals[index].updatedAtMillis) {
+          } else if (server.updatedAtMillis >= deals[index].updatedAtMillis) {
             deals[index] = server;
             updated++;
           } else {
@@ -410,7 +406,8 @@ class SyncPullService {
             skipped++;
             continue;
           }
-          final index = obligations.indexWhere((o) => _sameRecord(o.id, server.id));
+          final index =
+              obligations.indexWhere((o) => _sameRecord(o.id, server.id));
           if (index < 0) {
             obligations.add(server);
             inserted++;
@@ -439,8 +436,7 @@ class SyncPullService {
           if (index < 0) {
             assets.add(server);
             inserted++;
-          } else if (server.updatedAtMillis >=
-              assets[index].updatedAtMillis) {
+          } else if (server.updatedAtMillis >= assets[index].updatedAtMillis) {
             assets[index] = server;
             updated++;
           } else {
@@ -540,58 +536,63 @@ class SyncPullService {
     final targetUuid = syncUuidForLocalId(target);
     bool matches(String id) => id == target || id == targetUuid;
     switch (record.kind) {
-      case 'property': {
-        final list = await phase5.loadProperties();
-        final index = list.indexWhere((p) => matches(p.id));
-        if (index < 0) return false;
-        if (list[index].updatedAtMillis > record.deletedAtMillis) {
-          return false;
+      case 'property':
+        {
+          final list = await phase5.loadProperties();
+          final index = list.indexWhere((p) => matches(p.id));
+          if (index < 0) return false;
+          if (list[index].updatedAtMillis > record.deletedAtMillis) {
+            return false;
+          }
+          list.removeAt(index);
+          await phase5.saveProperties(list);
+          return true;
         }
-        list.removeAt(index);
-        await phase5.saveProperties(list);
-        return true;
-      }
-      case 'deal': {
-        final list = await phase5.loadDeals();
-        final index = list.indexWhere((d) => matches(d.id));
-        if (index < 0) return false;
-        if (list[index].updatedAtMillis > record.deletedAtMillis) {
-          return false;
+      case 'deal':
+        {
+          final list = await phase5.loadDeals();
+          final index = list.indexWhere((d) => matches(d.id));
+          if (index < 0) return false;
+          if (list[index].updatedAtMillis > record.deletedAtMillis) {
+            return false;
+          }
+          list.removeAt(index);
+          await phase5.saveDeals(list);
+          return true;
         }
-        list.removeAt(index);
-        await phase5.saveDeals(list);
-        return true;
-      }
-      case 'obligation': {
-        final list = await phase5.loadObligations();
-        final index = list.indexWhere((o) => matches(o.id));
-        if (index < 0) return false;
-        if (list[index].updatedAtMillis > record.deletedAtMillis) {
-          return false;
+      case 'obligation':
+        {
+          final list = await phase5.loadObligations();
+          final index = list.indexWhere((o) => matches(o.id));
+          if (index < 0) return false;
+          if (list[index].updatedAtMillis > record.deletedAtMillis) {
+            return false;
+          }
+          list.removeAt(index);
+          await phase5.saveObligations(list);
+          return true;
         }
-        list.removeAt(index);
-        await phase5.saveObligations(list);
-        return true;
-      }
-      case 'asset': {
-        final list = await phase5.loadAssets();
-        final index = list.indexWhere((a) => matches(a.id));
-        if (index < 0) return false;
-        if (list[index].updatedAtMillis > record.deletedAtMillis) {
-          return false;
+      case 'asset':
+        {
+          final list = await phase5.loadAssets();
+          final index = list.indexWhere((a) => matches(a.id));
+          if (index < 0) return false;
+          if (list[index].updatedAtMillis > record.deletedAtMillis) {
+            return false;
+          }
+          list.removeAt(index);
+          await phase5.saveAssets(list);
+          return true;
         }
-        list.removeAt(index);
-        await phase5.saveAssets(list);
-        return true;
-      }
-      case 'journal': {
-        final list = await phase5.loadJournal();
-        final index = list.indexWhere((e) => matches(e.id));
-        if (index < 0) return false;
-        list.removeAt(index);
-        await phase5.saveJournal(list);
-        return true;
-      }
+      case 'journal':
+        {
+          final list = await phase5.loadJournal();
+          final index = list.indexWhere((e) => matches(e.id));
+          if (index < 0) return false;
+          list.removeAt(index);
+          await phase5.saveJournal(list);
+          return true;
+        }
     }
     return false;
   }
@@ -649,8 +650,7 @@ class SyncPullService {
               balanceRial: balance,
               holderName: row['holder_name'] as String? ?? '',
               id: serverId,
-              createdAtMillis:
-                  DateTime.now().millisecondsSinceEpoch,
+              createdAtMillis: DateTime.now().millisecondsSinceEpoch,
             ),
           );
           inserted++;
