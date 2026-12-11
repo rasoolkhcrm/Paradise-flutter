@@ -8,6 +8,16 @@
 // reads at a glance, the pill slides to its new place, and the
 // control looks like one component instead of three loose words.
 //
+// R-328, the deformed-capsule bug: the pill's left offset was
+// computed against the OUTER track width, but the pill renders
+// inside the track's padding, so in RTL the first tab's pill sat
+// a whole padding past the inner area — flush against (and into)
+// the outer border, clipping its rounded end, while the last tab
+// got a double inset. The offset is now computed against the
+// INNER width, so every tab's pill floats with the same padding
+// between it and the track border, the way a capsule control
+// should look.
+//
 // Rules the component enforces:
 // - RTL-correct: the first tab sits on the right in RTL and on
 //   the left in LTR; the pill slides in the reading direction.
@@ -62,29 +72,41 @@ class ParadiseSegmentedTabs extends StatelessWidget {
     final palette = context.paradisePalette;
     final animated = paradiseAnimationsEnabled(context);
     final isRtl = Directionality.of(context) == TextDirection.rtl;
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        const trackPadding = ParadiseSpacing.xs;
-        final trackWidth = constraints.maxWidth;
-        final segmentWidth = (trackWidth - trackPadding * 2) / tabs.length;
-        // In RTL the first segment sits at the right edge; in LTR
-        // at the left edge. The pill's left offset follows the
-        // reading direction, so it slides the right way.
-        final pillLeft = isRtl
-            ? trackWidth - trackPadding - (selectedIndex + 1) * segmentWidth
-            : trackPadding + selectedIndex * segmentWidth;
-        return Container(
-          decoration: BoxDecoration(
-            color: palette.surface2,
-            borderRadius: const BorderRadius.all(
-              Radius.circular(ParadiseRadii.full),
-            ),
-            border: Border.fromBorderSide(
-              BorderSide(color: palette.border),
-            ),
-          ),
-          padding: const EdgeInsets.all(trackPadding),
-          child: SizedBox(
+    const trackPadding = ParadiseSpacing.xs;
+    return Container(
+      decoration: BoxDecoration(
+        color: palette.surface2,
+        borderRadius: const BorderRadius.all(
+          Radius.circular(ParadiseRadii.full),
+        ),
+        border: Border.fromBorderSide(
+          BorderSide(color: palette.border),
+        ),
+      ),
+      padding: const EdgeInsets.all(trackPadding),
+      // The LayoutBuilder sits INSIDE the track's padding and
+      // border, so constraints.maxWidth IS the inner width the
+      // pill's coordinate space really is (R-328). The old build
+      // measured the OUTER width and computed the pill's left
+      // offset from it, while the pill renders inside the padding
+      // AND the 1 px track border — so in RTL the first tab's pill
+      // sat past the inner area, flush against (and clipping into)
+      // the outer border, the last tab got a double inset, and the
+      // pill was a hair wider than each segment. Measuring here,
+      // after the padding and border are already subtracted, makes
+      // the pill exactly as wide as one segment and flush with the
+      // inner edge on its side, whatever the border width.
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final innerWidth = constraints.maxWidth;
+          final segmentWidth = innerWidth / tabs.length;
+          // In RTL the first segment sits at the right edge; in LTR
+          // at the left edge. The pill's left offset follows the
+          // reading direction, so it slides the right way.
+          final pillLeft = isRtl
+              ? innerWidth - (selectedIndex + 1) * segmentWidth
+              : selectedIndex * segmentWidth;
+          return SizedBox(
             height: ParadiseTargets.min,
             child: Stack(
               children: [
@@ -123,9 +145,9 @@ class ParadiseSegmentedTabs extends StatelessWidget {
                 ),
               ],
             ),
-          ),
-        );
-      },
+          );
+        },
+      ),
     );
   }
 }
