@@ -50,8 +50,7 @@ class _MapPickerPageState extends State<MapPickerPage> {
   @override
   void initState() {
     super.initState();
-    if (widget.initialLatitude != null &&
-        widget.initialLongitude != null) {
+    if (widget.initialLatitude != null && widget.initialLongitude != null) {
       _picked = LatLng(widget.initialLatitude!, widget.initialLongitude!);
     }
     _refreshOnline();
@@ -78,7 +77,12 @@ class _MapPickerPageState extends State<MapPickerPage> {
             child: ParadiseBanner(
               message: _picked == null
                   ? 'روی نقشه بزنید تا موقعیت ملک مشخص شود. برای نمایش نقشه اینترنت لازم است؛ اگر آفلاین هستید، لطفاً آنلاین شوید و دوباره تلاش کنید.'
-                  : 'موقعیت انتخاب‌شده: ${toFaDigits(_picked!.latitude.toStringAsFixed(5))} ، ${toFaDigits(_picked!.longitude.toStringAsFixed(5))}',
+                  // P-7: no space before "،" — with a space the
+                  // line broke after a dangling comma ("۳۸.۱۵۰۰ ،"
+                  // / "۴۸.۰۷۰۰۰"). Glued to the first number, the
+                  // comma can only break after itself, with the
+                  // second number.
+                  : 'موقعیت انتخاب‌شده: ${toFaDigits(_picked!.latitude.toStringAsFixed(5))}، ${toFaDigits(_picked!.longitude.toStringAsFixed(5))}',
               isWarning: false,
             ),
           ),
@@ -112,43 +116,50 @@ class _MapPickerPageState extends State<MapPickerPage> {
                 // capture). If the check then says offline, this
                 // branch is replaced by the ask-online state above.
                 : FlutterMap(
-                        options: MapOptions(
-                          initialCenter: center,
-                          initialZoom: 14,
-                          onTap: (_, latLng) {
-                            setState(() => _picked = latLng);
-                          },
-                        ),
-                        children: [
-                          TileLayer(
-                            urlTemplate:
-                                'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                            userAgentPackageName: 'com.paradise.paradise',
-                          ),
-                          if (_picked != null)
-                            MarkerLayer(
-                              markers: [
-                                Marker(
-                                  point: _picked!,
-                                  width: ParadiseTargets.min,
-                                  height: ParadiseTargets.min,
-                                  child: Icon(
-                                    Icons.location_on,
-                                    color: palette.danger,
-                                    size: ParadiseIconSizes.xl,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          const RichAttributionWidget(
-                            attributions: [
-                              TextSourceAttribution(
-                                'OpenStreetMap contributors',
+                    options: MapOptions(
+                      initialCenter: center,
+                      initialZoom: 14,
+                      // P-7: the map background follows the
+                      // theme — the default is a light
+                      // yellow-grey, so in dark mode the whole
+                      // map area stayed light and the pale pin
+                      // vanished on it. On the dark surface the
+                      // pin reads again.
+                      backgroundColor: palette.surface,
+                      onTap: (_, latLng) {
+                        setState(() => _picked = latLng);
+                      },
+                    ),
+                    children: [
+                      TileLayer(
+                        urlTemplate:
+                            'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                        userAgentPackageName: 'com.paradise.paradise',
+                      ),
+                      if (_picked != null)
+                        MarkerLayer(
+                          markers: [
+                            Marker(
+                              point: _picked!,
+                              width: ParadiseTargets.min,
+                              height: ParadiseTargets.min,
+                              child: Icon(
+                                Icons.location_on,
+                                color: palette.danger,
+                                size: ParadiseIconSizes.xl,
                               ),
-                            ],
+                            ),
+                          ],
+                        ),
+                      const RichAttributionWidget(
+                        attributions: [
+                          TextSourceAttribution(
+                            'OpenStreetMap contributors',
                           ),
                         ],
                       ),
+                    ],
+                  ),
           ),
           SafeArea(
             child: Padding(
