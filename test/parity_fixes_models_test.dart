@@ -236,8 +236,7 @@ void main() {
   group('R-178 due-range filter', () {
     // 2026-12-10 15:30 local: Jalali 1405-09-19.
     final now = DateTime(2026, 12, 10, 15, 30).millisecondsSinceEpoch;
-    final todayStart =
-        DateTime(2026, 12, 10).millisecondsSinceEpoch;
+    final todayStart = DateTime(2026, 12, 10).millisecondsSinceEpoch;
     const day = 24 * 60 * 60 * 1000;
 
     test('today covers only today', () {
@@ -279,8 +278,7 @@ void main() {
         _obligation(id: 'past', dueDateMillis: todayStart - day),
       ];
       expect(
-        filterObligationsByDueRange(obligations, 'today', now)
-            .map((o) => o.id),
+        filterObligationsByDueRange(obligations, 'today', now).map((o) => o.id),
         ['today'],
       );
       expect(
