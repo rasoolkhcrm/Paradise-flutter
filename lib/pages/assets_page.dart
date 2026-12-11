@@ -89,13 +89,15 @@ class _AssetsPageState extends State<AssetsPage> {
   int _tabIndex = 0;
 
   /// Bank card carousel (R-253): the index of the card showing,
-  /// and the pager controller. viewportFraction < 1 shows a peek
-  /// of the next card, so it is obvious you can swipe. In RTL
-  /// the first card sits on the right and swiping moves
-  /// right-to-left (R-212b).
+  /// and the pager controller. M-5/P-1 (screenshot review V2):
+  /// viewportFraction is 1.0 — one full card, no peek of the next
+  /// (the 0.92 peek cut the next card's white text mid-glyph on
+  /// Windows and read as a stray smudge on phones; the dots +
+  /// counter remain the swipe affordance). In RTL the first card
+  /// sits on the right and swiping moves right-to-left (R-212b).
   int _bankPageIndex = 0;
   late final PageController _bankPageController = PageController(
-    viewportFraction: 0.92,
+    viewportFraction: 1.0,
   );
 
   /// One scroll controller per tab: switching tabs keeps each
@@ -223,10 +225,10 @@ class _AssetsPageState extends State<AssetsPage> {
   void _openHistory(BankAccount account) {
     Navigator.of(context)
         .push(
-      paradisePageRoute(
-        (_) => AccountHistoryPage(account: account, locale: 'fa'),
-      ),
-    )
+          paradisePageRoute(
+            (_) => AccountHistoryPage(account: account, locale: 'fa'),
+          ),
+        )
         .then((_) => _loadBankData());
   }
 
@@ -685,9 +687,9 @@ class _AssetsPageState extends State<AssetsPage> {
   }
 
   /// Bank accounts tab (R-252, R-253): the accounts are a
-  /// horizontal swipeable carousel (PageView) — one card at a
-  /// time with a peek of the next — never a vertical stack. The
-  /// transactions below belong to the card that is showing:
+  /// horizontal swipeable carousel (PageView) — one full card at
+  /// a time, no neighbour peek (M-5/P-1) — never a vertical stack.
+  /// The transactions below belong to the card that is showing:
   /// swiping to another card switches the list to that account's
   /// transactions (newest first, new ones marked "جدید").
   Widget _buildBankTab(ParadisePalette palette) {
@@ -716,35 +718,42 @@ class _AssetsPageState extends State<AssetsPage> {
     }
     final index = _bankPageIndex.clamp(0, _bankAccounts.length - 1);
     final account = _bankAccounts[index];
-    final accountTransactions = _transactions
-        .where((d) => d.accountId == account.id)
-        .toList();
+    final accountTransactions =
+        _transactions.where((d) => d.accountId == account.id).toList();
     return Column(
       children: [
         const SizedBox(height: ParadiseSpacing.sm),
         // The carousel: fixed height (the card content measures
         // ~210 dp; the slack keeps the gradient from clipping
-        // when the holder name wraps).
-        SizedBox(
-          height: 240,
-          child: PageView.builder(
-            controller: _bankPageController,
-            itemCount: _bankAccounts.length,
-            onPageChanged: (i) => setState(() => _bankPageIndex = i),
-            itemBuilder: (context, i) {
-              final cardAccount = _bankAccounts[i];
-              return Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: ParadiseSpacing.xs,
-                ),
-                child: ParadiseBankCard(
-                  account: cardAccount,
-                  locale: 'fa',
-                  onTap: () => _openHistory(cardAccount),
-                  onRefresh: _loadBankData,
-                ),
-              );
-            },
+        // when the holder name wraps). M-5: on a wide screen the
+        // pager is capped at 560 dp and centred — like the Bank
+        // Accounts page — so the card never stretches across the
+        // whole window.
+        Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 560),
+            child: SizedBox(
+              height: 240,
+              child: PageView.builder(
+                controller: _bankPageController,
+                itemCount: _bankAccounts.length,
+                onPageChanged: (i) => setState(() => _bankPageIndex = i),
+                itemBuilder: (context, i) {
+                  final cardAccount = _bankAccounts[i];
+                  return Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: ParadiseSpacing.xs,
+                    ),
+                    child: ParadiseBankCard(
+                      account: cardAccount,
+                      locale: 'fa',
+                      onTap: () => _openHistory(cardAccount),
+                      onRefresh: _loadBankData,
+                    ),
+                  );
+                },
+              ),
+            ),
           ),
         ),
         const SizedBox(height: ParadiseSpacing.sm),
@@ -948,8 +957,7 @@ class _AssetsPageState extends State<AssetsPage> {
           ParadiseEmptyState(
             icon: Icons.account_balance_wallet_outlined,
             title: 'هنوز دارایی ثبت نشده است',
-            message:
-                'طلا، سکه، دلار، نقد و سایر دارایی‌ها را اینجا ثبت کنید.',
+            message: 'طلا، سکه، دلار، نقد و سایر دارایی‌ها را اینجا ثبت کنید.',
             actionLabel: 'دارایی جدید',
             onAction: () => _editAsset(),
           )
@@ -967,12 +975,10 @@ class _AssetsPageState extends State<AssetsPage> {
                       // The shared tile motif: the asset's kind
                       // opens the row (Trigen visual structure).
                       ParadiseIconTile(
-                        icon:
-                            _kindIcons[_assets[i].kind]?.$1 ??
-                                Icons.inventory_2_outlined,
-                        tone:
-                            _kindIcons[_assets[i].kind]?.$2 ??
-                                ParadiseTileTone.neutral,
+                        icon: _kindIcons[_assets[i].kind]?.$1 ??
+                            Icons.inventory_2_outlined,
+                        tone: _kindIcons[_assets[i].kind]?.$2 ??
+                            ParadiseTileTone.neutral,
                       ),
                       const SizedBox(width: ParadiseSpacing.md),
                       Expanded(
