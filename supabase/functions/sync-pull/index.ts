@@ -80,7 +80,9 @@ Deno.serve(async (req: Request) => {
 
   const auth = req.headers.get("Authorization");
   if (auth === null || !auth.startsWith("Bearer ") || auth.length < 10) {
-    return jsonResponse(401, { errors: ["missing Authorization Bearer token"] });
+    return jsonResponse(401, {
+      errors: ["missing Authorization Bearer token"],
+    });
   }
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL");
@@ -122,9 +124,7 @@ Deno.serve(async (req: Request) => {
   const snapshot: JsonObject = {};
   for (const table of TABLES) {
     const cursor = isRecord(cursors[table]) ? cursors[table] : null;
-    const cursorValue = typeof cursor?.value === "string"
-      ? cursor.value
-      : null;
+    const cursorValue = typeof cursor?.value === "string" ? cursor.value : null;
     const cursorId = typeof cursor?.id === "string" ? cursor.id : null;
     const { data, error } = await supabase.rpc("sync_pull_page", {
       p_table: table,
