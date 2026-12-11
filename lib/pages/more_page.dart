@@ -101,7 +101,7 @@ class _MorePageState extends State<MorePage> {
       (
         Icons.settings_outlined,
         'تنظیمات',
-        'تغییر رمز (PIN) و سایر تنظیمات',
+        'تغییر رمز عبور و سایر تنظیمات',
         () => SettingsPage(store: store),
       ),
     ];
@@ -273,8 +273,10 @@ class _TrashPageState extends State<TrashPage> {
   String _titleOf(TrashRecord record) {
     final data = record.data;
     final name = data['title'] ?? data['name'] ?? data['propertyCode'] ?? '';
-    return '${_trashKindLabels[record.kind] ?? record.kind} ${name is String ? name : ''}'
-        .trim();
+    // M-4: the fallback is a file code, which is stored in Latin
+    // digits — display it Persian like every other file code.
+    final shown = name is String ? toFaDigits(name) : '';
+    return '${_trashKindLabels[record.kind] ?? record.kind} $shown'.trim();
   }
 
   @override
