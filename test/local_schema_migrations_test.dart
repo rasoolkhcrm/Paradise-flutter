@@ -18,7 +18,8 @@ void main() {
   });
 
   group('migrateLocalData', () {
-    test('unversioned data gains the current version and keeps every value', () {
+    test('unversioned data gains the current version and keeps every value',
+        () {
       final migrated = migrateLocalData({
         'balance_rial': 20221016250,
         'bank_name': 'Mellat',
@@ -39,7 +40,8 @@ void main() {
 
     test('data from a newer app version is refused, never guessed at', () {
       expect(
-        () => migrateLocalData({'schemaVersion': currentLocalSchemaVersion + 1}),
+        () =>
+            migrateLocalData({'schemaVersion': currentLocalSchemaVersion + 1}),
         throwsStateError,
       );
     });
