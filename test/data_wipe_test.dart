@@ -33,6 +33,8 @@ import 'package:paradise/sync/sync_outbox.dart';
 import 'package:paradise/ui/paradise_theme.dart';
 import 'package:paradise/ui/widgets/paradise_button.dart';
 
+import 'isolate_test_helpers.dart';
+
 /// In-memory [PinStore] so the tests never touch the device.
 class MemoryPinStore implements PinStore {
   String? record;
@@ -572,7 +574,7 @@ void main() {
     testWidgets('the three steps appear in order and end in success',
         (tester) async {
       final pinStore = MemoryPinStore();
-      final auth = await _setPin(pinStore);
+      final auth = await runIsolateWork(tester, () => _setPin(pinStore));
       final built = await _buildWipe(pinAuth: auth);
 
       await tester.pumpWidget(
@@ -623,9 +625,17 @@ void main() {
       await tester.pumpAndSettle();
 
       // Step 3: PIN entry, auto-submitting on the last digit.
+      // verify runs on a worker isolate (P-09): the wipe
+      // deletes the record only after it lands, so the record
+      // going away is the signal to wait for.
       expect(find.text('رمز خود را وارد کنید'), findsOneWidget);
-      await tester.enterText(find.byType(TextField), _pin);
-      await tester.pumpAndSettle();
+      await runIsolateInteraction(
+        tester,
+        () async {
+          await tester.enterText(find.byType(TextField), _pin);
+        },
+        () => pinStore.record == null,
+      );
 
       // Success screen with the close-app button.
       expect(find.text('همهٔ اطلاعات پاک شد'), findsOneWidget);
@@ -638,7 +648,7 @@ void main() {
     testWidgets('a wrong PIN shows the honest reason and deletes nothing',
         (tester) async {
       final pinStore = MemoryPinStore();
-      final auth = await _setPin(pinStore);
+      final auth = await runIsolateWork(tester, () => _setPin(pinStore));
       final built = await _buildWipe(pinAuth: auth);
 
       await tester.pumpWidget(
@@ -658,8 +668,17 @@ void main() {
       await tester.tap(find.text('پاک کردن'));
       await tester.pumpAndSettle();
 
-      await tester.enterText(find.byType(TextField), '0000');
-      await tester.pumpAndSettle();
+      // A wrong verify writes the failed attempt back, so
+      // the record changing is the signal the isolate work
+      // landed.
+      final before = pinStore.record;
+      await runIsolateInteraction(
+        tester,
+        () async {
+          await tester.enterText(find.byType(TextField), '0000');
+        },
+        () => pinStore.record != before,
+      );
 
       expect(find.textContaining('رمز اشتباه است'), findsOneWidget);
       expect(find.text('همهٔ اطلاعات پاک شد'), findsNothing);
@@ -690,6 +709,38 @@ void main() {
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
             .setMockMethodCallHandler(
           const MethodChannel('plugins.flutter.io/path_provider'),
+          null,
+        );
+      });
+      // The default wipe reads the PIN record from secure
+      // storage (P-03): the real channel has no implementation
+      // under widget tests, so a read would never answer and the
+      // page would stay on its loading spinner forever. Answer
+      // "no record" here, like an unset PIN.
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+        const MethodChannel(
+          'plugins.it_nomads.com/flutter_secure_storage',
+        ),
+        (MethodCall call) async {
+          if (call.method == 'read') {
+            return null;
+          }
+          if (call.method == 'containsKey') {
+            return false;
+          }
+          if (call.method == 'readAll') {
+            return <String, String>{};
+          }
+          return null;
+        },
+      );
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(
+          const MethodChannel(
+            'plugins.it_nomads.com/flutter_secure_storage',
+          ),
           null,
         );
       });
