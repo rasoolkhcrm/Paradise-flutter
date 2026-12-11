@@ -50,6 +50,10 @@ Future<Map<String, dynamic>> _serverSuccess(
 ) async {
   return {
     'deleted': {'bank_accounts': 1, 'transactions': 2},
+    // The new wipe-data contract (F-05).
+    'operation_id': 'op-1',
+    'resume_token': 'tok-1',
+    'wipe_state': 'completed',
   };
 }
 
