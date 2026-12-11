@@ -34,6 +34,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:paradise/sync/sync_outbox.dart';
@@ -58,8 +59,7 @@ class PersistentOutbox extends SyncOutbox {
   static PersistentOutbox? _instance;
 
   /// The shared outbox. In-memory until [init] runs.
-  static PersistentOutbox get instance =>
-      _instance ??= PersistentOutbox();
+  static PersistentOutbox get instance => _instance ??= PersistentOutbox();
 
   /// Loads the saved queue from SharedPreferences. Call once in
   /// main() before runApp, so the app starts with the queue the
@@ -68,6 +68,17 @@ class PersistentOutbox extends SyncOutbox {
   static Future<void> init() async {
     final prefs = await SharedPreferences.getInstance();
     _instance = PersistentOutbox(prefs: prefs);
+  }
+
+  /// Test-only: drops the shared instance, so the next [instance]
+  /// access starts from an empty in-memory queue. The instance is a
+  /// process-wide singleton, so entries enqueued by earlier tests in
+  /// the same file would otherwise leak into later ones — the
+  /// Settings diagnostics golden shows the pending count, and it
+  /// read 9 in a full-suite run but 0 in isolation.
+  @visibleForTesting
+  static void resetForTest() {
+    _instance = null;
   }
 
   final SharedPreferences? _prefs;
