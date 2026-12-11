@@ -101,7 +101,10 @@ Deno.serve(async (req: Request) => {
   const supabaseUrl = Deno.env.get("SUPABASE_URL");
   const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
   if (!supabaseUrl || !serviceRoleKey) {
-    return jsonResponse(500, { ok: false, errors: ["server is not configured"] });
+    return jsonResponse(500, {
+      ok: false,
+      errors: ["server is not configured"],
+    });
   }
 
   const supabase = createClient(supabaseUrl, serviceRoleKey, {
@@ -113,17 +116,26 @@ Deno.serve(async (req: Request) => {
   const rawBody = await req.text();
   const deviceCheck = await verifyDeviceAuth(req, supabase, rawBody);
   if (!deviceCheck.ok) {
-    return jsonResponse(401, { ok: false, errors: [deviceCheck.error ?? "device authentication failed"] });
+    return jsonResponse(401, {
+      ok: false,
+      errors: [deviceCheck.error ?? "device authentication failed"],
+    });
   }
 
   let body: unknown;
   try {
     body = JSON.parse(rawBody);
   } catch {
-    return jsonResponse(400, { ok: false, errors: ["request body must be valid JSON"] });
+    return jsonResponse(400, {
+      ok: false,
+      errors: ["request body must be valid JSON"],
+    });
   }
   if (!isRecord(body)) {
-    return jsonResponse(400, { ok: false, errors: ["request body must be an object"] });
+    return jsonResponse(400, {
+      ok: false,
+      errors: ["request body must be an object"],
+    });
   }
   const action = body.action;
   if (typeof action !== "string") {
@@ -133,7 +145,10 @@ Deno.serve(async (req: Request) => {
   if (action === "create") {
     const propertyId = body.property_id;
     if (typeof propertyId !== "string" || !UUID_RE.test(propertyId)) {
-      return jsonResponse(400, { ok: false, errors: ["property_id must be a uuid"] });
+      return jsonResponse(400, {
+        ok: false,
+        errors: ["property_id must be a uuid"],
+      });
     }
     const expiresAt = body.expires_at;
     if (
@@ -204,7 +219,10 @@ Deno.serve(async (req: Request) => {
   if (action === "list") {
     const propertyId = body.property_id;
     if (typeof propertyId !== "string" || !UUID_RE.test(propertyId)) {
-      return jsonResponse(400, { ok: false, errors: ["property_id must be a uuid"] });
+      return jsonResponse(400, {
+        ok: false,
+        errors: ["property_id must be a uuid"],
+      });
     }
     const { data, error } = await supabase
       .from("share_links")
@@ -226,7 +244,10 @@ Deno.serve(async (req: Request) => {
   if (action === "revoke") {
     const token = body.token;
     if (typeof token !== "string" || token.length === 0) {
-      return jsonResponse(400, { ok: false, errors: ["token must be non-empty text"] });
+      return jsonResponse(400, {
+        ok: false,
+        errors: ["token must be non-empty text"],
+      });
     }
     const { data, error } = await supabase
       .from("share_links")
