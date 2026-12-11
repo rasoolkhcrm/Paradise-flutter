@@ -232,20 +232,26 @@ class _BankSmsPageState extends State<BankSmsPage>
                     spacing: ParadiseSpacing.sm,
                     runSpacing: ParadiseSpacing.sm,
                     children: [
-                      ParadiseStatChip(
-                        label: 'ورودی',
-                        value: formatToman(inRial),
-                        icon: Icons.arrow_downward,
-                        isMoney: true,
-                        success: true,
-                      ),
-                      ParadiseStatChip(
-                        label: 'خروجی',
-                        value: formatToman(outRial),
-                        icon: Icons.arrow_upward,
-                        isMoney: true,
-                        danger: true,
-                      ),
+                      // P-3: a zero total shows as a lone "۰" dot
+                      // and adds no information — a day with no
+                      // incoming (or outgoing) money shows no chip
+                      // for that direction.
+                      if (inRial > 0)
+                        ParadiseStatChip(
+                          label: 'ورودی',
+                          value: formatToman(inRial),
+                          icon: Icons.arrow_downward,
+                          isMoney: true,
+                          success: true,
+                        ),
+                      if (outRial > 0)
+                        ParadiseStatChip(
+                          label: 'خروجی',
+                          value: formatToman(outRial),
+                          icon: Icons.arrow_upward,
+                          isMoney: true,
+                          danger: true,
+                        ),
                     ],
                   ),
                 ],
