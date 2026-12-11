@@ -35,8 +35,7 @@ LedgerDocument testDoc({int amountRial = -250000, bool rejected = false}) {
 }
 
 void main() {
-  testWidgets('skeleton list renders four placeholder cards',
-      (tester) async {
+  testWidgets('skeleton list renders four placeholder cards', (tester) async {
     await pump(tester, const ParadiseSkeletonList());
     expect(find.byType(ParadiseSkeletonBox), findsWidgets);
     expect(find.byType(ParadiseCard), findsNWidgets(4));
