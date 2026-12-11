@@ -1449,8 +1449,7 @@ class LedgerStore {
     // or the banner would reappear for an already-handled
     // transaction.
     final transactionId = transactionDocId(sender, smsDateMillis, body);
-    final isNewTransaction =
-        parsedAmount != null &&
+    final isNewTransaction = parsedAmount != null &&
         parsedAmount != 0 &&
         !documents.any((d) => d.id == transactionId);
     if (parsedAmount != null && parsedAmount != 0) {
@@ -1471,9 +1470,8 @@ class LedgerStore {
           smsDateMillis: smsDateMillis,
           description: 'Bank SMS',
           createdAtMillis: now,
-          updatedAtMillis: existing.isEmpty
-              ? now
-              : existing.first.updatedAtMillis,
+          updatedAtMillis:
+              existing.isEmpty ? now : existing.first.updatedAtMillis,
           reason: existing.isEmpty ? '' : existing.first.reason,
         ),
       );
@@ -1775,8 +1773,8 @@ class LedgerStore {
     final currentLast = account.lastSmsDateMillis ?? 0;
     final nextLast = newestAppliedSmsDate != null
         ? (newestAppliedSmsDate > currentLast
-              ? newestAppliedSmsDate
-              : currentLast)
+            ? newestAppliedSmsDate
+            : currentLast)
         : currentLast;
     if (sum == account.balanceRial && nextLast == account.lastSmsDateMillis) {
       return account;
