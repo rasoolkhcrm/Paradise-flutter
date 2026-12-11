@@ -173,10 +173,17 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
   int _pendingCandidates = 0;
   int _pageIndex = 0;
   // The controller lets the dots jump to a page; it is created once
-  // here and disposed with the page. viewportFraction < 1 shows a
-  // peek of the next card (about 16 dp of the neighbour).
+  // here and disposed with the page. M-5/P-1 (screenshot review
+  // V2): viewportFraction is 1.0 — one full card, no peek of the
+  // next. The 0.92 peek cut the next card's white text mid-glyph
+  // on Windows (the card leans right, off-centre) and read as a
+  // stray red smudge on phones: any peek wide enough to read as a
+  // card slices the next card's white bank name, and any peek
+  // narrow enough to stay text-free is too thin to read as a card.
+  // The dots + counter below remain the swipe affordance; this
+  // supersedes the peek clause of R-253 (see D-064).
   late final PageController _pageController = PageController(
-    viewportFraction: 0.92,
+    viewportFraction: 1.0,
   );
   bool _listeningStarted = false;
   bool _loading = true;
@@ -316,9 +323,8 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
         return;
       }
       setState(() {
-        _pendingCandidates = candidates
-            .where((c) => c.status == DiscoveryStatus.pending)
-            .length;
+        _pendingCandidates =
+            candidates.where((c) => c.status == DiscoveryStatus.pending).length;
       });
     } catch (_) {
       // No banner; the review page still shows the candidates.
