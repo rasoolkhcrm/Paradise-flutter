@@ -94,8 +94,7 @@ void main() {
       expect(store.record, isNull);
     });
 
-    testWidgets('matching PINs set the PIN and open the app',
-        (tester) async {
+    testWidgets('matching PINs set the PIN and open the app', (tester) async {
       final store = MemoryPinStore();
       var unlocked = false;
       await tester.pumpWidget(
@@ -121,8 +120,7 @@ void main() {
   });
 
   group('PinLock unlock', () {
-    testWidgets('a set PIN shows the lock screen, not the app',
-        (tester) async {
+    testWidgets('a set PIN shows the lock screen, not the app', (tester) async {
       final store = MemoryPinStore();
       await auth(store).setPin('1234', '1234');
       await tester.pumpWidget(
@@ -139,8 +137,7 @@ void main() {
       expect(find.text('bank accounts page'), findsNothing);
     });
 
-    testWidgets('a wrong PIN shows an error and stays locked',
-        (tester) async {
+    testWidgets('a wrong PIN shows an error and stays locked', (tester) async {
       final store = MemoryPinStore();
       await auth(store).setPin('1234', '1234');
       await tester.pumpWidget(
@@ -214,8 +211,7 @@ void main() {
       expect(find.text('bank accounts page'), findsNothing);
     });
 
-    testWidgets('resume within the timeout does not re-lock',
-        (tester) async {
+    testWidgets('resume within the timeout does not re-lock', (tester) async {
       final store = MemoryPinStore();
       await auth(store).setPin('1234', '1234');
       await tester.pumpWidget(
@@ -246,8 +242,7 @@ void main() {
   });
 
   group('SettingsPage PIN change', () {
-    testWidgets('change with the wrong old PIN shows an error',
-        (tester) async {
+    testWidgets('change with the wrong old PIN shows an error', (tester) async {
       final store = MemoryPinStore();
       final pin = auth(store);
       await pin.setPin('1234', '1234');
