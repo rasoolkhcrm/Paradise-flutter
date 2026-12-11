@@ -612,7 +612,14 @@ void main() {
       );
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
-      final list = find.byType(ListView).first;
+      // R-329: the page's FIRST ListView is now the horizontal
+      // filter bar — the property list is the vertical one.
+      final list = find
+          .byWidgetPredicate(
+            (widget) =>
+                widget is ListView && widget.scrollDirection == Axis.vertical,
+          )
+          .first;
       await tester.drag(list, const Offset(0, -600));
       await tester.pump();
       final offsetBefore =

@@ -446,74 +446,72 @@ class _ObligationsPageState extends State<ObligationsPage> {
                 // and the counts as chips. It scrolls with the
                 // list, so the cards get the full height.
                 _summaryHero(),
-                const SizedBox(height: ParadiseSpacing.cardGap),
+                const SizedBox(height: ParadiseSpacing.section),
                 ParadiseSearchField(
                   controller: _searchController,
                   hint: 'جستجو…',
                   semanticLabel: 'جستجو در تعهدات',
                   onChanged: (v) => setState(() => _query = v),
                 ),
-                // Due-range filter (old R-178): one tap, and the
-                // active range is unmistakable (selected chip).
-                // M-1: a wrapping ParadiseChipRow, never a
-                // horizontal scroll — a scrolling row cut the last
-                // chip mid-word at 360 px.
+                // R-329: ONE horizontal scrolling filter bar — the
+                // due-range group (old R-178), a divider, then the
+                // status group, with the sort button at the end.
+                // A peeking chip is the scroll affordance; it
+                // replaces the stacked wrapping rows.
                 const SizedBox(height: ParadiseSpacing.sm),
-                ParadiseChipRow(
-                  children: [
-                    for (final range in [
-                      ('all', 'همه سررسیدها'),
-                      ('today', 'امروز'),
-                      ('week', 'این هفته'),
-                      ('month', 'این ماه'),
-                      ('custom', 'بازهٔ دلخواه'),
-                    ])
-                      ParadiseChip(
-                        label: range.$2,
-                        selected: _dueRange == range.$1,
-                        onSelected: (_) => setState(() => _dueRange = range.$1),
-                      ),
+                ParadiseFilterBar(
+                  groups: [
+                    [
+                      for (final range in [
+                        ('all', 'همه سررسیدها'),
+                        ('today', 'امروز'),
+                        ('week', 'این هفته'),
+                        ('month', 'این ماه'),
+                        ('custom', 'بازهٔ دلخواه'),
+                      ])
+                        ParadiseChip(
+                          label: range.$2,
+                          selected: _dueRange == range.$1,
+                          onSelected: (_) =>
+                              setState(() => _dueRange = range.$1),
+                        ),
+                    ],
+                    [
+                      for (final status in [
+                        ('all', 'همه'),
+                        ('open', 'باز'),
+                        ('overdue', 'سررسیدگذشته'),
+                        ('settled', 'تسویه‌شده'),
+                      ])
+                        ParadiseChip(
+                          label: status.$2,
+                          selected: _statusFilter == status.$1,
+                          onSelected: (_) => setState(
+                            () => _statusFilter = status.$1,
+                          ),
+                        ),
+                    ],
                   ],
                 ),
                 if (_dueRange == 'custom') ...[
                   const SizedBox(height: ParadiseSpacing.sm),
                   _customRangeCard(),
                 ],
-                // Status filter (old R-178) as one-tap chips, with
-                // the sort beside them: the sort button names the
-                // active order and opens a sheet to change it.
+                // Sort (old R-178): the button names the active
+                // order and opens a sheet to change it.
                 const SizedBox(height: ParadiseSpacing.sm),
-                Row(
-                  children: [
-                    Expanded(
-                      // M-1: chips wrap, never scroll-cut.
-                      child: ParadiseChipRow(
-                        children: [
-                          for (final status in [
-                            ('all', 'همه'),
-                            ('open', 'باز'),
-                            ('overdue', 'سررسیدگذشته'),
-                            ('settled', 'تسویه‌شده'),
-                          ])
-                            ParadiseChip(
-                              label: status.$2,
-                              selected: _statusFilter == status.$1,
-                              onSelected: (_) => setState(
-                                () => _statusFilter = status.$1,
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: ParadiseSpacing.sm),
-                    _sortButton(),
-                  ],
+                Align(
+                  alignment: AlignmentDirectional.centerEnd,
+                  child: _sortButton(),
                 ),
                 const SizedBox(height: ParadiseSpacing.md),
                 if (items.isEmpty)
                   Padding(
+                    // R-242: compact vertical padding keeps the
+                    // empty state's CTA clear of the bottom nav at
+                    // both phone sizes.
                     padding: const EdgeInsets.symmetric(
-                      vertical: ParadiseSpacing.xxl,
+                      vertical: ParadiseSpacing.lg,
                     ),
                     child: _emptyStateFor(_currentKind),
                   )

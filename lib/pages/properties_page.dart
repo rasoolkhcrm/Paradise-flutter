@@ -272,32 +272,73 @@ class _PropertiesPageState extends State<PropertiesPage> {
               onChanged: (value) => setState(() => _query = value),
             ),
           ),
-          // Sale/rent tabs directly under the header (old R-096),
-          // with the همه segment (old R-176).
+          // R-329: ONE horizontal scrolling filter bar — the
+          // all/sale/rent tabs, the type chips and the status
+          // chips in a single row with thin dividers between the
+          // groups (a peeking chip is the scroll affordance),
+          // replacing three stacked wrapping rows that ate half
+          // the screen.
           Padding(
             padding: const EdgeInsetsDirectional.symmetric(
               horizontal: ParadiseSpacing.pagePadding,
               vertical: ParadiseSpacing.sm,
             ),
+            child: ParadiseFilterBar(
+              groups: [
+                [
+                  for (final tab in ['all', 'sale', 'rent'])
+                    ParadiseChip(
+                      label: tab == 'all'
+                          ? 'همه'
+                          : tab == 'sale'
+                              ? 'فروش'
+                              : 'اجاره',
+                      selected: _tab == tab,
+                      onSelected: (_) => setState(() => _tab = tab),
+                    ),
+                ],
+                [
+                  ParadiseChip(
+                    label: 'همه نوع‌ها',
+                    selected: _typeFilter == 'all',
+                    onSelected: (_) => setState(() => _typeFilter = 'all'),
+                  ),
+                  for (final entry in _typeLabels.entries)
+                    ParadiseChip(
+                      label: entry.value,
+                      selected: _typeFilter == entry.key,
+                      onSelected: (_) =>
+                          setState(() => _typeFilter = entry.key),
+                    ),
+                ],
+                [
+                  for (final status in [
+                    ('all', 'همه وضعیت‌ها'),
+                    ('available', 'فعال'),
+                    ('sold', 'فروخته‌شده'),
+                    ('rented', 'اجاره‌داده‌شده'),
+                    ('archived', 'بایگانی'),
+                  ])
+                    ParadiseChip(
+                      label: status.$2,
+                      selected: _statusFilter == status.$1,
+                      onSelected: (_) =>
+                          setState(() => _statusFilter = status.$1),
+                    ),
+                ],
+              ],
+            ),
+          ),
+          // Sort + trash (R-212e): a compact trailing row — the
+          // sort dropdown and the deleted-files entry, aligned to
+          // the end.
+          Padding(
+            padding: const EdgeInsetsDirectional.symmetric(
+              horizontal: ParadiseSpacing.pagePadding,
+            ),
             child: Row(
               children: [
-                Expanded(
-                  // M-1: chips wrap, never scroll-cut.
-                  child: ParadiseChipRow(
-                    children: [
-                      for (final tab in ['all', 'sale', 'rent'])
-                        ParadiseChip(
-                          label: tab == 'all'
-                              ? 'همه'
-                              : tab == 'sale'
-                                  ? 'فروش'
-                                  : 'اجاره',
-                          selected: _tab == tab,
-                          onSelected: (_) => setState(() => _tab = tab),
-                        ),
-                    ],
-                  ),
-                ),
+                const Spacer(),
                 DropdownButton<String>(
                   value: _sort,
                   underline: const SizedBox.shrink(),
@@ -314,8 +355,7 @@ class _PropertiesPageState extends State<PropertiesPage> {
                     if (value != null) setState(() => _sort = value);
                   },
                 ),
-                // Deleted files (R-212e): a standalone entry on the
-                // opposite side of the all/sale/rent strip. The
+                // Deleted files (R-212e): a standalone entry. The
                 // trash itself already exists (TrashPage); this is
                 // just the way in.
                 ParadiseIconButton(
@@ -329,54 +369,6 @@ class _PropertiesPageState extends State<PropertiesPage> {
                     );
                   },
                 ),
-              ],
-            ),
-          ),
-          // Type filter (old R-176). M-1: chips wrap, never
-          // scroll-cut ("زمین" was cut to "زه" at 360 px).
-          Padding(
-            padding: const EdgeInsetsDirectional.symmetric(
-              horizontal: ParadiseSpacing.pagePadding,
-            ),
-            child: ParadiseChipRow(
-              children: [
-                ParadiseChip(
-                  label: 'همه نوع‌ها',
-                  selected: _typeFilter == 'all',
-                  onSelected: (_) => setState(() => _typeFilter = 'all'),
-                ),
-                for (final entry in _typeLabels.entries)
-                  ParadiseChip(
-                    label: entry.value,
-                    selected: _typeFilter == entry.key,
-                    onSelected: (_) => setState(() => _typeFilter = entry.key),
-                  ),
-              ],
-            ),
-          ),
-          // Status filter (old R-176). M-1: chips wrap.
-          Padding(
-            padding: const EdgeInsetsDirectional.fromSTEB(
-              ParadiseSpacing.pagePadding,
-              ParadiseSpacing.sm,
-              ParadiseSpacing.pagePadding,
-              0,
-            ),
-            child: ParadiseChipRow(
-              children: [
-                for (final status in [
-                  ('all', 'همه وضعیت‌ها'),
-                  ('available', 'فعال'),
-                  ('sold', 'فروخته‌شده'),
-                  ('rented', 'اجاره‌داده‌شده'),
-                  ('archived', 'بایگانی'),
-                ])
-                  ParadiseChip(
-                    label: status.$2,
-                    selected: _statusFilter == status.$1,
-                    onSelected: (_) =>
-                        setState(() => _statusFilter = status.$1),
-                  ),
               ],
             ),
           ),
