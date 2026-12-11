@@ -145,23 +145,17 @@ class _DealsPageState extends State<DealsPage> {
     String current,
     ValueChanged<String> onSelected,
   ) {
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      child: Row(
-        children: [
-          for (final (value, label) in options)
-            Padding(
-              padding: const EdgeInsetsDirectional.only(
-                end: ParadiseSpacing.sm,
-              ),
-              child: ParadiseChip(
-                label: label,
-                selected: current == value,
-                onSelected: (_) => onSelected(value),
-              ),
-            ),
-        ],
-      ),
+    // M-1: chips wrap, never scroll-cut — a scrolling row cut the
+    // last chip mid-word at 360 px.
+    return ParadiseChipRow(
+      children: [
+        for (final (value, label) in options)
+          ParadiseChip(
+            label: label,
+            selected: current == value,
+            onSelected: (_) => onSelected(value),
+          ),
+      ],
     );
   }
 
@@ -254,20 +248,35 @@ class _DealsPageState extends State<DealsPage> {
                 ),
                 Expanded(
                   child: visible.isEmpty
-                      ? Center(
-                          child: ParadiseEmptyState(
-                            icon: Icons.handshake_outlined,
-                            title: _deals.isEmpty
-                                ? 'معامله‌ای نیست'
-                                : 'معامله‌ای با این فیلتر نیست',
-                            message: _deals.isEmpty
-                                ? 'با دکمهٔ + یک معاملهٔ جدید ثبت کنید.'
-                                : null,
-                            actionLabel:
-                                _deals.isEmpty ? 'معاملهٔ جدید' : null,
-                            onAction:
-                                _deals.isEmpty ? _openForm : null,
-                          ),
+                      ? LayoutBuilder(
+                          builder: (context, constraints) {
+                            // The empty state scrolls when it does
+                            // not fit (same wrapped-chip header
+                            // overflow as the properties page:
+                            // safe-zone scan R-242). The minHeight
+                            // keeps it centred when there IS room.
+                            return SingleChildScrollView(
+                              child: ConstrainedBox(
+                                constraints: BoxConstraints(
+                                  minHeight: constraints.maxHeight,
+                                ),
+                                child: Center(
+                                  child: ParadiseEmptyState(
+                                    icon: Icons.handshake_outlined,
+                                    title: _deals.isEmpty
+                                        ? 'معامله‌ای نیست'
+                                        : 'معامله‌ای با این فیلتر نیست',
+                                    message: _deals.isEmpty
+                                        ? 'با دکمهٔ + یک معاملهٔ جدید ثبت کنید.'
+                                        : null,
+                                    actionLabel:
+                                        _deals.isEmpty ? 'معاملهٔ جدید' : null,
+                                    onAction: _deals.isEmpty ? _openForm : null,
+                                  ),
+                                ),
+                              ),
+                            );
+                          },
                         )
                       : ListView.builder(
                           padding: const EdgeInsets.all(
@@ -276,11 +285,10 @@ class _DealsPageState extends State<DealsPage> {
                           itemCount: visible.length,
                           itemBuilder: (context, index) {
                             final deal = visible[index];
-                            final received =
-                                deal.totalCommissionRial == 0
-                                    ? 1.0
-                                    : deal.receivedCommissionRial /
-                                        deal.totalCommissionRial;
+                            final received = deal.totalCommissionRial == 0
+                                ? 1.0
+                                : deal.receivedCommissionRial /
+                                    deal.totalCommissionRial;
                             return ParadiseStaggeredEntrance(
                               index: index,
                               child: Padding(
@@ -305,19 +313,16 @@ class _DealsPageState extends State<DealsPage> {
                                                   .clamp(0, 1)
                                                   .toDouble(),
                                               color: context
-                                                  .paradisePalette
-                                                  .primary,
+                                                  .paradisePalette.primary,
                                               backgroundColor: context
-                                                  .paradisePalette
-                                                  .surface2,
+                                                  .paradisePalette.surface2,
                                               strokeWidth: 6,
                                             ),
                                             Text(
                                               toFaDigits(
                                                 '${(received.clamp(0, 1) * 100).round()}٪',
                                               ),
-                                              style:
-                                                  ParadiseTypography.caption(
+                                              style: ParadiseTypography.caption(
                                                 context.paradisePalette,
                                               ),
                                             ),
@@ -341,14 +346,12 @@ class _DealsPageState extends State<DealsPage> {
                                                     '${_kindLabels[deal.kind] ?? deal.kind} — فایل ${toFaDigits(deal.propertyCode)}',
                                                     style: ParadiseTypography
                                                         .cardTitle(
-                                                      context
-                                                          .paradisePalette,
+                                                      context.paradisePalette,
                                                     ),
                                                   ),
                                                 ),
                                                 const SizedBox(
-                                                  width:
-                                                      ParadiseSpacing.sm,
+                                                  width: ParadiseSpacing.sm,
                                                 ),
                                                 ParadiseTag(
                                                   label: _statusLabel(
@@ -365,8 +368,7 @@ class _DealsPageState extends State<DealsPage> {
                                             ),
                                             Text(
                                               'تاریخ: ${phase5Date(deal.createdAtMillis)}',
-                                              style: ParadiseTypography
-                                                  .caption(
+                                              style: ParadiseTypography.caption(
                                                 context.paradisePalette,
                                               ),
                                             ),
@@ -393,8 +395,8 @@ class _DealsPageState extends State<DealsPage> {
                                                 ParadiseBalanceText(
                                                   amountRial:
                                                       deal.finalPriceRial,
-                                                  style: ParadiseTypography
-                                                      .body(
+                                                  style:
+                                                      ParadiseTypography.body(
                                                     context.paradisePalette,
                                                   ),
                                                 ),
@@ -421,8 +423,8 @@ class _DealsPageState extends State<DealsPage> {
                                                 ParadiseBalanceText(
                                                   amountRial: deal
                                                       .receivedCommissionRial,
-                                                  style: ParadiseTypography
-                                                      .body(
+                                                  style:
+                                                      ParadiseTypography.body(
                                                     context.paradisePalette,
                                                   ),
                                                 ),
@@ -434,10 +436,10 @@ class _DealsPageState extends State<DealsPage> {
                                                   ),
                                                 ),
                                                 ParadiseBalanceText(
-                                                  amountRial: deal
-                                                      .totalCommissionRial,
-                                                  style: ParadiseTypography
-                                                      .body(
+                                                  amountRial:
+                                                      deal.totalCommissionRial,
+                                                  style:
+                                                      ParadiseTypography.body(
                                                     context.paradisePalette,
                                                   ),
                                                 ),
@@ -521,8 +523,7 @@ class _DealFormPageState extends State<DealFormPage> {
   /// (old R-102, reverse flow); null when none is picked.
   LedgerDocument? _linkedDoc;
 
-  LedgerStore get _ledger =>
-      widget.ledger ?? LedgerStore(backend: JsonStore());
+  LedgerStore get _ledger => widget.ledger ?? LedgerStore(backend: JsonStore());
 
   @override
   void initState() {
@@ -630,8 +631,7 @@ class _DealFormPageState extends State<DealFormPage> {
       return;
     }
     final linked = _linkedDoc;
-    if (linked != null &&
-        linked.amountRial > commission - alreadyReceived) {
+    if (linked != null && linked.amountRial > commission - alreadyReceived) {
       showParadiseSnackBar(
         context,
         'مبلغ تراکنش انتخاب‌شده بیشتر از ماندهٔ کمیسیون است.',
@@ -760,7 +760,8 @@ class _DealFormPageState extends State<DealFormPage> {
             value: _kind,
             decoration: const InputDecoration(labelText: 'نوع معامله'),
             items: _kindLabels.entries
-                .map((e) => DropdownMenuItem(value: e.key, child: Text(e.value)))
+                .map(
+                    (e) => DropdownMenuItem(value: e.key, child: Text(e.value)))
                 .toList(),
             onChanged: (v) => setState(() => _kind = v ?? 'sell'),
           ),
@@ -817,21 +818,32 @@ class _DealFormPageState extends State<DealFormPage> {
           else
             Wrap(
               children: [
-                Text(
-                  'تقسیم خودکار: ',
-                  style: ParadiseTypography.caption(
-                    context.paradisePalette,
-                  ),
-                ),
-                ParadiseBalanceText(
-                  amountRial: firstHalf,
-                  style: ParadiseTypography.body(context.paradisePalette),
-                ),
-                Text(
-                  ' + ',
-                  style: ParadiseTypography.caption(
-                    context.paradisePalette,
-                  ),
+                // P-6: the "+" is glued to the FIRST half inside
+                // one Row, so a wrap drops the second half to its
+                // own line and the "+" never strands at the start
+                // of a line.
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      'تقسیم خودکار: ',
+                      style: ParadiseTypography.caption(
+                        context.paradisePalette,
+                      ),
+                    ),
+                    ParadiseBalanceText(
+                      amountRial: firstHalf,
+                      style: ParadiseTypography.body(
+                        context.paradisePalette,
+                      ),
+                    ),
+                    Text(
+                      ' +',
+                      style: ParadiseTypography.caption(
+                        context.paradisePalette,
+                      ),
+                    ),
+                  ],
                 ),
                 ParadiseBalanceText(
                   amountRial: secondHalf,
@@ -1228,32 +1240,32 @@ class _DealDetailPageState extends State<DealDetailPage> {
                       // width beside the 110 px label on a narrow
                       // phone — the second half drops to its own
                       // line instead of overflowing (see
-                      // docs/SCREENSHOT_REVIEW.md). The "+" travels
-                      // with the second half inside a scale-down
-                      // FittedBox, so it never strands alone on a
-                      // line of its own and never overflows: the
-                      // pair is a few pixels wider than the column
-                      // on a narrow phone, and the fit shrinks it
-                      // by ~3% instead of cutting it.
+                      // docs/SCREENSHOT_REVIEW.md). P-6: the "+"
+                      // is glued to the FIRST half, so a wrap
+                      // drops the second half alone and the "+"
+                      // never strands at the start of a line.
                       Expanded(
                         child: Wrap(
                           children: [
-                            ParadiseBalanceText(amountRial: firstHalf),
+                            // The pair is a few pixels wider than
+                            // the column on a narrow phone, so the
+                            // first group scales down ~1% instead
+                            // of overflowing (the old FittedBox did
+                            // the same for the second half).
                             FittedBox(
                               fit: BoxFit.scaleDown,
                               child: Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
+                                  ParadiseBalanceText(amountRial: firstHalf),
                                   Text(
-                                    ' + ',
+                                    ' +',
                                     style: ParadiseTypography.body(palette),
-                                  ),
-                                  ParadiseBalanceText(
-                                    amountRial: secondHalf,
                                   ),
                                 ],
                               ),
                             ),
+                            ParadiseBalanceText(amountRial: secondHalf),
                           ],
                         ),
                       ),
