@@ -70,10 +70,9 @@ class ShareLink {
       photoRefs: ((json['photo_paths'] as List?) ?? const [])
           .map((e) => e.toString())
           .toList(),
-      createdAtMillis:
-          DateTime.tryParse(json['created_at'] as String? ?? '')
-                  ?.millisecondsSinceEpoch ??
-              0,
+      createdAtMillis: DateTime.tryParse(json['created_at'] as String? ?? '')
+              ?.millisecondsSinceEpoch ??
+          0,
     );
   }
 
@@ -104,9 +103,7 @@ Map<String, dynamic> publicSharePayload(
   // photos for this link: only chosen photos are public.
   payload['photoRefs'] = photoRefs;
   payload.remove('photoUrls');
-  if (allowLocation &&
-      file.latitude != null &&
-      file.longitude != null) {
+  if (allowLocation && file.latitude != null && file.longitude != null) {
     payload['latitude'] = file.latitude;
     payload['longitude'] = file.longitude;
   }
@@ -117,7 +114,7 @@ Map<String, dynamic> publicSharePayload(
 /// Edge Function.
 class ShareLinkService {
   ShareLinkService({EdgeFunctionInvoker? invoke})
-    : _invoke = invoke ?? invokeEdgeFunction;
+      : _invoke = invoke ?? invokeEdgeFunction;
 
   final EdgeFunctionInvoker _invoke;
 
