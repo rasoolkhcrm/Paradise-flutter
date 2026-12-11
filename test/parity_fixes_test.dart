@@ -102,8 +102,7 @@ void main() {
           kind: 'sell',
           finalPriceRial: 1000000000,
           totalCommissionRial: 10000000,
-          createdAtMillis:
-              DateTime(2026, 12, 10).millisecondsSinceEpoch,
+          createdAtMillis: DateTime(2026, 12, 10).millisecondsSinceEpoch,
         ),
       );
       await tester.pumpWidget(
@@ -118,8 +117,7 @@ void main() {
   });
 
   group('R-042 / R-103 deal form', () {
-    testWidgets('date picker and editable total on a draft',
-        (tester) async {
+    testWidgets('date picker and editable total on a draft', (tester) async {
       SharedPreferences.setMockInitialValues({});
       final store = Phase5Store(MemoryLedgerBackend());
       final property = _file(id: 'p1');
@@ -189,9 +187,22 @@ void main() {
             today.year,
             today.month,
             today.day,
-          )
-              .add(const Duration(days: 40))
-              .millisecondsSinceEpoch,
+          ).add(const Duration(days: 40)).millisecondsSinceEpoch,
+        ),
+      );
+      // One settled obligation, so the hero's settled chip shows
+      // (zero-count chips are hidden — screenshot review V2, P-3).
+      // Settled means fully paid: paidRial must equal amountRial.
+      await store.upsertObligation(
+        _obligation(
+          id: 'o-settled',
+          dueDateMillis: DateTime(
+            today.year,
+            today.month,
+            today.day,
+          ).subtract(const Duration(days: 5)).millisecondsSinceEpoch,
+          status: 'settled',
+          paidRial: 10000000,
         ),
       );
       await tester.pumpWidget(
@@ -229,8 +240,7 @@ void main() {
   });
 
   group('R-170 accounting page custom range', () {
-    testWidgets('custom range option shows from/to pickers',
-        (tester) async {
+    testWidgets('custom range option shows from/to pickers', (tester) async {
       SharedPreferences.setMockInitialValues({});
       final store = Phase5Store(MemoryLedgerBackend());
       await tester.pumpWidget(
