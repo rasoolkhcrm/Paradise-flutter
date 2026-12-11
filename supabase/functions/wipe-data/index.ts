@@ -128,7 +128,10 @@ async function listBucketObjects(
           sortBy: { column: "name", order: "asc" },
         });
       if (error) {
-        return { paths: [], error: `failed to list ${BUCKET}/${folder}: ${error.message}` };
+        return {
+          paths: [],
+          error: `failed to list ${BUCKET}/${folder}: ${error.message}`,
+        };
       }
       for (const item of data ?? []) {
         const path = folder === "" ? item.name : `${folder}/${item.name}`;
@@ -296,8 +299,10 @@ Deno.serve(async (req: Request) => {
   // must run again on resume.
   // deno-lint-ignore no-explicit-any
   let deleted: any = operation.deleted ?? {};
-  if (operation.state !== "database_done" &&
-    operation.state !== "completed") {
+  if (
+    operation.state !== "database_done" &&
+    operation.state !== "completed"
+  ) {
     const { data, error } = await supabase.rpc("wipe_all_tables");
     if (error) {
       return await fail(
@@ -325,13 +330,14 @@ Deno.serve(async (req: Request) => {
 
   // Step 2: the Storage bucket, in batches of 100, resuming
   // from the stored remaining paths when this is a resume.
-  // deno-lint-ignore no-explicit-any
   let remaining: string[] = Array.isArray(operation.storage_remaining)
     ? (operation.storage_remaining as string[])
     : [];
   let storageDeleted = (operation.storage_deleted as number) ?? 0;
-  if (!operation.storage_done && remaining.length === 0 &&
-    operation.state === "database_done") {
+  if (
+    !operation.storage_done && remaining.length === 0 &&
+    operation.state === "database_done"
+  ) {
     // First storage pass (or a resume whose remaining list was
     // never stored): list the bucket now.
     const listed = await listBucketObjects(supabase);
