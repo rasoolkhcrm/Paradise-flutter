@@ -69,8 +69,7 @@ void main() {
       expect(await pin.isSet, isTrue);
     });
 
-    test('valid for a legacy record without a version field',
-        () async {
+    test('valid for a legacy record without a version field', () async {
       final store = MemoryPinStore();
       final pin = auth(store);
       await pin.setPin('1234', '1234');
@@ -93,8 +92,7 @@ void main() {
       final arrayStore = MemoryPinStore()..record = '[]';
       expect(await auth(arrayStore).status, PinStatus.corrupt);
       // An object without the hash.
-      final noHash = MemoryPinStore()
-        ..record = '{"version":1,"saltHex":"00"}';
+      final noHash = MemoryPinStore()..record = '{"version":1,"saltHex":"00"}';
       expect(await auth(noHash).status, PinStatus.corrupt);
       // A non-string salt.
       final badSalt = MemoryPinStore()
