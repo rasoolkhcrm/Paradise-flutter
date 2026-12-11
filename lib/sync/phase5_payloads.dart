@@ -30,12 +30,12 @@ import 'package:paradise/sync/sync_payloads.dart';
 typedef Phase5SyncEntry = Map<String, dynamic>;
 
 String _iso(int millis) =>
-    DateTime.fromMillisecondsSinceEpoch(millis, isUtc: true)
-        .toIso8601String();
+    DateTime.fromMillisecondsSinceEpoch(millis, isUtc: true).toIso8601String();
 
 String? _isoOrNull(int? millis) => millis == null ? null : _iso(millis);
 
-Phase5SyncEntry _entry(String entity, String localId, Map<String, dynamic> payload) {
+Phase5SyncEntry _entry(
+    String entity, String localId, Map<String, dynamic> payload) {
   return {
     'entity': entity,
     'entity_id': syncUuidForLocalId(localId),
@@ -81,9 +81,8 @@ Phase5SyncEntry propertyPayload(PropertyFile file) {
 Phase5SyncEntry dealPayload(Deal deal) {
   return _entry('deal', deal.id, {
     'id': syncUuidForLocalId(deal.id),
-    'property_id': deal.propertyId.isEmpty
-        ? null
-        : syncUuidForLocalId(deal.propertyId),
+    'property_id':
+        deal.propertyId.isEmpty ? null : syncUuidForLocalId(deal.propertyId),
     'property_code': deal.propertyCode,
     'kind': deal.kind,
     'final_price_rial': deal.finalPriceRial,
@@ -143,8 +142,7 @@ Phase5SyncEntry journalEntryPayload(JournalEntry entry) {
     'description': entry.description,
     'kind': entry.kind,
     'lines': entry.lines.map((l) => l.toJson()).toList(),
-    'deal_id':
-        entry.dealId.isEmpty ? null : syncUuidForLocalId(entry.dealId),
+    'deal_id': entry.dealId.isEmpty ? null : syncUuidForLocalId(entry.dealId),
     'created_at': _iso(entry.createdAtMillis),
   });
 }
