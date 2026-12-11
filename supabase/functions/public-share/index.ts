@@ -1,49 +1,54 @@
-// public-share Edge Function (Paradise-Flutter, D-031).
+// public-share Edge Function (Paradise-Flutter, D-031, P-01).
 //
-// The public customer page for one shared property file (old
-// R-046): the customer opens it WITHOUT an account, in any
+// The public customer read path for one shared property file
+// (old R-046): the customer opens it WITHOUT an account, in any
 // browser, and sees only public information and chosen photos.
 // This function has verify_jwt FALSE on purpose — it is the public
 // read path. The token in the URL is the only credential: it is a
 // random 32-character secret, and the property id alone opens
 // nothing.
 //
+// This function returns JSON ONLY (P-01). It used to return a
+// full HTML page, but Supabase rewrites text/html responses to
+// text/plain unless the project has a custom domain, so customers
+// saw raw tags instead of a page. The page itself lives as a
+// static file in the repo (docs/share/index.html, served by
+// GitHub Pages): it reads the token from the URL, fetches this
+// JSON, and renders it with textContent (never innerHTML). The
+// JSON carries no markup, so nothing from the database can
+// inject any.
+//
 // Visibility rules (old R-046, old R-120): the page shows the
 // property type, purpose, title, province, city, area, rooms,
 // floor, prices and description, plus the photos the manager chose
 // for this link. It NEVER shows the owner, the file code, the
 // street address, the coordinates or the internal status. The
-// coordinates (with an OpenStreetMap link) appear ONLY when the
-// link's allow_location is true.
+// coordinates (with an OpenStreetMap link) are included ONLY when
+// the link's allow_location is true.
 //
 // Behaviour:
 // - GET ?token=<token>. A missing, disabled or expired token, or a
-//   link whose property is gone, returns a plain 404 page (the
-//   same page for every failure, so a stranger cannot tell which
-//   part failed).
+//   link whose property is gone, returns the same JSON 404 for
+//   every failure, so a stranger cannot tell which part failed.
 // - Photos are served as signed URLs (one hour) created here with
 //   the service_role key; the bucket stays private.
 // - Money is shown in Toman, truncated toward zero, never rounded
 //   (D-004): the Rial amounts are divided by 10 and the remainder
 //   is dropped.
-// - All text from the database is HTML-escaped before it is
-//   rendered, so a property description can never inject markup.
+// - CORS is limited to the static page origin
+//   (https://rasoolkhcrm.github.io). Referrer-Policy:
+//   no-referrer keeps the token out of the Referer header when
+//   the page links out (for example to OpenStreetMap).
 
-import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2.120.0";
 
 const BUCKET = "property-photos";
 
-type JsonObject = Record<string, unknown>;
+/// The only origin allowed to read this JSON in a browser: the
+/// GitHub Pages site that serves docs/share/index.html.
+const SHARE_PAGE_ORIGIN = "https://rasoolkhcrm.github.io";
 
-function escapeHtml(value: unknown): string {
-  return String(value ?? "")
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;");
-}
+type JsonObject = Record<string, unknown>;
 
 /// Toman display (D-004): Rial divided by 10, truncated toward
 /// zero, never rounded; Persian digits, thousands separated.
@@ -56,29 +61,56 @@ function formatToman(rial: number | null | undefined): string {
     " تومان";
 }
 
-function notFoundPage(): Response {
-  const html = `<!DOCTYPE html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><title>Paradise</title></head><body style="font-family: sans-serif; text-align: center; padding: 48px;"><h1>این لینک در دسترس نیست</h1><p>ممکن است لینک غیرفعال یا منقضی شده باشد.</p></body></html>`;
-  return new Response(html, {
+function jsonHeaders(): Record<string, string> {
+  return {
+    "Content-Type": "application/json; charset=utf-8",
+    "Access-Control-Allow-Origin": SHARE_PAGE_ORIGIN,
+    "Referrer-Policy": "no-referrer",
+    "X-Robots-Tag": "noindex, nofollow",
+    "Cache-Control": "private, no-store",
+  };
+}
+
+function notFound(): Response {
+  // One identical answer for every failure: a stranger cannot
+  // tell a bad token from a disabled link or a missing property.
+  return new Response(JSON.stringify({ error: "not found" }), {
     status: 404,
-    headers: { "Content-Type": "text/html; charset=utf-8" },
+    headers: jsonHeaders(),
   });
 }
 
-serve(async (req: Request) => {
+Deno.serve(async (req: Request) => {
+  if (req.method === "OPTIONS") {
+    return new Response(null, {
+      status: 204,
+      headers: {
+        ...jsonHeaders(),
+        "Access-Control-Allow-Methods": "GET",
+        "Access-Control-Max-Age": "86400",
+      },
+    });
+  }
   if (req.method !== "GET") {
-    return new Response("only GET is allowed", { status: 405 });
+    return new Response(JSON.stringify({ error: "only GET is allowed" }), {
+      status: 405,
+      headers: jsonHeaders(),
+    });
   }
 
   const url = new URL(req.url);
   const token = url.searchParams.get("token");
   if (!token) {
-    return notFoundPage();
+    return notFound();
   }
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL");
   const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
   if (!supabaseUrl || !serviceRoleKey) {
-    return new Response("server is not configured", { status: 500 });
+    return new Response(JSON.stringify({ error: "server is not configured" }), {
+      status: 500,
+      headers: jsonHeaders(),
+    });
   }
 
   const supabase = createClient(supabaseUrl, serviceRoleKey, {
@@ -91,13 +123,16 @@ serve(async (req: Request) => {
     .eq("token", token)
     .maybeSingle();
   if (linkError || !link) {
-    return notFoundPage();
+    return notFound();
   }
   if (link.enabled !== true) {
-    return notFoundPage();
+    return notFound();
   }
-  if (link.expires_at !== null && Date.parse(link.expires_at as string) <= Date.now()) {
-    return notFoundPage();
+  if (
+    link.expires_at !== null &&
+    Date.parse(link.expires_at as string) <= Date.now()
+  ) {
+    return notFound();
   }
 
   const { data: property, error: propertyError } = await supabase
@@ -106,7 +141,7 @@ serve(async (req: Request) => {
     .eq("id", link.property_id as string)
     .maybeSingle();
   if (propertyError || !property) {
-    return notFoundPage();
+    return notFound();
   }
 
   const photoPaths = (link.photo_paths as string[]) ?? [];
@@ -131,43 +166,64 @@ serve(async (req: Request) => {
   const p = property as JsonObject;
   const title = (p.title as string) || typeLabels[p.type as string] || "";
   const purpose = p.purpose === "rent" ? "اجاره" : "فروش";
-  const rows: Array<[string, string]> = [
-    ["نوع ملک", typeLabels[p.type as string] ?? String(p.type ?? "")],
-    ["فروش / اجاره", purpose],
-    ["شهر", `${p.city ?? ""}، ${p.province ?? ""}`],
+  const rows: Array<{ label: string; value: string }> = [
+    {
+      label: "نوع ملک",
+      value: typeLabels[p.type as string] ?? String(p.type ?? ""),
+    },
+    { label: "فروش / اجاره", value: purpose },
+    { label: "شهر", value: `${p.city ?? ""}، ${p.province ?? ""}` },
   ];
-  if (typeof p.area_sqm === "number") rows.push(["متراژ", `${p.area_sqm} متر مربع`]);
-  if (typeof p.rooms === "number") rows.push(["اتاق", String(p.rooms)]);
-  if (typeof p.floor === "number") rows.push(["طبقه", String(p.floor)]);
+  if (typeof p.area_sqm === "number") {
+    rows.push({ label: "متراژ", value: `${p.area_sqm} متر مربع` });
+  }
+  if (typeof p.rooms === "number") {
+    rows.push({ label: "اتاق", value: String(p.rooms) });
+  }
+  if (typeof p.floor === "number") {
+    rows.push({ label: "طبقه", value: String(p.floor) });
+  }
   if (typeof p.total_price_rial === "number") {
-    rows.push(["قیمت", formatToman(p.total_price_rial as number)]);
+    rows.push({
+      label: "قیمت",
+      value: formatToman(p.total_price_rial as number),
+    });
   }
   if (typeof p.price_per_metre_rial === "number") {
-    rows.push(["قیمت هر متر", formatToman(p.price_per_metre_rial as number)]);
+    rows.push({
+      label: "قیمت هر متر",
+      value: formatToman(p.price_per_metre_rial as number),
+    });
   }
   if (typeof p.rent_deposit_rial === "number") {
-    rows.push(["ودیعه", formatToman(p.rent_deposit_rial as number)]);
+    rows.push({
+      label: "ودیعه",
+      value: formatToman(p.rent_deposit_rial as number),
+    });
   }
   if (typeof p.monthly_rent_rial === "number") {
-    rows.push(["اجاره ماهانه", formatToman(p.monthly_rent_rial as number)]);
+    rows.push({
+      label: "اجاره ماهانه",
+      value: formatToman(p.monthly_rent_rial as number),
+    });
   }
   const description = (p.description as string) || "";
-  const showLocation = link.allow_location === true &&
-    typeof p.latitude === "number" && typeof p.longitude === "number";
-  const locationRow = showLocation
-    ? `<tr><td>موقعیت</td><td><a href="https://www.openstreetmap.org/?mlat=${p.latitude}&mlon=${p.longitude}#map=16/${p.latitude}/${p.longitude}">مشاهده روی نقشه</a></td></tr>`
-    : "";
+  const location = link.allow_location === true &&
+      typeof p.latitude === "number" && typeof p.longitude === "number"
+    ? { latitude: p.latitude as number, longitude: p.longitude as number }
+    : null;
 
-  const photosHtml = photoUrls.map((photoUrl) =>
-    `<img src="${escapeHtml(photoUrl)}" alt="" style="width: 100%; max-width: 640px; border-radius: 12px; margin-bottom: 12px;">`
-  ).join("");
-  const rowsHtml = rows.map(([label, value]) =>
-    `<tr><td style="color: #666;">${escapeHtml(label)}</td><td>${escapeHtml(value)}</td></tr>`
-  ).join("");
-
-  const html = `<!DOCTYPE html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escapeHtml(title)} — Paradise</title></head><body style="font-family: sans-serif; max-width: 680px; margin: 0 auto; padding: 24px; line-height: 1.8;"><h1>${escapeHtml(title)}</h1>${photosHtml}<table style="width: 100%; border-collapse: collapse;">${rowsHtml}${locationRow}</table>${description ? `<p>${escapeHtml(description)}</p>` : ""}<hr><p style="color: #888; font-size: 13px;">Paradise</p></body></html>`;
-  return new Response(html, {
-    status: 200,
-    headers: { "Content-Type": "text/html; charset=utf-8" },
-  });
+  return new Response(
+    JSON.stringify({
+      title,
+      rows,
+      description,
+      photos: photoUrls,
+      location,
+    }),
+    {
+      status: 200,
+      headers: jsonHeaders(),
+    },
+  );
 });
