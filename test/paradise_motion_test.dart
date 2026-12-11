@@ -47,8 +47,7 @@ void main() {
     expect(find.text('۲,۱۷۷,۵۳۹'), findsOneWidget);
   });
 
-  testWidgets('count-up money animates to the final value',
-      (tester) async {
+  testWidgets('count-up money animates to the final value', (tester) async {
     await pumpMotion(
       tester,
       const ParadiseCountUpMoney(amountRial: 100000),
@@ -92,8 +91,8 @@ void main() {
             body: TextButton(
               onPressed: () => Navigator.of(context).push(
                 paradisePageRoute((_) => const Scaffold(
-                  body: Center(child: Text('صفحه دوم')),
-                )),
+                      body: Center(child: Text('صفحه دوم')),
+                    )),
               ),
               child: const Text('رفتن'),
             ),
@@ -146,8 +145,7 @@ void main() {
       );
     }
 
-    testWidgets('sheet renders instantly with animations off',
-        (tester) async {
+    testWidgets('sheet renders instantly with animations off', (tester) async {
       await tester.pumpWidget(harness(
         onReady: (context) {
           showParadiseSheet(
@@ -162,8 +160,7 @@ void main() {
       expect(find.text('متن برگه'), findsOneWidget);
     });
 
-    testWidgets('dialog renders instantly with animations off',
-        (tester) async {
+    testWidgets('dialog renders instantly with animations off', (tester) async {
       await tester.pumpWidget(harness(
         onReady: (context) {
           showParadiseDialog(
