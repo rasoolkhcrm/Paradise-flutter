@@ -282,27 +282,20 @@ class _PropertiesPageState extends State<PropertiesPage> {
             child: Row(
               children: [
                 Expanded(
-                  child: SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
-                      children: [
-                        for (final tab in ['all', 'sale', 'rent'])
-                          Padding(
-                            padding: const EdgeInsetsDirectional.only(
-                              end: ParadiseSpacing.sm,
-                            ),
-                            child: ParadiseChip(
-                              label: tab == 'all'
-                                  ? 'همه'
-                                  : tab == 'sale'
-                                      ? 'فروش'
-                                      : 'اجاره',
-                              selected: _tab == tab,
-                              onSelected: (_) => setState(() => _tab = tab),
-                            ),
-                          ),
-                      ],
-                    ),
+                  // M-1: chips wrap, never scroll-cut.
+                  child: ParadiseChipRow(
+                    children: [
+                      for (final tab in ['all', 'sale', 'rent'])
+                        ParadiseChip(
+                          label: tab == 'all'
+                              ? 'همه'
+                              : tab == 'sale'
+                                  ? 'فروش'
+                                  : 'اجاره',
+                          selected: _tab == tab,
+                          onSelected: (_) => setState(() => _tab = tab),
+                        ),
+                    ],
                   ),
                 ),
                 DropdownButton<String>(
@@ -339,42 +332,29 @@ class _PropertiesPageState extends State<PropertiesPage> {
               ],
             ),
           ),
-          // Type filter (old R-176).
+          // Type filter (old R-176). M-1: chips wrap, never
+          // scroll-cut ("زمین" was cut to "زه" at 360 px).
           Padding(
             padding: const EdgeInsetsDirectional.symmetric(
               horizontal: ParadiseSpacing.pagePadding,
             ),
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  Padding(
-                    padding: const EdgeInsetsDirectional.only(
-                      end: ParadiseSpacing.sm,
-                    ),
-                    child: ParadiseChip(
-                      label: 'همه نوع‌ها',
-                      selected: _typeFilter == 'all',
-                      onSelected: (_) => setState(() => _typeFilter = 'all'),
-                    ),
+            child: ParadiseChipRow(
+              children: [
+                ParadiseChip(
+                  label: 'همه نوع‌ها',
+                  selected: _typeFilter == 'all',
+                  onSelected: (_) => setState(() => _typeFilter = 'all'),
+                ),
+                for (final entry in _typeLabels.entries)
+                  ParadiseChip(
+                    label: entry.value,
+                    selected: _typeFilter == entry.key,
+                    onSelected: (_) => setState(() => _typeFilter = entry.key),
                   ),
-                  for (final entry in _typeLabels.entries)
-                    Padding(
-                      padding: const EdgeInsetsDirectional.only(
-                        end: ParadiseSpacing.sm,
-                      ),
-                      child: ParadiseChip(
-                        label: entry.value,
-                        selected: _typeFilter == entry.key,
-                        onSelected: (_) =>
-                            setState(() => _typeFilter = entry.key),
-                      ),
-                    ),
-                ],
-              ),
+              ],
             ),
           ),
-          // Status filter (old R-176).
+          // Status filter (old R-176). M-1: chips wrap.
           Padding(
             padding: const EdgeInsetsDirectional.fromSTEB(
               ParadiseSpacing.pagePadding,
@@ -382,30 +362,22 @@ class _PropertiesPageState extends State<PropertiesPage> {
               ParadiseSpacing.pagePadding,
               0,
             ),
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  for (final status in [
-                    ('all', 'همه وضعیت‌ها'),
-                    ('available', 'فعال'),
-                    ('sold', 'فروخته‌شده'),
-                    ('rented', 'اجاره‌داده‌شده'),
-                    ('archived', 'بایگانی'),
-                  ])
-                    Padding(
-                      padding: const EdgeInsetsDirectional.only(
-                        end: ParadiseSpacing.sm,
-                      ),
-                      child: ParadiseChip(
-                        label: status.$2,
-                        selected: _statusFilter == status.$1,
-                        onSelected: (_) =>
-                            setState(() => _statusFilter = status.$1),
-                      ),
-                    ),
-                ],
-              ),
+            child: ParadiseChipRow(
+              children: [
+                for (final status in [
+                  ('all', 'همه وضعیت‌ها'),
+                  ('available', 'فعال'),
+                  ('sold', 'فروخته‌شده'),
+                  ('rented', 'اجاره‌داده‌شده'),
+                  ('archived', 'بایگانی'),
+                ])
+                  ParadiseChip(
+                    label: status.$2,
+                    selected: _statusFilter == status.$1,
+                    onSelected: (_) =>
+                        setState(() => _statusFilter = status.$1),
+                  ),
+              ],
             ),
           ),
           Expanded(
@@ -415,14 +387,33 @@ class _PropertiesPageState extends State<PropertiesPage> {
                     child: ParadiseSkeletonList(itemCount: 6),
                   )
                 : visible.isEmpty
-                    ? Center(
-                        child: ParadiseEmptyState(
-                          icon: Icons.home_outlined,
-                          title: 'فایلی نیست',
-                          message: 'با دکمهٔ + یک فایل ملکی جدید بسازید.',
-                          actionLabel: 'فایل جدید',
-                          onAction: () => _openForm(),
-                        ),
+                    ? LayoutBuilder(
+                        builder: (context, constraints) {
+                          // The empty state scrolls when it does not
+                          // fit: with the wrapping filter rows the
+                          // header is taller, and on a 360 px phone
+                          // the centred empty state overflows the
+                          // remaining space by ~23 px (safe-zone
+                          // scan R-242). The minHeight keeps it
+                          // centred when there IS room.
+                          return SingleChildScrollView(
+                            child: ConstrainedBox(
+                              constraints: BoxConstraints(
+                                minHeight: constraints.maxHeight,
+                              ),
+                              child: Center(
+                                child: ParadiseEmptyState(
+                                  icon: Icons.home_outlined,
+                                  title: 'فایلی نیست',
+                                  message:
+                                      'با دکمهٔ + یک فایل ملکی جدید بسازید.',
+                                  actionLabel: 'فایل جدید',
+                                  onAction: () => _openForm(),
+                                ),
+                              ),
+                            ),
+                          );
+                        },
                       )
                     : RefreshIndicator(
                         onRefresh: _load,
@@ -1202,6 +1193,27 @@ class PropertyDetailPage extends StatelessWidget {
       ...file.photoPaths,
       ...file.photoUrls,
     ];
+    // The same share / edit actions as the app-bar icons, also
+    // offered as labelled buttons below the card (P-8): icon-only
+    // actions leave half the page empty when there are no photos,
+    // and a labelled button states the next step.
+    Future<void> openShare() async {
+      await Navigator.of(context).push(
+        paradisePageRoute((_) => SharePage(file: file)),
+      );
+    }
+
+    Future<void> openEdit() async {
+      final changed = await Navigator.of(context).push<bool>(
+        paradisePageRoute(
+          (_) => PropertyFormPage(store: store, existing: file),
+        ),
+      );
+      if (changed == true && context.mounted) {
+        Navigator.of(context).pop(true);
+      }
+    }
+
     return Scaffold(
       appBar: ParadiseAppBar(
         title: file.title.isEmpty ? _typeLabels[file.type]! : file.title,
@@ -1209,25 +1221,12 @@ class PropertyDetailPage extends StatelessWidget {
           ParadiseIconButton(
             icon: Icons.share_outlined,
             tooltip: 'اشتراک‌گذاری',
-            onPressed: () async {
-              await Navigator.of(context).push(
-                paradisePageRoute((_) => SharePage(file: file)),
-              );
-            },
+            onPressed: openShare,
           ),
           ParadiseIconButton(
             icon: Icons.edit_outlined,
             tooltip: 'ویرایش',
-            onPressed: () async {
-              final changed = await Navigator.of(context).push<bool>(
-                paradisePageRoute(
-                  (_) => PropertyFormPage(store: store, existing: file),
-                ),
-              );
-              if (changed == true && context.mounted) {
-                Navigator.of(context).pop(true);
-              }
-            },
+            onPressed: openEdit,
           ),
           ParadiseIconButton(
             icon: Icons.delete_outline,
@@ -1300,7 +1299,9 @@ class PropertyDetailPage extends StatelessWidget {
                   if (file.areaSqm != null)
                     phase5InfoRow(
                       'متراژ',
-                      '${toFaDigits('${file.areaSqm}')} متر مربع',
+                      // M-2: whole areas show with no ".۰"
+                      // ("۱۲۰", never "۱۲۰.۰").
+                      '${formatAreaSqm(file.areaSqm!)} متر مربع',
                     ),
                   if (file.rooms != null)
                     phase5InfoRow(
@@ -1334,9 +1335,36 @@ class PropertyDetailPage extends StatelessWidget {
             ),
           ),
           const SizedBox(height: ParadiseSpacing.sm),
+          // P-8: the caption is user-facing copy, not an internal
+          // note — it says what the customer sees, in the
+          // customer's terms.
           Text(
-            'این نما همان چیزی است که مشتری می‌بیند؛ نام مالک، کد فایل، آدرس و مختصات در آن نیست.',
+            'مشتری همین نما را می‌بیند — بدون نام مالک، کد فایل، آدرس و مختصات.',
             style: ParadiseTypography.caption(context.paradisePalette),
+          ),
+          const SizedBox(height: ParadiseSpacing.md),
+          // P-8: labelled share / edit actions fill the page when
+          // there are no photos; delete stays icon-only in the
+          // app bar, where destructive actions belong.
+          Row(
+            children: [
+              Expanded(
+                child: ParadiseButton(
+                  label: 'اشتراک‌گذاری',
+                  icon: Icons.share_outlined,
+                  variant: ParadiseButtonVariant.secondary,
+                  onPressed: openShare,
+                ),
+              ),
+              const SizedBox(width: ParadiseSpacing.md),
+              Expanded(
+                child: ParadiseButton(
+                  label: 'ویرایش',
+                  icon: Icons.edit_outlined,
+                  onPressed: openEdit,
+                ),
+              ),
+            ],
           ),
         ],
       ),
