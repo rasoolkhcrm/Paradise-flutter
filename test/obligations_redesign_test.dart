@@ -39,9 +39,8 @@ Future<Phase5Store> _seedFull() async {
   // Due at the end of today, so the cheque is due today but not
   // overdue yet whatever time the test runs (a noon due would
   // already be overdue by the evening).
-  final todayLate =
-      DateTime(today.year, today.month, today.day, 23, 59)
-          .millisecondsSinceEpoch;
+  final todayLate = DateTime(today.year, today.month, today.day, 23, 59)
+      .millisecondsSinceEpoch;
   await store.saveObligations([
     Obligation(
       id: 'obl-today',
@@ -214,7 +213,8 @@ void main() {
       expect(_cardTitle('چک امروز'), findsNothing);
     });
 
-    testWidgets('search filters and the filtered empty state '
+    testWidgets(
+        'search filters and the filtered empty state '
         'clears the filters', (tester) async {
       final store = await _seedFull();
       await _pump(tester, store);
@@ -230,8 +230,7 @@ void main() {
       expect(find.text('با این فیلترها موردی نیست'), findsNothing);
     });
 
-    testWidgets('custom range shows the from/to pickers',
-        (tester) async {
+    testWidgets('custom range shows the from/to pickers', (tester) async {
       final store = await _seedFull();
       await _pump(tester, store);
 
@@ -258,22 +257,21 @@ void main() {
 
       // Largest remaining first now: today's cheque above the
       // overdue one, and the sort button names the new order.
-      final overdueY2 =
-          tester.getCenter(_cardTitle('چک عقب‌افتاده')).dy;
+      final overdueY2 = tester.getCenter(_cardTitle('چک عقب‌افتاده')).dy;
       final todayY2 = tester.getCenter(_cardTitle('چک امروز')).dy;
       expect(todayY2, lessThan(overdueY2));
       expect(find.text('مانده بیشتر'), findsOneWidget);
     });
 
-    testWidgets('settlement entry point is present on open cards '
+    testWidgets(
+        'settlement entry point is present on open cards '
         'only', (tester) async {
       final store = await _seedFull();
       await _pump(tester, store);
 
       // Two open cheques carry a settle button; the settled one
       // does not. The first tap opens the settle dialog.
-      expect(find.widgetWithText(ParadiseButton, 'تسویه'),
-          findsNWidgets(2));
+      expect(find.widgetWithText(ParadiseButton, 'تسویه'), findsNWidgets(2));
       await tester.tap(find.widgetWithText(ParadiseButton, 'تسویه').first);
       await tester.pumpAndSettle();
       expect(find.text('مبلغ تسویه (تومان)'), findsOneWidget);
