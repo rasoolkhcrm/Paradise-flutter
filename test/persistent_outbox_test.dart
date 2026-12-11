@@ -70,10 +70,10 @@ void main() {
     expect(restarted.next?.payloadJson, '{"id":"x"}');
   });
 
-  test('confirm-remove: the entry is gone after a restart', () {
+  test('confirm-remove: the entry is gone after a restart', () async {
     final first = PersistentOutbox(prefs: prefs);
-    first.enqueue(entry());
-    first.removeConfirmed('sync-tx-doc-1');
+    await first.enqueue(entry());
+    await first.removeConfirmed('sync-tx-doc-1');
 
     final restarted = PersistentOutbox(prefs: prefs);
     expect(restarted.pendingCount, 0);
@@ -81,11 +81,11 @@ void main() {
   });
 
   test('failure keeps the entry queued with a growing attempt count',
-      () {
+      () async {
     final first = PersistentOutbox(prefs: prefs);
-    first.enqueue(entry());
-    first.markFailed('sync-tx-doc-1', 'offline');
-    first.markFailed('sync-tx-doc-1', 'offline again');
+    await first.enqueue(entry());
+    await first.markFailed('sync-tx-doc-1', 'offline');
+    await first.markFailed('sync-tx-doc-1', 'offline again');
 
     final restarted = PersistentOutbox(prefs: prefs);
     expect(restarted.pendingCount, 1);
@@ -93,9 +93,9 @@ void main() {
     expect(restarted.next?.lastError, 'offline again');
   });
 
-  test('upsert replaces the payload for the same record, once', () {
+  test('upsert replaces the payload for the same record, once', () async {
     final outbox = PersistentOutbox(prefs: prefs);
-    outbox.enqueue(entry(payloadJson: '{"balance_rial":100}'));
+    await outbox.enqueue(entry(payloadJson: '{"balance_rial":100}'));
     final changed = outbox.upsert(
       entry(payloadJson: '{"balance_rial":200}'),
     );
@@ -103,8 +103,11 @@ void main() {
     expect(outbox.pendingCount, 1);
     expect(outbox.next?.payloadJson, '{"balance_rial":200}');
     // The replace resets the attempt count for the new payload.
-    outbox.markFailed('sync-tx-doc-1', 'rejected');
+    await outbox.markFailed('sync-tx-doc-1', 'rejected');
     outbox.upsert(entry(payloadJson: '{"balance_rial":300}'));
+    // upsert keeps the base class's sync bool signature, so its
+    // save is awaited through flush() (F-09).
+    await outbox.flush();
     expect(outbox.next?.attempts, 0);
 
     final restarted = PersistentOutbox(prefs: prefs);
