@@ -186,9 +186,9 @@ class _AssetsPageState extends State<AssetsPage> {
     try {
       // R-256: record the install moment once and prune historical
       // pending reasons BEFORE reading them, like the Dashboard
-      // does. This page marks transactions "جدید" from the raw
-      // pending list, and it used to mark all 81 historical
-      // entries as new on every load.
+      // does. The "جدید" marks come from the resolved pending set
+      // (R-283), and they used to mark all 81 historical entries
+      // as new on every load.
       try {
         await _ledger.recordInstallMomentIfAbsent();
         await _ledger.pruneHistoricalPendingReasons();
@@ -203,12 +203,19 @@ class _AssetsPageState extends State<AssetsPage> {
         final bTime = b.smsDateMillis ?? b.createdAtMillis;
         return bTime.compareTo(aTime);
       });
-      final pending = await _ledger.loadPendingReasons();
+      // R-283 (V3 audit): the "جدید" marks come from the RESOLVED
+      // pending set (pendingReasonDocuments), the same source the
+      // notification count uses — never from the raw pending id
+      // list. The raw list can hold ids that no longer resolve to
+      // a document (a deleted transaction) or to a non-SMS
+      // document; those must never mark a row new, or the marks
+      // would disagree with the notification number.
+      final pending = await _ledger.pendingReasonDocuments();
       if (!mounted) return;
       setState(() {
         _bankAccounts = accounts;
         _transactions = txs;
-        _pendingReasonIds = pending.toSet();
+        _pendingReasonIds = pending.map((d) => d.id).toSet();
         // A reload that drops accounts (or an empty list) must
         // never leave the carousel pointing past the last card.
         if (_bankPageIndex >= _bankAccounts.length) {
