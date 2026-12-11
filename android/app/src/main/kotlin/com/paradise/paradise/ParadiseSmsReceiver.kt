@@ -26,6 +26,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.provider.Telephony
 import androidx.core.content.ContextCompat
+import org.json.JSONObject
 
 /** Applies bank SMS received while the UI engine is dead. */
 class ParadiseSmsReceiver : BroadcastReceiver() {
@@ -34,6 +35,56 @@ class ParadiseSmsReceiver : BroadcastReceiver() {
         /** How long the goAsync fallback keeps the process alive
          * while the background engine works. */
         private const val FALLBACK_WAIT_MS = 35_000L
+
+        /** SharedPreferences file the Dart shared_preferences
+         * plugin uses (shared_preferences_android, default
+         * `flutter.` key prefix). */
+        private const val FLUTTER_PREFS_NAME = "FlutterSharedPreferences"
+
+        /** The background-processing flag (F-03), written by Dart
+         * only after the first successful PIN unlock. Stored under
+         * this key by the plugin. */
+        private const val BACKGROUND_FLAG_KEY =
+            "flutter.background_processing_enabled"
+
+        /** The PIN record (F-03), stored by the plugin under this
+         * key as one JSON string. */
+        private const val PIN_RECORD_KEY = "flutter.pin_auth_v1"
+
+        /** True only when background SMS work is allowed (F-03):
+         * the flag is set AND a readable, version-1 PIN record
+         * exists. The PIN-record requirement is what stops
+         * background work after a wipe or PIN removal even if the
+         * flag value itself survives. Fail-closed: an absent or
+         * false flag, a missing or unreadable record, or any
+         * read error means NO background work. The SMS stays in
+         * the system inbox; the foreground re-scan applies it
+         * when the owner opens the app. */
+        fun isBackgroundProcessingEnabled(context: Context): Boolean {
+            return try {
+                val prefs = context.getSharedPreferences(
+                    FLUTTER_PREFS_NAME,
+                    Context.MODE_PRIVATE
+                )
+                if (!prefs.getBoolean(BACKGROUND_FLAG_KEY, false)) {
+                    return false
+                }
+                val pinRaw = prefs.getString(PIN_RECORD_KEY, null)
+                    ?: return false
+                val pinJson = JSONObject(pinRaw)
+                if (!pinJson.has("saltHex") || !pinJson.has("hashHex")) {
+                    return false
+                }
+                if (pinJson.has("version") &&
+                    pinJson.optInt("version", -1) != 1
+                ) {
+                    return false
+                }
+                true
+            } catch (_: Exception) {
+                false
+            }
+        }
     }
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -42,6 +93,13 @@ class ParadiseSmsReceiver : BroadcastReceiver() {
         }
         // The app is open: the in-app listener owns this message.
         if (MainActivity.uiAlive) {
+            return
+        }
+        // F-03: background SMS work starts only after the owner
+        // unlocked with the PIN at least once (with the permission
+        // gate complete). Before that the SMS stays in the system
+        // inbox, untouched — no engine, no service, no read.
+        if (!isBackgroundProcessingEnabled(context)) {
             return
         }
         // The permission gate has not passed (or the permission was
