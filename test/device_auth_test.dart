@@ -45,13 +45,66 @@ void main() {
       final headers = signed.headers;
       expect(headers['Content-Type'], 'application/json');
       final timestamp = headers['X-Sync-Timestamp']!;
+      final nonce = headers['X-Sync-Nonce']!;
       final proof = headers['X-Sync-Proof']!;
-      // Independent recomputation of the HMAC.
+      expect(nonce, matches(RegExp(r'^[0-9a-f]{32}$')));
+      expect(headers['X-Sync-Device'], isNotNull);
+      // Independent recomputation of the v2 pathless HMAC
+      // (sync-ingest form: no endpoint name at signing time).
       final keyHex = deriveSyncKeyHex('1234');
+      final bodyHash = sha256.convert(utf8.encode('{"entries":[]}')).toString();
       final expected = Hmac(sha256, _hexToBytes(keyHex))
-          .convert(utf8.encode('$timestamp\n{"entries":[]}'))
+          .convert(utf8.encode('POST\n$timestamp\n$nonce\n$bodyHash'))
           .toString();
       expect(proof, expected);
+    });
+
+    test('signs a named endpoint with the path-bound form', () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final auth = DeviceAuth(prefs: prefs);
+      await auth.storeDerivedKey('1234');
+      final signed = await auth.signedCall(
+        {},
+        functionName: 'sync-pull',
+      );
+      final headers = signed.headers;
+      final timestamp = headers['X-Sync-Timestamp']!;
+      final nonce = headers['X-Sync-Nonce']!;
+      final proof = headers['X-Sync-Proof']!;
+      final keyHex = deriveSyncKeyHex('1234');
+      final bodyHash = sha256.convert(utf8.encode('{}')).toString();
+      final expected = Hmac(sha256, _hexToBytes(keyHex))
+          .convert(
+            utf8.encode(
+              'POST\n/functions/v1/sync-pull\n$timestamp\n$nonce\n$bodyHash',
+            ),
+          )
+          .toString();
+      expect(proof, expected);
+    });
+
+    test('wipe-data call also carries the wipe confirmation', () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final auth = DeviceAuth(prefs: prefs);
+      await auth.storeDerivedKey('1234');
+      final signed = await auth.signedCall(
+        {},
+        functionName: 'wipe-data',
+        includeWipeConfirm: true,
+      );
+      final headers = signed.headers;
+      final timestamp = headers['X-Sync-Timestamp']!;
+      final nonce = headers['X-Sync-Nonce']!;
+      final confirm = headers['X-Wipe-Confirm']!;
+      final keyHex = deriveSyncKeyHex('1234');
+      final expected = Hmac(sha256, _hexToBytes(keyHex))
+          .convert(utf8.encode('wipe-confirm\n$timestamp\n$nonce'))
+          .toString();
+      expect(confirm, expected);
+      // The wipe confirmation is NOT the device proof.
+      expect(confirm, isNot(headers['X-Sync-Proof']));
     });
 
     test('unsigned when no key is stored', () async {
@@ -72,15 +125,24 @@ void main() {
       expect(second, isNot(first));
       expect(await auth.loadPrevKeyHex(), first);
       expect(await auth.isRegistered, isFalse);
-      // The rotation proof is keyed by the old key over the
-      // fixed rotation message.
+      // The rotation proof is keyed by the old key over the v2
+      // rotation message (endpoint, timestamp, nonce, body hash).
       final rotation = await auth.rotationHeaders();
       expect(rotation, isNotNull);
       final timestamp = rotation!['X-Sync-Timestamp']!;
+      final nonce = rotation['X-Sync-Nonce']!;
+      final bodyJson = jsonEncode({'syncKeyHex': second});
+      final bodyHash = sha256.convert(utf8.encode(bodyJson)).toString();
       final expected = Hmac(sha256, _hexToBytes(first))
-          .convert(utf8.encode('pin-register\n$timestamp'))
+          .convert(
+            utf8.encode(
+              'pin-register\nPOST\n/functions/v1/pin-register\n'
+              '$timestamp\n$nonce\n$bodyHash',
+            ),
+          )
           .toString();
       expect(rotation['X-Sync-Proof'], expected);
+      expect(rotation['X-Sync-Device'], isNotNull);
     });
 
     test('same PIN again changes nothing', () async {
