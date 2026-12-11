@@ -53,6 +53,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:paradise/auth/pin_auth.dart';
+import 'package:paradise/supabase/clock_skew.dart';
 
 /// SharedPreferences key for the derived sync key (hex). Legacy:
 /// only installs that never migrated still have this key.
@@ -104,9 +105,13 @@ const String wipeConfirmMessagePrefix = 'wipe-confirm\n';
 /// Derives the 32-byte sync key from a PIN and returns it as 64
 /// lowercase hex chars. LEGACY (F-08): only the migration and
 /// installs that never migrated use this. Pure: no storage, no
-/// network.
-String deriveSyncKeyHex(String pin) {
-  final bytes = pbkdf2Sha256(
+/// network. The iteration count stays 100,000: the server's
+/// legacy rotation proof is keyed by this exact derivation, so
+/// changing it would break rotation for unmigrated installs.
+/// The hash runs on a worker isolate (P-09), never on the UI
+/// isolate.
+Future<String> deriveSyncKeyHex(String pin) async {
+  final bytes = await pbkdf2Sha256Async(
     password: utf8.encode(normalizePinDigits(pin)),
     salt: utf8.encode(syncKeySalt),
     iterations: 100000,
@@ -262,7 +267,7 @@ class DeviceAuth {
       // fall through and derive the legacy key, so the app can
       // still try to sign instead of failing the unlock.
     }
-    final next = deriveSyncKeyHex(pin);
+    final next = await deriveSyncKeyHex(pin);
     final current = prefs.getString(syncKeyHexKey);
     if (current != null && current != next) {
       await prefs.setString(syncKeyHexPrevKey, current);
@@ -419,7 +424,7 @@ class DeviceAuth {
     if (keyHex == null) {
       return null;
     }
-    final timestamp = '${DateTime.now().millisecondsSinceEpoch ~/ 1000}';
+    final timestamp = '${ClockSkew.nowSeconds()}';
     final nonce = _randomHex(16);
     final bodyHash = _sha256Hex(bodyJson);
     final message = functionName == null
@@ -470,7 +475,7 @@ class DeviceAuth {
       // rotation, instead of sending a proof an attacker could
       // replay with a different body.
       if (bodyJson == null) return null;
-      final timestamp = '${DateTime.now().millisecondsSinceEpoch ~/ 1000}';
+      final timestamp = '${ClockSkew.nowSeconds()}';
       return {
         'X-Sync-Device': id,
         'X-Sync-Timestamp': timestamp,
@@ -493,7 +498,7 @@ class DeviceAuth {
     String oldKeyHex,
     String bodyJson,
   ) async {
-    final timestamp = '${DateTime.now().millisecondsSinceEpoch ~/ 1000}';
+    final timestamp = '${ClockSkew.nowSeconds()}';
     final nonce = _randomHex(16);
     final bodyHash = _sha256Hex(bodyJson);
     final proof = _hmacHex(
