@@ -83,46 +83,46 @@ OutboxEntry _entry(
 /// One entry per Phase 5 record kind, built from the same payload
 /// builders the server validates.
 OutboxEntry propertySyncEntry(PropertyFile file) => _entry(
-  'sync-prop-${file.id}',
-  'property',
-  file.id,
-  propertyPayload(file)['payload'] as Map<String, dynamic>,
-);
+      'sync-prop-${file.id}',
+      'property',
+      file.id,
+      propertyPayload(file)['payload'] as Map<String, dynamic>,
+    );
 
 OutboxEntry dealSyncEntry(Deal deal) => _entry(
-  'sync-deal-${deal.id}',
-  'deal',
-  deal.id,
-  dealPayload(deal)['payload'] as Map<String, dynamic>,
-);
+      'sync-deal-${deal.id}',
+      'deal',
+      deal.id,
+      dealPayload(deal)['payload'] as Map<String, dynamic>,
+    );
 
 OutboxEntry obligationSyncEntry(Obligation obligation) => _entry(
-  'sync-oblig-${obligation.id}',
-  'obligation',
-  obligation.id,
-  obligationPayload(obligation)['payload'] as Map<String, dynamic>,
-);
+      'sync-oblig-${obligation.id}',
+      'obligation',
+      obligation.id,
+      obligationPayload(obligation)['payload'] as Map<String, dynamic>,
+    );
 
 OutboxEntry personalAssetSyncEntry(PersonalAsset asset) => _entry(
-  'sync-asset-${asset.id}',
-  'personal_asset',
-  asset.id,
-  personalAssetPayload(asset)['payload'] as Map<String, dynamic>,
-);
+      'sync-asset-${asset.id}',
+      'personal_asset',
+      asset.id,
+      personalAssetPayload(asset)['payload'] as Map<String, dynamic>,
+    );
 
 OutboxEntry journalEntrySyncEntry(JournalEntry entry) => _entry(
-  'sync-journal-${entry.id}',
-  'journal_entry',
-  entry.id,
-  journalEntryPayload(entry)['payload'] as Map<String, dynamic>,
-);
+      'sync-journal-${entry.id}',
+      'journal_entry',
+      entry.id,
+      journalEntryPayload(entry)['payload'] as Map<String, dynamic>,
+    );
 
 OutboxEntry trashRecordSyncEntry(TrashRecord record) => _entry(
-  'sync-trash-${record.id}',
-  'trash_record',
-  record.id,
-  trashRecordPayload(record)['payload'] as Map<String, dynamic>,
-);
+      'sync-trash-${record.id}',
+      'trash_record',
+      record.id,
+      trashRecordPayload(record)['payload'] as Map<String, dynamic>,
+    );
 
 /// A delete entry: removes the server row for [localId] from
 /// [table]. Throws [ArgumentError] when the table is not a
