@@ -118,7 +118,7 @@ Map<String, dynamic> bankAccountSyncPayload(BankAccount account) {
 /// upsert also sends — syncing either would double-count the money.
 ///
 /// [smsHash] is the dedup key the server uses: the document id
-/// itself ('doc-<sha256 of sender|date|body>'), unique per SMS and
+/// itself (`doc-<sha256 of sender|date|body>`), unique per SMS and
 /// stable across retries, so a re-sent SMS is skipped, never
 /// duplicated. The amount is signed Rial (positive in, negative out)
 /// and the direction follows its sign.
@@ -153,7 +153,7 @@ Map<String, dynamic> transactionSyncPayload(
 }
 
 /// Builds the outbox entry that uploads one bank account. The entry
-/// id is queue-local and deterministic ('sync-acc-<local id>'), so
+/// id is queue-local and deterministic ('sync-acc-`<local id>`'), so
 /// re-enqueueing the same account replaces its payload instead of
 /// queueing a second entry (see [SyncOutbox.upsert]). The entity_id
 /// is the stable uuid the Edge Function requires.

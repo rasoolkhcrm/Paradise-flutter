@@ -27,7 +27,7 @@ class OutboxEntry {
   });
 
   /// Unique id of the entry inside the local queue (for example
-  /// 'sync-tx-doc-<hash>'). Never sent to Supabase.
+  /// 'sync-tx-doc-`<hash>`'). Never sent to Supabase.
   final String id;
 
   /// What kind of record changed: 'bank_account', 'transaction',

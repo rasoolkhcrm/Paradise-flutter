@@ -26,7 +26,7 @@ dependencies:
   flutter_localizations:
     sdk: flutter
   crypto: ^3.0.0
-  permission_handler: ^11.0.0
+  permission_handler: ^13.1.1
   shared_preferences: ^2.2.0
   # Supabase backend (R-006, R-019, D-009, R-315). The project URL
   # and anon key come from --dart-define-from-file=.env.json
@@ -43,21 +43,21 @@ dependencies:
   # sync key is no longer PIN-derived or kept in
   # SharedPreferences. flutter_secure_storage keeps it in the
   # Android Keystore / Windows Credential Vault.
-  flutter_secure_storage: ^9.2.0
+  flutter_secure_storage: ^11.2.0
   # Excel export for the reports (old R-170, R-180): the `excel`
   # package writes real .xlsx files with no native code, so the
   # export works on Android and Windows alike.
   excel: ^4.0.6
   # App version display in Settings (old R-122).
-  package_info_plus: ^8.0.0
+  package_info_plus: ^10.2.2
   # Start with Windows (old R-021 auto-start on Windows): creates
   # the Startup-folder entry for the portable app.
-  launch_at_startup: ^0.3.0
+  launch_at_startup: ^0.6.0
   # Map picker for property locations (old R-041): OpenStreetMap
   # tiles, tap to place the pin; coordinates fields stay as the
   # offline fallback.
   flutter_map: ^8.0.0
-  latlong2: ^0.9.0
+  latlong2: ^0.10.1
   # Fingerprint unlock on the PIN screen (R-252): system
   # biometrics (Android fingerprint, Windows Hello). The PIN
   # stays the only credential; biometrics only open the app when
@@ -71,9 +71,20 @@ dev_dependencies:
   # Dart SDK alone (`dart test`); flutter_test exposes the same
   # test/group/expect API.
   test: ^1.25.0
-  flutter_lints: ^4.0.0
+  flutter_lints: ^6.0.0
   # The Excel round-trip test reads the raw xlsx zip.
   archive: ^3.6.1
+
+# Native build hooks of the launch_at_startup 0.6.x chain (cnativeapi).
+# The app registers autostart on Windows ONLY (see
+# lib/background/windows_autostart.dart), so the native library is
+# compiled for Windows only. Skipping the other platforms keeps
+# `flutter test` and the Android build free of the GTK/X11/Xi
+# development packages the Linux compilation would need.
+hooks:
+  user_defines:
+    cnativeapi:
+      skip_platforms: [android, ios, linux, macos]
 
 flutter:
   uses-material-design: true

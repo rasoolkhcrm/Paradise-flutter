@@ -25,23 +25,38 @@ abstract class AutostartBackend {
   Future<bool> disable();
 }
 
-/// The real backend: the `launch_at_startup` package.
+/// The real backend: the `launch_at_startup` package (0.6.x
+/// native API, `LaunchAtLogin`).
+///
+/// The native handle is created on Windows only: the nativeapi
+/// library exists on desktop alone, and only Windows ever
+/// registers here, so no other platform touches the FFI binding.
+/// The registry id stays `Paradise`, the same value name the old
+/// 0.3.x package wrote, so an upgrade replaces the existing Run
+/// entry instead of adding a second one.
 class LaunchAtStartupBackend implements AutostartBackend {
-  LaunchAtStartupBackend() {
-    LaunchAtStartup.instance.setup(
-      appName: 'Paradise',
-      appPath: Platform.resolvedExecutable,
+  LaunchAtStartupBackend() : _launch = _create();
+
+  static LaunchAtLogin? _create() {
+    if (!Platform.isWindows) return null;
+    final handle = LaunchAtLogin.createWithIdAndDisplayName(
+      'Paradise',
+      'Paradise',
     );
+    handle?.setProgram(Platform.resolvedExecutable, const []);
+    return handle;
   }
 
-  @override
-  Future<bool> isEnabled() => LaunchAtStartup.instance.isEnabled();
+  final LaunchAtLogin? _launch;
 
   @override
-  Future<bool> enable() => LaunchAtStartup.instance.enable();
+  Future<bool> isEnabled() async => _launch?.isEnabled ?? false;
 
   @override
-  Future<bool> disable() => LaunchAtStartup.instance.disable();
+  Future<bool> enable() async => _launch?.enable() ?? false;
+
+  @override
+  Future<bool> disable() async => _launch?.disable() ?? false;
 }
 
 /// Owns the Windows autostart choice: the stored preference plus

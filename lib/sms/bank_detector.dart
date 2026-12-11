@@ -287,10 +287,10 @@ BankEntry? detectBank(String sender, String body) {
 }
 
 /// True when the body has Mellat's old format, which names no bank
-/// anywhere: a bare "حساب <digits>" first line, a bare
-/// "برداشت|واریز <number>" line (no sign, no unit word, no colon —
+/// anywhere: a bare "حساب `<digits>`" first line, a bare
+/// "برداشت|واریز `<number>`" line (no sign, no unit word, no colon —
 /// Refah signs its amounts, Tejarat/Sepah use colons and bank
-/// headers), and a bare "مانده <number>" line, with no word "بانک"
+/// headers), and a bare "مانده `<number>`" line, with no word "بانک"
 /// anywhere in the message. SMS-PACK (2026-12-09): two messages for
 /// account …3014 and the Mellat message sent in chat (account …2223)
 /// all have this shape, and with the sender hidden there is no other
