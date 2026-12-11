@@ -18,19 +18,20 @@
 //   folder (`property-photos/<property uuid>/...`), so a link can
 //   only share this file's own uploaded photos. The token is 32
 //   random hex characters. Returns { link }, including the public
-//   URL, built with the real project origin (old R-241):
-//   `<SUPABASE_URL>/functions/v1/public-share?token=<token>`.
+//   URL: the GitHub Pages static page (P-01), NOT the function
+//   URL (public-share returns JSON only):
+//   `https://rasoolkhcrm.github.io/Paradise-flutter/share/?token=<token>`.
 // - action 'list': { property_id }. Returns { links }, newest
 //   first, each with its public URL.
 // - action 'revoke': { token }. Sets enabled=false; the link
 //   stops opening at once. Returns { ok: true }; an unknown token
 //   is 404.
 // - Any invalid request is rejected with 400 and nothing is
-//   written. The public page itself is the `public-share` function
-//   (verify_jwt false); this function never renders it.
+//   written. The public page itself is the static page in
+//   docs/share/index.html (GitHub Pages, P-01); public-share only
+//   returns the JSON it renders.
 
-import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2.120.0";
 import { verifyDeviceAuth } from "../_shared/device_auth.ts";
 
 const UUID_RE =
@@ -56,16 +57,23 @@ function randomToken(): string {
   return [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-function publicUrl(supabaseUrl: string, token: string): string {
-  return `${supabaseUrl}/functions/v1/public-share?token=${token}`;
+/// The public page URL for a share link (P-01): the static page
+/// in docs/share/index.html, served by GitHub Pages. It reads the
+/// token from the URL and fetches the JSON from public-share.
+/// The function URL itself returns JSON only and is NOT the
+/// customer-facing link anymore.
+const SHARE_PAGE_URL = "https://rasoolkhcrm.github.io/Paradise-flutter/share/";
+
+function publicUrl(token: string): string {
+  return `${SHARE_PAGE_URL}?token=${token}`;
 }
 
-function linkJson(supabaseUrl: string, row: JsonObject): JsonObject {
+function linkJson(row: JsonObject): JsonObject {
   return {
     id: row.id,
     property_id: row.property_id,
     token: row.token,
-    url: publicUrl(supabaseUrl, row.token as string),
+    url: publicUrl(row.token as string),
     enabled: row.enabled,
     expires_at: row.expires_at,
     allow_location: row.allow_location,
@@ -74,7 +82,7 @@ function linkJson(supabaseUrl: string, row: JsonObject): JsonObject {
   };
 }
 
-serve(async (req: Request) => {
+Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { status: 204 });
   }
@@ -190,7 +198,7 @@ serve(async (req: Request) => {
         errors: [`failed to create link: ${error?.message ?? "unknown error"}`],
       });
     }
-    return jsonResponse(200, { ok: true, link: linkJson(supabaseUrl, data) });
+    return jsonResponse(200, { ok: true, link: linkJson(data) });
   }
 
   if (action === "list") {
@@ -211,7 +219,7 @@ serve(async (req: Request) => {
     }
     return jsonResponse(200, {
       ok: true,
-      links: (data ?? []).map((row) => linkJson(supabaseUrl, row)),
+      links: (data ?? []).map((row) => linkJson(row)),
     });
   }
 
