@@ -147,8 +147,7 @@ class _TabButton extends StatelessWidget {
                     duration: duration,
                     switchInCurve: Curves.easeOut,
                     switchOutCurve: Curves.easeIn,
-                    transitionBuilder: (child, animation) =>
-                        FadeTransition(
+                    transitionBuilder: (child, animation) => FadeTransition(
                       opacity: animation,
                       child: ScaleTransition(
                         scale: Tween<double>(
@@ -186,11 +185,8 @@ class _TabButton extends StatelessWidget {
                           ),
                           alignment: Alignment.center,
                           child: Text(
-                            item.badgeCount > 99
-                                ? '۹۹+'
-                                : '${item.badgeCount}',
-                            style:
-                                ParadiseTypography.caption(palette).copyWith(
+                            item.badgeCount > 99 ? '۹۹+' : '${item.badgeCount}',
+                            style: ParadiseTypography.caption(palette).copyWith(
                               color: palette.onDanger,
                               fontSize: 10,
                               fontWeight: FontWeight.w700,
@@ -206,8 +202,7 @@ class _TabButton extends StatelessWidget {
                 duration: duration,
                 style: ParadiseTypography.caption(palette).copyWith(
                   color: color,
-                  fontWeight:
-                      selected ? FontWeight.w700 : FontWeight.w400,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w400,
                 ),
                 child: Text(
                   item.label,
