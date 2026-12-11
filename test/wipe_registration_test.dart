@@ -62,14 +62,12 @@ Future<Map<String, dynamic>> _serverSuccess(
 /// steps. Returns the wipe, the prefs, the temp data directory,
 /// and the ordered call log ('register' and/or 'invoke').
 Future<
-  ({
-    DataWipe wipe,
-    SharedPreferences prefs,
-    Directory dataDir,
-    List<String> calls,
-  })
->
-_buildWipe({
+    ({
+      DataWipe wipe,
+      SharedPreferences prefs,
+      Directory dataDir,
+      List<String> calls,
+    })> _buildWipe({
   Future<DeviceRegistration> Function(String pin)? registerDevice,
   EdgeFunctionInvoker? invoke,
   Future<bool> Function()? isOnline,
@@ -129,8 +127,7 @@ void main() {
       );
     });
 
-    test('registration offline aborts as offline, wipe never called',
-        () async {
+    test('registration offline aborts as offline, wipe never called', () async {
       final built = await _buildWipe(
         registerDevice: (_) async => DeviceRegistration.offline,
       );
