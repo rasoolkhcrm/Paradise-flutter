@@ -49,7 +49,9 @@ Deno.serve(async (req: Request) => {
 
   const auth = req.headers.get("Authorization");
   if (auth === null || !auth.startsWith("Bearer ") || auth.length < 10) {
-    return jsonResponse(401, { errors: ["missing Authorization Bearer token"] });
+    return jsonResponse(401, {
+      errors: ["missing Authorization Bearer token"],
+    });
   }
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL");
@@ -67,7 +69,9 @@ Deno.serve(async (req: Request) => {
   const rawBody = await req.text();
   const deviceCheck = await verifyDeviceAuth(req, supabase, rawBody);
   if (!deviceCheck.ok) {
-    return jsonResponse(401, { errors: [deviceCheck.error ?? "device authentication failed"] });
+    return jsonResponse(401, {
+      errors: [deviceCheck.error ?? "device authentication failed"],
+    });
   }
 
   let body: unknown;
@@ -94,7 +98,6 @@ Deno.serve(async (req: Request) => {
     return jsonResponse(400, { errors: ["ref must be a plain object path"] });
   }
 
-  
   const { data, error } = await supabase.storage
     .from(BUCKET)
     .createSignedUrl(objectPath, EXPIRES_IN_SECONDS);
