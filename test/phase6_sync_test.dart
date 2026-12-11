@@ -73,7 +73,8 @@ Obligation _obligation({
 
 void main() {
   group('sync uuid mapping (D-029)', () {
-    test('a uuid maps to itself, so a pulled row re-enqueues to the same row', () {
+    test('a uuid maps to itself, so a pulled row re-enqueues to the same row',
+        () {
       expect(syncUuidForLocalId(_testUuid), _testUuid);
     });
 
@@ -103,8 +104,7 @@ void main() {
       final entry = captured.single;
       expect(entry.entity, 'property');
       expect(entry.entityId, syncUuidForLocalId('prop-1'));
-      final payload =
-          jsonDecode(entry.payloadJson) as Map<String, dynamic>;
+      final payload = jsonDecode(entry.payloadJson) as Map<String, dynamic>;
       expect(payload['code'], '123456');
       expect(payload['total_price_rial'], 100000000);
     });
@@ -141,7 +141,8 @@ void main() {
       expect(captured, isEmpty);
     });
 
-    test('deleting a property enqueues the trash row and the server delete', () async {
+    test('deleting a property enqueues the trash row and the server delete',
+        () async {
       await store.upsertProperty(_property());
       captured.clear();
       await store.deleteProperty(_property(), 'no longer needed');
@@ -174,7 +175,9 @@ void main() {
       );
     });
 
-    test('restoring trash re-enqueues the record and deletes the server trash row', () async {
+    test(
+        'restoring trash re-enqueues the record and deletes the server trash row',
+        () async {
       await store.upsertProperty(_property());
       await store.deleteProperty(_property(), 'mistake');
       captured.clear();
@@ -189,13 +192,14 @@ void main() {
       expect(deletePayload['table'], 'phase5_trash');
     });
 
-    test('purging expired trash enqueues a delete for each purged row', () async {
+    test('purging expired trash enqueues a delete for each purged row',
+        () async {
       await store.upsertProperty(_property());
       await store.deleteProperty(_property(), 'old');
       captured.clear();
       final purged = await store.purgeExpired(
-        nowMillis: DateTime.now().millisecondsSinceEpoch +
-            31 * 24 * 60 * 60 * 1000,
+        nowMillis:
+            DateTime.now().millisecondsSinceEpoch + 31 * 24 * 60 * 60 * 1000,
       );
       expect(purged, 1);
       expect(captured, hasLength(1));
@@ -216,7 +220,8 @@ void main() {
   });
 
   group('sync pull round-trip (R-017, D-029)', () {
-    test('local record -> payload -> server row -> other device state', () async {
+    test('local record -> payload -> server row -> other device state',
+        () async {
       // Device A: a property is created and its payload is what
       // sync-ingest stores on the server.
       final serverRow =
@@ -251,9 +256,8 @@ void main() {
       final store = Phase5Store(backend);
       await store.upsertProperty(_property(updated: 2000));
       final pull = SyncPullService(phase5Store: store);
-      final older =
-          propertyPayload(_property(updated: 1000))['payload']
-              as Map<String, dynamic>;
+      final older = propertyPayload(_property(updated: 1000))['payload']
+          as Map<String, dynamic>;
       final resultOld = await pull.applySnapshot({
         'properties': [older],
         'people': [],
@@ -265,9 +269,8 @@ void main() {
       });
       expect(resultOld.skipped, 1);
       expect((await store.loadProperties()).single.updatedAtMillis, 2000);
-      final newer =
-          propertyPayload(_property(updated: 3000))['payload']
-              as Map<String, dynamic>;
+      final newer = propertyPayload(_property(updated: 3000))['payload']
+          as Map<String, dynamic>;
       final resultNew = await pull.applySnapshot({
         'properties': [newer],
         'people': [],
@@ -281,16 +284,16 @@ void main() {
       expect((await store.loadProperties()).single.updatedAtMillis, 3000);
     });
 
-    test('a pending outbox entry blocks the pull from overwriting the record', () async {
+    test('a pending outbox entry blocks the pull from overwriting the record',
+        () async {
       final backend = MemoryLedgerBackend();
       final store = Phase5Store(backend);
       await store.upsertProperty(_property(updated: 2000));
       final outbox = SyncOutbox();
       outbox.upsert(propertySyncEntry(_property(updated: 2000)));
       final pull = SyncPullService(phase5Store: store, outbox: outbox);
-      final newer =
-          propertyPayload(_property(updated: 3000))['payload']
-              as Map<String, dynamic>;
+      final newer = propertyPayload(_property(updated: 3000))['payload']
+          as Map<String, dynamic>;
       final result = await pull.applySnapshot({
         'properties': [newer],
         'people': [],
@@ -304,21 +307,21 @@ void main() {
       expect((await store.loadProperties()).single.updatedAtMillis, 2000);
     });
 
-    test('a server trash row deletes the local record on the other device', () async {
+    test('a server trash row deletes the local record on the other device',
+        () async {
       final backend = MemoryLedgerBackend();
       final store = Phase5Store(backend);
       await store.upsertProperty(_property(updated: 1000));
-      final trashRow =
-          trashRecordPayload(
-            TrashRecord(
-              id: 'trash-1',
-              kind: 'property',
-              entityId: 'prop-1',
-              data: _property().toJson(),
-              deletedAtMillis: 2000,
-              reason: 'deleted elsewhere',
-            ),
-          )['payload'] as Map<String, dynamic>;
+      final trashRow = trashRecordPayload(
+        TrashRecord(
+          id: 'trash-1',
+          kind: 'property',
+          entityId: 'prop-1',
+          data: _property().toJson(),
+          deletedAtMillis: 2000,
+          reason: 'deleted elsewhere',
+        ),
+      )['payload'] as Map<String, dynamic>;
       final pull = SyncPullService(phase5Store: store);
       final result = await pull.applySnapshot({
         'properties': [],
@@ -410,7 +413,8 @@ void main() {
   });
 
   group('photo upload queueing offline (old R-040, D-030)', () {
-    test('enqueue dedups and survives the queue until the drain succeeds', () async {
+    test('enqueue dedups and survives the queue until the drain succeeds',
+        () async {
       final queue = PhotoUploadQueue();
       queue.enqueue('prop-1', '/photos/a.jpg');
       queue.enqueue('prop-1', '/photos/a.jpg');
@@ -501,7 +505,9 @@ void main() {
   });
 
   group('share-link visibility rules (old R-046, D-031)', () {
-    test('the public payload never contains owner, code, address or coordinates', () {
+    test(
+        'the public payload never contains owner, code, address or coordinates',
+        () {
       final payload = publicSharePayload(
         _property(),
         photoRefs: ['property-photos/x/y.jpg'],
@@ -535,7 +541,8 @@ void main() {
       expect(denied.containsKey('latitude'), isFalse);
     });
 
-    test('the public URL is built with the real project origin (old R-241)', () {
+    test('the public URL is built with the real project origin (old R-241)',
+        () {
       final url = ShareLinkService.publicUrlForToken('abcdef123456');
       expect(
         url,
