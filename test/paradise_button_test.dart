@@ -34,8 +34,7 @@ void main() {
     expect(tapped, isTrue);
   });
 
-  testWidgets('disabled button (null onPressed) does not fire',
-      (tester) async {
+  testWidgets('disabled button (null onPressed) does not fire', (tester) async {
     const tapped = false;
     await pumpButton(
       tester,
@@ -88,8 +87,7 @@ void main() {
     expect(tapped, isTrue);
   });
 
-  testWidgets('icon button is 48 dp and carries its tooltip',
-      (tester) async {
+  testWidgets('icon button is 48 dp and carries its tooltip', (tester) async {
     await pumpButton(
       tester,
       ParadiseIconButton(
