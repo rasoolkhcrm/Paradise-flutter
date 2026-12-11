@@ -30,14 +30,16 @@
 // One device_auth row exists per device (single-manager app,
 // D-018 — one owner, several devices of their own).
 //
-// Lockout (F-04): per-source rate limiting — 5 failed proofs from
-// one source (first x-forwarded-for entry) lock that source for
-// 5 minutes — plus a per-device backstop: 20 failures in a
-// rolling 1-hour window lock the device for 15 minutes. Both
-// counters are updated by atomic Postgres RPCs, never
-// read-modify-write. Malformed proofs never count; well-formed
-// wrong HMACs and replays do. A successful proof resets both
-// counters.
+// Lockout (F-04, P-07): per-source rate limiting — 5 failed proofs from
+// one source (cf-connecting-ip, x-real-ip, or the last
+// x-forwarded-for entry) lock that source for 5 minutes — plus a
+// per-device backstop: 20 failures in a rolling 1-hour window lock
+// the device for 15 minutes. The per-source counter also has a
+// 1-hour window (migration 20261211000004): failures spread over
+// months no longer accumulate into a lock. Both counters are
+// updated by atomic Postgres RPCs, never read-modify-write.
+// Malformed proofs never count; well-formed wrong HMACs and
+// replays do. A successful proof resets both counters.
 //
 // Wipe confirmation (F-01): wipe-data additionally requires the
 // X-Wipe-Confirm header, a second HMAC over
@@ -51,7 +53,7 @@
 //   const check = await verifyDeviceAuth(req, supabase, rawBody);
 //   if (!check.ok) return jsonResponse(401, { errors: [check.error] });
 //   const body = JSON.parse(rawBody);
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2.120.0";
 
 /** Timestamp window in seconds: proofs older or newer are refused. */
 export const PROOF_WINDOW_SECONDS = 300;
@@ -146,14 +148,30 @@ function constantTimeEqualHex(a: string, b: string): boolean {
   return diff === 0;
 }
 
-/// The rate-limit source of a request: the first x-forwarded-for
-/// entry (the caller's IP as the gateway saw it), or "unknown".
+/// The rate-limit source of a request (P-07). The first
+/// x-forwarded-for entry is client-controlled and spoofable, so
+/// it is never trusted: the platform-set headers come first
+/// (cf-connecting-ip, then x-real-ip), and only when neither is
+/// present is the LAST x-forwarded-for entry used — the one the
+/// trusted proxy appended. The key is capped at 64 characters so
+/// a crafted header cannot grow the proof_failures table.
 /// One source's failures never lock out another source.
 export function clientSourceKey(req: Request): string {
+  const connecting = req.headers.get("cf-connecting-ip");
+  if (connecting !== null && connecting.trim().length > 0) {
+    return connecting.trim().slice(0, 64);
+  }
+  const realIp = req.headers.get("x-real-ip");
+  if (realIp !== null && realIp.trim().length > 0) {
+    return realIp.trim().slice(0, 64);
+  }
   const forwarded = req.headers.get("x-forwarded-for");
   if (forwarded !== null) {
-    const first = forwarded.split(",")[0].trim();
-    if (first.length > 0) return first;
+    const entries = forwarded.split(",").map((s) => s.trim())
+      .filter((s) => s.length > 0);
+    if (entries.length > 0) {
+      return entries[entries.length - 1].slice(0, 64);
+    }
   }
   return "unknown";
 }
@@ -234,6 +252,30 @@ async function pruneNonces(
     const cutoff = new Date(Date.now() - 24 * 60 * 60 * 1000)
       .toISOString();
     await supabase.from("device_nonces").delete().lt("used_at", cutoff);
+  } catch (_) {
+    // Pruning is housekeeping, never load-bearing.
+  }
+}
+
+/// Deletes stale per-source failure rows (P-07): rows untouched
+/// for a day whose lock has expired or never existed. Without
+/// this the proof_failures table grows forever — one row per
+/// source key, including keys an attacker invents. Best-effort
+/// and unawaited, like pruneNonces.
+async function pruneProofFailures(
+  // deno-lint-ignore no-explicit-any
+  supabase: any,
+): Promise<void> {
+  try {
+    const cutoff = new Date(Date.now() - 24 * 60 * 60 * 1000)
+      .toISOString();
+    const now = new Date().toISOString();
+    await supabase.from("proof_failures").delete()
+      .lt("updated_at", cutoff)
+      .is("locked_until", null);
+    await supabase.from("proof_failures").delete()
+      .lt("updated_at", cutoff)
+      .lt("locked_until", now);
   } catch (_) {
     // Pruning is housekeeping, never load-bearing.
   }
@@ -368,6 +410,7 @@ export async function verifyDeviceAuth(
     }
     await resetFailures(supabase, source, deviceId);
     pruneNonces(supabase).catch(() => {});
+    pruneProofFailures(supabase).catch(() => {});
     return { ok: true, deviceId };
   }
 
@@ -416,6 +459,7 @@ export async function verifyDeviceAuth(
     }
     await resetFailures(supabase, source, deviceId);
     pruneNonces(supabase).catch(() => {});
+    pruneProofFailures(supabase).catch(() => {});
     return { ok: true, deviceId };
   }
 
@@ -427,13 +471,14 @@ export async function verifyDeviceAuth(
 /// binds the rotation to the endpoint, the moment, the nonce and
 /// the exact body (`pin-register\nPOST\n/functions/v1/pin-register`
 /// `\n<timestamp>\n<nonce>\n<sha256(body)>`); the legacy message
-/// (`pin-register\n<timestamp>`) is still accepted, because
-/// clients that do not know the body hash at signing time use it.
-/// Replaying a legacy proof only re-applies the identical key
-/// change, and the new key travels in the captured body itself,
-/// so it grants nothing new. A v2 rotation nonce is claimed
-/// exactly once, like any other nonce. Returns { ok, deviceId }
-/// or { ok: false, error }.
+/// (`pin-register\n<timestamp>\n<sha256(body)>`) is still accepted,
+/// because clients that do not know the v2 form use it — but it is
+/// bound to the exact body too: a captured legacy proof can only
+/// re-apply the identical key change from the identical body, and
+/// cannot be replayed with a different body (an attacker's own
+/// syncKeyHex). A v2 rotation nonce is claimed exactly once, like
+/// any other nonce. Returns { ok, deviceId } or
+/// { ok: false, error }.
 export async function verifyRotationProof(
   // deno-lint-ignore no-explicit-any
   supabase: any,
@@ -498,7 +543,16 @@ export async function verifyRotationProof(
       return { ok: true, deviceId };
     }
   }
-  const legacy = await hmacHex(device.keyBytes, `pin-register\n${ts}`);
+  // The legacy form: still accepted, but bound to the exact
+  // body (P-02). A proof captured from one rotation cannot be
+  // reused with a different body: the HMAC covers the body
+  // hash, so swapping in an attacker's syncKeyHex fails the
+  // check. The 300-second window still applies (validateTimestamp
+  // above).
+  const legacy = await hmacHex(
+    device.keyBytes,
+    `pin-register\n${ts}\n${bodyHash}`,
+  );
   if (constantTimeEqualHex(legacy, proof)) {
     await resetFailures(supabase, source, deviceId);
     return { ok: true, deviceId };
