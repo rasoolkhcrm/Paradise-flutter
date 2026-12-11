@@ -57,8 +57,8 @@ void main() {
   test('the in-list and the out-list share no preset', () {
     expect(
       moneyInReasonPresets.toSet().intersection(
-        moneyOutReasonPresets.toSet(),
-      ),
+            moneyOutReasonPresets.toSet(),
+          ),
       isEmpty,
     );
     expect(moneyInReasonPresets, isNotEmpty);
@@ -114,8 +114,7 @@ void main() {
       expect(find.byType(TextField), findsOneWidget);
     });
 
-    testWidgets('tapping a preset saves it as the reason',
-        (tester) async {
+    testWidgets('tapping a preset saves it as the reason', (tester) async {
       final store = LedgerStore(backend: MemoryLedgerBackend());
       final doc = _doc(amountRial: 10000000);
       await store.saveDocuments([doc]);
@@ -131,8 +130,7 @@ void main() {
       expect(docs.single.reason, 'فروش ملک');
     });
 
-    testWidgets('Other + free text saves the typed reason',
-        (tester) async {
+    testWidgets('Other + free text saves the typed reason', (tester) async {
       final store = LedgerStore(backend: MemoryLedgerBackend());
       final doc = _doc(amountRial: -2050000);
       await store.saveDocuments([doc]);
