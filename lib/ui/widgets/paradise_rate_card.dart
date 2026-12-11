@@ -118,9 +118,8 @@ class ParadiseRateCard extends StatelessWidget {
               const Spacer(),
               ParadiseTag(
                 label: isLive ? 'زنده' : 'آفلاین',
-                role: isLive
-                    ? ParadiseTagRole.primary
-                    : ParadiseTagRole.warning,
+                role:
+                    isLive ? ParadiseTagRole.primary : ParadiseTagRole.warning,
                 icon: isLive ? Icons.bolt : Icons.cloud_off_outlined,
               ),
             ],
@@ -209,15 +208,12 @@ class _RateTile extends StatelessWidget {
                 overflow: TextOverflow.ellipsis,
               ),
             ),
-            if (trend != null)
-              _TrendChip(percent: trend),
+            if (trend != null) _TrendChip(percent: trend),
           ],
         ),
         const SizedBox(height: ParadiseSpacing.xs),
         Text(
-          priceRial == null
-              ? '—'
-              : formatTomanWithUnit(priceRial!),
+          priceRial == null ? '—' : formatTomanWithUnit(priceRial!),
           style: ParadiseTypography.balanceSmall(palette),
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
@@ -323,9 +319,7 @@ class _SparklinePainter extends CustomPainter {
       final x = dx * i;
       final y = range == 0
           ? size.height / 2
-          : size.height -
-                3 -
-                (points[i] - min) / range * (size.height - 6);
+          : size.height - 3 - (points[i] - min) / range * (size.height - 6);
       if (i == 0) {
         path.moveTo(x, y);
       } else {
