@@ -197,45 +197,45 @@ class _ParadiseAppState extends State<ParadiseApp> {
         theme: paradiseLightTheme(),
         darkTheme: paradiseDarkTheme(),
         themeMode: themeMode,
-      // Permission gate (R-021, D-008): the app must NOT start working
-      // until the owner has granted ALL permissions. BankAccountsPage
-      // — and its SMS scanning — is only mounted after the gate passes.
-      // PIN lock (R-014, D-022): after the gate, the owner sets or
-      // enters the PIN before anything else mounts. Supabase is
-      // initialized inside the gate (D-009), so no sync ever starts
-      // before all permissions are granted — and no sync, SMS scan
-      // or background service starts before the PIN is entered,
-      // because SupabaseBootstrap and the service start live behind
-      // the PIN lock. The shared persistent outbox is handed to the
-      // bootstrap, so the queued changes upload at the first
-      // opportunity after the background connect succeeds (R-019).
-      // Phase 5 (R-015, R-016): the home shell holds the five
-      // bottom-navigation tabs (Home / Assets / Files / Obligations
-      // / More, old R-201); the bank accounts page stays reachable
-      // from the Assets tab.
-      // Not const: the shared outbox is read at build time, after
-      // main() loaded it.
-      home: PermissionGate(
-        child: PinLock(
-          child: SupabaseBootstrap(
-            outbox: _sharedOutbox,
-            // The post-connect upload IS the sync coordinator
-            // (D-029): upload, then pull, then the photo drain —
-            // so a fresh connect also brings the server state to
-            // this device.
-            uploadOutbox: (_) => SyncCoordinator.instance.syncNow(),
-            // The persistent notification can now honestly say
-            // "connected" (R-244): refresh its text the first
-            // time the background connect succeeds.
-            onConnected: () {
-              unawaited(ServiceNotificationRefresher().refresh());
-            },
-            child: HomeShell(
-              openBankSmsReview: _openBankSmsReview,
+        // Permission gate (R-021, D-008): the app must NOT start working
+        // until the owner has granted ALL permissions. BankAccountsPage
+        // — and its SMS scanning — is only mounted after the gate passes.
+        // PIN lock (R-014, D-022): after the gate, the owner sets or
+        // enters the PIN before anything else mounts. Supabase is
+        // initialized inside the gate (D-009), so no sync ever starts
+        // before all permissions are granted — and no sync, SMS scan
+        // or background service starts before the PIN is entered,
+        // because SupabaseBootstrap and the service start live behind
+        // the PIN lock. The shared persistent outbox is handed to the
+        // bootstrap, so the queued changes upload at the first
+        // opportunity after the background connect succeeds (R-019).
+        // Phase 5 (R-015, R-016): the home shell holds the five
+        // bottom-navigation tabs (Home / Assets / Files / Obligations
+        // / More, old R-201); the bank accounts page stays reachable
+        // from the Assets tab.
+        // Not const: the shared outbox is read at build time, after
+        // main() loaded it.
+        home: PermissionGate(
+          child: PinLock(
+            child: SupabaseBootstrap(
+              outbox: _sharedOutbox,
+              // The post-connect upload IS the sync coordinator
+              // (D-029): upload, then pull, then the photo drain —
+              // so a fresh connect also brings the server state to
+              // this device.
+              uploadOutbox: (_) => SyncCoordinator.instance.syncNow(),
+              // The persistent notification can now honestly say
+              // "connected" (R-244): refresh its text the first
+              // time the background connect succeeds.
+              onConnected: () {
+                unawaited(ServiceNotificationRefresher().refresh());
+              },
+              child: HomeShell(
+                openBankSmsReview: _openBankSmsReview,
+              ),
             ),
           ),
         ),
-      ),
       ),
     );
   }
