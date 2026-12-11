@@ -1,4 +1,4 @@
-// Supabase wiring for Paradise-Flutter (R-006, R-008, R-019, D-009, D-012).
+// Supabase wiring for Paradise-Flutter (R-006, R-008, R-019, D-009, D-033).
 //
 // Minimal working wiring, not a full app:
 // - Loads the project URL and anon key from `--dart-define`
@@ -14,7 +14,7 @@
 //   service only uploads outbox entries when the internet is up; a
 //   failed upload stays queued and is retried later (D-008).
 //
-// Security note (D-012): Row Level Security is enabled on every table
+// Security note (D-033, replaces D-012): Row Level Security is enabled on every table
 // in the new Paradise-Flutter project and there are deliberately NO
 // permissive policies, so the anon key cannot read or write the
 // tables directly. The ONLY write path is the `sync-ingest` Edge
@@ -64,7 +64,7 @@ class SyncIngestException implements Exception {
 }
 
 /// The new Paradise-Flutter project. The URL is public; the anon key is
-/// a publishable key that must still never be committed (see .env).
+/// a publishable key that must still never be committed (see .env.json).
 const String paradiseSupabaseUrl = 'https://rswkfachflzbpzzhhesg.supabase.co';
 
 /// Loads settings and owns the Supabase client. Call [initialize] once,
@@ -355,7 +355,7 @@ class SupabaseService {
   /// Uploads every queued outbox entry through the `sync-ingest`
   /// Edge Function, oldest first, in batches of
   /// [syncIngestBatchSize] (R-316). The function validates each
-  /// entry and writes it with the service_role key (D-012); the
+  /// entry and writes it with the service_role key (D-033); the
   /// app itself never writes to the tables directly, because RLS
   /// with no permissive policies rejects anon-key writes by
   /// design. An entry is removed from the local queue only after
