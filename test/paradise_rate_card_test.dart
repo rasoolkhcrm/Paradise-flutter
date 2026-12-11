@@ -74,8 +74,7 @@ void main() {
     expect(find.textContaining('آخرین نرخ'), findsOneWidget);
   });
 
-  testWidgets('no prices and no history shows the empty state',
-      (tester) async {
+  testWidgets('no prices and no history shows the empty state', (tester) async {
     await tester.pumpWidget(
       _wrap(const ParadiseRateCard(prices: null, history: [])),
     );
@@ -83,8 +82,7 @@ void main() {
     expect(find.text('نرخ روز در دسترس نیست.'), findsOneWidget);
   });
 
-  testWidgets('history with two points draws the trend chip',
-      (tester) async {
+  testWidgets('history with two points draws the trend chip', (tester) async {
     await tester.pumpWidget(
       _wrap(
         ParadiseRateCard(
@@ -102,8 +100,7 @@ void main() {
     expect(find.textContaining('۱۰.۰٪'), findsWidgets);
   });
 
-  testWidgets('footer shows the fetch time, not just the date',
-      (tester) async {
+  testWidgets('footer shows the fetch time, not just the date', (tester) async {
     await tester.pumpWidget(
       _wrap(
         ParadiseRateCard(
