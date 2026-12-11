@@ -20,6 +20,13 @@
 //     failure count and the lockout growth.
 //   - PIN change requires the old PIN, and a wrong old PIN counts
 //     toward the same lockout as a wrong unlock attempt.
+//   - Corrupt record (F-02): the PIN status is three-state
+//     ([PinStatus] absent / valid / corrupt). A stored record
+//     that cannot be read — bad JSON, bad structure, unknown
+//     version, storage read error — is corrupt, never absent:
+//     it cannot be verified, cannot be overwritten by a fresh
+//     setup, and the app stays fail-closed behind the recovery
+//     screen in lib/auth/pin_lock.dart.
 //
 // Honest limit: this PIN locks the app on the device. It does NOT
 // yet authenticate the sync-ingest calls to Supabase — those still
@@ -35,6 +42,35 @@ import 'package:crypto/crypto.dart';
 /// function uses 100,000; tests pass a much smaller number so the
 /// suite stays fast.
 const int defaultPbkdf2Iterations = 100000;
+
+/// The record format version written by [PinRecord.toJson].
+/// A stored record with any other version is unreadable (F-02):
+/// it is treated as corrupt, never migrated silently.
+const int pinRecordVersion = 1;
+
+/// Whether a PIN record exists, is readable, or is unreadable
+/// (F-02). Three states, not two: the old code collapsed
+/// "corrupt" into "absent" (a failed JSON parse returned null,
+/// exactly like no record at all), so a damaged record opened
+/// the new-PIN setup form and overwrote the old record — unlocking
+/// the app, and the old ledger with it, to anyone holding the
+/// phone. Only [PinStatus.absent] may show the setup form; a
+/// corrupt record stays fail-closed behind the recovery screen
+/// (see lib/auth/pin_lock.dart).
+enum PinStatus {
+  /// No PIN record is stored: first launch, or after a wipe/reset.
+  absent,
+
+  /// A readable PIN record is stored (version [pinRecordVersion],
+  /// salt and hash present).
+  valid,
+
+  /// A record is stored but cannot be read: unreadable JSON,
+  /// unexpected structure, an unknown record version, or a
+  /// storage read error. The old PIN cannot be verified, so the
+  /// app must not open and must not offer a fresh setup.
+  corrupt,
+}
 
 /// Minimum and maximum PIN length, in digits (old R-211).
 const int pinMinLength = 4;
@@ -167,6 +203,14 @@ class PinRecord {
   });
 
   factory PinRecord.fromJson(Map<String, dynamic> json) {
+    final version = json['version'];
+    // An unknown record version is unreadable (F-02): a future
+    // format must never be verified against this build's hash
+    // layout. A missing version is a legacy record (written
+    // before the version field existed) and still verifies.
+    if (version != null && version != pinRecordVersion) {
+      throw const FormatException('unknown PIN record version');
+    }
     final salt = json['saltHex'];
     final hash = json['hashHex'];
     if (salt is! String || hash is! String) {
@@ -213,7 +257,7 @@ class PinRecord {
   final int? pinLength;
 
   Map<String, dynamic> toJson() => {
-        'version': 1,
+        'version': pinRecordVersion,
         'saltHex': saltHex,
         'hashHex': hashHex,
         'failedAttempts': failedAttempts,
@@ -351,6 +395,33 @@ class PinAuth {
     return record != null;
   }
 
+  /// Three-state PIN status (F-02): absent, valid, or corrupt.
+  /// Never throws: a storage read error is corrupt, not absent —
+  /// an unreadable store must fail closed, never open the setup
+  /// form as if no PIN had ever been set.
+  Future<PinStatus> get status async {
+    String? raw;
+    try {
+      raw = await _store.readRecord();
+    } catch (_) {
+      return PinStatus.corrupt;
+    }
+    if (raw == null) {
+      return PinStatus.absent;
+    }
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map<String, dynamic>) {
+        return PinStatus.corrupt;
+      }
+      // Throws on a bad structure or an unknown version.
+      PinRecord.fromJson(decoded);
+      return PinStatus.valid;
+    } catch (_) {
+      return PinStatus.corrupt;
+    }
+  }
+
   /// Consecutive wrong attempts right now (0 when no PIN is set).
   Future<int> get failedAttempts async {
     final record = await _load();
@@ -378,7 +449,16 @@ class PinAuth {
 
   /// Sets the PIN for the first time. The two entries must match.
   Future<PinSetupResult> setPin(String pin, String confirm) async {
-    if (await _load() != null) {
+    // F-02: a corrupt record must never be silently overwritten
+    // by a fresh setup — that would unlock the old ledger to
+    // anyone holding the phone. The recovery screen owns the
+    // corrupt case; setup reports "already set" here so the lock
+    // screen never opens the setup form for a corrupt record.
+    // (No new enum value: PinSetupResult is switched on
+    // exhaustively in the lock screen, and "already set" is the
+    // honest answer — a record is present, it just cannot be
+    // verified.)
+    if (await status != PinStatus.absent) {
       return PinSetupResult.alreadySet;
     }
     if (!isValidPinFormat(pin)) {
@@ -514,7 +594,16 @@ class PinAuth {
   Future<bool> clear() => _store.deleteRecord();
 
   Future<PinRecord?> _load() async {
-    final raw = await _store.readRecord();
+    // A storage read error is unreadable, not absent: callers
+    // treat null as "no usable record" (verify reports notSet,
+    // isSet is false), while [status] is what distinguishes
+    // absent from corrupt for the lock screen.
+    String? raw;
+    try {
+      raw = await _store.readRecord();
+    } catch (_) {
+      return null;
+    }
     if (raw == null) {
       return null;
     }
