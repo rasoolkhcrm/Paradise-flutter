@@ -44,7 +44,7 @@ dependencies:
   # export works on Android and Windows alike.
   excel: ^4.0.6
   # App version display in Settings (old R-122).
-  package_info_plus: ^8.0.0
+  package_info_plus: ^9.0.1
   # Start with Windows (old R-021 auto-start on Windows): creates
   # the Startup-folder entry for the portable app.
   launch_at_startup: ^0.3.0
