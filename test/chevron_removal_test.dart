@@ -18,6 +18,8 @@ import 'package:paradise/pages/more_page.dart';
 import 'package:paradise/pages/settings_page.dart';
 import 'package:paradise/phase5/phase5_store.dart';
 import 'package:paradise/accounting/shared_preferences_store.dart';
+
+import 'isolate_test_helpers.dart';
 import 'package:paradise/ui/paradise_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -122,7 +124,7 @@ void main() {
     testWidgets('SettingsPage', (tester) async {
       final pinStore = _MemoryPinStore();
       final pin = PinAuth(store: pinStore, iterations: 100);
-      await pin.setPin('1234', '1234');
+      await runIsolateWork(tester, () => pin.setPin('1234', '1234'));
       await pumpAndSettle(
         tester,
         SettingsPage(auth: pin, store: store),
