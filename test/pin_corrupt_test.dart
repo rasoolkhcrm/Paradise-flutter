@@ -16,6 +16,8 @@ import 'package:paradise/auth/pin_lock.dart';
 import 'package:paradise/auth/pin_store.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'memory_secure_store.dart';
+
 /// In-memory [PinStore] so the logic tests never touch the device.
 class MemoryPinStore implements PinStore {
   String? record;
@@ -189,20 +191,20 @@ void main() {
     testWidgets(
         'reset asks twice, wipes the record and shows the fresh setup screen',
         (tester) async {
-      // The production store: the record lives in
-      // SharedPreferences, so the reset's prefs.clear() genuinely
-      // deletes it (a MemoryPinStore would survive the clear and
-      // the test would prove nothing).
-      SharedPreferences.setMockInitialValues({
-        'pin_auth_v1': 'not json at all',
-      });
+      // The production store: the record lives in secure
+      // storage (R-313), so the reset must delete it there —
+      // a prefs.clear() alone would leave the old PIN in
+      // place and the setup screen would refuse to open.
+      final secure = MemorySecureKeyStore();
+      secure.values['pin_auth_v1'] = 'not json at all';
+      SharedPreferences.setMockInitialValues({});
       final prefs = await SharedPreferences.getInstance();
-      expect(prefs.getString('pin_auth_v1'), 'not json at all');
+      expect(secure.values['pin_auth_v1'], 'not json at all');
       await tester.pumpWidget(
         MaterialApp(
           home: PinLock(
             auth: PinAuth(
-              store: SharedPreferencesPinStore(prefs: prefs),
+              store: SecurePinStore(secure: secure, prefs: prefs),
               iterations: 100,
             ),
             child: unlockedChild,
@@ -221,7 +223,7 @@ void main() {
       await tester.tap(find.text('انصراف'));
       await tester.pumpAndSettle();
       expect(find.text('خطا در خواندن رمز عبور'), findsOneWidget);
-      expect(prefs.getString('pin_auth_v1'), isNotNull);
+      expect(secure.values['pin_auth_v1'], isNotNull);
 
       // Confirm: the record is wiped and the setup screen shows.
       await tester.tap(
@@ -230,7 +232,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('پاک‌کردن داده‌ها و بازنشانی'));
       await tester.pumpAndSettle();
-      expect(prefs.getString('pin_auth_v1'), isNull);
+      expect(secure.values['pin_auth_v1'], isNull);
       expect(find.text('تعیین رمز عبور'), findsOneWidget);
       expect(find.text('bank accounts page'), findsNothing);
     });
