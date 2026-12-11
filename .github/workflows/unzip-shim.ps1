@@ -8,7 +8,14 @@
 # of `unzip` is flutter-action's SDK extraction — so this shim only
 # needs to cover the flags setup.sh uses: -q, -o, and -d <dir>.
 # It is NOT a general-purpose unzip: it ignores unknown flags,
-# always overwrites (-Force), and extracts the whole archive.
+# extracts the whole archive, and never overwrites existing files:
+# Expand-Archive -Force calls the 3-argument
+# [ZipFileExtensions]::ExtractToDirectory overload, which does not
+# exist on the .NET runtime under the runner's PowerShell 7
+# ("Cannot find an overload for ExtractToDirectory and the argument
+# count: 3", seen on windows-latest 2026-12-11). The only consumer
+# (flutter-action's SDK extraction) always extracts into a fresh
+# directory, so overwrite is never needed.
 #
 # Usage (via the companion unzip-shim.cmd, which must sit next to
 # this file and be on PATH as `unzip`):
@@ -34,4 +41,6 @@ while ($i -lt $args.Count) {
 }
 if (-not $archive) { Write-Error 'unzip shim: no archive given'; exit 1 }
 if (-not (Test-Path -LiteralPath $archive)) { Write-Error "unzip shim: archive not found: $archive"; exit 1 }
-Expand-Archive -LiteralPath $archive -DestinationPath $dest -Force
+# No -Force here: see the header comment. The destination is always
+# fresh for the SDK extraction this shim exists for.
+Expand-Archive -LiteralPath $archive -DestinationPath $dest
