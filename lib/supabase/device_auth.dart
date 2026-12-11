@@ -1,17 +1,43 @@
-// Device authentication (D-033, replaces D-012).
+// Device authentication (D-033, replaces D-012; F-01/F-04/F-08).
 //
 // The owner's app proves it knows the device sync key on every
-// protected Edge Function call: headers X-Sync-Timestamp (unix
-// seconds) and X-Sync-Proof (HMAC-SHA256 of
-// `timestamp + "\n" + raw request body`, keyed by the sync key).
-// The anon-key JWT alone is no longer enough.
+// protected Edge Function call, with a replay-proof v2 protocol
+// (F-01):
 //
-// The sync key is derived on the device from the owner's PIN with
-// the same PBKDF2-SHA256 the PIN store uses (100k iterations, 32
-// bytes), salted with the fixed string "paradise-sync-v1" — so the
-// same PIN on both devices derives the same key, and a PIN change
-// rotates it. The key hex lives in SharedPreferences; the PIN
-// itself is never stored here and never leaves the device.
+//   X-Sync-Device     the device id (client-generated UUID v4;
+//                     NOT a secret — it names the device_auth row)
+//   X-Sync-Timestamp  unix seconds
+//   X-Sync-Nonce      32 lowercase hex chars, fresh per request
+//   X-Sync-Proof      HMAC-SHA256 of
+//                     `POST\n/functions/v1/<endpoint>\n<timestamp>\n`
+//                     `<nonce>\n<sha256 hex of the raw body>`
+//
+// The proof binds to the endpoint, the moment, the nonce and the
+// exact body. The one exception is sync-ingest, whose call site
+// signs without knowing the endpoint name: it sends the pathless
+// form `POST\n<timestamp>\n<nonce>\n<sha256(body)>`, which the
+// server accepts only on the sync-ingest path.
+//
+// The sync key is a RANDOM 32-byte key per device (F-08), stored
+// in secure storage (flutter_secure_storage), never in
+// SharedPreferences and never derived from the PIN anymore. The
+// PIN only unlocks locally. One device_auth row exists per device
+// (single-manager app, D-018 — one owner, several devices of
+// their own).
+//
+// Migration (F-08): an install that still signs with the legacy
+// PIN-derived key keeps working until the migration succeeds:
+// on the next unlock/registration, a random key is staged as the
+// pending key, rotated server-side with a proof keyed by the old
+// key, and only then promoted to the active key and the legacy
+// hex deleted from SharedPreferences. If the rotation fails
+// (offline), the old key keeps signing — the owner is never
+// locked out by a failed migration.
+//
+// First registration (F-04) needs a one-time bootstrap code: the
+// owner creates it in the Supabase Dashboard SQL editor and
+// enters it once in the app; it is stored in secure storage until
+// pin-register confirms the device, then cleared.
 //
 // This file holds only the pure pieces (derive, store, sign). The
 // network registration (pin-register) lives in SupabaseService,
@@ -20,13 +46,16 @@
 library;
 
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:paradise/auth/pin_auth.dart';
 
-/// SharedPreferences key for the derived sync key (hex).
+/// SharedPreferences key for the derived sync key (hex). Legacy:
+/// only installs that never migrated still have this key.
 const String syncKeyHexKey = 'sync_key_hex';
 
 /// SharedPreferences key for the previous sync key (hex): kept
@@ -37,16 +66,43 @@ const String syncKeyHexPrevKey = 'sync_key_hex_prev';
 /// key on the server.
 const String syncKeyRegisteredKey = 'sync_key_registered';
 
-/// Fixed salt for the sync-key derivation. Public by design: the
-/// secrecy is in the PIN, not the salt.
+/// SharedPreferences key: the device id (client-generated UUID
+/// v4). Not a secret — it names the device_auth row.
+const String deviceIdKey = 'device_id';
+
+/// SharedPreferences key: true once a random key is active and
+/// the legacy PIN-derived key is gone.
+const String syncKeyMigratedKey = 'sync_key_migrated';
+
+/// Secure-storage key for the active random sync key (hex).
+const String secureActiveKeyKey = 'sync_key_active';
+
+/// Secure-storage key for the pending random sync key (hex):
+/// staged by the migration, never signed with until promoted.
+const String securePendingKeyKey = 'sync_key_pending';
+
+/// Secure-storage key for the one-time bootstrap code (F-04).
+const String bootstrapCodeKey = 'bootstrap_code';
+
+/// Fixed salt for the LEGACY sync-key derivation. Public by
+/// design: the secrecy is in the PIN, not the salt. New installs
+/// never derive a key from the PIN.
 const String syncKeySalt = 'paradise-sync-v1';
 
-/// The signed message for a key rotation: the proof is computed
-/// over this prefix plus the timestamp, keyed by the OLD key.
+/// The signed message prefix for a key rotation (legacy form):
+/// the proof is computed over this prefix plus the timestamp,
+/// keyed by the OLD key.
 const String rotationMessagePrefix = 'pin-register\n';
 
+/// The signed message prefix for a wipe confirmation (F-01):
+/// the X-Wipe-Confirm header is the HMAC of this prefix plus the
+/// timestamp and nonce, keyed by the device key.
+const String wipeConfirmMessagePrefix = 'wipe-confirm\n';
+
 /// Derives the 32-byte sync key from a PIN and returns it as 64
-/// lowercase hex chars. Pure: no storage, no network.
+/// lowercase hex chars. LEGACY (F-08): only the migration and
+/// installs that never migrated use this. Pure: no storage, no
+/// network.
 String deriveSyncKeyHex(String pin) {
   final bytes = pbkdf2Sha256(
     password: utf8.encode(normalizePinDigits(pin)),
@@ -65,11 +121,63 @@ List<int> _hexToBytes(String hex) {
   return bytes;
 }
 
+String _randomHex(int byteCount) {
+  final random = Random.secure();
+  final bytes = List<int>.generate(byteCount, (_) => random.nextInt(256));
+  return bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+}
+
+String _uuidV4() {
+  final random = Random.secure();
+  final bytes = List<int>.generate(16, (_) => random.nextInt(256));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  String hex(int i) => bytes[i].toRadixString(16).padLeft(2, '0');
+  return '${hex(0)}${hex(1)}${hex(2)}${hex(3)}-'
+      '${hex(4)}${hex(5)}-${hex(6)}${hex(7)}-'
+      '${hex(8)}${hex(9)}-${hex(10)}${hex(11)}${hex(12)}${hex(13)}${hex(14)}${hex(15)}';
+}
+
+String _sha256Hex(String message) {
+  return sha256.convert(utf8.encode(message)).toString();
+}
+
+/// The secure key store (flutter_secure_storage). Abstracted so
+/// tests can inject an in-memory fake: the real store has no
+/// implementation under widget tests, and a call to it there
+/// would never answer.
+abstract class SecureKeyStore {
+  Future<String?> read(String key);
+  Future<void> write(String key, String value);
+  Future<void> delete(String key);
+}
+
+/// The real secure store.
+class FlutterSecureStorageKeyStore implements SecureKeyStore {
+  FlutterSecureStorageKeyStore({FlutterSecureStorage? storage})
+      : _storage = storage ?? const FlutterSecureStorage();
+
+  final FlutterSecureStorage _storage;
+
+  @override
+  Future<String?> read(String key) => _storage.read(key: key);
+
+  @override
+  Future<void> write(String key, String value) =>
+      _storage.write(key: key, value: value);
+
+  @override
+  Future<void> delete(String key) => _storage.delete(key: key);
+}
+
 /// The device sync key: derivation, storage and request signing.
 class DeviceAuth {
-  DeviceAuth({SharedPreferences? prefs}) : _prefs = prefs;
+  DeviceAuth({SharedPreferences? prefs, SecureKeyStore? secureStore})
+      : _prefs = prefs,
+        _secureStore = secureStore ?? FlutterSecureStorageKeyStore();
 
   final SharedPreferences? _prefs;
+  final SecureKeyStore _secureStore;
 
   /// The preferences store. A hung plugin call can never block a
   /// caller forever: after 5 seconds the call fails instead, and
@@ -85,13 +193,73 @@ class DeviceAuth {
     );
   }
 
+  /// Reads one secure-storage value. A failure reads as "not
+  /// stored": secure storage must never crash a sign or unlock.
+  /// Deliberately NO timeout: a timeout leaves a pending Timer
+  /// that fails widget-test teardown, and a hung secure store
+  /// is only reachable on a broken device.
+  Future<String?> _readSecure(String key) async {
+    try {
+      return await _secureStore.read(key);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// The device id, generated once (UUID v4) and kept in
+  /// SharedPreferences. Not a secret: it names the device_auth
+  /// row, and the proof still needs the key.
+  Future<String> get deviceId async {
+    final prefs = await _store;
+    final existing = prefs.getString(deviceIdKey);
+    if (existing != null && existing.isNotEmpty) return existing;
+    final id = _uuidV4();
+    await prefs.setString(deviceIdKey, id);
+    return id;
+  }
+
+  /// Stores the one-time bootstrap code (F-04) in secure
+  /// storage, to be sent with the first registration.
+  Future<void> storeBootstrapCode(String code) async {
+    try {
+      await _secureStore.write(bootstrapCodeKey, code.trim());
+    } catch (_) {
+      // The code cannot be kept: the registration will fail with
+      // "bootstrap code required" and the owner can re-enter it.
+    }
+  }
+
+  /// The stored bootstrap code, or null when none was entered.
+  Future<String?> loadBootstrapCode() => _readSecure(bootstrapCodeKey);
+
+  /// Drops the bootstrap code (after a confirmed registration).
+  Future<void> clearBootstrapCode() async {
+    try {
+      await _secureStore.delete(bootstrapCodeKey);
+    } catch (_) {
+      // Already gone or unreadable: nothing to do.
+    }
+  }
+
   /// Stores the key derived from [pin]. When the stored key
   /// changes (PIN changed), the old key is kept as the previous
   /// key so the rotation can prove it, and the registered flag is
   /// cleared. When the key is unchanged nothing is reset. Returns
   /// the stored key hex.
+  ///
+  /// On a migrated install (F-08) this never touches secure
+  /// storage on the unlock/PIN-change path: the PIN no longer
+  /// decides the key, so the active random key is returned as-is
+  /// and nothing is written.
   Future<String> storeDerivedKey(String pin) async {
     final prefs = await _store;
+    if (prefs.getBool(syncKeyMigratedKey) == true) {
+      final active = await _readSecure(secureActiveKeyKey);
+      if (active != null) return active;
+      // Flag set but no active key (broken secure storage):
+      // fall through and derive the legacy key, so the app can
+      // still try to sign instead of failing the unlock.
+    }
     final next = deriveSyncKeyHex(pin);
     final current = prefs.getString(syncKeyHexKey);
     if (current != null && current != next) {
@@ -103,8 +271,21 @@ class DeviceAuth {
   }
 
   /// The stored key hex, or null when no PIN has been entered yet.
+  /// The active random key wins — but ONLY when the migrated flag
+  /// is set. On a legacy install the secure store is never read
+  /// here: it has no implementation under widget tests (the call
+  /// would never answer and the biometric check at
+  /// pin_lock.dart would stall), and the legacy key in
+  /// SharedPreferences is the signing key until the migration
+  /// promotes a random one. The pending key is NEVER returned:
+  /// until the server confirms the rotation, the legacy key is
+  /// the only one that verifies.
   Future<String?> loadKeyHex() async {
     final prefs = await _store;
+    if (prefs.getBool(syncKeyMigratedKey) == true) {
+      final active = await _readSecure(secureActiveKeyKey);
+      if (active != null) return active;
+    }
     return prefs.getString(syncKeyHexKey);
   }
 
@@ -114,6 +295,11 @@ class DeviceAuth {
     return prefs.getString(syncKeyHexPrevKey);
   }
 
+  /// The pending (staged, not yet promoted) key hex, or null.
+  /// Tests and the migration trigger only — never signed with.
+  Future<String?> loadPendingKeyHex() =>
+      _readSecure(securePendingKeyKey);
+
   /// True once pin-register confirmed the stored key.
   Future<bool> get isRegistered async {
     final prefs = await _store;
@@ -121,43 +307,192 @@ class DeviceAuth {
   }
 
   /// Marks the stored key registered (or not) and, on success,
-  /// drops the previous key: the rotation is done.
+  /// drops the previous key (the rotation is done) and the
+  /// bootstrap code (a registered device needs no code).
   Future<void> markRegistered(bool value) async {
     final prefs = await _store;
     await prefs.setBool(syncKeyRegisteredKey, value);
     if (value) {
       await prefs.remove(syncKeyHexPrevKey);
+      await clearBootstrapCode();
     }
+  }
+
+  /// True when this install still signs with a legacy PIN-derived
+  /// key and has no random key yet. Reads the migrated flag only,
+  /// never the secure store (see [loadKeyHex]).
+  Future<bool> get needsKeyMigration async {
+    final prefs = await _store;
+    if (prefs.getBool(syncKeyMigratedKey) == true) return false;
+    return prefs.getString(syncKeyHexKey) != null;
+  }
+
+  /// Stages the migration (F-08): generates a random 32-byte key
+  /// and stores it as the PENDING key in secure storage. Returns
+  /// the pending key hex, or null when this install needs no
+  /// migration. Idempotent: a staged pending key is returned
+  /// again instead of generating a new one. The pending key is
+  /// never signed with until [completeKeyMigration] promotes it.
+  Future<String?> beginKeyMigration() async {
+    final prefs = await _store;
+    if (prefs.getBool(syncKeyMigratedKey) == true) return null;
+    final pending = await _readSecure(securePendingKeyKey);
+    if (pending != null) return pending;
+    if (prefs.getString(syncKeyHexKey) == null) return null;
+    final next = _randomHex(32);
+    try {
+      await _secureStore.write(securePendingKeyKey, next);
+    } catch (_) {
+      return null;
+    }
+    return next;
+  }
+
+  /// Promotes the staged pending key to the active key and
+  /// deletes every trace of the legacy PIN-derived key. Returns
+  /// false when no pending key is staged. The migrated flag is
+  /// set BEFORE the legacy keys are removed: a crash between the
+  /// flag and the removal still signs with the active key, and a
+  /// crash before the flag leaves the legacy key in place so the
+  /// migration can simply retry.
+  Future<bool> completeKeyMigration() async {
+    final pending = await _readSecure(securePendingKeyKey);
+    if (pending == null) return false;
+    try {
+      await _secureStore.write(secureActiveKeyKey, pending);
+    } catch (_) {
+      return false;
+    }
+    final prefs = await _store;
+    await prefs.setBool(syncKeyMigratedKey, true);
+    try {
+      await _secureStore.delete(securePendingKeyKey);
+    } catch (_) {
+      // The pending key lingers harmlessly; it is never signed
+      // with and the next migration attempt drops it.
+    }
+    await prefs.remove(syncKeyHexKey);
+    await prefs.remove(syncKeyHexPrevKey);
+    return true;
+  }
+
+  /// Deletes all key material (secure + legacy + bootstrap code)
+  /// after a wipe. The device id is KEPT: the wiped device
+  /// re-registers under the same id with a fresh bootstrap code.
+  Future<void> clearAllKeyMaterial() async {
+    try {
+      await _secureStore.delete(secureActiveKeyKey);
+    } catch (_) {}
+    try {
+      await _secureStore.delete(securePendingKeyKey);
+    } catch (_) {}
+    await clearBootstrapCode();
+    final prefs = await _store;
+    await prefs.remove(syncKeyHexKey);
+    await prefs.remove(syncKeyHexPrevKey);
+    await prefs.remove(syncKeyRegisteredKey);
+    await prefs.remove(syncKeyMigratedKey);
+  }
+
+  String _hmacHex(String keyHex, String message) {
+    final hmac = Hmac(sha256, _hexToBytes(keyHex));
+    final digest = hmac.convert(utf8.encode(message));
+    return digest.toString();
   }
 
   /// The proof headers for a request body, or null when no key is
   /// stored yet. The body must be the EXACT JSON string sent to
-  /// the server, so the server's HMAC matches.
-  Future<Map<String, String>?> signHeaders(String bodyJson) async {
+  /// the server, so the server's HMAC matches. With [functionName]
+  /// the proof is bound to that endpoint
+  /// (`POST\n/functions/v1/<name>\n<timestamp>\n<nonce>\n`
+  /// `<sha256(body)>`); without it the pathless form is used
+  /// (sync-ingest only). With [includeWipeConfirm] the same
+  /// timestamp and nonce also produce the X-Wipe-Confirm header
+  /// (wipe-data only). The device id travels in X-Sync-Device.
+  Future<Map<String, String>?> signHeaders(
+    String bodyJson, {
+    String? functionName,
+    bool includeWipeConfirm = false,
+  }) async {
     final keyHex = await loadKeyHex();
     if (keyHex == null) {
       return null;
     }
     final timestamp = '${DateTime.now().millisecondsSinceEpoch ~/ 1000}';
-    final proof = _hmacHex(keyHex, '$timestamp\n$bodyJson');
-    return {
+    final nonce = _randomHex(16);
+    final bodyHash = _sha256Hex(bodyJson);
+    final message = functionName == null
+        ? 'POST\n$timestamp\n$nonce\n$bodyHash'
+        : 'POST\n/functions/v1/$functionName\n$timestamp\n$nonce\n$bodyHash';
+    final headers = <String, String>{
+      'X-Sync-Device': await deviceId,
       'X-Sync-Timestamp': timestamp,
-      'X-Sync-Proof': proof,
+      'X-Sync-Nonce': nonce,
+      'X-Sync-Proof': _hmacHex(keyHex, message),
     };
+    if (includeWipeConfirm) {
+      headers['X-Wipe-Confirm'] = _hmacHex(
+        keyHex,
+        '$wipeConfirmMessagePrefix$timestamp\n$nonce',
+      );
+    }
+    return headers;
   }
 
   /// The proof headers for a key rotation, keyed by the PREVIOUS
-  /// key over the fixed rotation message. Null when there is no
-  /// previous key (first registration needs no proof).
+  /// key over the v2 rotation message (which includes the body
+  /// hash of the pin-register call this device is about to send).
+  /// Null when there is no previous key. When there is no
+  /// previous key but a bootstrap code is stored, returns the
+  /// first-registration headers instead: the device id and the
+  /// bootstrap code, no proof. Null when neither exists (a first
+  /// registration with no code — the server will refuse it).
   Future<Map<String, String>?> rotationHeaders() async {
     final prevHex = await loadPrevKeyHex();
+    final id = await deviceId;
     if (prevHex == null) {
-      return null;
+      final code = await loadBootstrapCode();
+      if (code == null || code.isEmpty) return null;
+      return {'X-Sync-Device': id, 'X-Bootstrap-Code': code};
     }
+    final keyHex = await loadKeyHex();
+    if (keyHex == null) {
+      // No current key to hash into the v2 message: fall back to
+      // the legacy rotation proof (prefix + timestamp).
+      final timestamp =
+          '${DateTime.now().millisecondsSinceEpoch ~/ 1000}';
+      return {
+        'X-Sync-Device': id,
+        'X-Sync-Timestamp': timestamp,
+        'X-Sync-Proof':
+            _hmacHex(prevHex, '$rotationMessagePrefix$timestamp'),
+      };
+    }
+    return rotationHeadersForOldKey(
+      prevHex,
+      jsonEncode({'syncKeyHex': keyHex}),
+    );
+  }
+
+  /// The v2 rotation headers keyed by an explicit old key over an
+  /// explicit body: the migration trigger uses this to rotate from
+  /// the legacy PIN-derived key to a staged random key.
+  Future<Map<String, String>> rotationHeadersForOldKey(
+    String oldKeyHex,
+    String bodyJson,
+  ) async {
     final timestamp = '${DateTime.now().millisecondsSinceEpoch ~/ 1000}';
-    final proof = _hmacHex(prevHex, '$rotationMessagePrefix$timestamp');
+    final nonce = _randomHex(16);
+    final bodyHash = _sha256Hex(bodyJson);
+    final proof = _hmacHex(
+      oldKeyHex,
+      '${rotationMessagePrefix}POST\n/functions/v1/pin-register\n'
+      '$timestamp\n$nonce\n$bodyHash',
+    );
     return {
+      'X-Sync-Device': await deviceId,
       'X-Sync-Timestamp': timestamp,
+      'X-Sync-Nonce': nonce,
       'X-Sync-Proof': proof,
     };
   }
@@ -166,22 +501,22 @@ class DeviceAuth {
   /// call: the JSON string is computed once here, so the signed
   /// bytes and the sent bytes are identical.
   Future<({String bodyJson, Map<String, String> headers})> signedCall(
-    Map<String, dynamic> body,
-  ) async {
+    Map<String, dynamic> body, {
+    String? functionName,
+    bool includeWipeConfirm = false,
+  }) async {
     final bodyJson = jsonEncode(body);
     final headers = <String, String>{
       'Content-Type': 'application/json',
     };
-    final proof = await signHeaders(bodyJson);
+    final proof = await signHeaders(
+      bodyJson,
+      functionName: functionName,
+      includeWipeConfirm: includeWipeConfirm,
+    );
     if (proof != null) {
       headers.addAll(proof);
     }
     return (bodyJson: bodyJson, headers: headers);
-  }
-
-  String _hmacHex(String keyHex, String message) {
-    final hmac = Hmac(sha256, _hexToBytes(keyHex));
-    final digest = hmac.convert(utf8.encode(message));
-    return digest.toString();
   }
 }
