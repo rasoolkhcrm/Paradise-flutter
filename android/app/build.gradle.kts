@@ -112,7 +112,13 @@ plugins {
 
 android {
     namespace = "com.paradise.paradise"
-    compileSdk = flutter.compileSdkVersion
+    // compileSdk 37, one level above the Flutter default (36):
+    // permission_handler 13.x (R-327 deep update) compiles against
+    // API 37 — Gradle refuses to build with a lower compileSdk.
+    // compileSdk only affects which APIs are visible at compile
+    // time; minSdk/targetSdk (the install and runtime behavior,
+    // R-027) stay on the Flutter defaults.
+    compileSdk = 37
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
