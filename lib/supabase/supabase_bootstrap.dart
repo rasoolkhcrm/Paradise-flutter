@@ -156,10 +156,9 @@ class _SupabaseBootstrapState extends State<SupabaseBootstrap> {
   /// the loop forever; the timeout inside
   /// [SupabaseService.initialize] (30 seconds, after a 10-second
   /// reachability probe) is the first defence, and the 60-second
-  /// outer cap only guards a probe plus dotenv load that both run
-  /// long (R-268: the old 10-second outer cap cut off a connect
-  /// that needed more time on a slow network). Stops when the
-  /// widget is disposed.
+  /// outer cap only guards a probe that runs long (R-268: the
+  /// old 10-second outer cap cut off a connect that needed more
+  /// time on a slow network). Stops when the widget is disposed.
   Future<void> _connectInBackground() async {
     final initialize = widget.initialize ?? SupabaseService.instance.initialize;
     var delayIndex = 0;
