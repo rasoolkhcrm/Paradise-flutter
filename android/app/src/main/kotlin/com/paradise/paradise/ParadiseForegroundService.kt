@@ -371,7 +371,15 @@ class ParadiseForegroundService : Service() {
         // A bank SMS arrived while the UI engine was dead: run the
         // background Flutter engine once (BackgroundSmsEngine).
         // The service itself keeps running afterwards.
-        if (intent?.action == ACTION_PROCESS_SMS) {
+        // F-03 (SMS gate): the engine starts only when background
+        // processing is enabled — the flag set after the first
+        // successful PIN unlock, plus a readable PIN record. The
+        // receiver checks the same gate before sending this
+        // intent; this is the second layer, so a stray
+        // ACTION_PROCESS_SMS still starts no engine. Fail-closed.
+        if (intent?.action == ACTION_PROCESS_SMS &&
+            ParadiseSmsReceiver.isBackgroundProcessingEnabled(this)
+        ) {
             BackgroundSmsEngine.start(this)
         }
         // START_STICKY: if Android does kill the service, it is
