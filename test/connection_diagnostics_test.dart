@@ -25,6 +25,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:paradise/pages/settings_page.dart';
 import 'package:paradise/phase5/phase5_models.dart';
+import 'package:paradise/supabase/clock_skew.dart';
 import 'package:paradise/supabase/supabase_service.dart';
 import 'package:paradise/sync/phase5_sync.dart';
 import 'package:paradise/sync/sync_outbox.dart';
@@ -113,6 +114,68 @@ void main() {
         SupabaseService.errorKindFor(Exception('something else')),
         'failed',
       );
+    });
+
+    test('errorKindFor maps a 401 with a skewed clock to clock_skew (P-11)',
+        () {
+      // A 401 while the measured skew is beyond the proof
+      // window: the phone clock is wrong, not the key.
+      expect(
+        SupabaseService.errorKindFor(
+          Exception('sync-ingest did not confirm the batch (status 401)'),
+          clockSkewBeyondWindow: true,
+        ),
+        'clock_skew',
+      );
+      expect(
+        SupabaseService.errorKindFor(
+          const SyncIngestException('unauthorized', status: 401),
+          clockSkewBeyondWindow: true,
+        ),
+        'clock_skew',
+      );
+      // The same 401 with a correct clock stays a plain
+      // failure: a bad key must never be misreported as a
+      // clock problem.
+      expect(
+        SupabaseService.errorKindFor(
+          const SyncIngestException('unauthorized', status: 401),
+        ),
+        'failed',
+      );
+      // And a skewed clock alone does not re-label other errors.
+      expect(
+        SupabaseService.errorKindFor(
+          Exception('SocketException: Connection failed'),
+          clockSkewBeyondWindow: true,
+        ),
+        'unreachable',
+      );
+    });
+
+    test('a 401 upload with a skewed clock records clock_skew', () async {
+      ClockSkew.recordServerDate(
+        DateTime.now().add(const Duration(hours: 1)),
+      );
+      addTearDown(ClockSkew.resetForTest);
+      SupabaseService.instance.markInitializedForTest();
+      final outbox = SyncOutbox();
+      outbox.enqueue(_entry('transaction', '{"amount_rial":100}'));
+
+      final confirmed = await SupabaseService.instance.uploadOutbox(
+        outbox,
+        registerDevice: () async => true,
+        ingestEntries: (entries) async {
+          throw const SyncIngestException(
+            'sync-ingest did not confirm the batch (status 401)',
+            status: 401,
+          );
+        },
+      );
+
+      expect(confirmed, 0);
+      expect(outbox.pendingCount, 1);
+      expect(SupabaseService.lastErrorKind, 'clock_skew');
     });
   });
 
@@ -268,6 +331,24 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('خیر'), findsOneWidget);
+    });
+
+    testWidgets('shows the clock-skew message in Persian (P-11)',
+        (tester) async {
+      SupabaseService.lastErrorKind = 'clock_skew';
+      SupabaseService.lastAttemptAt = DateTime(2026, 12, 11, 1, 56);
+
+      await pumpSettings(tester);
+
+      expect(find.text('وضعیت اتصال'), findsOneWidget);
+      expect(find.text('آفلاین'), findsOneWidget);
+      expect(
+        find.text(
+          'ساعت گوشی با سرور هماهنگ نیست؛ ساعت را روی خودکار بگذارید و دوباره تلاش کنید',
+        ),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('shows connected and the last success in Jalali',
