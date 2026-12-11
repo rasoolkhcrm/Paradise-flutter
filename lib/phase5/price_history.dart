@@ -30,9 +30,11 @@ Future<void> recordPriceHistory(TgjuPrices prices) async {
     final history = await loadPriceHistory(prefs: prefs);
     history.insert(0, prices);
     final trimmed = history.take(tgjuHistoryMaxEntries).toList();
-    await prefs.setString(tgjuHistoryKey, jsonEncode(
-      trimmed.map(_priceEntryToJson).toList(),
-    ));
+    await prefs.setString(
+        tgjuHistoryKey,
+        jsonEncode(
+          trimmed.map(_priceEntryToJson).toList(),
+        ));
   } catch (_) {
     // History is a record, never a gate.
   }
