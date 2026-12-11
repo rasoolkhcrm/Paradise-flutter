@@ -83,14 +83,27 @@ class SupabaseService {
 
   /// Resets the diagnostics (and the connected flag) for tests.
   /// Tests only: the app never resets a real connection record.
+  /// Also resets the initialized flag, so a test that marked the
+  /// service initialized (see [markInitializedForTest]) never
+  /// leaks that state into another test.
   @visibleForTesting
   static void resetDiagnosticsForTest() {
+    SupabaseService.instance._initialized = false;
     lastAttemptAt = null;
     lastSuccessfulConnectAt = null;
     lastErrorKind = null;
     connectAttempts = 0;
     isConnected.value = false;
     diagnosticsChanged.value = 0;
+  }
+
+  /// Marks the service initialized for tests that prove the
+  /// upload path (register → upload → queue drains) without a
+  /// real Supabase connection. Tests only: the app never calls
+  /// this — only a successful [initialize] sets the flag.
+  @visibleForTesting
+  void markInitializedForTest() {
+    _initialized = true;
   }
 
   static void _noteDiagnostics() {
@@ -100,6 +113,14 @@ class SupabaseService {
   /// Maps a connect failure to a short diagnostics kind
   /// (see [lastErrorKind]). Pure, so tests can prove the mapping
   /// without a Supabase connection.
+  ///
+  /// 'permission' is the Android-missing-INTERNET case (R-285):
+  /// every socket fails with "Permission denied, errno 13"
+  /// while the phone's own internet works fine. It must never be
+  /// reported as a generic 'unreachable' again — the fix for it
+  /// is in the manifest, not in the network. 'dns' is a failed
+  /// host lookup (the name never resolved): DNS or the VPN's
+  /// routing, not the server.
   static String errorKindFor(Object error, {bool timedOut = false}) {
     if (timedOut) {
       return 'timeout';
@@ -107,6 +128,14 @@ class SupabaseService {
     final text = error.toString().toLowerCase();
     if (text.contains('timeout') || text.contains('timed out')) {
       return 'timeout';
+    }
+    if (text.contains('permission denied') ||
+        text.contains('errno = 13')) {
+      return 'permission';
+    }
+    if (text.contains('failed host lookup') ||
+        text.contains('dns')) {
+      return 'dns';
     }
     if (text.contains('socket') ||
         text.contains('network') ||
@@ -302,6 +331,18 @@ class SupabaseService {
   /// with a clean 400, and retrying it forever only grew its
   /// attempt count and re-fired the repeated-failure notification.
   ///
+  /// Device registration FIRST (D-033, R-285): the device key is
+  /// registered before any entry is sent, and every entry is sent
+  /// SIGNED (see [_ingestEntry]) — sync-ingest verifies the device
+  /// HMAC proof and answers 401 without it, so the old unsigned
+  /// invoke could never upload anything even after registration.
+  /// When registration fails the entries stay queued untouched
+  /// (no attempt is burned on calls the server would reject);
+  /// the next attempt retries the registration. [registerDevice]
+  /// and [ingestEntry] are injectable so tests can prove the
+  /// register → upload → queue-drains order without a Supabase
+  /// connection.
+  ///
   /// Repeated failure (R-020): when an entry reaches exactly 3
   /// failed attempts, [onRepeatedSyncFailure] is called once with the
   /// number of entries that just hit the threshold in this run, so
@@ -311,6 +352,114 @@ class SupabaseService {
   /// not "there is no internet".
   ///
   /// Returns the number of entries confirmed in this run.
+  Future<int> uploadOutbox(
+    SyncOutbox outbox, {
+    Future<bool> Function()? registerDevice,
+    Future<Map<String, dynamic>> Function(OutboxEntry entry)? ingestEntry,
+  }) async {
+    // Legacy drop (R-269): entries the server no longer accepts
+    // ('person', and 'delete' for the dropped 'people' table) are
+    // removed here, BEFORE any network check, so they are dropped
+    // even while offline and can never loop forever: sync-ingest
+    // v6 rejects them with a clean 400, and without this sweep
+    // every retry grew their attempt count and re-fired the
+    // repeated-failure notification at 3 attempts. Dropping is
+    // safe: the People section is gone, the table is dropped, and
+    // there is nothing left on the server to delete. This sweep
+    // runs first so a queue of only legacy entries is cleaned
+    // even when the uploader is otherwise idle.
+    for (final entry in List.of(outbox.entries)) {
+      if (isLegacyDroppedEntry(entry)) {
+        outbox.removeConfirmed(entry.id);
+      }
+    }
+    if (!_initialized) {
+      return 0;
+    }
+    // Device authentication (D-033): no signed call succeeds
+    // before the key is registered. A failure here only delays
+    // the upload: the entries stay queued, with no attempt
+    // burned on calls the server would reject with 401.
+    final register = registerDevice ?? ensureDeviceRegistered;
+    if (!await register()) {
+      return 0;
+    }
+    var confirmed = 0;
+    var newlyRepeated = 0;
+    while (true) {
+      final entry = outbox.next;
+      if (entry == null) {
+        return confirmed;
+      }
+      // A legacy entry enqueued while this run is already going
+      // is dropped the same way, never uploaded (R-269).
+      if (isLegacyDroppedEntry(entry)) {
+        outbox.removeConfirmed(entry.id);
+        continue;
+      }
+      try {
+        // The function answers {applied, skipped, errors}. A single
+        // valid entry is either applied (1) or skipped (1, because
+        // its sms_hash was already stored); anything else means the
+        // entry was not confirmed and must stay queued.
+        final data = await (ingestEntry ?? _ingestEntry)(entry);
+        final applied = data['applied'];
+        final skipped = data['skipped'];
+        if (applied is! int ||
+            skipped is! int ||
+            applied + skipped < 1) {
+          throw Exception('sync-ingest did not confirm the entry');
+        }
+        outbox.removeConfirmed(entry.id);
+        confirmed++;
+      } catch (e) {
+        // Offline, function rejection (400/401/500), or any other
+        // failure: keep the entry queued for a later retry. Never
+        // delete on failure.
+        outbox.markFailed(entry.id, e.toString());
+        if (reachesRepeatedFailureThreshold(entry.attempts)) {
+          newlyRepeated++;
+        }
+        _notifyRepeatedFailure(newlyRepeated);
+        return confirmed;
+      }
+    }
+  }
+
+  /// Signs and sends one outbox entry to sync-ingest (D-033) and
+  /// returns the response object. The body is signed with the
+  /// device key (exact JSON string, sent verbatim) so the server's
+  /// HMAC over the raw body matches; without the proof headers
+  /// sync-ingest answers 401. Throws on a non-200 status or a
+  /// non-object response, so the caller keeps the entry queued.
+  Future<Map<String, dynamic>> _ingestEntry(OutboxEntry entry) async {
+    final payload = jsonDecode(entry.payloadJson);
+    final signed = await DeviceAuth().signedCall({
+      'entries': [
+        {
+          'entity': entry.entity,
+          'entity_id': entry.entityId,
+          'payload': payload,
+        },
+      ],
+    });
+    final response = await client.functions.invoke(
+      'sync-ingest',
+      body: signed.bodyJson,
+      headers: signed.headers,
+    );
+    if (response.status != 200) {
+      throw Exception(
+        'sync-ingest did not confirm the entry '
+        '(status ${response.status})',
+      );
+    }
+    final data = response.data;
+    if (data is! Map<String, dynamic>) {
+      throw Exception('sync-ingest returned a non-object response');
+    }
+    return data;
+  }
   /// Registers (or rotates) the device sync key on the server
   /// (D-033): pin-register confirms the key derived from the
   /// owner's PIN, so the protected functions accept this device's
@@ -355,88 +504,6 @@ class SupabaseService {
     }
   }
 
-  Future<int> uploadOutbox(SyncOutbox outbox) async {
-    // Legacy drop (R-269): entries the server no longer accepts
-    // ('person', and 'delete' for the dropped 'people' table) are
-    // removed here, BEFORE any network check, so they are dropped
-    // even while offline and can never loop forever: sync-ingest
-    // v6 rejects them with a clean 400, and without this sweep
-    // every retry grew their attempt count and re-fired the
-    // repeated-failure notification at 3 attempts. Dropping is
-    // safe: the People section is gone, the table is dropped, and
-    // there is nothing left on the server to delete. This sweep
-    // runs first so a queue of only legacy entries is cleaned
-    // even when the uploader is otherwise idle.
-    for (final entry in List.of(outbox.entries)) {
-      if (isLegacyDroppedEntry(entry)) {
-        outbox.removeConfirmed(entry.id);
-      }
-    }
-    if (!_initialized) {
-      return 0;
-    }
-    // Device authentication (D-033): no signed call succeeds
-    // before the key is registered. A failure here only delays
-    // the upload: the entries stay queued.
-    await ensureDeviceRegistered();
-    var confirmed = 0;
-    var newlyRepeated = 0;
-    while (true) {
-      final entry = outbox.next;
-      if (entry == null) {
-        return confirmed;
-      }
-      // A legacy entry enqueued while this run is already going
-      // is dropped the same way, never uploaded (R-269).
-      if (isLegacyDroppedEntry(entry)) {
-        outbox.removeConfirmed(entry.id);
-        continue;
-      }
-      try {
-        final payload = jsonDecode(entry.payloadJson);
-        final response = await client.functions.invoke(
-          'sync-ingest',
-          body: {
-            'entries': [
-              {
-                'entity': entry.entity,
-                'entity_id': entry.entityId,
-                'payload': payload,
-              },
-            ],
-          },
-        );
-        // The function answers {applied, skipped, errors}. A single
-        // valid entry is either applied (1) or skipped (1, because
-        // its sms_hash was already stored); anything else means the
-        // entry was not confirmed and must stay queued.
-        final data = response.data;
-        final applied = data is Map ? data['applied'] : null;
-        final skipped = data is Map ? data['skipped'] : null;
-        if (response.status != 200 ||
-            applied is! int ||
-            skipped is! int ||
-            applied + skipped < 1) {
-          throw Exception(
-            'sync-ingest did not confirm the entry '
-            '(status ${response.status})',
-          );
-        }
-        outbox.removeConfirmed(entry.id);
-        confirmed++;
-      } catch (e) {
-        // Offline, function rejection (400/401/500), or any other
-        // failure: keep the entry queued for a later retry. Never
-        // delete on failure.
-        outbox.markFailed(entry.id, e.toString());
-        if (reachesRepeatedFailureThreshold(entry.attempts)) {
-          newlyRepeated++;
-        }
-        _notifyRepeatedFailure(newlyRepeated);
-        return confirmed;
-      }
-    }
-  }
 
   /// Calls [onRepeatedSyncFailure] once when [count] entries just
   /// reached 3 failed attempts. Never throws and never blocks the
