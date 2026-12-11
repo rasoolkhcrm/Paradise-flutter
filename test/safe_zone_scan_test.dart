@@ -45,6 +45,8 @@ import 'package:paradise/ui/paradise_ui.dart';
 
 import 'permission_channel_mock.dart';
 
+import 'isolate_test_helpers.dart';
+
 /// In-memory [PinStore] (same pattern as test/pin_lock_test.dart).
 class _MemoryPinStore implements PinStore {
   String? record;
@@ -466,7 +468,7 @@ void main() {
         iterations: 100,
         now: () => DateTime(2026, 12, 10, 12),
       );
-      await pin.setPin('1234', '1234');
+      await runIsolateWork(tester, () => pin.setPin('1234', '1234'));
       await _scanPage(
         tester,
         'settings',
