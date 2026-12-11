@@ -42,11 +42,11 @@ class SyncUploadScheduler {
     required Future<int> Function() upload,
     Stream<List<ConnectivityResult>>? connectivityStream,
     Future<List<ConnectivityResult>> Function()? checkConnectivity,
-  }) : _upload = upload,
-       _connectivityStream =
-           connectivityStream ?? Connectivity().onConnectivityChanged,
-       _checkConnectivity =
-           checkConnectivity ?? Connectivity().checkConnectivity;
+  })  : _upload = upload,
+        _connectivityStream =
+            connectivityStream ?? Connectivity().onConnectivityChanged,
+        _checkConnectivity =
+            checkConnectivity ?? Connectivity().checkConnectivity;
 
   static SyncUploadScheduler? _instance;
 
