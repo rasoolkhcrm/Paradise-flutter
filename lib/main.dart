@@ -27,6 +27,7 @@ import 'package:paradise/permissions/permission_gate.dart';
 import 'package:paradise/phase5/phase5_store.dart';
 import 'package:paradise/supabase/supabase_bootstrap.dart';
 import 'package:paradise/supabase/supabase_service.dart';
+import 'package:paradise/sync/online_check.dart';
 import 'package:paradise/sync/persistent_outbox.dart';
 import 'package:paradise/sync/photo_upload.dart';
 import 'package:paradise/sync/sync_coordinator.dart';
@@ -112,6 +113,12 @@ Future<void> main() async {
   SyncCoordinator.configure(outbox: PersistentOutbox.instance);
   SyncUploadScheduler.configure(
     upload: () => SyncCoordinator.instance.syncNow(),
+    // R-328: a real HTTP probe verifies "offline" reports from
+    // connectivity_plus — on the owner's phone a VPN tunnel makes
+    // the plugin report `none` while the internet works, and the
+    // outbox (and the connectivity-regain upload) must not stay
+    // stuck on that wrong answer.
+    verifyOnline: probeRealInternet,
   );
   // The 30-day trash purge (old R-047): expired trash is purged at
   // every launch, not only when the owner opens the trash page, so

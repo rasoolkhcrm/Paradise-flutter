@@ -5,6 +5,11 @@
 // online — never while offline, so a failed attempt always means the
 // server rejected it, not that there is no internet. These tests
 // fake the connectivity stream and prove each trigger.
+//
+// R-328: the last group fakes a lying plugin — connectivity_plus
+// reporting `none` while a real HTTP probe says the internet works
+// (the owner's VPN phone) — and proves every "offline" decision is
+// now verified by the probe before it suppresses anything.
 
 import 'dart:async';
 
@@ -26,6 +31,7 @@ void main() {
   SyncUploadScheduler scheduler({
     Future<List<ConnectivityResult>> Function()? checkConnectivity,
     Future<int> Function()? upload,
+    Future<bool> Function()? verifyOnline,
   }) {
     return SyncUploadScheduler(
       upload: upload ??
@@ -36,6 +42,7 @@ void main() {
       connectivityStream: connectivity.stream,
       checkConnectivity:
           checkConnectivity ?? () async => [ConnectivityResult.none],
+      verifyOnline: verifyOnline,
     );
   }
 
@@ -145,5 +152,87 @@ void main() {
     // No throw, and a later trigger still runs.
     await s.triggerUpload();
     await settle();
+  });
+
+  group('R-328: a lying plugin is verified by a real probe', () {
+    test('starts falsely offline: the probe uploads the queue', () async {
+      final s = scheduler(verifyOnline: () async => true);
+      await s.start();
+      await settle();
+      expect(s.isOnline, isTrue);
+      expect(uploads, 1);
+    });
+
+    test('starts offline and the probe agrees: nothing uploads', () async {
+      final s = scheduler(verifyOnline: () async => false);
+      await s.start();
+      await settle();
+      expect(s.isOnline, isFalse);
+      expect(uploads, 0);
+    });
+
+    test('an offline event the probe contradicts stays online', () async {
+      final s = scheduler(verifyOnline: () async => true);
+      await s.start();
+      await settle();
+      expect(uploads, 1);
+      // The plugin now reports `none` — the VPN lie. The probe
+      // contradicts it, so the scheduler must NOT flip to offline
+      // (and must re-upload, exactly like a connectivity regain,
+      // because everything queued while the plugin lied was never
+      // uploaded).
+      connectivity.add([ConnectivityResult.none]);
+      await settle();
+      expect(s.isOnline, isTrue);
+      expect(uploads, 2);
+    });
+
+    test('an offline event the probe confirms goes offline', () async {
+      final s = scheduler(verifyOnline: () async => false);
+      await s.start();
+      await settle();
+      connectivity.add([ConnectivityResult.wifi]);
+      await settle();
+      expect(s.isOnline, isTrue);
+      connectivity.add([ConnectivityResult.none]);
+      await settle();
+      expect(s.isOnline, isFalse);
+    });
+
+    test('a local change while falsely offline uploads via the probe',
+        () async {
+      var reallyOnline = false;
+      final s = scheduler(verifyOnline: () async => reallyOnline);
+      await s.start();
+      await settle();
+      expect(uploads, 0);
+      // The owner's phone is on a VPN: connectivity says none but
+      // the internet now works. The next local change verifies,
+      // flips the state and uploads.
+      reallyOnline = true;
+      s.notifyLocalChange();
+      await settle();
+      expect(s.isOnline, isTrue);
+      expect(uploads, 1);
+    });
+
+    test('a local change while genuinely offline stays queued', () async {
+      final s = scheduler(verifyOnline: () async => false);
+      await s.start();
+      await settle();
+      s.notifyLocalChange();
+      await settle();
+      expect(uploads, 0);
+    });
+
+    test('a probe that throws fails open and uploads', () async {
+      final s = scheduler(
+        verifyOnline: () async => throw Exception('probe crashed'),
+      );
+      await s.start();
+      await settle();
+      expect(s.isOnline, isTrue);
+      expect(uploads, 1);
+    });
   });
 }

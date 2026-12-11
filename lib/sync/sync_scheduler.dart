@@ -17,14 +17,26 @@
 // throws on an unsupported platform), it fails open: uploads are
 // attempted anyway, and a failure just stays queued.
 //
+// R-328, the VPN hole: on many Android devices with an active VPN
+// tunnel (routine in Iran) connectivity_plus reports `none` while
+// the internet works — and then nothing this scheduler watches ever
+// flips back to online, so queued entries (the owner saw 15 waiting
+// in the notification) never upload and the connectivity-regain
+// event never fires. So every place that would act on "offline" now
+// verifies with a real HTTP probe first ([verifyOnline], wired to
+// probeRealInternet in main()): a probe that says online is treated
+// exactly like connectivity reporting online. The verification is
+// injectable and null by default, so the existing tests (which fake
+// the plugin) keep the old behavior unless they inject a probe.
+//
 // Uploads run one at a time. A trigger that arrives while an upload
 // is running is remembered and runs once right after, so no trigger
 // is ever lost and uploads never overlap.
 //
 // Wiring: configure once in main() with the upload callback, then
 // start from SupabaseBootstrap (which runs only after the permission
-// gate passes, so no sync ever starts before all four permissions
-// are granted, R-021). [notifyLocalChange] is safe to call before
+// gate passes, so no sync ever starts before all four permissions are
+// granted, R-021). [notifyLocalChange] is safe to call before
 // start or before configure: it does nothing until the scheduler is
 // running. The scheduler lives for the whole app lifetime; it is
 // never stopped.
@@ -42,11 +54,13 @@ class SyncUploadScheduler {
     required Future<int> Function() upload,
     Stream<List<ConnectivityResult>>? connectivityStream,
     Future<List<ConnectivityResult>> Function()? checkConnectivity,
+    Future<bool> Function()? verifyOnline,
   })  : _upload = upload,
         _connectivityStream =
             connectivityStream ?? Connectivity().onConnectivityChanged,
         _checkConnectivity =
-            checkConnectivity ?? Connectivity().checkConnectivity;
+            checkConnectivity ?? Connectivity().checkConnectivity,
+        _verifyOnline = verifyOnline;
 
   static SyncUploadScheduler? _instance;
 
@@ -71,8 +85,14 @@ class SyncUploadScheduler {
   }
 
   /// Creates the shared scheduler. Call once in main() before runApp.
-  static void configure({required Future<int> Function() upload}) {
-    _instance = SyncUploadScheduler(upload: upload);
+  static void configure({
+    required Future<int> Function() upload,
+    Future<bool> Function()? verifyOnline,
+  }) {
+    _instance = SyncUploadScheduler(
+      upload: upload,
+      verifyOnline: verifyOnline,
+    );
   }
 
   /// True when [configure] (or a direct construction) has provided an
@@ -87,6 +107,11 @@ class SyncUploadScheduler {
   final Future<int> Function() _upload;
   final Stream<List<ConnectivityResult>> _connectivityStream;
   final Future<List<ConnectivityResult>> Function() _checkConnectivity;
+
+  /// Real-internet verification for "offline" reports (R-328).
+  /// Null (tests, and anything not wired in main) keeps the old
+  /// behavior: what the plugin reports is believed as-is.
+  final Future<bool> Function()? _verifyOnline;
 
   bool _started = false;
   bool? _online;
@@ -110,6 +135,12 @@ class SyncUploadScheduler {
       // attempted and failures stay queued.
       _online = null;
     }
+    // The plugin says offline: a VPN tunnel can be hiding the active
+    // network (R-328), so verify with a real probe before believing
+    // it and suppressing the startup upload.
+    if (_online == false) {
+      _online = await _verifyOnlineSafe();
+    }
     _subscription = _connectivityStream.listen(
       _onConnectivityChanged,
       onError: (_) {
@@ -132,14 +163,28 @@ class SyncUploadScheduler {
   }
 
   /// A local change just landed (an SMS was applied). Uploads now
-  /// when the device is online; when offline, nothing happens — the
-  /// connectivity-regain event uploads later. Safe before [start]:
+  /// when the device is online; when the plugin reports offline, a
+  /// real probe (R-328) gets the last word — a VPN-hidden network
+  /// uploads right away, a genuinely offline device keeps the entry
+  /// queued for the connectivity-regain event. Safe before [start]:
   /// does nothing until the scheduler is running.
   void notifyLocalChange() {
     if (!_started) {
       return;
     }
     if (_online == false) {
+      final verify = _verifyOnline;
+      if (verify == null) {
+        return;
+      }
+      unawaited(
+        _verifyOnlineSafe().then((reallyOnline) {
+          if (reallyOnline) {
+            _online = true;
+            unawaited(triggerUpload());
+          }
+        }),
+      );
       return;
     }
     unawaited(triggerUpload());
@@ -168,12 +213,48 @@ class SyncUploadScheduler {
   }
 
   /// Handles one connectivity event. A move from offline to online
-  /// triggers an upload; any other change only updates the state.
+  /// triggers an upload; any other change only updates the state. An
+  /// event that says offline is verified with a real probe first
+  /// (R-328): a VPN tunnel can make the plugin report `none` while
+  /// the network works, and that wrong event must not suppress the
+  /// uploads of everything queued after it.
   void _onConnectivityChanged(List<ConnectivityResult> results) {
     final wasOnline = _online;
-    _online = _isOnlineResult(results);
-    if (wasOnline == false && _online == true) {
-      unawaited(triggerUpload());
+    final online = _isOnlineResult(results);
+    if (online || _verifyOnline == null) {
+      _online = online;
+      if (wasOnline == false && online) {
+        unawaited(triggerUpload());
+      }
+      return;
+    }
+    unawaited(
+      _verifyOnlineSafe().then((reallyOnline) {
+        _online = reallyOnline;
+        if (reallyOnline) {
+          // The plugin lied about offline (VPN, R-328): treat it
+          // exactly like connectivity returning — an upload is due,
+          // because everything queued since the plugin went
+          // "offline" was never uploaded.
+          unawaited(triggerUpload());
+        }
+      }),
+    );
+  }
+
+  /// Runs the injected real-internet probe, failing open like every
+  /// other connectivity answer in this file: a probe that throws
+  /// says "undetermined", and undetermined never suppresses an
+  /// upload. A null probe is never verified — callers check first.
+  Future<bool> _verifyOnlineSafe() async {
+    final verify = _verifyOnline;
+    if (verify == null) {
+      return false;
+    }
+    try {
+      return await verify();
+    } catch (_) {
+      return true;
     }
   }
 

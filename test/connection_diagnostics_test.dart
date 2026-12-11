@@ -16,6 +16,7 @@
 // at 3 attempts. The uploader now DROPS entries the server no
 // longer accepts, and legacy person deletes resolve locally
 // (trash_record only, no server-row delete).
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -81,6 +82,26 @@ void main() {
       expect(ok, isFalse);
       expect(SupabaseService.lastErrorKind, 'no_key');
       expect(SupabaseService.connectAttempts, 1);
+    });
+
+    test('a probe that merely times out still attempts the connect (R-328)',
+        () async {
+      // The owner's network path (Iran + VPN) can need 10-20 s for
+      // a real answer; a probe that merely times out is NOT proof
+      // the path is down, so initialize must still proceed past it
+      // instead of recording unreachable forever. Here it stops at
+      // the key check — the stage right after the probe — which
+      // proves the fall-through. (Costs the real 10 s probe timeout;
+      // there is no injectable clock for it.)
+      final neverCompletes = Completer<bool>();
+      final ok = await SupabaseService.instance.initialize(
+        reachabilityProbe: () => neverCompletes.future,
+      );
+
+      expect(ok, isFalse);
+      expect(SupabaseService.lastErrorKind, 'no_key');
+      expect(SupabaseService.connectAttempts, 1);
+      expect(SupabaseService.isConnected.value, isFalse);
     });
 
     test('errorKindFor maps timeouts and network errors', () {

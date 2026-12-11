@@ -36,7 +36,13 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'package:paradise/supabase/clock_skew.dart';
 import 'package:paradise/supabase/device_auth.dart';
+import 'package:paradise/supabase/paradise_supabase_url.dart';
 import 'package:paradise/sync/sync_outbox.dart';
+
+// The project URL moved to paradise_supabase_url.dart (R-328) and is
+// re-exported here so existing imports keep resolving.
+export 'package:paradise/supabase/paradise_supabase_url.dart'
+    show paradiseSupabaseUrl;
 
 /// Entries per sync-ingest request (R-316): sync-ingest accepts
 /// an array, so the queue uploads in batches instead of one
@@ -62,10 +68,6 @@ class SyncIngestException implements Exception {
   @override
   String toString() => 'sync-ingest failed (status $status): $message';
 }
-
-/// The new Paradise-Flutter project. The URL is public; the anon key is
-/// a publishable key that must still never be committed (see .env.json).
-const String paradiseSupabaseUrl = 'https://rswkfachflzbpzzhhesg.supabase.co';
 
 /// Loads settings and owns the Supabase client. Call [initialize] once,
 /// after the permission gate passes.
@@ -258,10 +260,18 @@ class SupabaseService {
   /// (R-255's listener could only report a connect that actually
   /// happened). The cap is now 30 seconds, and a lightweight
   /// reachability probe runs FIRST: a plain GET of the Auth
-  /// health endpoint (10 seconds). Any HTTP answer at all proves
-  /// the network path works and the heavy initialize is worth
-  /// trying; no answer at all returns false fast, without burning
-  /// 30 seconds on GoTrue. Every attempt records its result in
+  /// health endpoint (10 seconds). A CLEAN probe failure — no
+  /// route, DNS dead, connection refused — returns false fast,
+  /// without burning 30 seconds on GoTrue. But a probe that merely
+  /// TIMES OUT is no longer a verdict (R-328): on the owner's own
+  /// network path (Iran + VPN) a real answer can take longer than
+  /// the probe's 10 seconds, and treating that as "unreachable"
+  /// made the retry loop skip the heavy initialize forever — the
+  /// notification stayed honestly-but-wrongly on "آفلاین" while a
+  /// 15-second connect would have succeeded. So a timed-out probe
+  /// still falls through to `Supabase.initialize`, which has its
+  /// own 30-second cap (and the bootstrap's 60-second outer cap).
+  /// Every attempt records its result in
   /// the diagnostics ([lastAttemptAt], [lastErrorKind],
   /// [lastSuccessfulConnectAt]) — a failing connect is never
   /// silent any more. The probe is injectable so tests can prove
@@ -275,14 +285,20 @@ class SupabaseService {
     _noteDiagnostics();
     final probe = reachabilityProbe ?? _probeReachable;
     bool reachable;
+    bool timedOut = false;
     try {
       reachable = await probe().timeout(const Duration(seconds: 10));
     } on TimeoutException {
       reachable = false;
+      timedOut = true;
     } catch (_) {
       reachable = false;
     }
-    if (!reachable) {
+    // A clean refusal is a real verdict: offline fast (see the
+    // doc above). A probe that merely timed out is NOT proof the
+    // path is down (R-328) — fall through and try the heavy
+    // initialize, bounded by its own 30-second timeout.
+    if (!reachable && !timedOut) {
       lastErrorKind = 'unreachable';
       _noteDiagnostics();
       return false;
