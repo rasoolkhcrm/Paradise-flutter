@@ -17,8 +17,7 @@ Future<void> pumpMoney(WidgetTester tester, Widget child) async {
 }
 
 void main() {
-  testWidgets('positive amount shows + and truncated Toman',
-      (tester) async {
+  testWidgets('positive amount shows + and truncated Toman', (tester) async {
     // 21,775,398 Rial -> 2,177,539 Toman (remainder dropped).
     await pumpMoney(
       tester,
