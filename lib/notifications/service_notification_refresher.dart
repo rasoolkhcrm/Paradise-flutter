@@ -48,11 +48,10 @@ import 'package:paradise/supabase/supabase_service.dart';
 
 /// Pushes a new persistent notification text to the native side.
 /// Defaults to BackgroundService.updateServiceNotification.
-typedef ServiceNotificationUpdater =
-    Future<void> Function({
-      required String title,
-      required String body,
-    });
+typedef ServiceNotificationUpdater = Future<void> Function({
+  required String title,
+  required String body,
+});
 
 /// Rebuilds the persistent service notification from the real
 /// state and pushes it to the foreground service. Never throws.
@@ -61,11 +60,9 @@ class ServiceNotificationRefresher {
     LedgerStore? ledger,
     bool Function()? isConnected,
     ServiceNotificationUpdater? update,
-  }) : _ledger = ledger,
-       _isConnected =
-           isConnected ?? (() => SupabaseService.isConnected.value),
-       _update =
-           update ?? BackgroundService.updateServiceNotification;
+  })  : _ledger = ledger,
+        _isConnected = isConnected ?? (() => SupabaseService.isConnected.value),
+        _update = update ?? BackgroundService.updateServiceNotification;
 
   final LedgerStore? _ledger;
   final bool Function() _isConnected;
