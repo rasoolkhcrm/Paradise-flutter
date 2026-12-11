@@ -8,8 +8,7 @@ import 'package:paradise/ui/paradise_theme.dart';
 // (48 dp, labelled) — see lib/ui/widgets/paradise_button.dart.
 
 /// A Paradise app bar.
-class ParadiseAppBar extends StatelessWidget
-    implements PreferredSizeWidget {
+class ParadiseAppBar extends StatelessWidget implements PreferredSizeWidget {
   const ParadiseAppBar({
     super.key,
     required this.title,
@@ -27,8 +26,8 @@ class ParadiseAppBar extends StatelessWidget
 
   @override
   Size get preferredSize => Size.fromHeight(
-    kToolbarHeight + (bottom?.preferredSize.height ?? 0),
-  );
+        kToolbarHeight + (bottom?.preferredSize.height ?? 0),
+      );
 
   @override
   Widget build(BuildContext context) {
