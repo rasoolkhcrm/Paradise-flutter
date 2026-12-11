@@ -342,15 +342,13 @@ class OtherAsset {
         case 'dollar':
           resolvedUnit = resolvedUnit.isNotEmpty ? resolvedUnit : 'fiat';
           resolvedSymbol = resolvedSymbol.isNotEmpty ? resolvedSymbol : 'USD';
-          resolvedRateKey = resolvedRateKey.isNotEmpty
-              ? resolvedRateKey
-              : 'dollar';
+          resolvedRateKey =
+              resolvedRateKey.isNotEmpty ? resolvedRateKey : 'dollar';
           break;
         case 'gold':
           resolvedUnit = resolvedUnit.isNotEmpty ? resolvedUnit : 'gram';
-          resolvedRateKey = resolvedRateKey.isNotEmpty
-              ? resolvedRateKey
-              : 'gold';
+          resolvedRateKey =
+              resolvedRateKey.isNotEmpty ? resolvedRateKey : 'gold';
           break;
         case 'cryptocurrency':
           resolvedUnit = resolvedUnit.isNotEmpty ? resolvedUnit : 'crypto';
@@ -418,9 +416,8 @@ class OtherAsset {
       purchasePriceRial: clearPurchasePrice
           ? null
           : (purchasePriceRial ?? this.purchasePriceRial),
-      purchaseAtMillis: clearPurchaseAt
-          ? null
-          : (purchaseAtMillis ?? this.purchaseAtMillis),
+      purchaseAtMillis:
+          clearPurchaseAt ? null : (purchaseAtMillis ?? this.purchaseAtMillis),
     );
   }
 }
