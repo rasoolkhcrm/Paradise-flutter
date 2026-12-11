@@ -46,8 +46,7 @@
 //   carries the same id and would violate the primary key first.
 // - Returns JSON { applied, skipped, errors }.
 
-import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2.120.0";
 import { verifyDeviceAuth } from "../_shared/device_auth.ts";
 
 const UUID_RE =
@@ -377,7 +376,7 @@ function validateDelete(payload: JsonObject, where: string): string | null {
   return null;
 }
 
-serve(async (req: Request) => {
+Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { status: 204 });
   }
