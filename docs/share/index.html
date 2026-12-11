@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex, nofollow">
+<title>Paradise</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    font-family: Tahoma, sans-serif;
+    max-width: 680px;
+    margin: 0 auto;
+    padding: 24px 16px 48px;
+    line-height: 1.9;
+    color: #1f2937;
+    background: #f8fafc;
+  }
+  h1 { font-size: 22px; margin: 8px 0 16px; }
+  .card {
+    background: #ffffff;
+    border: 1px solid #e5e7eb;
+    border-radius: 16px;
+    padding: 20px;
+  }
+  img.photo {
+    width: 100%;
+    border-radius: 12px;
+    margin-bottom: 12px;
+    display: block;
+  }
+  table { width: 100%; border-collapse: collapse; }
+  td { padding: 8px 4px; border-bottom: 1px solid #f1f5f9; vertical-align: top; }
+  td.label { color: #6b7280; width: 35%; }
+  p.description { white-space: pre-wrap; }
+  p.footer { color: #9ca3af; font-size: 13px; text-align: center; }
+  p.error { text-align: center; color: #6b7280; padding: 48px 0; }
+  a.map-link { color: #047857; }
+</style>
+</head>
+<body>
+<div class="card" id="content">
+  <p class="error" id="status">در حال بارگذاری…</p>
+</div>
+<p class="footer">Paradise</p>
+<script>
+(function () {
+  "use strict";
+  var API = "https://rswkfachflzbpzzhhesg.supabase.co/functions/v1/public-share";
+  var content = document.getElementById("content");
+
+  function showError() {
+    content.textContent = "";
+    var p = document.createElement("p");
+    p.className = "error";
+    p.textContent = "این لینک در دسترس نیست. ممکن است لینک غیرفعال یا منقضی شده باشد.";
+    content.appendChild(p);
+  }
+
+  function addRow(table, label, value) {
+    var tr = document.createElement("tr");
+    var tdLabel = document.createElement("td");
+    tdLabel.className = "label";
+    tdLabel.textContent = label;
+    var tdValue = document.createElement("td");
+    tdValue.textContent = value;
+    tr.appendChild(tdLabel);
+    tr.appendChild(tdValue);
+    table.appendChild(tr);
+  }
+
+  var params = new URLSearchParams(window.location.search);
+  var token = params.get("token");
+  if (!token) {
+    showError();
+    return;
+  }
+
+  fetch(API + "?token=" + encodeURIComponent(token))
+    .then(function (response) {
+      if (!response.ok) throw new Error("not found");
+      return response.json();
+    })
+    .then(function (data) {
+      if (!data || typeof data.title !== "string" || !Array.isArray(data.rows)) {
+        showError();
+        return;
+      }
+      document.title = data.title + " — Paradise";
+      content.textContent = "";
+
+      var h1 = document.createElement("h1");
+      h1.textContent = data.title;
+      content.appendChild(h1);
+
+      (data.photos || []).forEach(function (photoUrl) {
+        if (typeof photoUrl !== "string") return;
+        var img = document.createElement("img");
+        img.className = "photo";
+        img.src = photoUrl;
+        img.alt = "";
+        content.appendChild(img);
+      });
+
+      var table = document.createElement("table");
+      data.rows.forEach(function (row) {
+        if (row && typeof row.label === "string" && typeof row.value === "string") {
+          addRow(table, row.label, row.value);
+        }
+      });
+      if (data.location &&
+          typeof data.location.latitude === "number" &&
+          typeof data.location.longitude === "number") {
+        var tr = document.createElement("tr");
+        var tdLabel = document.createElement("td");
+        tdLabel.className = "label";
+        tdLabel.textContent = "موقعیت";
+        var tdValue = document.createElement("td");
+        var a = document.createElement("a");
+        a.className = "map-link";
+        a.href = "https://www.openstreetmap.org/?mlat=" + data.location.latitude +
+          "&mlon=" + data.location.longitude +
+          "#map=16/" + data.location.latitude + "/" + data.location.longitude;
+        a.rel = "noopener noreferrer";
+        a.target = "_blank";
+        a.textContent = "مشاهده روی نقشه";
+        tdValue.appendChild(a);
+        tr.appendChild(tdLabel);
+        tr.appendChild(tdValue);
+        table.appendChild(tr);
+      }
+      content.appendChild(table);
+
+      if (typeof data.description === "string" && data.description.length > 0) {
+        var p = document.createElement("p");
+        p.className = "description";
+        p.textContent = data.description;
+        content.appendChild(p);
+      }
+    })
+    .catch(function () {
+      showError();
+    });
+})();
+</script>
+</body>
+</html>
