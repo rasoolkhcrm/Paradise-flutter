@@ -1,9 +1,11 @@
 -- Device authentication for Edge Functions (D-033, replaces D-012).
 --
--- One row, id 'primary': the single-manager app registers exactly
--- one sync key, derived from the owner's device PIN. Edge Functions
--- verify an HMAC proof on every call; the anon key alone is no
--- longer enough.
+-- One row per registered device: the single-manager app has one
+-- owner, who may register several of their own devices (D-018).
+-- Each row holds a random 32-byte sync key (F-08 — the key is NOT
+-- derived from the owner's PIN anymore; the PIN only unlocks the
+-- app on the device). Edge Functions verify an HMAC proof on every
+-- call; the anon key alone is no longer enough.
 --
 -- Row Level Security is on with deliberately NO policies: the anon
 -- key can neither read nor write this table. Only the service_role
