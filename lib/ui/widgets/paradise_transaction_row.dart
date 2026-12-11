@@ -3,15 +3,24 @@ import 'package:flutter/material.dart';
 import 'package:paradise/accounting/ledger_store.dart';
 import 'package:paradise/accounting/transaction_titles.dart';
 import 'package:paradise/ui/paradise_format.dart';
+import 'package:paradise/ui/paradise_motion.dart';
 import 'package:paradise/ui/paradise_theme.dart';
 import 'package:paradise/ui/paradise_tokens.dart';
 import 'package:paradise/ui/widgets/paradise_card.dart';
 import 'package:paradise/ui/widgets/paradise_money_text.dart';
 
-// Paradise transaction row: direction icon, title, Jalali date
-// subtitle, detail lines (bank + account, reason / waiting-for
-// reason), and the signed amount trailing. Direction and kind are
-// told apart by icon and text, never by colour alone.
+// Paradise transaction row (R-329 restyle): round direction
+// avatar with the diagonal arrows (money in = south-west arrow on
+// pine-50, money out = north-east arrow on clay-100 — and a bank
+// brand gradient circle when given), title, Jalali date subtitle,
+// detail lines, and the signed tabular amount trailing.
+// Direction and kind are told apart by icon and text, never by
+// colour alone.
+//
+// [framed] (default) keeps the standalone look — its own cream
+// card — for pages not yet migrated. Inside a [ParadiseListGroup]
+// pass framed: false: the GROUP is the surface, the row is just a
+// padded line between the group's hairline dividers.
 
 /// One transaction row.
 class ParadiseTransactionRow extends StatelessWidget {
@@ -23,6 +32,7 @@ class ParadiseTransactionRow extends StatelessWidget {
     this.onTap,
     this.bankGradient,
     this.isNew = false,
+    this.framed = true,
   });
 
   final LedgerDocument doc;
@@ -38,13 +48,24 @@ class ParadiseTransactionRow extends StatelessWidget {
   final (Color, Color)? bankGradient;
 
   /// A NEW transaction (R-247): still waiting for a reason, so it
-  /// gets a "جدید" mark next to its title. False by default.
+  /// gets a solid pine "جدید" pill next to its title. False by
+  /// default.
   final bool isNew;
+
+  /// Wrap the row in its own card (the standalone look). Default
+  /// true. Pass false inside a [ParadiseListGroup]: the group is
+  /// the surface and its hairlines separate the rows.
+  final bool framed;
 
   @override
   Widget build(BuildContext context) {
     final palette = context.paradisePalette;
     final incoming = doc.amountRial >= 0;
+    // R-329 direction avatar: the diagonal arrows of the reference
+    // — money IN travels down into the account (south-west), money
+    // OUT leaves it (north-east).
+    final directionIcon =
+        incoming ? Icons.south_west_rounded : Icons.north_east_rounded;
     // R-270: the stored description may be a legacy English key
     // ('Bank SMS', 'Adjustment to stated bank balance', ...); it
     // is mapped to Persian at display time, never rewritten in
@@ -79,38 +100,41 @@ class ParadiseTransactionRow extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         final amountMaxWidth = constraints.maxWidth < 340 ? 92.0 : 110.0;
-        return Padding(
-          padding: const EdgeInsets.only(bottom: ParadiseSpacing.cardGap),
-          child: ParadiseCard(
-            padding: EdgeInsets.zero,
-            onTap: onTap,
-            child: Padding(
-              padding: const EdgeInsets.all(ParadiseSpacing.md),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Container(
-                    width: 40,
-                    height: 40,
-                    decoration: BoxDecoration(
-                      color: bankGradient == null ? palette.primarySoft : null,
-                      gradient: bankGradient == null
-                          ? null
-                          : LinearGradient(
-                              colors: [bankGradient!.$1, bankGradient!.$2],
-                              begin: Alignment.topRight,
-                              end: Alignment.bottomLeft,
-                            ),
-                      shape: BoxShape.circle,
-                    ),
-                    alignment: Alignment.center,
-                    child: Icon(
-                      incoming ? Icons.arrow_downward : Icons.arrow_upward,
-                      color:
-                          bankGradient == null ? palette.primary : Colors.white,
-                      size: ParadiseIconSizes.md,
-                    ),
-                  ),
+        final content = Padding(
+          padding: const EdgeInsets.all(ParadiseSpacing.md),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  // R-329: money in sits on the pine soft fill, money
+                  // out on the clay soft fill; a bank brand gradient
+                  // replaces the fill when given.
+                  color: bankGradient == null
+                      ? (incoming
+                          ? palette.successSoft
+                          : palette.dangerSoft)
+                      : null,
+                  gradient: bankGradient == null
+                      ? null
+                      : LinearGradient(
+                          colors: [bankGradient!.$1, bankGradient!.$2],
+                          begin: Alignment.topRight,
+                          end: Alignment.bottomLeft,
+                        ),
+                  shape: BoxShape.circle,
+                ),
+                alignment: Alignment.center,
+                child: Icon(
+                  directionIcon,
+                  color: bankGradient == null
+                      ? (incoming ? palette.success : palette.danger)
+                      : Colors.white,
+                  size: ParadiseIconSizes.md,
+                ),
+              ),
                   const SizedBox(width: ParadiseSpacing.md),
                   Expanded(
                     child: Column(
@@ -135,7 +159,9 @@ class ParadiseTransactionRow extends StatelessWidget {
                                   vertical: ParadiseSpacing.xs,
                                 ),
                                 decoration: BoxDecoration(
-                                  color: palette.primarySoft,
+                                  // R-329: solid pine pill with white
+                                  // text, like the reference's new mark.
+                                  color: palette.primary,
                                   borderRadius: BorderRadius.circular(
                                     ParadiseRadii.full,
                                   ),
@@ -144,7 +170,11 @@ class ParadiseTransactionRow extends StatelessWidget {
                                   'جدید',
                                   style: ParadiseTypography.label(
                                     palette,
-                                  ).copyWith(color: palette.primary),
+                                  ).copyWith(
+                                    color: palette.onPrimary,
+                                    fontWeight: FontWeight.w800,
+                                    fontSize: 10,
+                                  ),
                                 ),
                               ),
                             ],
@@ -207,7 +237,25 @@ class ParadiseTransactionRow extends StatelessWidget {
                   ),
                 ],
               ),
+        );
+        // framed (default): the standalone look — its own cream card
+        // with the list gap. Unframed: a bare padded row for inside
+        // a ParadiseListGroup; the group is the surface.
+        if (!framed) {
+          return ParadisePressScale(
+            onTap: onTap,
+            child: Material(
+              color: Colors.transparent,
+              child: InkWell(onTap: onTap, child: content),
             ),
+          );
+        }
+        return Padding(
+          padding: const EdgeInsets.only(bottom: ParadiseSpacing.cardGap),
+          child: ParadiseCard(
+            padding: EdgeInsets.zero,
+            onTap: onTap,
+            child: content,
           ),
         );
       },

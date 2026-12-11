@@ -3,10 +3,10 @@ import 'package:flutter/material.dart';
 import 'package:paradise/ui/paradise_theme.dart';
 import 'package:paradise/ui/paradise_tokens.dart';
 
-// Paradise chips: small pill filters and tags. Selected state is
-// the primary soft fill + primary text + 2 dp primary border —
-// never colour alone. Unselected is the surface with a hairline
-// border.
+// Paradise chips: small pill filters and tags. R-329 selected
+// state: SOLID pine fill with white text (like the reference) —
+// never colour alone, the fill change itself is the state.
+// Unselected is the cream surface with a hairline border.
 
 /// A filter-chip row that WRAPS instead of scrolling (M-1,
 /// screenshot review V2): a horizontally scrolling chip row cuts
@@ -63,16 +63,16 @@ class ParadiseChip extends StatelessWidget {
             horizontal: ParadiseSpacing.lg,
           ),
           decoration: BoxDecoration(
-            color: selected ? palette.primarySoft : palette.surface,
+            // R-329: selected is the SOLID primary fill with white
+            // text (reference chip), unselected cream + hairline.
+            color: selected ? palette.primary : palette.surface,
             borderRadius: const BorderRadius.all(
               Radius.circular(ParadiseRadii.full),
             ),
             border: Border.fromBorderSide(
               BorderSide(
                 color: selected ? palette.primary : palette.border,
-                width: selected
-                    ? ParadiseBorders.strong
-                    : ParadiseBorders.hairline,
+                width: ParadiseBorders.hairline,
               ),
             ),
           ),
@@ -91,24 +91,18 @@ class ParadiseChip extends StatelessWidget {
                   Icon(
                     icon,
                     size: ParadiseIconSizes.sm,
-                    color: selected ? palette.primary : palette.textSecondary,
+                    color: selected ? Colors.white : palette.textSecondary,
                   ),
                   const SizedBox(width: ParadiseSpacing.xs),
                 ],
                 Text(
                   label,
                   style: ParadiseTypography.label(palette).copyWith(
-                    color: selected ? palette.primary : palette.textSecondary,
+                    color: selected ? Colors.white : palette.textSecondary,
+                    fontWeight: FontWeight.w800,
+                    fontSize: 12,
                   ),
                 ),
-                if (selected) ...[
-                  const SizedBox(width: ParadiseSpacing.xs),
-                  Icon(
-                    Icons.check,
-                    size: ParadiseIconSizes.sm,
-                    color: palette.primary,
-                  ),
-                ],
               ],
             ),
           ),

@@ -233,10 +233,10 @@ void main() {
       // withdrawal carries a minus, the deposit a plus.
       expect(find.text('−۵,۰۰۰,۰۰۰'), findsOneWidget);
       expect(find.text('+۱۰,۰۰۰,۰۰۰'), findsOneWidget);
-      // The direction marks are still there: up for money out,
-      // down for money in.
-      expect(find.byIcon(Icons.arrow_upward), findsOneWidget);
-      expect(find.byIcon(Icons.arrow_downward), findsOneWidget);
+      // The direction marks are still there (R-329 diagonal arrows):
+      // north-east for money out, south-west for money in.
+      expect(find.byIcon(Icons.north_east_rounded), findsOneWidget);
+      expect(find.byIcon(Icons.south_west_rounded), findsOneWidget);
     });
 
     testWidgets('tapping a transaction opens the reason sheet', (tester) async {

@@ -1,12 +1,14 @@
-// Chevron removal tests (R-249).
+// Chevron policy tests (R-249, amended by R-329).
 //
-// The owner asked for every chevron/arrow affordance to be removed
-// app-wide: a tappable row needs no arrow mark. This test proves
-// the removal two ways — the source contains no chevron reference
-// any more, and the four main pages render no chevron icon — while
-// the money-direction marks (Icons.arrow_downward /
-// Icons.arrow_upward on transaction rows) are untouched: those are
-// deposit/withdrawal direction, not chevrons.
+// R-249 removed every chevron/arrow affordance from tappable
+// rows app-wide: a row needs no arrow mark. R-329 (the reference
+// design) reintroduces the chevron in exactly ONE place — the
+// shared section-header action ("همه ‹"). This test still proves
+// that no OTHER chevron exists: the source scan allows only
+// lib/ui/widgets/paradise_section_header.dart, and the four main
+// pages render no chevron outside a section-header action.
+// The money-direction marks (the diagonal deposit/withdrawal
+// arrows on transaction rows) are not chevrons.
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -68,13 +70,18 @@ void _expectNoChevron(WidgetTester tester) {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  test('no chevron reference remains in lib/ Dart files', () {
+  test('no chevron outside the section-header action (R-329)', () {
     final offenders = <String>[];
     final lib = Directory('lib');
     for (final entity in lib.listSync(recursive: true)) {
       if (entity is! File || !entity.path.endsWith('.dart')) {
         continue;
       }
+      // R-329: the ONE allowed chevron home is the shared section
+      // header action. Everything else stays chevron-free (R-249).
+      final allowed = entity.path
+          .endsWith('lib/ui/widgets/paradise_section_header.dart');
+      if (allowed) continue;
       final source = entity.readAsStringSync();
       if (source.contains('ParadiseForwardChevron') ||
           source.contains('Icons.chevron_')) {

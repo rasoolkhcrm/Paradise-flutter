@@ -394,7 +394,16 @@ class _ObligationsPageState extends State<ObligationsPage> {
             )
           : ListView(
               controller: _scrollController,
-              padding: const EdgeInsets.all(ParadiseSpacing.pagePadding),
+              // Bottom padding clears the floating bottom nav
+              // (R-242 safe-zone contract): the R-329 empty state
+              // is taller, and the last control must stay tappable
+              // above the nav.
+              padding: const EdgeInsetsDirectional.only(
+                start: ParadiseSpacing.pagePadding,
+                end: ParadiseSpacing.pagePadding,
+                top: ParadiseSpacing.pagePadding,
+                bottom: ParadiseSpacing.fabClearance,
+              ),
               children: [
                 // The three sections, switched from the top with
                 // the premium segmented control (R-273): the same

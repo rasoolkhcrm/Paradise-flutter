@@ -754,7 +754,13 @@ void main() {
       // = 670,000,000 Toman (the sold file's 5,000,000,000 is out).
       expect(find.text('۶۷۰,۰۰۰,۰۰۰ تومان'), findsOneWidget);
       // Scroll the summary into view (the ListView builds lazily).
-      await tester.drag(find.byType(ListView).first, const Offset(0, -1200));
+      // R-329 made the page rhythm taller, so a fixed drag no
+      // longer lands on the summary — scroll until it shows.
+      await tester.scrollUntilVisible(
+        find.text('۸۰,۰۰۰,۰۰۰ تومان'),
+        300,
+        scrollable: find.byType(Scrollable).first,
+      );
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
       // Per-kind lines replace the single 'طلا و سکه و ارز' line.
