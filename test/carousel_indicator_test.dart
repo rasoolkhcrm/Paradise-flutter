@@ -95,7 +95,8 @@ class _FakeSmsService extends SmsService {
   Future<List<SmsRecord>> readInbox({
     int limit = 500,
     int? beforeDateMillis,
-  }) async => const [];
+  }) async =>
+      const [];
 
   @override
   void startListening({required void Function(SmsRecord) onMessage}) {}
@@ -115,7 +116,8 @@ Future<void> _pumpBankAccounts(WidgetTester tester) async {
 
 void main() {
   group('carousel indicator RTL geometry (R-272)', () {
-    testWidgets('Assets: page 1 highlights the rightmost dot, '
+    testWidgets(
+        'Assets: page 1 highlights the rightmost dot, '
         'counter beside it, row centred', (tester) async {
       final store = await _seedFourAccounts();
       await _pumpAssets(tester, store);
@@ -128,7 +130,8 @@ void main() {
         expect(_dotWidth(tester, 'assets-carousel-dot-$i'), 8);
       }
       final centers = [
-        for (var i = 0; i < 4; i++) _dotCenter(tester, 'assets-carousel-dot-$i'),
+        for (var i = 0; i < 4; i++)
+          _dotCenter(tester, 'assets-carousel-dot-$i'),
       ];
       expect(centers[0].dx, greaterThan(centers[1].dx));
       expect(centers[1].dx, greaterThan(centers[2].dx));
@@ -154,9 +157,7 @@ void main() {
       final left = tester
           .getTopLeft(find.byKey(const ValueKey('assets-carousel-dot-3')))
           .dx;
-      final right = tester
-          .getTopRight(find.text('۱ از ۴'))
-          .dx;
+      final right = tester.getTopRight(find.text('۱ از ۴')).dx;
       final screenW = tester.view.physicalSize.width;
       expect(
         (left + right) / 2,
@@ -164,13 +165,15 @@ void main() {
       );
     });
 
-    testWidgets('Assets: swiping moves the pill exactly one slot '
+    testWidgets(
+        'Assets: swiping moves the pill exactly one slot '
         'left and the dots never shift', (tester) async {
       final store = await _seedFourAccounts();
       await _pumpAssets(tester, store);
 
       final before = [
-        for (var i = 0; i < 4; i++) _dotCenter(tester, 'assets-carousel-dot-$i'),
+        for (var i = 0; i < 4; i++)
+          _dotCenter(tester, 'assets-carousel-dot-$i'),
       ];
       await tester.fling(
         find.byType(PageView),
@@ -192,7 +195,8 @@ void main() {
       // digit ۲ is narrower than ۱. The pitch between dots is
       // what must not move.)
       final after = [
-        for (var i = 0; i < 4; i++) _dotCenter(tester, 'assets-carousel-dot-$i'),
+        for (var i = 0; i < 4; i++)
+          _dotCenter(tester, 'assets-carousel-dot-$i'),
       ];
       for (var i = 0; i < 3; i++) {
         expect(
@@ -206,7 +210,8 @@ void main() {
       }
     });
 
-    testWidgets('Assets: tapping a dot jumps to its page and the '
+    testWidgets(
+        'Assets: tapping a dot jumps to its page and the '
         'counter follows', (tester) async {
       final store = await _seedFourAccounts();
       await _pumpAssets(tester, store);
@@ -219,7 +224,8 @@ void main() {
       expect(_dotWidth(tester, 'assets-carousel-dot-3'), 16);
     });
 
-    testWidgets('Assets: tapping the counter opens the full '
+    testWidgets(
+        'Assets: tapping the counter opens the full '
         'account list', (tester) async {
       final store = await _seedFourAccounts();
       await _pumpAssets(tester, store);
@@ -232,7 +238,8 @@ void main() {
       expect(find.text('۱ / ۴'), findsOneWidget);
     });
 
-    testWidgets('Bank Accounts: same RTL indicator — pill '
+    testWidgets(
+        'Bank Accounts: same RTL indicator — pill '
         'rightmost on page 1, one slot left on page 2', (tester) async {
       await _pumpBankAccounts(tester);
 
