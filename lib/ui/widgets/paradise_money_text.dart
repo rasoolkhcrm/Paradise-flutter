@@ -96,10 +96,9 @@ class ParadiseBalanceText extends StatelessWidget {
       textDirection: TextDirection.ltr,
       child: Text(
         formatTomanWithUnit(amountRial),
-        style:
-            (style ?? ParadiseTypography.moneyLarge(palette)).copyWith(
-              color: palette.text,
-            ),
+        style: (style ?? ParadiseTypography.moneyLarge(palette)).copyWith(
+          color: palette.text,
+        ),
         maxLines: 1,
         // Same rule as ParadiseMoneyText: a constrained width
         // shows an ellipsis, never a silent mid-digit clip.
