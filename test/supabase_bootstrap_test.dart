@@ -70,8 +70,7 @@ void main() {
     await tester.pump();
   });
 
-  testWidgets('retries a failing initialize until it connects',
-      (tester) async {
+  testWidgets('retries a failing initialize until it connects', (tester) async {
     var attempts = 0;
     var connected = false;
     Future<bool> failTwiceThenSucceed() async {
