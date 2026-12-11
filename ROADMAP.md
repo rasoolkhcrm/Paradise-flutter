@@ -2,7 +2,7 @@
 
 This is the plan for the future: what gets built, and in what order. `STATUS.md` looks at the present and `REQUIREMENTS.md` records what I asked for, while this file looks ahead. Every item here should trace back to a requirement. It's written in English only.
 
-Last updated: 2026-12-10
+Last updated: 2026-12-11
 
 ---
 
@@ -99,6 +99,9 @@ Goal: The Flutter app contains every feature from the old web app (v1.0.0), with
 - [x] Release v1.0.0 with only two artifacts: Windows Portable x64 and Android APK ARMv8 (R-005) — published 2026-12-10, run 48446331730, versionCode 8 (pubspec 1.0.0+8); first attempt (run 48445107116) failed on the Windows unzip step, fixed (see D-013), tag recreated at the fixed commit
 - [x] Release v1.1.0 TEST release (R-245, D-045) — published 2026-12-10 at the owner's explicit request so he can test on his real phone; run 48554675434, versionCode 9 (pubspec 1.1.0+9), exactly two assets. Honestly a test release: parity audit V2 still shows 11 In progress + 2 Planned.
 - [x] Release v1.2.0 (R-251, D-046..D-049) — published 2026-12-10 at the owner's explicit request: confirm-first account discovery, Assets two-section redesign, only post-install transactions need a reason, chevron removal, premium notification; pubspec 1.2.0+10, versionCode 10, run 48571623457, exactly two assets. First attempt (run 48569339899) failed on a Kotlin comment syntax error, fixed and retagged. Honestly a test release: parity audit V2 still shows 11 In progress + 2 Planned.
+- [x] Release v1.3.0 TEST release (R-265) — tag v1.3.0+11 pushed 2026-12-11 at d7c324b (pubspec 1.3.0+11, versionCode 11) per the owner's pre-approved choice, after the redesign brief R-260..R-265 (People removed, simplification, Trigen refinement, screen redesign, motion audit). V3 audit finding (2026-12-11): the workflow run for that tag FAILED (2026-12-10T20:53:41Z) and NO release was ever published for v1.3.0+11 — the tag form breaks the workflow version gate (pubspec name "1.3.0" ≠ tag "1.3.0+11"). The redesign reached the owner via v1.3.1 instead (plain tag). This is exactly why v1.4.0 must use a plain tag (see below).
+- [x] Release v1.3.1 (R-266, R-267..R-273) — built by the owner himself: tag v1.3.1, run 48659651940 (all jobs succeeded), published 2026-12-10T22:17:03Z, exactly two assets (paradise-1.3.1-windows-portable-x64.zip, 14,317,216 bytes; paradise-1.3.1-android-armv8.apk, 22,563,279 bytes); pubspec 1.3.1+12, versionCode 12. Includes the server-side people-table cleanup (R-266: public.people backed up with 0 rows and dropped) and the v1.3.1 feedback fixes (R-267..R-273) plus the screenshot-review fixes (R-274..R-281, D-064).
+- [ ] Release v1.4.0 — the owner's pipeline order (2026-12-11): fix everything, screenshot every section, deep-audit the whole project, fix problems, then release. Steps 1–3 done (v1.3.1 feedback fixes, screenshot fixes, screenshots); step 4 (deep audit) DONE 2026-12-11 as docs/PARITY_AUDIT_V3.md (R-282, D-065): 139 Done / 6 In progress / 2 Planned / 0 Verified / 1 Superseded; notification count verified exact; one fix (R-283, Assets "new" marks); live Supabase verified; secret scan clean; upgrade continuity holds. The release step uses the PLAIN tag v1.4.0 with pubspec 1.4.0+13 (the workflow compares the pubspec name part against the tag and requires versionCode > 12). No release built or tagged yet — the owner approves it.
 
 ## Ideas parking lot
 
