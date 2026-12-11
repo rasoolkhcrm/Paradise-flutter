@@ -1,33 +1,30 @@
 # photo-url Edge Function
 
-Resolves a Storage reference to a short-lived signed URL for
-display (D-030).
+Resolves a Storage reference to a short-lived signed URL for display (D-030).
 
 ## What it does
 
-- Accepts `POST { ref }` with an `Authorization: Bearer <anon key>`
-  header.
-- `ref` must start with `property-photos/` and contain no `..`
-  segment, so only objects inside the bucket can be signed.
-- Returns `{ url }`, a signed URL valid for one hour. The app
-  caches it in memory for the session and re-resolves it when it
-  expires; the storage reference itself never expires.
-- Any invalid request is rejected with `400`; an unknown photo is
-  `404`.
+- Accepts `POST { ref }` with an `Authorization: Bearer <anon key>` header.
+- `ref` must start with `property-photos/` and contain no `..` segment, so only
+  objects inside the bucket can be signed.
+- Returns `{ url }`, a signed URL valid for one hour. The app caches it in
+  memory for the session and re-resolves it when it expires; the storage
+  reference itself never expires.
+- Any invalid request is rejected with `400`; an unknown photo is `404`.
 
 ## Required secret
 
-None to set. The function reads the service_role key **only** from
-the environment variable `SUPABASE_SERVICE_ROLE_KEY`, which Supabase
-injects into Edge Functions automatically. It is never hard-coded,
-never committed, and never logged.
+None to set. The function reads the service_role key **only** from the
+environment variable `SUPABASE_SERVICE_ROLE_KEY`, which Supabase injects into
+Edge Functions automatically. It is never hard-coded, never committed, and never
+logged.
 
 ## Deploy
 
 Deployed 2026-12-10 via the Supabase Management API deploy endpoint
-(`POST /v1/projects/{ref}/functions/deploy?slug=photo-url`,
-multipart/form-data with the source file and a metadata part
-`{entrypoint_path: "index.ts", name: "photo-url", verify_jwt: true}`),
-verified ACTIVE version 1. The file part is named `file` and its
-filename is the entrypoint path (see photo-upload/README.md).
-Redeploy after every change to `index.ts`.
+(`POST /v1/projects/{ref}/functions/deploy?slug=photo-url`, multipart/form-data
+with the source file and a metadata part
+`{entrypoint_path: "index.ts", name: "photo-url", verify_jwt: true}`), verified
+ACTIVE version 1. The file part is named `file` and its filename is the
+entrypoint path (see photo-upload/README.md). Redeploy after every change to
+`index.ts`.
