@@ -32,7 +32,7 @@ dependencies:
   # key come from the local .env file or --dart-define, never from
   # committed code — see lib/supabase/supabase_service.dart.
   supabase_flutter: ^2.0.0
-  flutter_dotenv: ^5.0.0
+  flutter_dotenv: ^6.0.2
   # User data location (R-027): resolves the per-user data directory
   # outside the app folder, so a Windows Portable update never wipes
   # local data — see lib/storage/paradise_paths.dart.
