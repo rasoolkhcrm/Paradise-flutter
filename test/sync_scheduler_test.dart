@@ -28,8 +28,7 @@ void main() {
     Future<int> Function()? upload,
   }) {
     return SyncUploadScheduler(
-      upload:
-          upload ??
+      upload: upload ??
           () async {
             uploads++;
             return uploads;
