@@ -57,6 +57,9 @@ jobs:
           Copy-Item (Join-Path $env:GITHUB_WORKSPACE '.github\workflows\unzip-shim.ps1') (Join-Path $shimDir 'unzip.ps1')
           Copy-Item (Join-Path $env:GITHUB_WORKSPACE '.github\workflows\unzip-shim.cmd') (Join-Path $shimDir 'unzip.cmd')
           $shimDir | Out-File -FilePath $env:GITHUB_PATH -Append
+          # GITHUB_PATH only takes effect in LATER steps, so the where.exe
+          # check below would fail in this step without this line.
+          $env:PATH = "$shimDir;$env:PATH"
           $found = (where.exe unzip 2>$null | Select-Object -First 1)
           if (-not $found) { Write-Error 'unzip shim was not found on PATH'; exit 1 }
           Write-Output "unzip resolves to: $found"
