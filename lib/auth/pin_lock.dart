@@ -46,15 +46,34 @@
 // and the widget never logs it. A wrong PIN shows how many tries
 // are left; the 5th wrong attempt locks the screen and a countdown
 // shows when to try again (see lib/auth/pin_auth.dart).
+//
+// Corrupt record (F-02): when the stored PIN record cannot be
+// read at all (bad JSON, bad structure, unknown version, storage
+// read error), the lock screen shows a recovery screen instead of
+// the setup form or the app: retry the read, or an explicit
+// owner-confirmed reset that wipes local data first (the old PIN
+// is unrecoverable, so only deleting it would hand the old ledger
+// to anyone holding the phone). The server copy is not touched by
+// that reset.
+//
+// Background gate (F-03): every successful unlock also sets the
+// durable background-processing flag (see
+// lib/background/background_gate.dart). The receivers and the
+// background engine refuse to start without it, so no SMS, sync
+// or background work ever starts before the first PIN unlock.
 
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:paradise/auth/biometric_auth.dart';
 import 'package:paradise/auth/pin_auth.dart';
 import 'package:paradise/auth/pin_store.dart';
+import 'package:paradise/background/background_gate.dart';
 import 'package:paradise/background/background_service.dart';
 import 'package:paradise/supabase/device_auth.dart';
 import 'package:paradise/ui/paradise_ui.dart';
@@ -72,6 +91,11 @@ enum _PinPhase {
 
   /// A PIN is set and the app is locked.
   locked,
+
+  /// The stored PIN record is unreadable (F-02): the app stays
+  /// fail-closed on a recovery screen. Never the setup form, never
+  /// the app content.
+  corrupt,
 
   /// Unlocked: the app itself.
   unlocked,
@@ -171,12 +195,23 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
   }
 
   Future<void> _init() async {
-    bool isSet;
+    // F-02: three-state status, never a boolean. A corrupt record
+    // (or a read error) is fail-closed: the recovery screen, not
+    // the setup form and never the app.
+    PinStatus status;
     try {
-      isSet = await _auth.isSet;
+      status = await _auth.status;
     } catch (_) {
-      isSet = false;
+      status = PinStatus.corrupt;
     }
+    if (status == PinStatus.corrupt) {
+      if (!mounted) {
+        return;
+      }
+      setState(() => _phase = _PinPhase.corrupt);
+      return;
+    }
+    final isSet = status == PinStatus.valid;
     int retryAfter = 0;
     int? expectedLength;
     if (isSet) {
@@ -204,6 +239,16 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
     }
     if (isSet) {
       _checkBiometrics();
+    }
+  }
+
+  /// Reads the three-state PIN status, never throwing: any
+  /// failure to read is corrupt (fail closed), never absent.
+  Future<PinStatus> _safeStatus() async {
+    try {
+      return await _auth.status;
+    } catch (_) {
+      return PinStatus.corrupt;
     }
   }
 
@@ -296,10 +341,12 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
     });
   }
 
-  /// Marks this launch unlocked: records the time, starts the
-  /// background service once, and shows the app.
+  /// Marks this launch unlocked: records the time, enables
+  /// background processing, starts the background service once,
+  /// and shows the app.
   Future<void> _unlock() async {
     _lastUnlockedAt = _now();
+    await _enableBackgroundProcessing();
     await _startBackgroundOnce();
     if (!mounted) {
       return;
@@ -309,6 +356,21 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
       _error = null;
     });
     widget.onUnlocked?.call();
+  }
+
+  /// Enables background SMS processing (F-03): the durable flag
+  /// the receivers and the background engine check before any
+  /// background work starts. Set only here, after a successful
+  /// unlock — the permission gate is this widget's parent, so it
+  /// has already passed. Best-effort: a failed write only means
+  /// background SMS stays gated until the next unlock retries it;
+  /// the app still opens.
+  Future<void> _enableBackgroundProcessing() async {
+    try {
+      await BackgroundProcessingGate.enable();
+    } catch (_) {
+      // The app still opens; the gate stays off until next unlock.
+    }
   }
 
   /// Stores the device sync key derived from the entered PIN
@@ -346,6 +408,18 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
       return;
     }
     _autoSubmitTimer?.cancel();
+    // F-02: the record may have become unreadable since the
+    // screen was built (storage failure, external write). A
+    // corrupt record never takes the setup path — fail closed to
+    // the recovery screen instead of overwriting it.
+    final status = await _safeStatus();
+    if (status == PinStatus.corrupt) {
+      if (!mounted) {
+        return;
+      }
+      setState(() => _phase = _PinPhase.corrupt);
+      return;
+    }
     setState(() {
       _busy = true;
       _error = null;
@@ -398,6 +472,24 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
       return;
     }
     _autoSubmitTimer?.cancel();
+    // F-02: same fail-closed re-check as the setup path — a
+    // record that became unreadable after the screen was built
+    // goes to the recovery screen, never to verify-then-setup.
+    final status = await _safeStatus();
+    if (status == PinStatus.corrupt) {
+      if (!mounted) {
+        return;
+      }
+      setState(() => _phase = _PinPhase.corrupt);
+      return;
+    }
+    if (status == PinStatus.absent) {
+      if (!mounted) {
+        return;
+      }
+      setState(() => _phase = _PinPhase.setup);
+      return;
+    }
     setState(() {
       _busy = true;
       _error = null;
@@ -665,8 +757,225 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
             ),
           ],
         );
+      case _PinPhase.corrupt:
+        return _buildCorruptScaffold();
       case _PinPhase.unlocked:
         return widget.child;
+    }
+  }
+
+  /// The corrupt-PIN recovery screen (F-02): the stored PIN
+  /// record cannot be read, so the app stays fail-closed — no
+  /// setup form, no app content. Exactly two owner-only options:
+  /// retry the read, or an explicit reset that wipes local data
+  /// (see [_confirmCorruptReset]). Nothing here can open the app.
+  Widget _buildCorruptScaffold() {
+    final palette = context.paradisePalette;
+    return Scaffold(
+      body: ParadiseSafePage(
+        child: SingleChildScrollView(
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 560),
+              child: Padding(
+                padding: const EdgeInsets.all(
+                  ParadiseSpacing.pagePadding,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const SizedBox(height: ParadiseSpacing.lg),
+                    Center(
+                      child: Container(
+                        width: ParadiseSpacing.xxl * 2,
+                        height: ParadiseSpacing.xxl * 2,
+                        decoration: const BoxDecoration(
+                          color: ParadiseColors.brandGold,
+                          shape: BoxShape.circle,
+                        ),
+                        alignment: Alignment.center,
+                        child: const Icon(
+                          Icons.lock_outline,
+                          size: ParadiseIconSizes.xl,
+                          color: ParadiseColors.brandDeep,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: ParadiseSpacing.lg),
+                    Text(
+                      'خطا در خواندن رمز عبور',
+                      style: ParadiseTypography.title(palette),
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: ParadiseSpacing.sm),
+                    Text(
+                      'رکورد رمز عبور روی این گوشی خراب شده و خوانده نمی‌شود. '
+                      'برای امنیت، داده‌های محلی قفل می‌مانند و برنامه باز نمی‌شود. '
+                      'رمز قبلی قابل بازیابی نیست.',
+                      style: ParadiseTypography.body(palette),
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: ParadiseSpacing.xl),
+                    ParadiseButton(
+                      label: 'تلاش دوباره برای خواندن',
+                      icon: Icons.refresh_outlined,
+                      fullWidth: true,
+                      onPressed: _busy ? null : _retryCorruptRead,
+                    ),
+                    const SizedBox(height: ParadiseSpacing.md),
+                    ParadiseButton(
+                      label: 'بازنشانی رمز و پاک‌کردن داده‌های محلی',
+                      icon: Icons.delete_forever_outlined,
+                      variant: ParadiseButtonVariant.danger,
+                      fullWidth: true,
+                      onPressed: _busy ? null : _confirmCorruptReset,
+                    ),
+                    if (_error != null) ...[
+                      const SizedBox(height: ParadiseSpacing.lg),
+                      Text(
+                        _error!,
+                        style: ParadiseTypography.body(
+                          palette,
+                        ).copyWith(color: palette.danger),
+                        textAlign: TextAlign.center,
+                      ),
+                    ],
+                    const SizedBox(height: ParadiseSpacing.lg),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Re-reads the PIN record: a transient storage failure may
+  /// have cleared by now. Goes back through [_init], so a
+  /// recovered record shows the lock screen and a still-corrupt
+  /// one stays on this screen.
+  Future<void> _retryCorruptRead() async {
+    if (_busy) {
+      return;
+    }
+    setState(() {
+      _phase = _PinPhase.checking;
+      _error = null;
+    });
+    await _init();
+  }
+
+  /// The reset confirmation (F-02): two explicit steps, because
+  /// the reset destroys local data. The dialog states plainly
+  /// what happens — the old PIN is unrecoverable, and resetting
+  /// deletes the PIN and ALL local data on this phone (accounts,
+  /// transactions, files and photos). The server copy is NOT
+  /// deleted by this reset: it stays on Supabase, and the owner
+  /// can wipe it separately from inside the app after setting a
+  /// new PIN, if he wants it gone.
+  Future<void> _confirmCorruptReset() async {
+    if (_busy) {
+      return;
+    }
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('بازنشانی رمز عبور؟'),
+        content: const Text(
+          'رمز قبلی قابل بازیابی نیست. با بازنشانی، رمز عبور و همهٔ '
+          'داده‌های محلی این گوشی — حساب‌ها، تراکنش‌ها، فایل‌ها و '
+          'عکس‌ها — پاک می‌شود و باید یک رمز جدید تعیین کنید.\n\n'
+          'نسخهٔ سرور پاک نمی‌شود. این کار قابل بازگشت نیست.',
+        ),
+        actions: [
+          ParadiseTextButton(
+            label: 'انصراف',
+            onPressed: () => Navigator.of(context).pop(false),
+          ),
+          ParadiseTextButton(
+            label: 'پاک‌کردن داده‌ها و بازنشانی',
+            danger: true,
+            onPressed: () => Navigator.of(context).pop(true),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) {
+      return;
+    }
+    await _resetAfterCorruptPin();
+  }
+
+  /// The corrupt-PIN reset (F-02): wipes local data, then shows
+  /// the fresh setup screen. The safe option, chosen deliberately:
+  /// only deleting the PIN record would hand the old ledger to
+  /// anyone holding the phone (set a new PIN, read everything),
+  /// so the reset must destroy the data the old PIN protected.
+  /// SharedPreferences holds the PIN record, the ledger, the
+  /// queues, the device key and the background flag — clearing it
+  /// removes all of them at once. The on-disk photo folder and
+  /// the planned local database file go too (mirroring the local
+  /// half of lib/sync/data_wipe.dart; the server half is NOT done
+  /// here — there is no verified PIN to derive the device key
+  /// from, so no server wipe can be signed).
+  Future<void> _resetAfterCorruptPin() async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    var failed = false;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.clear();
+    } catch (_) {
+      failed = true;
+    }
+    if (!failed) {
+      // Best-effort and NOT awaited: deleting the photo folder
+      // must never block the reset — the data is already gone
+      // from SharedPreferences, and a slow or unresolving file
+      // call (in widget tests the path_provider channel has no
+      // implementation and never resolves) must not hold the
+      // reset hostage. The deletion still runs on a real device.
+      unawaited(_deleteLocalFilesAfterCorruptReset());
+    }
+    if (!mounted) {
+      return;
+    }
+    setState(() => _busy = false);
+    if (failed) {
+      setState(() {
+        _error = 'پاک‌کردن داده‌های محلی ناموفق بود؛ دوباره تلاش کنید.';
+      });
+      return;
+    }
+    _pinController.clear();
+    _confirmController.clear();
+    setState(() {
+      _phase = _PinPhase.setup;
+      _error = null;
+    });
+  }
+
+  /// Deletes the on-disk local files after a corrupt-PIN reset:
+  /// the property photos folder and the planned local database
+  /// file under the app-data directory. Best-effort: a failure
+  /// here never blocks the reset (the data is already gone from
+  /// SharedPreferences, and the files are orphaned without it).
+  Future<void> _deleteLocalFilesAfterCorruptReset() async {
+    try {
+      final dir = await getApplicationSupportDirectory();
+      final photos = Directory('${dir.path}/paradise_photos');
+      if (photos.existsSync()) {
+        photos.deleteSync(recursive: true);
+      }
+      final localDb = File('${dir.path}/paradise_local.json');
+      if (localDb.existsSync()) {
+        localDb.deleteSync();
+      }
+    } catch (_) {
+      // Best-effort only; the reset already succeeded.
     }
   }
 
