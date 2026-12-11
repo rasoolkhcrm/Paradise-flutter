@@ -459,8 +459,7 @@ void main() {
       );
     });
 
-    testWidgets('settings: every section action is reachable',
-        (tester) async {
+    testWidgets('settings: every section action is reachable', (tester) async {
       final store = _MemoryPinStore();
       final pin = PinAuth(
         store: store,
