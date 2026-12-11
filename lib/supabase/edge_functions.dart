@@ -31,12 +31,17 @@ typedef EdgeFunctionInvoker =
 /// tell a 401 device-proof rejection apart from a 500 server
 /// error and report the real reason instead of a generic retry
 /// message (R-267). Null when the call failed before any HTTP
-/// response arrived.
+/// response arrived. [body] is the parsed error response object
+/// when the server sent one (F-05): the wipe function reports
+/// its partial deleted counts, operation id, resume token and
+/// wipe state there, so the caller can show the REAL state and
+/// offer a resume instead of claiming nothing was deleted.
 class EdgeFunctionException implements Exception {
-  const EdgeFunctionException(this.message, {this.status});
+  const EdgeFunctionException(this.message, {this.status, this.body});
 
   final String message;
   final int? status;
+  final Map<String, dynamic>? body;
 
   @override
   String toString() =>
@@ -45,29 +50,37 @@ class EdgeFunctionException implements Exception {
 
 /// The real invoker: calls the function through the Supabase client
 /// (anon key) and returns the response object. The call is signed
-/// with the device sync key (D-033): the exact JSON string is
-/// computed once and sent verbatim, so the server's HMAC over the
-/// raw body matches. When no key is stored yet (PIN never entered)
-/// the call goes unsigned and the server answers 401. Throws
-/// [EdgeFunctionException] (with the HTTP status) when the call
-/// fails, the status is not 200, or the response is not an object.
+/// with the device sync key (D-033, v2 protocol): the exact JSON
+/// string is computed once and sent verbatim, so the server's HMAC
+/// over the raw body matches, and the proof is bound to this
+/// endpoint. When no key is stored yet (PIN never entered) the
+/// call goes unsigned and the server answers 401. The wipe-data
+/// call additionally carries the X-Wipe-Confirm header (F-01).
+/// Throws [EdgeFunctionException] (with the HTTP status and the
+/// response body) when the call fails, the status is not 200, or
+/// the response is not an object.
 Future<Map<String, dynamic>> invokeEdgeFunction(
   String name,
   Map<String, dynamic> body,
 ) async {
-  final signed = await DeviceAuth().signedCall(body);
+  final signed = await DeviceAuth().signedCall(
+    body,
+    functionName: name,
+    includeWipeConfirm: name == 'wipe-data',
+  );
   final response = await SupabaseService.instance.client.functions.invoke(
     name,
     body: signed.bodyJson,
     headers: signed.headers,
   );
+  final data = response.data;
   if (response.status != 200) {
     throw EdgeFunctionException(
       'Edge Function $name returned status ${response.status}',
       status: response.status,
+      body: data is Map<String, dynamic> ? data : null,
     );
   }
-  final data = response.data;
   if (data is! Map<String, dynamic>) {
     throw EdgeFunctionException(
       'Edge Function $name returned a non-object response',
