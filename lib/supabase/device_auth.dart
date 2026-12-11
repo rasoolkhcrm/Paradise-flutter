@@ -90,8 +90,10 @@ const String bootstrapCodeKey = 'bootstrap_code';
 const String syncKeySalt = 'paradise-sync-v1';
 
 /// The signed message prefix for a key rotation (legacy form):
-/// the proof is computed over this prefix plus the timestamp,
-/// keyed by the OLD key.
+/// the proof is computed over this prefix plus the timestamp and
+/// the SHA-256 hash of the exact request body, keyed by the OLD
+/// key (P-02). The body hash binds the proof to the body: a
+/// captured proof cannot be replayed with a different body.
 const String rotationMessagePrefix = 'pin-register\n';
 
 /// The signed message prefix for a wipe confirmation (F-01):
@@ -446,7 +448,11 @@ class DeviceAuth {
   /// first-registration headers instead: the device id and the
   /// bootstrap code, no proof. Null when neither exists (a first
   /// registration with no code — the server will refuse it).
-  Future<Map<String, String>?> rotationHeaders() async {
+  /// [bodyJson] is the exact JSON body the caller is about to
+  /// send: the legacy fallback (no current key) binds its proof
+  /// to that body (P-02), and without it no legacy proof can be
+  /// issued at all — an unbound proof is never sent.
+  Future<Map<String, String>?> rotationHeaders({String? bodyJson}) async {
     final prevHex = await loadPrevKeyHex();
     final id = await deviceId;
     if (prevHex == null) {
@@ -457,12 +463,21 @@ class DeviceAuth {
     final keyHex = await loadKeyHex();
     if (keyHex == null) {
       // No current key to hash into the v2 message: fall back to
-      // the legacy rotation proof (prefix + timestamp).
+      // the legacy rotation proof, bound to the exact body
+      // (prefix + timestamp + body hash, P-02). Without the body
+      // there is nothing to bind, so no proof is issued: the
+      // caller sends no proof and the server refuses the
+      // rotation, instead of sending a proof an attacker could
+      // replay with a different body.
+      if (bodyJson == null) return null;
       final timestamp = '${DateTime.now().millisecondsSinceEpoch ~/ 1000}';
       return {
         'X-Sync-Device': id,
         'X-Sync-Timestamp': timestamp,
-        'X-Sync-Proof': _hmacHex(prevHex, '$rotationMessagePrefix$timestamp'),
+        'X-Sync-Proof': _hmacHex(
+          prevHex,
+          '$rotationMessagePrefix$timestamp\n${_sha256Hex(bodyJson)}',
+        ),
       };
     }
     return rotationHeadersForOldKey(
