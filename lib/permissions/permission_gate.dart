@@ -191,8 +191,7 @@ class _PermissionGateState extends State<PermissionGate>
     List<bool> steps;
     var failed = false;
     try {
-      final result =
-          await _checkSteps().timeout(const Duration(seconds: 10));
+      final result = await _checkSteps().timeout(const Duration(seconds: 10));
       steps = result.steps;
       failed = result.failed;
     } on TimeoutException {
