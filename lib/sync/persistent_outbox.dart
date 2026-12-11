@@ -174,8 +174,7 @@ class SerialPrefsWriter {
       if (ok) {
         _lastError = null;
       } else {
-        _lastError =
-            'SharedPreferences.setString returned false for $_key';
+        _lastError = 'SharedPreferences.setString returned false for $_key';
         debugPrint('SerialPrefsWriter: $_lastError');
       }
     } catch (e) {
