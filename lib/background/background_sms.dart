@@ -22,6 +22,7 @@ import 'dart:async';
 
 import 'package:paradise/accounting/ledger_store.dart';
 import 'package:paradise/accounting/shared_preferences_store.dart';
+import 'package:paradise/auth/pin_auth.dart';
 import 'package:paradise/background/background_gate.dart';
 import 'package:paradise/notifications/service_notification_refresher.dart';
 import 'package:paradise/sms/account_discovery.dart';
@@ -31,6 +32,7 @@ import 'package:paradise/sms/sms_service.dart';
 import 'package:paradise/sms/sms_sweep.dart';
 import 'package:paradise/supabase/supabase_service.dart';
 import 'package:paradise/sync/persistent_outbox.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// Applies the whole inbox to the ledger from a background engine.
 /// Returns the number of messages that changed an account. Never
@@ -42,9 +44,19 @@ import 'package:paradise/sync/persistent_outbox.dart';
 /// this returns 0 at once: the SMS stays in the system inbox,
 /// untouched, until the owner opens the app and the foreground
 /// re-scan applies it.
-Future<int> backgroundSmsMain({SmsService? smsService}) async {
+/// [prefs] and [auth] are injectable so tests can drive the gate
+/// with a fake PIN store; production passes neither, and the gate
+/// reads the real stores.
+Future<int> backgroundSmsMain({
+  SmsService? smsService,
+  SharedPreferences? prefs,
+  PinAuth? auth,
+}) async {
   try {
-    if (!await BackgroundProcessingGate.isEnabled()) {
+    if (!await BackgroundProcessingGate.isEnabled(
+      prefs: prefs,
+      auth: auth,
+    )) {
       return 0;
     }
     final sms = smsService ?? SmsService();
