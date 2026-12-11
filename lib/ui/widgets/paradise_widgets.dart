@@ -57,9 +57,7 @@ class ParadiseBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = context.paradisePalette;
-    final background = isWarning
-        ? palette.warningSoft
-        : palette.primarySoft;
+    final background = isWarning ? palette.warningSoft : palette.primarySoft;
     final foreground = isWarning ? palette.warning : palette.primary;
     return Container(
       padding: const EdgeInsets.all(ParadiseSpacing.md),
