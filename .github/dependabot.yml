@@ -1,0 +1,24 @@
+# Dependency updates for Paradise-Flutter (F-14).
+#
+# Dependabot opens pull requests for outdated Pub packages and
+# GitHub Actions once a week. Every PR still goes through the CI
+# workflow (format, analyze, tests, build smoke) before it can be
+# merged, so an incompatible update cannot land silently.
+#
+# This file only *proposes* updates. It never changes a dependency
+# by itself, and it never fails a build. See also the advisory
+# `flutter pub outdated` step in .github/workflows/ci.yml.
+
+version: 2
+updates:
+  - package-ecosystem: "pub"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
