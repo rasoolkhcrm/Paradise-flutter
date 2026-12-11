@@ -548,8 +548,12 @@ class _AccountHistoryPageState extends State<AccountHistoryPage> {
                               final detailLines = <String>[];
                               if (doc.statedBalanceRial != null) {
                                 detailLines.add(
+                                  // P-6: a non-breaking space glues
+                                  // "تومان" to its number, so the
+                                  // unit never strands alone on the
+                                  // next line.
                                   'موجودی اعلامی بانک: '
-                                  '${formatTomanWithUnit(doc.statedBalanceRial!)}',
+                                  '${formatToman(doc.statedBalanceRial!)} تومان',
                                 );
                               }
                               if (doc.reason.isNotEmpty) {
@@ -598,10 +602,8 @@ class _AccountHistoryPageState extends State<AccountHistoryPage> {
                                               // in the kind's tone — same
                                               // motif as every list row.
                                               ParadiseIconTile(
-                                                icon:
-                                                    _kindIcon(doc.kind).$1,
-                                                tone:
-                                                    _kindIcon(doc.kind).$2,
+                                                icon: _kindIcon(doc.kind).$1,
+                                                tone: _kindIcon(doc.kind).$2,
                                               ),
                                               const SizedBox(
                                                   width: ParadiseSpacing.md),
