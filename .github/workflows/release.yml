@@ -29,7 +29,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Check out
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Make unzip available
         # flutter-action's setup script unzips the 1.74 GB Flutter SDK
@@ -118,7 +118,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Check out
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           # Full history: the versionCode check below compares with the
           # previous release tag.
