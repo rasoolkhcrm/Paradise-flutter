@@ -55,8 +55,7 @@ void main() {
     expect(paradiseDigitsToLatin('a۱۲b'), 'a12b');
   });
 
-  testWidgets('search field clear button empties the text',
-      (tester) async {
+  testWidgets('search field clear button empties the text', (tester) async {
     final controller = TextEditingController(text: 'تجارت');
     var changed = '';
     await pump(
@@ -127,8 +126,7 @@ void main() {
     expect(tapped, isTrue);
   });
 
-  testWidgets('error state shows message and fires retry',
-      (tester) async {
+  testWidgets('error state shows message and fires retry', (tester) async {
     var retried = false;
     await pump(
       tester,
