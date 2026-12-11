@@ -26,7 +26,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.provider.Telephony
 import androidx.core.content.ContextCompat
-import org.json.JSONObject
 
 /** Applies bank SMS received while the UI engine is dead. */
 class ParadiseSmsReceiver : BroadcastReceiver() {
@@ -47,19 +46,28 @@ class ParadiseSmsReceiver : BroadcastReceiver() {
         private const val BACKGROUND_FLAG_KEY =
             "flutter.background_processing_enabled"
 
-        /** The PIN record (F-03), stored by the plugin under this
-         * key as one JSON string. */
-        private const val PIN_RECORD_KEY = "flutter.pin_auth_v1"
+        /** The "a PIN is set" marker (F-03, R-313), written by
+         * Dart on every successful PIN-record write and cleared
+         * on every delete. A plain boolean, no secret: the PIN
+         * record itself lives in secure storage since R-313 and
+         * the native side cannot read it, so this marker is what
+         * lets the receivers keep gating on "a PIN is set". */
+        private const val PIN_SET_MARKER_KEY = "flutter.pin_auth_set"
 
         /** True only when background SMS work is allowed (F-03):
-         * the flag is set AND a readable, version-1 PIN record
-         * exists. The PIN-record requirement is what stops
-         * background work after a wipe or PIN removal even if the
-         * flag value itself survives. Fail-closed: an absent or
-         * false flag, a missing or unreadable record, or any
-         * read error means NO background work. The SMS stays in
-         * the system inbox; the foreground re-scan applies it
-         * when the owner opens the app. */
+         * the flag is set AND a PIN is set. The PIN requirement
+         * is what stops background work after a wipe or PIN
+         * removal even if the flag value itself survives (the
+         * wipe clears the marker together with the record).
+         * Fail-closed: an absent or false flag, a missing or
+         * false marker, or any read error means NO background
+         * work. The SMS stays in the system inbox; the
+         * foreground re-scan applies it when the owner opens
+         * the app. The record's own validity (readable,
+         * version-1) is checked on the Dart side by
+         * BackgroundProcessingGate; this native check is only
+         * the first layer, so a stray receiver start still does
+         * no work without a valid record. */
         fun isBackgroundProcessingEnabled(context: Context): Boolean {
             return try {
                 val prefs = context.getSharedPreferences(
@@ -69,18 +77,7 @@ class ParadiseSmsReceiver : BroadcastReceiver() {
                 if (!prefs.getBoolean(BACKGROUND_FLAG_KEY, false)) {
                     return false
                 }
-                val pinRaw = prefs.getString(PIN_RECORD_KEY, null)
-                    ?: return false
-                val pinJson = JSONObject(pinRaw)
-                if (!pinJson.has("saltHex") || !pinJson.has("hashHex")) {
-                    return false
-                }
-                if (pinJson.has("version") &&
-                    pinJson.optInt("version", -1) != 1
-                ) {
-                    return false
-                }
-                true
+                prefs.getBoolean(PIN_SET_MARKER_KEY, false)
             } catch (_: Exception) {
                 false
             }
