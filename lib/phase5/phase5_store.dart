@@ -70,8 +70,7 @@ class Phase5Store {
 
   // -- generic list helpers -------------------------------------------
 
-  Future<List<Map<String, dynamic>>> _load(String key) =>
-      backend.loadList(key);
+  Future<List<Map<String, dynamic>>> _load(String key) => backend.loadList(key);
 
   Future<bool> _save(String key, List<Map<String, dynamic>> rows) =>
       backend.saveList(key, rows);
@@ -398,9 +397,7 @@ class Phase5Store {
         break;
       case 'journal':
         final entry = JournalEntry.fromJson(record.data);
-        restored = entry.isBalanced
-            ? await _appendJournal(entry)
-            : false;
+        restored = entry.isBalanced ? await _appendJournal(entry) : false;
         break;
     }
     if (!restored) return false;
@@ -424,14 +421,12 @@ class Phase5Store {
   Future<int> purgeExpired({int? nowMillis}) async {
     final now = nowMillis ?? DateTime.now().millisecondsSinceEpoch;
     final trash = await loadTrash();
-    final kept = trash
-        .where((t) => !trashIsPurgeable(t.deletedAtMillis, now))
-        .toList();
+    final kept =
+        trash.where((t) => !trashIsPurgeable(t.deletedAtMillis, now)).toList();
     final purged = trash.length - kept.length;
     if (purged > 0) {
-      final purgedRecords = trash
-          .where((t) => trashIsPurgeable(t.deletedAtMillis, now))
-          .toList();
+      final purgedRecords =
+          trash.where((t) => trashIsPurgeable(t.deletedAtMillis, now)).toList();
       await saveTrash(kept);
       for (final record in purgedRecords) {
         _enqueue(deleteSyncEntry('phase5_trash', record.id));
