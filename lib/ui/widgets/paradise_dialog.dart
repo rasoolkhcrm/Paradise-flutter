@@ -30,8 +30,7 @@ Future<T?> showParadiseDialog<T>({
       context: context,
       themes: InheritedTheme.capture(from: context, to: navigator.context),
       barrierDismissible: barrierDismissible,
-      barrierLabel: MaterialLocalizations.of(context)
-          .modalBarrierDismissLabel,
+      barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
       builder: builder,
       animationStyle: disabled
           ? AnimationStyle.noAnimation
@@ -58,9 +57,10 @@ Future<bool?> showParadiseConfirmDialog({
     context: context,
     builder: (context) => ParadiseDialog(
       title: title,
-      content: Text(message, style: ParadiseTypography.body(
-        context.paradisePalette,
-      )),
+      content: Text(message,
+          style: ParadiseTypography.body(
+            context.paradisePalette,
+          )),
       actions: [
         ParadiseButton(
           label: cancelLabel,
@@ -138,8 +138,7 @@ class ParadiseDialog extends StatelessWidget {
           : [
               Row(
                 children: [
-                  for (final action in actions)
-                    Expanded(child: action),
+                  for (final action in actions) Expanded(child: action),
                 ],
               ),
             ],
