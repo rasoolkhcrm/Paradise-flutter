@@ -40,6 +40,7 @@ import 'package:paradise/pages/assets_page.dart';
 import 'package:paradise/pages/bank_accounts_page.dart';
 import 'package:paradise/pages/bank_sms_page.dart';
 import 'package:paradise/pages/dashboard_page.dart';
+import 'package:paradise/pages/data_wipe_page.dart';
 import 'package:paradise/pages/deals_page.dart';
 import 'package:paradise/pages/home_shell.dart';
 import 'package:paradise/pages/map_picker_page.dart';
@@ -54,6 +55,7 @@ import 'package:paradise/phase5/phase5_models.dart';
 import 'package:paradise/phase5/phase5_store.dart';
 import 'package:paradise/sms/sms_models.dart';
 import 'package:paradise/sms/sms_service.dart';
+import 'package:paradise/sync/persistent_outbox.dart';
 import 'package:paradise/ui/paradise_theme.dart';
 
 /// Fake SMS service: Android behaviour on the host, with a canned
@@ -69,6 +71,7 @@ class _AvailableBiometrics implements BiometricAuth {
   @override
   Future<bool> authenticate() async => false;
 }
+
 class FakeSmsService extends SmsService {
   FakeSmsService({required this.inbox, this.granted = true})
       : super(forAndroidOverride: true);
@@ -88,9 +91,7 @@ class FakeSmsService extends SmsService {
     // first, at most [limit] rows, capped at [beforeDateMillis].
     final rows = inbox
         .where(
-          (m) =>
-              beforeDateMillis == null ||
-              m.dateMillis <= beforeDateMillis,
+          (m) => beforeDateMillis == null || m.dateMillis <= beforeDateMillis,
         )
         .toList()
       ..sort((a, b) => b.dateMillis.compareTo(a.dateMillis));
@@ -279,6 +280,10 @@ Future<_Seed> _seedScreenshotData({bool withData = true}) async {
       lastSmsDateMillis: _now - _day,
     ),
   ]);
+  // The three seeded accounts were discovered from their banks'
+  // SMS senders (automatic sender discovery, R-029), so the
+  // monitored-senders counter in Settings shows them.
+  await ledger.saveMonitoredSenders(['Tejarat', 'Melli', 'Blu']);
   await ledger.saveDocuments([
     LedgerDocument(
       id: 'doc-in-salary',
@@ -372,7 +377,8 @@ Future<_Seed> _seedScreenshotData({bool withData = true}) async {
       code: '482914',
       type: 'land',
       purpose: 'sale',
-      title: 'زمین ۵۰۰ متری با سند تک‌برگ در اردبیل با چشم‌انداز کوهستان و دسترسی آسفالت',
+      title:
+          'زمین ۵۰۰ متری با سند تک‌برگ در اردبیل با چشم‌انداز کوهستان و دسترسی آسفالت',
       address: 'جادهٔ سرعین',
       areaSqm: 500,
       totalPriceRial: 30000000000,
@@ -610,6 +616,11 @@ Future<_Seed> _seedScreenshotData({bool withData = true}) async {
 void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues(<String, Object>{});
+    // The outbox is a process-wide singleton: entries enqueued by
+    // an earlier test's seed would otherwise leak into later
+    // tests, and the Settings diagnostics golden shows the pending
+    // count (it read 9 in a full-suite run, 0 in isolation).
+    PersistentOutbox.resetForTest();
     // Photo cleanup reads the app documents directory; give it a
     // harmless path so the page renders its (empty) state instead
     // of throwing a missing-plugin error.
@@ -632,13 +643,14 @@ void main() {
     final store = MemoryPinStore();
     final pin = PinAuth(store: store, iterations: 100, now: () => _today);
     await pin.setPin('1234', '1234');
-    return SettingsPage(auth: pin, store: seed.store);
+    // P-3: the seeded ledger, so the counters show the real
+    // numbers instead of all-zero from a fresh store.
+    return SettingsPage(auth: pin, store: seed.store, ledger: seed.ledger);
   }
 
   Future<Widget> accountHistoryPage(_Seed seed) async {
     final accounts = await seed.ledger.loadAccounts();
-    final tejarat =
-        accounts.firstWhere((a) => a.id == 'acc-tejarat');
+    final tejarat = accounts.firstWhere((a) => a.id == 'acc-tejarat');
     return AccountHistoryPage(account: tejarat, ledgerStore: seed.ledger);
   }
 
@@ -670,11 +682,15 @@ void main() {
       // background and the inherited text style. Pumping it bare
       // renders the page on a black background with every
       // unstyled Text as red tofu (screenshot-pass finding F-009).
+      // Clock drift fix: the page reads the pinned "today", never
+      // the real clock, so the seeded due dates cannot shift the
+      // badge when the real day rolls over.
       (seed) => Scaffold(
         body: DashboardPage(
           store: seed.store,
           onOpenTab: (_) {},
           onOpenBankAccounts: () {},
+          now: () => _today,
         ),
       ),
       windows: true,
@@ -686,6 +702,7 @@ void main() {
           store: seed.store,
           onOpenTab: (_) {},
           onOpenBankAccounts: () {},
+          now: () => _today,
         ),
       ),
       withData: false,
@@ -736,18 +753,25 @@ void main() {
     _ScreenSpec('deal_detail', dealDetailPage),
     _ScreenSpec(
       'obligations',
-      (seed) => ObligationsPage(store: seed.store),
+      (seed) => ObligationsPage(store: seed.store, now: () => _today),
     ),
     _ScreenSpec(
       'accounting',
-      (seed) => AccountingPage(store: seed.store),
+      (seed) => AccountingPage(store: seed.store, now: () => _today),
       windows: true,
     ),
     _ScreenSpec('assets', (seed) => AssetsPage(store: seed.store)),
     _ScreenSpec('settings', settingsPage, windows: true),
     _ScreenSpec('more', (seed) => MorePage(store: seed.store)),
     _ScreenSpec('trash', (seed) => TrashPage(store: seed.store)),
-    _ScreenSpec('home_shell', (_) => const HomeShell(), windows: true),
+    // Coverage gap (screenshot review V2): the data-wipe page
+    // had no golden at all — only its entry card in "More".
+    _ScreenSpec('data_wipe', (_) => const DataWipePage()),
+    _ScreenSpec(
+      'home_shell',
+      (_) => HomeShell(now: () => _today),
+      windows: true,
+    ),
     _ScreenSpec(
       'photo_cleanup',
       // The page scans the photos dir with Directory.list(), and
@@ -897,8 +921,7 @@ void main() {
 
   group('pin_lockout', () {
     for (final mode in [ThemeMode.light, ThemeMode.dark]) {
-      testWidgets('360x800 ${mode.name} after 5 wrong PINs',
-          (tester) async {
+      testWidgets('360x800 ${mode.name} after 5 wrong PINs', (tester) async {
         final store = MemoryPinStore();
         final auth = PinAuth(
           store: store,
@@ -958,12 +981,11 @@ void main() {
 
   group('obligations_tabs', () {
     for (final mode in [ThemeMode.light, ThemeMode.dark]) {
-      testWidgets('installments tab 360x800 ${mode.name}',
-          (tester) async {
+      testWidgets('installments tab 360x800 ${mode.name}', (tester) async {
         final seed = await _seedScreenshotData();
         await _pumpScreen(
           tester,
-          ObligationsPage(store: seed.store),
+          ObligationsPage(store: seed.store, now: () => _today),
           size: _phone360,
           mode: mode,
         );
@@ -978,7 +1000,7 @@ void main() {
         final seed = await _seedScreenshotData();
         await _pumpScreen(
           tester,
-          ObligationsPage(store: seed.store),
+          ObligationsPage(store: seed.store, now: () => _today),
           size: _phone360,
           mode: mode,
         );
@@ -995,7 +1017,7 @@ void main() {
         final seed = await _seedScreenshotData();
         await _pumpScreen(
           tester,
-          AccountingPage(store: seed.store),
+          AccountingPage(store: seed.store, now: () => _today),
           size: _phone360,
           mode: mode,
         );
@@ -1006,10 +1028,75 @@ void main() {
     }
   });
 
+  group('dashboard_rate_card', () {
+    // Coverage gap (screenshot review V2): the rate card sits
+    // below the fold in every dashboard golden, so it was never
+    // verified. Scroll it into view and capture it on its own.
+    for (final mode in [ThemeMode.light, ThemeMode.dark]) {
+      testWidgets('rate card scrolled into view 360x800 ${mode.name}',
+          (tester) async {
+        final seed = await _seedScreenshotData();
+        await _pumpScreen(
+          tester,
+          Scaffold(
+            body: DashboardPage(
+              store: seed.store,
+              onOpenTab: (_) {},
+              onOpenBankAccounts: () {},
+              now: () => _today,
+            ),
+          ),
+          size: _phone360,
+          mode: mode,
+        );
+        await tester.scrollUntilVisible(find.text('نرخ روز'), 200);
+        await tester.pumpAndSettle();
+        await tester.pump(const Duration(milliseconds: 500));
+        await _shot(tester, 'dashboard_rate_card_${mode.name}_360x800');
+      });
+    }
+  });
+
+  group('settings_diagnostics', () {
+    // Coverage gap (screenshot review V2): the connection
+    // diagnostics (R-268) sit below "Data & security" in every
+    // settings golden, so they were never verified. Scroll them
+    // into view and capture them on their own.
+    for (final mode in [ThemeMode.light, ThemeMode.dark]) {
+      testWidgets('diagnostics scrolled into view 360x800 ${mode.name}',
+          (tester) async {
+        final seed = await _seedScreenshotData();
+        final screen = await settingsPage(seed);
+        await _pumpScreen(
+          tester,
+          screen,
+          size: _phone360,
+          mode: mode,
+        );
+        // scrollUntilVisible defaults to find.byType(Scrollable),
+        // which matches more than one scrollable on this page, so
+        // name the page's own scroll view explicitly. The finder
+        // must match a Scrollable widget, not the
+        // SingleChildScrollView that builds it; the page's scroll
+        // view is the first Scrollable in the tree.
+        await tester.scrollUntilVisible(
+          find.text('وضعیت اتصال'),
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
+        await tester.pump(const Duration(milliseconds: 500));
+        await _shot(
+          tester,
+          'settings_diagnostics_${mode.name}_360x800',
+        );
+      });
+    }
+  });
+
   group('reason_sheet', () {
     for (final mode in [ThemeMode.light, ThemeMode.dark]) {
-      testWidgets('open over Bank SMS 360x800 ${mode.name}',
-          (tester) async {
+      testWidgets('open over Bank SMS 360x800 ${mode.name}', (tester) async {
         final seed = await _seedScreenshotData();
         await _pumpScreen(
           tester,
