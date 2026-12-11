@@ -15,6 +15,10 @@
 // an in-place upgrade. An entry leaves the queue only after the
 // function confirms the upload and the property row records the
 // storage reference; a failure stays queued for a later retry.
+// Every mutation goes through the serial awaited writer (F-09,
+// [SerialPrefsWriter] in persistent_outbox.dart): the write is
+// durable before the mutation's Future completes, and the drain
+// awaits each removal.
 //
 // A stored photo is referenced as `property-photos/<property uuid>/
 // <file uuid>.<ext>` (bucket + object path). The app keeps that
@@ -34,6 +38,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:paradise/phase5/phase5_models.dart';
 import 'package:paradise/phase5/phase5_store.dart';
 import 'package:paradise/supabase/edge_functions.dart';
+import 'package:paradise/sync/persistent_outbox.dart';
 import 'package:paradise/sync/sync_payloads.dart';
 
 /// One photo waiting to upload: its property and its local file.
@@ -70,9 +75,15 @@ class PendingPhotoUpload {
 
 /// The durable photo upload queue. Follows the PersistentOutbox
 /// pattern: one JSON string in SharedPreferences, loaded once in
-/// main(), in-memory until then.
+/// main(), in-memory until then. Every mutation goes through the
+/// serial awaited writer (F-09, see [SerialPrefsWriter]): the
+/// Future a mutation returns completes only after its snapshot is
+/// durably written, and a failure is logged and recorded in
+/// [lastSaveError], never swallowed.
 class PhotoUploadQueue {
-  PhotoUploadQueue({SharedPreferences? prefs}) : _prefs = prefs {
+  PhotoUploadQueue({SharedPreferences? prefs})
+      : _prefs = prefs,
+        _writer = SerialPrefsWriter(prefs: prefs, key: storageKey) {
     _load();
   }
 
@@ -91,6 +102,16 @@ class PhotoUploadQueue {
   }
 
   final SharedPreferences? _prefs;
+
+  /// The serial writer for this queue (F-09).
+  final SerialPrefsWriter _writer;
+
+  /// The last save failure, if any (see [SerialPrefsWriter]).
+  String? get lastSaveError => _writer.lastError;
+
+  /// Completes when every write started so far is durable.
+  Future<void> flush() => _writer.flush();
+
   final List<PendingPhotoUpload> _pending = [];
 
   List<PendingPhotoUpload> get pending =>
@@ -127,46 +148,51 @@ class PhotoUploadQueue {
     }
   }
 
-  void _save() {
-    final prefs = _prefs;
-    if (prefs == null) return;
-    try {
-      final raw = jsonEncode({
-        'version': storageVersion,
-        'items': _pending.map((p) => p.toJson()).toList(),
-      });
-      unawaited(prefs.setString(storageKey, raw));
-    } catch (_) {
-      // In-memory queue keeps working; the next change retries.
-    }
+  /// Encodes the whole queue as one JSON string (F-09): the
+  /// snapshot the serial writer persists.
+  String _encode() {
+    return jsonEncode({
+      'version': storageVersion,
+      'items': _pending.map((p) => p.toJson()).toList(),
+    });
   }
 
+  /// Persists the current queue through the serial writer (F-09).
+  Future<void> _save() => _writer.save(_encode());
+
   /// Queues a local photo for upload. A duplicate (same property
-  /// and path) is ignored.
-  void enqueue(String propertyId, String localPath) {
+  /// and path) is ignored. The returned Future completes only
+  /// after the queue is durably written.
+  Future<void> enqueue(String propertyId, String localPath) {
     final pending = PendingPhotoUpload(
       propertyId: propertyId,
       localPath: localPath,
     );
-    if (_pending.contains(pending)) return;
+    if (_pending.contains(pending)) {
+      return Future.value();
+    }
     _pending.add(pending);
-    _save();
+    return _save();
   }
 
   /// Queues every local photo of a property that is not already
   /// uploaded (a photo whose local path has no matching storage
   /// reference in [photoUrls] yet).
-  void enqueueForProperty(PropertyFile file) {
+  Future<void> enqueueForProperty(PropertyFile file) async {
     final uploaded = file.photoUrls.toSet();
     for (final path in file.photoPaths) {
       if (uploaded.contains(path)) continue;
-      enqueue(file.id, path);
+      await enqueue(file.id, path);
     }
   }
 
-  void remove(PendingPhotoUpload pending) {
+  /// Removes an entry from the queue. The returned Future
+  /// completes only after the removal is durably written — the
+  /// photo drain awaits it, so an uploaded photo is never
+  /// re-uploaded after a kill in the gap.
+  Future<void> remove(PendingPhotoUpload pending) {
     _pending.remove(pending);
-    _save();
+    return _save();
   }
 }
 
@@ -281,7 +307,10 @@ class PhotoService {
             );
           }
         }
-        queue.remove(pending);
+        // F-09: the removal is awaited, so the photo leaves the
+        // durable queue before the drain reports success — a kill
+        // in the gap can never re-upload it.
+        await queue.remove(pending);
         uploaded++;
       } catch (_) {
         failed++;
