@@ -46,9 +46,7 @@ class FakeSmsService extends SmsService {
     // first, at most [limit] rows, capped at [beforeDateMillis].
     final rows = inbox
         .where(
-          (m) =>
-              beforeDateMillis == null ||
-              m.dateMillis <= beforeDateMillis,
+          (m) => beforeDateMillis == null || m.dateMillis <= beforeDateMillis,
         )
         .toList()
       ..sort((a, b) => b.dateMillis.compareTo(a.dateMillis));
