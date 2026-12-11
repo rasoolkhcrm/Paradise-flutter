@@ -1,18 +1,27 @@
 // Sync pull — download the server state to this device (R-017,
-// D-029).
+// D-029, F-06).
 //
 // The Android phone is the SMS source; Windows sees the same data
 // through Supabase. The pull is the Windows half: after connecting
 // (and after every outbox upload) the app asks the `sync-pull` Edge
-// Function for a full snapshot of the server tables and merges it
-// into the local stores, so a Windows install shows the properties,
-// deals, transactions and balances the phone uploaded.
+// Function for the server tables and merges them into the local
+// stores, so a Windows install shows the properties, deals,
+// transactions and balances the phone uploaded.
 //
 // The anon key cannot read the tables directly (RLS, no permissive
 // policies, D-010), so the read goes through the Edge Function,
-// which reads with the service_role key. The function returns a
-// full snapshot; the tables are small (one owner's data) and a full
-// snapshot is simpler and safer than incremental cursors.
+// which reads with the service_role key. The server returns one
+// keyset page per table (F-06: 500 rows per page, has_more +
+// next_cursor); the client loops pages until every table reports
+// has_more false, deduplicates rows by id, and merges the full
+// set — so beyond 5000 transactions the newest rows still arrive,
+// exactly once, instead of being silently truncated.
+//
+// Snapshot-consistency policy: each table's page is a snapshot at
+// the moment that page was read. A row created between two pages
+// appears in a later page (or the next pull) and is never lost.
+// Merges are last-write-wins by updated_at; transactions are
+// deduplicated by sms_hash.
 //
 // Merge rules (single manager, D-018):
 // - A record with a PENDING outbox entry is never overwritten by
@@ -240,10 +249,76 @@ class SyncPullService {
   /// uploads). Null means "no pending entries".
   final SyncOutbox? outbox;
 
-  /// Fetches the server snapshot: one key per table, each a list of
-  /// server rows. Throws when the function call fails.
-  Future<Map<String, dynamic>> fetchSnapshot() async {
-    return _invoke('sync-pull', {});
+  /// The tables sync-pull pages, in the server's response order.
+  static const List<String> pageTables = [
+    'bank_accounts',
+    'transactions',
+    'properties',
+    'deals',
+    'obligations',
+    'personal_assets',
+    'journal_entries',
+    'phase5_trash',
+  ];
+
+  /// The maximum pages one pull walks. 500 rows per page means
+  /// 200 pages cover 100,000 rows per table; hitting the cap is a
+  /// bug (or a runaway server), so it throws instead of looping
+  /// forever.
+  static const int maxPages = 200;
+
+  /// Fetches ONE page of the server snapshot: one key per table,
+  /// each a page object { rows, has_more, next_cursor }. Pass the
+  /// previous page's next_cursor values in [cursors] to continue
+  /// a table; omit them for the first page. Throws when the
+  /// function call fails.
+  Future<Map<String, dynamic>> fetchSnapshot({
+    Map<String, Map<String, dynamic>?>? cursors,
+  }) async {
+    if (cursors == null) return _invoke('sync-pull', {});
+    return _invoke('sync-pull', {'cursors': cursors});
+  }
+
+  /// Fetches every page of every table and returns the merged
+  /// snapshot: one key per table, each a plain list of server
+  /// rows (the shape [applySnapshot] takes). Rows are deduplicated
+  /// by id, so a row that moves between pages arrives exactly
+  /// once. Throws [StateError] when the page cap is hit.
+  Future<Map<String, List<Map<String, dynamic>>>> fetchAllPages() async {
+    final merged = <String, List<Map<String, dynamic>>>{
+      for (final table in pageTables) table: [],
+    };
+    final seen = <String, Set<String>>{
+      for (final table in pageTables) table: <String>{},
+    };
+    var cursors = <String, Map<String, dynamic>?>{};
+    for (var page = 0; page < maxPages; page++) {
+      final raw = await fetchSnapshot(cursors: cursors);
+      var anyHasMore = false;
+      final next = <String, Map<String, dynamic>?>{};
+      for (final table in pageTables) {
+        final pageObject = raw[table];
+        if (pageObject is! Map<String, dynamic>) continue;
+        final rows = pageObject['rows'];
+        if (rows is List) {
+          for (final row in rows.whereType<Map<String, dynamic>>()) {
+            final id = row['id']?.toString() ?? '';
+            if (id.isEmpty || seen[table]!.contains(id)) continue;
+            seen[table]!.add(id);
+            merged[table]!.add(row);
+          }
+        }
+        final hasMore = pageObject['has_more'] == true;
+        if (hasMore) {
+          anyHasMore = true;
+          final cursor = pageObject['next_cursor'];
+          next[table] = cursor is Map<String, dynamic> ? cursor : null;
+        }
+      }
+      if (!anyHasMore) return merged;
+      cursors = next;
+    }
+    throw StateError('sync-pull exceeded $maxPages pages');
   }
 
   bool _hasPending(String entityId) {
@@ -657,13 +732,13 @@ class SyncPullService {
     return (inserted: inserted, updated: updated, skipped: skipped);
   }
 
-  /// Pulls once: fetches the snapshot and applies it. Returns the
-  /// apply result, or null when the fetch failed (offline or server
-  /// error) — the app keeps working offline and tries again later.
-  /// Never throws.
+  /// Pulls once: fetches every page and applies the merged
+  /// snapshot. Returns the apply result, or null when the fetch
+  /// failed (offline or server error) — the app keeps working
+  /// offline and tries again later. Never throws.
   Future<PullApplyResult?> pullOnce() async {
     try {
-      final snapshot = await fetchSnapshot();
+      final snapshot = await fetchAllPages();
       return await applySnapshot(snapshot);
     } catch (_) {
       return null;
