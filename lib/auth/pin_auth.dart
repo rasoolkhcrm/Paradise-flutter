@@ -279,7 +279,8 @@ class PinRecord {
       saltHex: saltHex ?? this.saltHex,
       hashHex: hashHex ?? this.hashHex,
       failedAttempts: failedAttempts ?? this.failedAttempts,
-      lockedUntilMillis: clearLock ? null : lockedUntilMillis ?? this.lockedUntilMillis,
+      lockedUntilMillis:
+          clearLock ? null : lockedUntilMillis ?? this.lockedUntilMillis,
       lockoutCount: lockoutCount ?? this.lockoutCount,
       pinLength: pinLength ?? this.pinLength,
     );
