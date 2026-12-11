@@ -23,7 +23,8 @@ PropertyFile _property({int? total, int? perMetre, double? area}) {
   );
 }
 
-Deal _deal({int total = 100000000, List<CommissionReceipt> receipts = const []}) {
+Deal _deal(
+    {int total = 100000000, List<CommissionReceipt> receipts = const []}) {
   return Deal(
     id: 'd1',
     propertyId: 'p1',
@@ -308,7 +309,8 @@ void main() {
     test('list filter: sale/rent tabs and Persian-aware search', () {
       final files = [
         _property(total: 1).copyWith(purpose: 'sale', title: 'آپارتمان سرعین'),
-        _property(total: 2).copyWith(purpose: 'rent', title: 'ویلا', city: 'اردبیل'),
+        _property(total: 2)
+            .copyWith(purpose: 'rent', title: 'ویلا', city: 'اردبیل'),
       ];
       expect(filterProperties(files, 'sale', '').length, 1);
       expect(filterProperties(files, 'all', 'آپارتمان').length, 1);
@@ -327,7 +329,18 @@ void main() {
       );
       expect(
         isSupportedImageBytes([
-          0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50,
+          0x52,
+          0x49,
+          0x46,
+          0x46,
+          0,
+          0,
+          0,
+          0,
+          0x57,
+          0x45,
+          0x42,
+          0x50,
         ]),
         isTrue,
       );
@@ -367,7 +380,9 @@ void main() {
       expect(trashIsPurgeable(now - 31 * 24 * 60 * 60 * 1000, now), isTrue);
     });
 
-    test('store: delete moves to trash, restore brings it back, purge removes old trash', () async {
+    test(
+        'store: delete moves to trash, restore brings it back, purge removes old trash',
+        () async {
       final store = Phase5Store(MemoryLedgerBackend());
       final file = _property(total: 1000);
       await store.upsertProperty(file);
@@ -409,14 +424,20 @@ void main() {
   });
 
   group('TGJU parsing (old R-036, R-006)', () {
-    test('parses the feed verbatim: Rial prices with commas and Persian digits', () {
+    test('parses the feed verbatim: Rial prices with commas and Persian digits',
+        () {
       final quotes = parseTgjuFeed({
         'current': {
           'price_dollar_rl': {'p': '۲٬۹۱۱٬۰۰۰', 'ts': '2026-12-09 19:59:56'},
           'geram18': {'p': '263,428,000', 'ts': '2026-12-09 19:59:49'},
           'sekee': {'p': 'not a number', 'ts': ''},
         },
-      }, ['price_dollar_rl', 'geram18', 'sekee', 'missing']);
+      }, [
+        'price_dollar_rl',
+        'geram18',
+        'sekee',
+        'missing'
+      ]);
       expect(quotes['price_dollar_rl']!.priceRial, 2911000);
       expect(quotes['geram18']!.priceRial, 263428000);
       expect(quotes.containsKey('sekee'), isFalse);
@@ -426,7 +447,8 @@ void main() {
   });
 
   group('sync payloads (D-023)', () {
-    test('property and journal payloads carry stable uuids and Rial amounts', () {
+    test('property and journal payloads carry stable uuids and Rial amounts',
+        () {
       final entry = propertyPayload(_property(total: 120000000, area: 120));
       expect(entry['entity'], 'property');
       expect(entry['entity_id'], entry['payload']['id']);
@@ -471,8 +493,7 @@ void main() {
       expect((start.year, start.month, start.day), (2026, 11, 22));
       final end = DateTime.fromMillisecondsSinceEpoch(range.endMillis);
       expect((end.year, end.month, end.day), (2026, 12, 22));
-      expect(range.endMillis - range.startMillis,
-          30 * 24 * 60 * 60 * 1000);
+      expect(range.endMillis - range.startMillis, 30 * 24 * 60 * 60 * 1000);
       expect(jalaliMonthLength(1405, 12), 29);
       expect(jalaliMonthLength(1403, 12), 30);
     });
