@@ -28,11 +28,11 @@ dependencies:
   crypto: ^3.0.0
   permission_handler: ^11.0.0
   shared_preferences: ^2.2.0
-  # Supabase backend (R-006, R-019, D-009). The project URL and anon
-  # key come from the local .env file or --dart-define, never from
-  # committed code — see lib/supabase/supabase_service.dart.
+  # Supabase backend (R-006, R-019, D-009, R-315). The project URL
+  # and anon key come from --dart-define-from-file=.env.json
+  # (local dev) or --dart-define (CI/release), never from committed
+  # code — see lib/supabase/supabase_service.dart.
   supabase_flutter: ^2.0.0
-  flutter_dotenv: ^5.0.0
   # User data location (R-027): resolves the per-user data directory
   # outside the app folder, so a Windows Portable update never wipes
   # local data — see lib/storage/paradise_paths.dart.
