@@ -30,7 +30,7 @@ import 'package:paradise/ui/paradise_ui.dart';
 /// Settings. Groups (old R-129, R-168, R-181): appearance, Bank
 /// SMS, data & security (PIN change), sync.
 class SettingsPage extends StatefulWidget {
-  const SettingsPage({super.key, this.auth, this.store});
+  const SettingsPage({super.key, this.auth, this.store, this.ledger});
 
   /// PIN logic. Defaults to the SharedPreferences-backed store.
   /// Injectable so tests can use a fast in-memory store.
@@ -39,6 +39,14 @@ class SettingsPage extends StatefulWidget {
   /// Phase 5 store, when the caller has one: the photo-cleanup
   /// entry needs it. Without a store the entry is hidden.
   final Phase5Store? store;
+
+  /// Ledger for the counters (senders, accounts, SMS rows).
+  /// Defaults to a fresh store — which reads empty, so the
+  /// counters show ۰. Callers with a seeded store pass it so the
+  /// counters show the real numbers (P-3: the screenshot goldens
+  /// showed all-zero counters only because the page built its own
+  /// fresh ledger).
+  final LedgerStore? ledger;
 
   @override
   State<SettingsPage> createState() => _SettingsPageState();
@@ -88,11 +96,30 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   Future<void> _loadInfo() async {
+    // Platform info is best-effort and independent of the ledger
+    // counts: a failing PackageInfo / autostart / device read must
+    // not blank the counters below. (Screenshot review V2, P-3:
+    // the unmocked package_info channel in the golden harness
+    // threw here, the single catch swallowed the whole load, and
+    // the settings counters stayed 0 even with the seeded ledger
+    // injected — the app code was right, the load was all-or-nothing.)
+    String versionLine = '';
+    bool autostartEnabled = false;
+    bool deviceRegistered = false;
     try {
       final info = await PackageInfo.fromPlatform();
-      final autostart = await WindowsAutostart().enabled;
-      final deviceRegistered = await DeviceAuth().isRegistered;
-      final ledger = LedgerStore(backend: JsonStore());
+      autostartEnabled = await WindowsAutostart().enabled;
+      deviceRegistered = await DeviceAuth().isRegistered;
+      versionLine = '${info.version} (${info.buildNumber})';
+    } catch (_) {
+      // Best-effort: the counters below still load.
+    }
+    int senderCount = 0;
+    int accountCount = 0;
+    int smsTransactionCount = 0;
+    int pendingSmsCount = 0;
+    try {
+      final ledger = widget.ledger ?? LedgerStore(backend: JsonStore());
       final senders = await ledger.loadMonitoredSenders();
       final accounts = await ledger.loadAccounts();
       final documents = await ledger.loadDocuments();
@@ -102,29 +129,31 @@ class _SettingsPageState extends State<SettingsPage> {
       // counts that already exist. No new storage, no new setting.
       final pendingDocs = await ledger.pendingReasonDocuments();
       final pendingChecks = await ledger.loadPendingBalanceChecks();
-      if (!mounted) return;
-      setState(() {
-        _deviceRegistered = deviceRegistered;
-        _autostartEnabled = autostart;
-        _versionLine = '${info.version} (${info.buildNumber})';
-        _senderCount = senders.length;
-        _accountCount = accounts.length;
-        _smsTransactionCount = documents
-            .where((d) => d.kind == 'transaction' && d.source == 'sms')
-            .length;
-        _pendingSmsCount = pendingDocs.length + pendingChecks.length;
-        _pendingSyncCount = PersistentOutbox.instance.pendingCount;
-        _connected = SupabaseService.isConnected.value;
-        _lastSuccessMillis = SupabaseService
-            .lastSuccessfulConnectAt
-            ?.millisecondsSinceEpoch;
-        _lastErrorKind = SupabaseService.lastErrorKind;
-      });
+      senderCount = senders.length;
+      accountCount = accounts.length;
+      smsTransactionCount = documents
+          .where((d) => d.kind == 'transaction' && d.source == 'sms')
+          .length;
+      pendingSmsCount = pendingDocs.length + pendingChecks.length;
     } catch (_) {
-      // Info rows are best-effort: a failing read (no package
-      // info, no storage) leaves the counts blank instead of
-      // breaking the settings page.
+      // Best-effort: a failing ledger read leaves the counts
+      // blank instead of breaking the settings page.
     }
+    if (!mounted) return;
+    setState(() {
+      _deviceRegistered = deviceRegistered;
+      _autostartEnabled = autostartEnabled;
+      _versionLine = versionLine;
+      _senderCount = senderCount;
+      _accountCount = accountCount;
+      _smsTransactionCount = smsTransactionCount;
+      _pendingSmsCount = pendingSmsCount;
+      _pendingSyncCount = PersistentOutbox.instance.pendingCount;
+      _connected = SupabaseService.isConnected.value;
+      _lastSuccessMillis =
+          SupabaseService.lastSuccessfulConnectAt?.millisecondsSinceEpoch;
+      _lastErrorKind = SupabaseService.lastErrorKind;
+    });
   }
 
   @override
@@ -239,14 +268,14 @@ class _SettingsPageState extends State<SettingsPage> {
                     ParadiseChip(
                       label: 'روشن',
                       selected: mode == ThemeMode.light,
-                      onSelected: (_) => ThemeModeController.instance
-                          .setMode(ThemeMode.light),
+                      onSelected: (_) =>
+                          ThemeModeController.instance.setMode(ThemeMode.light),
                     ),
                     ParadiseChip(
                       label: 'تیره',
                       selected: mode == ThemeMode.dark,
-                      onSelected: (_) => ThemeModeController.instance
-                          .setMode(ThemeMode.dark),
+                      onSelected: (_) =>
+                          ThemeModeController.instance.setMode(ThemeMode.dark),
                     ),
                   ],
                 );
@@ -456,14 +485,14 @@ class _SettingsPageState extends State<SettingsPage> {
   /// (R-268). '—' when there is no recorded failure (the last
   /// attempt succeeded, or none has run yet).
   String _connectionErrorFa(String? kind) => switch (kind) {
-    'timeout' =>
-      'اتصال به‌موقع برقرار نشد؛ شبکه کند است یا سرور دیر جواب می‌دهد',
-    'unreachable' =>
-      'سرور در دسترس نیست؛ اینترنت یا فیلترشکن را بررسی کنید',
-    'no_key' => 'کلید اتصال تنظیم نشده است',
-    'failed' => 'اتصال به سرور ناموفق بود',
-    _ => '—',
-  };
+        'timeout' =>
+          'اتصال به‌موقع برقرار نشد؛ شبکه کند است یا سرور دیر جواب می‌دهد',
+        'unreachable' =>
+          'سرور در دسترس نیست؛ اینترنت یا فیلترشکن را بررسی کنید',
+        'no_key' => 'کلید اتصال تنظیم نشده است',
+        'failed' => 'اتصال به سرور ناموفق بود',
+        _ => '—',
+      };
 
   Widget _infoRow(String label, String value) {
     final palette = context.paradisePalette;
