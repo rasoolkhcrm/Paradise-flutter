@@ -26,10 +26,17 @@
          automatic sync upload trigger. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+    <!-- F-08: allowBackup="false" — Android Auto Backup must never
+         export this app's data. With the default (true) it would
+         copy the SharedPreferences XML — cleartext sync key and
+         PIN hash — to the user's Google Drive. With allowBackup
+         false no backup-rules file is needed (there is nothing to
+         configure: no backup happens at all). Never remove this. -->
     <application
         android:label="Paradise"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
+        android:allowBackup="false"
         android:supportsRtl="true">
         <activity
             android:name=".MainActivity"
