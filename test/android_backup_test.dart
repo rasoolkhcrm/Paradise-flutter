@@ -15,8 +15,7 @@ void main() {
   group('Android Auto Backup off (F-08)', () {
     test('release manifest sets allowBackup="false"', () {
       final manifest =
-          File('android/app/src/main/AndroidManifest.xml')
-              .readAsStringSync();
+          File('android/app/src/main/AndroidManifest.xml').readAsStringSync();
       expect(manifest, contains('android:allowBackup="false"'));
     });
 
@@ -26,8 +25,7 @@ void main() {
       // may appear (a rules file would only make sense if a
       // backup happened).
       final manifest =
-          File('android/app/src/main/AndroidManifest.xml')
-              .readAsStringSync();
+          File('android/app/src/main/AndroidManifest.xml').readAsStringSync();
       expect(manifest, isNot(contains('fullBackupContent')));
       expect(manifest, isNot(contains('dataExtractionRules')));
     });
