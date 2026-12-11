@@ -110,16 +110,13 @@ class ParadisePagerIndicator extends StatelessWidget {
               height: _slotWidth,
               child: Center(
                 child: AnimatedContainer(
-                  duration:
-                      animated ? ParadiseMotion.fast : Duration.zero,
+                  duration: animated ? ParadiseMotion.fast : Duration.zero,
                   curve: ParadiseMotion.easeInOut,
                   width: active ? _slotWidth : _dotSize,
                   height: _dotSize,
                   decoration: BoxDecoration(
                     borderRadius: BorderRadius.circular(ParadiseRadii.full),
-                    color: active
-                        ? palette.primary
-                        : palette.borderStrong,
+                    color: active ? palette.primary : palette.borderStrong,
                   ),
                 ),
               ),
