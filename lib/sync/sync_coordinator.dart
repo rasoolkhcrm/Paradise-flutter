@@ -38,16 +38,15 @@ class SyncCoordinator {
     PhotoService? photoService,
     PhotoUploadQueue? photoQueue,
     Phase5Store? phase5Store,
-  }) : _pull =
-           pull ??
-           SyncPullService(
-             phase5Store: phase5Store ?? Phase5Store(JsonStore()),
-             ledgerStore: LedgerStore(backend: JsonStore()),
-             outbox: outbox,
-           ),
-       _photoService = photoService ?? PhotoService(),
-       _photoQueue = photoQueue ?? PhotoUploadQueue.instance,
-       _phase5Store = phase5Store ?? Phase5Store(JsonStore());
+  })  : _pull = pull ??
+            SyncPullService(
+              phase5Store: phase5Store ?? Phase5Store(JsonStore()),
+              ledgerStore: LedgerStore(backend: JsonStore()),
+              outbox: outbox,
+            ),
+        _photoService = photoService ?? PhotoService(),
+        _photoQueue = photoQueue ?? PhotoUploadQueue.instance,
+        _phase5Store = phase5Store ?? Phase5Store(JsonStore());
 
   static SyncCoordinator? _instance;
 
@@ -70,8 +69,7 @@ class SyncCoordinator {
   static void configure({required SyncOutbox outbox}) {
     _instance = SyncCoordinator(
       outbox: outbox,
-      uploadOutbox: () =>
-          SupabaseService.instance.uploadOutbox(outbox),
+      uploadOutbox: () => SupabaseService.instance.uploadOutbox(outbox),
     );
   }
 
