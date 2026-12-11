@@ -106,6 +106,9 @@ class ParadiseGradientCard extends StatelessWidget {
     final twoStop = colors;
     final card = Container(
       padding: padding,
+      // Clip decorative layers (the R-329 hero texture's gold glow)
+      // to the rounded bounds.
+      clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
         gradient: gradient ??
             LinearGradient(

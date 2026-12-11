@@ -342,7 +342,25 @@ Future<void> _scanCurrentView(
         _isButtonInnards(element)) {
       continue;
     }
-    final rect = _rectOf(tester, element);
+    var rect = _rectOf(tester, element);
+    // Rescue pass (R-329): the fixed 400 px scroll steps can land a
+    // control exactly on a step boundary — half-visible at every
+    // pass. If it CAN be scrolled fully into view, do that and
+    // check it now, instead of failing on the step granularity.
+    if (rect.top >= -0.5 && rect.bottom > size.height + 0.5) {
+      try {
+        await Scrollable.ensureVisible(
+          element,
+          duration: const Duration(milliseconds: 300),
+          alignment: 0.2,
+        );
+        await _settle(tester);
+      } catch (_) {
+        // No scrollable ancestor (or it cannot move): fall through
+        // to the normal verdict below.
+      }
+      rect = _rectOf(tester, element);
+    }
     final center = rect.center;
     final inViewVertically =
         rect.top >= -0.5 && rect.bottom <= size.height + 0.5;
@@ -354,8 +372,34 @@ Future<void> _scanCurrentView(
           '(rect $rect) is below the fold but the page never '
           'scrolled, so it was never checked');
     }
+    if (inViewVertically && centreOnScreen) {
+      // The rescue pass brought it fully into view: give it the
+      // same safe-area and nav checks as the main loop.
+      expect(
+        safeRect.contains(center),
+        isTrue,
+        reason: '$pageName at $size: ${element.widget.toStringShort()} '
+            'centre $center is outside the safe area $safeRect '
+            '(rect $rect)',
+      );
+      if (navRect != null &&
+          !_hasAncestor(
+            element,
+            (widget) => widget is ParadiseBottomNav,
+          )) {
+        expect(
+          !navRect.contains(center),
+          isTrue,
+          reason: '$pageName at $size: ${element.widget.toStringShort()} '
+              'centre $center is covered by the bottom navigation '
+              'bar $navRect',
+        );
+      }
+      checkedRealCount++;
+      checked.add(element);
+    }
     expect(
-      !inViewVertically || !centreOnScreen,
+      !inViewVertically || !centreOnScreen || checked.contains(element),
       isTrue,
       reason: '$pageName at $size: ${element.widget.toStringShort()} '
           '(rect $rect) was never checked — the scan did not bring '

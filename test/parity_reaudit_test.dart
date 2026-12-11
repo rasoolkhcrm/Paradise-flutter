@@ -456,12 +456,15 @@ void main() {
   });
 
   group('R-174 needs-action comes before quick actions', () {
-    testWidgets('needs-action header sits above quick actions', (tester) async {
+    testWidgets('needs-action banner sits above quick actions', (tester) async {
       await _pumpDashboard(tester);
-      expect(find.text('نیاز به اقدام'), findsOneWidget);
-      expect(find.text('دسترسی سریع'), findsOneWidget);
-      final needsTop = tester.getTopLeft(find.text('نیاز به اقدام')).dy;
-      final quickTop = tester.getTopLeft(find.text('دسترسی سریع')).dy;
+      // R-329: the needs-action block is now slim gold banners (no
+      // section header); the pending-reason banner carries the
+      // ثبت دلیل CTA. Its position must still outrank the quick
+      // action tiles.
+      final needsTop =
+          tester.getTopLeft(find.textContaining('در انتظار ثبت دلیل')).dy;
+      final quickTop = tester.getTopLeft(find.text('معامله جدید')).dy;
       expect(needsTop, lessThan(quickTop));
     });
   });

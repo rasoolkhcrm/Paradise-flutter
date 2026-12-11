@@ -5,10 +5,11 @@ import 'package:paradise/ui/paradise_theme.dart';
 import 'package:paradise/ui/paradise_tokens.dart';
 
 // Paradise bottom navigation: five tabs, each a 48 dp target.
-// Selected state is primary colour + filled icon + bold label, on
-// an M3-style soft pill behind the icon that fades/scales in —
-// never colour alone. Unselected is tertiary text + outlined icon.
-// Labels are always shown (old R-212: the active tab's label is
+// R-329: the bar is a translucent cream surface with a top
+// hairline; the selected tab sits in a SOLID pine pill with a
+// white icon, unselected is tertiary text + outlined icon (never
+// colour alone — the pill shape carries the state too). Labels
+// are always shown (old R-212: the active tab's label is
 // highlighted as well as its icon). Every tab carries a semantic
 // label.
 //
@@ -56,11 +57,13 @@ class ParadiseBottomNav extends StatelessWidget {
     final palette = context.paradisePalette;
     return Container(
       decoration: BoxDecoration(
-        color: palette.surface,
+        // R-329: translucent cream bar over the paper canvas —
+        // the reference's cream/90 — with a hairline on top and
+        // no shadow.
+        color: palette.surface.withValues(alpha: 0.92),
         border: Border(
           top: BorderSide(color: palette.border),
         ),
-        boxShadow: ParadiseElevation.soft,
       ),
       child: SafeArea(
         top: false,
@@ -98,7 +101,8 @@ class _TabButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = context.paradisePalette;
-    final color = selected ? palette.primary : palette.textTertiary;
+    final selectedColor = palette.primary;
+    final unselectedColor = palette.textTertiary;
     final animated = paradiseAnimationsEnabled(context);
     final duration = animated ? ParadiseMotion.fast : Duration.zero;
     return Semantics(
@@ -117,9 +121,10 @@ class _TabButton extends StatelessWidget {
                 clipBehavior: Clip.none,
                 alignment: Alignment.center,
                 children: [
-                  // The M3-style active indicator: a soft pill
-                  // behind the icon, scaled/faded in — the active
-                  // tab reads without relying on colour alone.
+                  // The R-329 active indicator: a SOLID pine pill
+                  // with a white icon — the reference's filled
+                  // capsule; the shape carries the selected state,
+                  // never colour alone.
                   AnimatedScale(
                     scale: selected ? 1.0 : 0.4,
                     duration: duration,
@@ -129,10 +134,10 @@ class _TabButton extends StatelessWidget {
                       duration: duration,
                       curve: Curves.easeOut,
                       child: Container(
-                        width: 44,
-                        height: 28,
+                        width: 48,
+                        height: 30,
                         decoration: BoxDecoration(
-                          color: palette.primarySoft,
+                          color: selectedColor,
                           borderRadius: const BorderRadius.all(
                             Radius.circular(ParadiseRadii.full),
                           ),
@@ -142,7 +147,8 @@ class _TabButton extends StatelessWidget {
                   ),
                   // Crossfade between the outlined and the filled
                   // glyph (Trigen crossfade rule): a hard swap
-                  // reads as a NEW object, not a state change.
+                  // reads as a NEW object, not a state change. The
+                  // selected glyph is WHITE on the pine pill.
                   AnimatedSwitcher(
                     duration: duration,
                     switchInCurve: Curves.easeOut,
@@ -161,7 +167,7 @@ class _TabButton extends StatelessWidget {
                       selected ? item.activeIcon : item.icon,
                       key: ValueKey<bool>(selected),
                       size: ParadiseIconSizes.lg,
-                      color: color,
+                      color: selected ? palette.onPrimary : unselectedColor,
                     ),
                   ),
                   if (item.badgeCount > 0)
@@ -201,8 +207,9 @@ class _TabButton extends StatelessWidget {
               AnimatedDefaultTextStyle(
                 duration: duration,
                 style: ParadiseTypography.caption(palette).copyWith(
-                  color: color,
+                  color: selected ? selectedColor : unselectedColor,
                   fontWeight: selected ? FontWeight.w700 : FontWeight.w400,
+                  fontSize: 10,
                 ),
                 child: Text(
                   item.label,
