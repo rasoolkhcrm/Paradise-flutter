@@ -480,7 +480,11 @@ class SupabaseService {
       if (keyHex == null) {
         return false;
       }
-      final rotation = await auth.rotationHeaders();
+      // The body is passed so the legacy rotation fallback (if
+      // it runs) can bind its proof to this exact body (P-02).
+      final rotation = await auth.rotationHeaders(
+        bodyJson: jsonEncode({'syncKeyHex': keyHex}),
+      );
       final response = await client.functions.invoke(
         'pin-register',
         body: {'syncKeyHex': keyHex},
