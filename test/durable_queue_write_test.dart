@@ -75,13 +75,11 @@ OutboxEntry entry({
 }
 
 String _platformOutboxJson() {
-  return _platformValues['flutter.${PersistentOutbox.storageKey}']
-      as String;
+  return _platformValues['flutter.${PersistentOutbox.storageKey}'] as String;
 }
 
 String _platformPhotoJson() {
-  return _platformValues['flutter.${PhotoUploadQueue.storageKey}']
-      as String;
+  return _platformValues['flutter.${PhotoUploadQueue.storageKey}'] as String;
 }
 
 void main() {
@@ -114,8 +112,7 @@ void main() {
   });
 
   group('PersistentOutbox serial writes', () {
-    test('enqueue returns only after the platform write lands',
-        () async {
+    test('enqueue returns only after the platform write lands', () async {
       _setStringDelay = const Duration(milliseconds: 150);
       final outbox = PersistentOutbox(prefs: prefs);
       final saved = outbox.enqueue(entry());
@@ -124,16 +121,14 @@ void main() {
       // holds the entry.
       expect(outbox.pendingCount, 1);
       expect(
-        _platformValues
-            .containsKey('flutter.${PersistentOutbox.storageKey}'),
+        _platformValues.containsKey('flutter.${PersistentOutbox.storageKey}'),
         isFalse,
       );
       await saved;
       expect(_platformOutboxJson(), contains('sync-tx-doc-1'));
     });
 
-    test('rapid mutations serialize: the stored value is the latest',
-        () async {
+    test('rapid mutations serialize: the stored value is the latest', () async {
       _setStringDelay = const Duration(milliseconds: 100);
       final outbox = PersistentOutbox(prefs: prefs);
       final first = outbox.enqueue(
@@ -151,8 +146,7 @@ void main() {
       // The queued write started the moment the first landed.
       expect(_setStringCalls, 2);
       await outbox.flush();
-      final stored = jsonDecode(_platformOutboxJson())
-          as Map<String, dynamic>;
+      final stored = jsonDecode(_platformOutboxJson()) as Map<String, dynamic>;
       final entries = stored['entries'] as List;
       expect(entries.length, 1);
       expect(
@@ -166,8 +160,7 @@ void main() {
       final outbox = PersistentOutbox(prefs: prefs);
       outbox.enqueue(entry());
       expect(
-        _platformValues
-            .containsKey('flutter.${PersistentOutbox.storageKey}'),
+        _platformValues.containsKey('flutter.${PersistentOutbox.storageKey}'),
         isFalse,
       );
       await outbox.flush();
@@ -192,15 +185,13 @@ void main() {
   });
 
   group('PhotoUploadQueue serial writes', () {
-    test('enqueue returns only after the platform write lands',
-        () async {
+    test('enqueue returns only after the platform write lands', () async {
       _setStringDelay = const Duration(milliseconds: 150);
       final queue = PhotoUploadQueue(prefs: prefs);
       final saved = queue.enqueue('prop-1', '/photos/a.jpg');
       expect(queue.pendingCount, 1);
       expect(
-        _platformValues
-            .containsKey('flutter.${PhotoUploadQueue.storageKey}'),
+        _platformValues.containsKey('flutter.${PhotoUploadQueue.storageKey}'),
         isFalse,
       );
       await saved;
@@ -219,13 +210,11 @@ void main() {
       expect(queue.pendingCount, 0);
       expect(_platformPhotoJson(), contains('/photos/a.jpg'));
       await removed;
-      final stored =
-          jsonDecode(_platformPhotoJson()) as Map<String, dynamic>;
+      final stored = jsonDecode(_platformPhotoJson()) as Map<String, dynamic>;
       expect((stored['items'] as List), isEmpty);
     });
 
-    test('a failed photo-queue write is recorded, never thrown',
-        () async {
+    test('a failed photo-queue write is recorded, never thrown', () async {
       _setStringResult = false;
       final queue = PhotoUploadQueue(prefs: prefs);
       await queue.enqueue('prop-1', '/photos/a.jpg');
