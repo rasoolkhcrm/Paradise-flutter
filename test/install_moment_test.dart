@@ -48,8 +48,7 @@ void main() {
   }
 
   group('applyBankSms and the install moment', () {
-    test('an SMS dated before the moment books but asks no reason',
-        () async {
+    test('an SMS dated before the moment books but asks no reason', () async {
       await ledger.recordInstallMomentIfAbsent(nowMillis: 2000);
       final account = await seedAccount();
 
@@ -68,8 +67,7 @@ void main() {
       expect(await ledger.loadPendingReasons(), isEmpty);
     });
 
-    test('an SMS dated after the moment enqueues a pending reason',
-        () async {
+    test('an SMS dated after the moment enqueues a pending reason', () async {
       await ledger.recordInstallMomentIfAbsent(nowMillis: 2000);
       final account = await seedAccount();
 
@@ -104,8 +102,7 @@ void main() {
       expect(await ledger.loadPendingReasons(), hasLength(1));
     });
 
-    test('with no moment recorded, the old behaviour applies',
-        () async {
+    test('with no moment recorded, the old behaviour applies', () async {
       final account = await seedAccount();
 
       await ledger.applyBankSms(
@@ -181,12 +178,10 @@ void main() {
         parsedAmount: 10000000,
         statedBalance: 10154839,
       );
-      final accountsBefore = (await ledger.loadAccounts())
-          .map((a) => a.toJson())
-          .toList();
-      final docsBefore = (await ledger.loadDocuments())
-          .map((d) => d.toJson())
-          .toList();
+      final accountsBefore =
+          (await ledger.loadAccounts()).map((a) => a.toJson()).toList();
+      final docsBefore =
+          (await ledger.loadDocuments()).map((d) => d.toJson()).toList();
       final pendingBefore = await ledger.loadPendingReasons();
 
       await ledger.recordInstallMomentIfAbsent(nowMillis: 8000);
@@ -242,8 +237,7 @@ void main() {
       );
     });
 
-    test('returns 0 and changes nothing when no moment is recorded',
-        () async {
+    test('returns 0 and changes nothing when no moment is recorded', () async {
       await seedAccount();
       await ledger.enqueuePendingReason('doc-old');
 
