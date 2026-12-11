@@ -146,14 +146,12 @@ class SmsService {
     // The handler is wired BEFORE the native registration, so an
     // incoming message delivered between the two calls is never lost.
     _channel.setMethodCallHandler(_handleIncoming);
-    _channel
-        .invokeMethod<void>('startSmsListening')
-        .then(
-          (_) {},
-          onError: (Object _) {
-            _listening = false;
-          },
-        );
+    _channel.invokeMethod<void>('startSmsListening').then(
+      (_) {},
+      onError: (Object _) {
+        _listening = false;
+      },
+    );
   }
 
   /// Stops the native receiver and detaches the handler.
