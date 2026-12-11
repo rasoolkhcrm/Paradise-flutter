@@ -40,6 +40,7 @@ class DashboardPage extends StatefulWidget {
     required this.onOpenTab,
     required this.onOpenBankAccounts,
     this.scrollToTopSignal,
+    this.now,
   });
 
   final Phase5Store store;
@@ -49,6 +50,15 @@ class DashboardPage extends StatefulWidget {
   /// Bumped by the home shell whenever its tab is tapped (R-212f):
   /// the page scrolls its list to the top.
   final ValueNotifier<int>? scrollToTopSignal;
+
+  /// Clock for the badge / needs-action / current-month logic
+  /// (screenshot review V2, clock drift): defaults to the real
+  /// clock. Tests pass a fixed "today" so the seeded due dates
+  /// never shift the goldens when the real day rolls over — the
+  /// reminder due the next day used to flip the badge 3→4 at noon
+  /// and fail the dashboard goldens. User actions (the add
+  /// reminder dialog) still use the real clock.
+  final DateTime Function()? now;
 
   @override
   State<DashboardPage> createState() => _DashboardPageState();
@@ -170,8 +180,8 @@ class _DashboardPageState extends State<DashboardPage> {
         _prices = prices;
         _priceHistory = updatedHistory;
       });
-      final rates = prices ??
-          (updatedHistory.isEmpty ? null : updatedHistory.first);
+      final rates =
+          prices ?? (updatedHistory.isEmpty ? null : updatedHistory.first);
       unawaited(
         ServiceNotificationRefresher().refresh(
           newTransactionCount: pending.length,
@@ -236,7 +246,9 @@ class _DashboardPageState extends State<DashboardPage> {
   /// the card's button opens Obligations.
   List<({String text, bool opensSmsReview})> get _needsAction {
     final items = <({String text, bool opensSmsReview})>[];
-    final now = DateTime.now().millisecondsSinceEpoch;
+    // Pinned clock (see the `now` field): the real clock would
+    // let a seeded due date flip this card when the day rolls.
+    final now = (widget.now ?? DateTime.now)().millisecondsSinceEpoch;
     if (_pendingReasons > 0) {
       items.add(
         (
@@ -329,7 +341,8 @@ class _DashboardPageState extends State<DashboardPage> {
     // Hero chips (old R-196): income and expense of the CURRENT
     // Jalali month, from the journal/ledger — transfers excluded
     // (they are neither income nor expense).
-    final nowJalali = jalaliFromMillis(DateTime.now().millisecondsSinceEpoch);
+    final pinnedNow = (widget.now ?? DateTime.now)();
+    final nowJalali = jalaliFromMillis(pinnedNow.millisecondsSinceEpoch);
     final monthRange = jalaliMonthRange(nowJalali.jy, nowJalali.jm);
     final monthFlow = cashFlowReport(
       _journal,
@@ -339,7 +352,7 @@ class _DashboardPageState extends State<DashboardPage> {
     final dueCount = dueBadgeCount(
       _obligations,
       _reminders,
-      DateTime.now().millisecondsSinceEpoch,
+      pinnedNow.millisecondsSinceEpoch,
     );
     final upcomingReminders = _reminders.where((r) => !r.done).toList()
       ..sort((a, b) => a.dueDateMillis.compareTo(b.dueDateMillis));
