@@ -117,7 +117,7 @@ class PinLock extends StatefulWidget {
   /// The app, shown after unlock.
   final Widget child;
 
-  /// PIN logic. Defaults to the SharedPreferences-backed store.
+  /// PIN logic. Defaults to the secure-storage-backed store.
   /// Injectable so tests can use a fast in-memory store.
   final PinAuth? auth;
 
@@ -141,7 +141,7 @@ class PinLock extends StatefulWidget {
 
 class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
   late final PinAuth _auth =
-      widget.auth ?? PinAuth(store: SharedPreferencesPinStore());
+      widget.auth ?? PinAuth(store: SecurePinStore());
   DateTime Function() get _now => widget.now ?? DateTime.now;
 
   _PinPhase _phase = _PinPhase.checking;
@@ -911,13 +911,16 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
   /// only deleting the PIN record would hand the old ledger to
   /// anyone holding the phone (set a new PIN, read everything),
   /// so the reset must destroy the data the old PIN protected.
-  /// SharedPreferences holds the PIN record, the ledger, the
-  /// queues, the device key and the background flag — clearing it
-  /// removes all of them at once. The on-disk photo folder and
-  /// the planned local database file go too (mirroring the local
-  /// half of lib/sync/data_wipe.dart; the server half is NOT done
-  /// here — there is no verified PIN to derive the device key
-  /// from, so no server wipe can be signed).
+  /// SharedPreferences holds the ledger, the queues, the device
+  /// key and the background flag — clearing it removes all of
+  /// them at once — and the PIN record itself lives in secure
+  /// storage, so it is deleted explicitly through [_auth] (a
+  /// prefs.clear() alone would leave the old PIN in place and
+  /// the setup screen would refuse to open). The on-disk photo
+  /// folder and the planned local database file go too (mirroring
+  /// the local half of lib/sync/data_wipe.dart; the server half
+  /// is NOT done here — there is no verified PIN to derive the
+  /// device key from, so no server wipe can be signed).
   Future<void> _resetAfterCorruptPin() async {
     setState(() {
       _busy = true;
@@ -927,6 +930,14 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.clear();
+      // The PIN record is not in SharedPreferences anymore
+      // (R-313): delete it from secure storage too, or the old
+      // PIN would survive the reset. A failed delete fails the
+      // reset instead of silently leaving the old PIN behind.
+      final pinCleared = await _auth.clear().catchError((_) => false);
+      if (!pinCleared) {
+        failed = true;
+      }
     } catch (_) {
       failed = true;
     }
