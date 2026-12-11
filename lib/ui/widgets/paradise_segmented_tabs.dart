@@ -66,15 +66,12 @@ class ParadiseSegmentedTabs extends StatelessWidget {
       builder: (context, constraints) {
         const trackPadding = ParadiseSpacing.xs;
         final trackWidth = constraints.maxWidth;
-        final segmentWidth =
-            (trackWidth - trackPadding * 2) / tabs.length;
+        final segmentWidth = (trackWidth - trackPadding * 2) / tabs.length;
         // In RTL the first segment sits at the right edge; in LTR
         // at the left edge. The pill's left offset follows the
         // reading direction, so it slides the right way.
         final pillLeft = isRtl
-            ? trackWidth -
-                trackPadding -
-                (selectedIndex + 1) * segmentWidth
+            ? trackWidth - trackPadding - (selectedIndex + 1) * segmentWidth
             : trackPadding + selectedIndex * segmentWidth;
         return Container(
           decoration: BoxDecoration(
@@ -92,9 +89,7 @@ class ParadiseSegmentedTabs extends StatelessWidget {
             child: Stack(
               children: [
                 AnimatedPositioned(
-                  duration: animated
-                      ? ParadiseMotion.fast
-                      : Duration.zero,
+                  duration: animated ? ParadiseMotion.fast : Duration.zero,
                   curve: ParadiseMotion.easeInOut,
                   left: pillLeft,
                   top: 0,
