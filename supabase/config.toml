@@ -1,0 +1,29 @@
+# Supabase configuration (F-13): the JWT verification setting of
+# every Edge Function, versioned in the repo instead of living
+# only as prose in READMEs. public-share is the one deliberate
+# exception (verify_jwt false: the public read path, D-031); every
+# other function requires the anon-key JWT, and the device proof
+# on top of it (D-033).
+[functions.pin-register]
+verify_jwt = true
+
+[functions.public-share]
+verify_jwt = false
+
+[functions.sync-ingest]
+verify_jwt = true
+
+[functions.share-links]
+verify_jwt = true
+
+[functions.wipe-data]
+verify_jwt = true
+
+[functions.photo-upload]
+verify_jwt = true
+
+[functions.sync-pull]
+verify_jwt = true
+
+[functions.photo-url]
+verify_jwt = true
