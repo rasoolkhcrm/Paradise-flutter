@@ -630,8 +630,7 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
         return;
       }
       setState(() {
-        _error =
-            'برای فعال‌سازی اثر انگشت، اول یک بار با رمز وارد شوید.';
+        _error = 'برای فعال‌سازی اثر انگشت، اول یک بار با رمز وارد شوید.';
       });
       return;
     }
@@ -1026,8 +1025,7 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
     // fingerprint button scroll together, so nothing clips on a
     // short phone.
     final lockedOut = _phase == _PinPhase.locked && _retryAfterSeconds > 0;
-    final showFingerprint =
-        _phase == _PinPhase.locked &&
+    final showFingerprint = _phase == _PinPhase.locked &&
         !lockedOut &&
         _biometricsAvailable == true;
     return Scaffold(
