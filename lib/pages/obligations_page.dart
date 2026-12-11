@@ -34,13 +34,20 @@ const List<String> _kinds = ['cheque', 'installment', 'debt'];
 
 class ObligationsPage extends StatefulWidget {
   const ObligationsPage(
-      {super.key, required this.store, this.scrollToTopSignal});
+      {super.key, required this.store, this.scrollToTopSignal, this.now});
 
   final Phase5Store store;
 
   /// Bumped by the home shell whenever its tab is tapped (R-212f):
   /// the page scrolls its list to the top.
   final ValueNotifier<int>? scrollToTopSignal;
+
+  /// Clock for the hero, the filters and the overdue marks
+  /// (screenshot review V2, clock drift): defaults to the real
+  /// clock. Tests pass a fixed "today" so the seeded due dates
+  /// never shift the goldens when the real day rolls over. Write
+  /// paths (settlement timestamps) still use the real clock.
+  final DateTime Function()? now;
 
   @override
   State<ObligationsPage> createState() => _ObligationsPageState();
@@ -85,6 +92,11 @@ class _ObligationsPageState extends State<ObligationsPage> {
     super.dispose();
   }
 
+  /// Pinned "now" for display logic (see the widget's `now`
+  /// field): the hero, the filters and the overdue marks all read
+  /// this, never the real clock directly.
+  int get _nowMillis => (widget.now ?? DateTime.now)().millisecondsSinceEpoch;
+
   /// Scrolls the page to the top (R-212f).
   void _scrollToTop() {
     if (!_scrollController.hasClients) return;
@@ -117,7 +129,7 @@ class _ObligationsPageState extends State<ObligationsPage> {
   String get _currentKind => _kinds[_tabIndex];
 
   List<Obligation> _visible(String kind) {
-    final now = DateTime.now().millisecondsSinceEpoch;
+    final now = _nowMillis;
     final customStart = _customFrom == null
         ? null
         : DateTime(_customFrom!.year, _customFrom!.month, _customFrom!.day)
@@ -434,31 +446,25 @@ class _ObligationsPageState extends State<ObligationsPage> {
                 ),
                 // Due-range filter (old R-178): one tap, and the
                 // active range is unmistakable (selected chip).
+                // M-1: a wrapping ParadiseChipRow, never a
+                // horizontal scroll — a scrolling row cut the last
+                // chip mid-word at 360 px.
                 const SizedBox(height: ParadiseSpacing.sm),
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: [
-                      for (final range in [
-                        ('all', 'همه سررسیدها'),
-                        ('today', 'امروز'),
-                        ('week', 'این هفته'),
-                        ('month', 'این ماه'),
-                        ('custom', 'بازهٔ دلخواه'),
-                      ])
-                        Padding(
-                          padding: const EdgeInsetsDirectional.only(
-                            end: ParadiseSpacing.sm,
-                          ),
-                          child: ParadiseChip(
-                            label: range.$2,
-                            selected: _dueRange == range.$1,
-                            onSelected: (_) =>
-                                setState(() => _dueRange = range.$1),
-                          ),
-                        ),
-                    ],
-                  ),
+                ParadiseChipRow(
+                  children: [
+                    for (final range in [
+                      ('all', 'همه سررسیدها'),
+                      ('today', 'امروز'),
+                      ('week', 'این هفته'),
+                      ('month', 'این ماه'),
+                      ('custom', 'بازهٔ دلخواه'),
+                    ])
+                      ParadiseChip(
+                        label: range.$2,
+                        selected: _dueRange == range.$1,
+                        onSelected: (_) => setState(() => _dueRange = range.$1),
+                      ),
+                  ],
                 ),
                 if (_dueRange == 'custom') ...[
                   const SizedBox(height: ParadiseSpacing.sm),
@@ -471,30 +477,23 @@ class _ObligationsPageState extends State<ObligationsPage> {
                 Row(
                   children: [
                     Expanded(
-                      child: SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        child: Row(
-                          children: [
-                            for (final status in [
-                              ('all', 'همه'),
-                              ('open', 'باز'),
-                              ('overdue', 'سررسیدگذشته'),
-                              ('settled', 'تسویه‌شده'),
-                            ])
-                              Padding(
-                                padding: const EdgeInsetsDirectional.only(
-                                  end: ParadiseSpacing.sm,
-                                ),
-                                child: ParadiseChip(
-                                  label: status.$2,
-                                  selected: _statusFilter == status.$1,
-                                  onSelected: (_) => setState(
-                                    () => _statusFilter = status.$1,
-                                  ),
-                                ),
+                      // M-1: chips wrap, never scroll-cut.
+                      child: ParadiseChipRow(
+                        children: [
+                          for (final status in [
+                            ('all', 'همه'),
+                            ('open', 'باز'),
+                            ('overdue', 'سررسیدگذشته'),
+                            ('settled', 'تسویه‌شده'),
+                          ])
+                            ParadiseChip(
+                              label: status.$2,
+                              selected: _statusFilter == status.$1,
+                              onSelected: (_) => setState(
+                                () => _statusFilter = status.$1,
                               ),
-                          ],
-                        ),
+                            ),
+                        ],
                       ),
                     ),
                     const SizedBox(width: ParadiseSpacing.sm),
@@ -533,14 +532,14 @@ class _ObligationsPageState extends State<ObligationsPage> {
   /// (overdue, cheques within 3 days, the rest within 7 days).
   Widget _summaryHero() {
     final palette = context.paradisePalette;
-    final now = DateTime.now().millisecondsSinceEpoch;
+    final now = _nowMillis;
     final upcoming = upcomingDues(_obligations, now);
     final overdueCount =
         _obligations.where((o) => !o.isSettled && o.dueDateMillis < now).length;
     final dueTodayCount = _obligations.where((o) {
       if (o.isSettled) return false;
       final due = DateTime.fromMillisecondsSinceEpoch(o.dueDateMillis);
-      final today = DateTime.now();
+      final today = (widget.now ?? DateTime.now)();
       return due.year == today.year &&
           due.month == today.month &&
           due.day == today.day;
@@ -549,7 +548,13 @@ class _ObligationsPageState extends State<ObligationsPage> {
     final settledCount = _obligations.where((o) => o.isSettled).length;
     final monthlyRemaining = monthlyObligationsRemaining(_obligations, now);
     final attentionCount = dueAlertCandidates(_obligations, now).length;
-    final nearest = upcoming.isEmpty ? null : upcoming.first;
+    // P-10: the nearest due belongs to the tab that is showing —
+    // the installments tab must not headline a cheque.
+    final tabUpcoming = upcomingDues(
+      _obligations.where((o) => o.kind == _currentKind).toList(),
+      now,
+    );
+    final nearest = tabUpcoming.isEmpty ? null : tabUpcoming.first;
     return ParadiseHeroCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -620,30 +625,39 @@ class _ObligationsPageState extends State<ObligationsPage> {
             spacing: ParadiseSpacing.sm,
             runSpacing: ParadiseSpacing.sm,
             children: [
-              ParadiseStatChip(
-                label: 'نیازمند توجه',
-                value: toFaDigits('$attentionCount'),
-                icon: Icons.notifications_outlined,
-                danger: attentionCount > 0,
-              ),
-              ParadiseStatChip(
-                label: 'امروز',
-                value: toFaDigits('$dueTodayCount'),
-              ),
-              ParadiseStatChip(
-                label: 'سررسیدگذشته',
-                value: toFaDigits('$overdueCount'),
-                danger: overdueCount > 0,
-              ),
-              ParadiseStatChip(
-                label: 'در راه',
-                value: toFaDigits('${upcoming.length}'),
-              ),
-              ParadiseStatChip(
-                label: 'تسویه‌شده',
-                value: toFaDigits('$settledCount'),
-                success: true,
-              ),
+              // P-3/P-10: a zero count reads as a lone dot ("امروز
+              // ۰") and adds no information — zero chips are
+              // hidden. The month's remaining balance always shows:
+              // it is money with its unit, not a bare count.
+              if (attentionCount > 0)
+                ParadiseStatChip(
+                  label: 'نیازمند توجه',
+                  value: toFaDigits('$attentionCount'),
+                  icon: Icons.notifications_outlined,
+                  danger: attentionCount > 0,
+                ),
+              if (dueTodayCount > 0)
+                ParadiseStatChip(
+                  label: 'امروز',
+                  value: toFaDigits('$dueTodayCount'),
+                ),
+              if (overdueCount > 0)
+                ParadiseStatChip(
+                  label: 'سررسیدگذشته',
+                  value: toFaDigits('$overdueCount'),
+                  danger: overdueCount > 0,
+                ),
+              if (upcoming.isNotEmpty)
+                ParadiseStatChip(
+                  label: 'در راه',
+                  value: toFaDigits('${upcoming.length}'),
+                ),
+              if (settledCount > 0)
+                ParadiseStatChip(
+                  label: 'تسویه‌شده',
+                  value: toFaDigits('$settledCount'),
+                  success: true,
+                ),
               ParadiseStatChip(
                 label: 'ماندهٔ این ماه',
                 value: formatTomanWithUnit(monthlyRemaining),
@@ -797,9 +811,7 @@ class _ObligationsPageState extends State<ObligationsPage> {
             Text(label, style: ParadiseTypography.caption(palette)),
             const SizedBox(height: ParadiseSpacing.xs),
             Text(
-              date == null
-                  ? '—'
-                  : phase5Date(date.millisecondsSinceEpoch),
+              date == null ? '—' : phase5Date(date.millisecondsSinceEpoch),
               style: ParadiseTypography.body(palette),
             ),
           ],
@@ -831,9 +843,8 @@ class _ObligationsPageState extends State<ObligationsPage> {
   /// have items, the state instead offers to clear the filters.
   Widget _emptyStateFor(String kind) {
     final hasAnyOfKind = _obligations.any((o) => o.kind == kind);
-    final filtersActive = _query.isNotEmpty ||
-        _dueRange != 'all' ||
-        _statusFilter != 'all';
+    final filtersActive =
+        _query.isNotEmpty || _dueRange != 'all' || _statusFilter != 'all';
     if (hasAnyOfKind && filtersActive) {
       return ParadiseEmptyState(
         icon: Icons.search_off_outlined,
@@ -873,11 +884,10 @@ class _ObligationsPageState extends State<ObligationsPage> {
   /// as before — only the hierarchy changed.
   Widget _obligationCard(Obligation obligation) {
     final kind = obligation.kind;
-    final now = DateTime.now().millisecondsSinceEpoch;
+    final now = _nowMillis;
     final overdue = !obligation.isSettled && obligation.dueDateMillis < now;
     final palette = context.paradisePalette;
-    final partiallyPaid =
-        obligation.paidRial > 0 && !obligation.isSettled;
+    final partiallyPaid = obligation.paidRial > 0 && !obligation.isSettled;
     final (tagLabel, tagRole) = _statusTag(obligation, overdue);
     return ParadiseCard(
       child: Column(
@@ -942,8 +952,7 @@ class _ObligationsPageState extends State<ObligationsPage> {
             ],
           ),
           // Per-kind fields (old R-152).
-          if (obligation.kind == 'cheque' &&
-              obligation.chequeNumber.isNotEmpty)
+          if (obligation.kind == 'cheque' && obligation.chequeNumber.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(
                 top: ParadiseSpacing.xs,
@@ -1012,8 +1021,7 @@ class _ObligationsPageState extends State<ObligationsPage> {
                     await widget.store.upsertObligation(
                       obligation.copyWith(
                         status: 'bounced',
-                        updatedAtMillis:
-                            DateTime.now().millisecondsSinceEpoch,
+                        updatedAtMillis: DateTime.now().millisecondsSinceEpoch,
                       ),
                     );
                     await _load();
@@ -1024,8 +1032,7 @@ class _ObligationsPageState extends State<ObligationsPage> {
                 icon: Icons.delete_outline,
                 tooltip: 'حذف تعهد',
                 onPressed: () async {
-                  final confirmed =
-                      await confirmDelete(context, 'حذف تعهد');
+                  final confirmed = await confirmDelete(context, 'حذف تعهد');
                   if (!confirmed) return;
                   await widget.store.deleteObligation(obligation, '');
                   await _load();
