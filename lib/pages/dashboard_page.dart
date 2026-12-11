@@ -1,11 +1,12 @@
 // Dashboard (old R-030, R-174, R-196, R-203, R-204, R-167).
 //
 // One summary screen: estimated total wealth in Toman (hero card,
-// the ONLY brand-gradient card on the page — old R-204), per-account
-// bank balances and their total, the latest deposit and withdrawal,
-// an assets summary, recent activity, a "needs action" card and a
-// "My reminders" card (old R-167). No asset-value trend chart
-// (old R-203: removed entirely).
+// the ONLY brand-gradient card on the page — old R-204), the latest
+// deposit and withdrawal, an assets summary, recent activity, a
+// "needs action" card and a "My reminders" card (old R-167).
+// Bank accounts are NOT listed here (R-326): they live only in the
+// Assets tab with the swipeable bank-card carousel. No asset-value
+// trend chart (old R-203: removed entirely).
 //
 // Data comes from the local ledger (bank accounts + SMS documents)
 // and the Phase 5 store (properties, deals, obligations, assets,
@@ -224,14 +225,6 @@ class _DashboardPageState extends State<DashboardPage> {
           0;
     }
     return total;
-  }
-
-  /// Last update of a bank account card (old R-175): the newer of
-  /// the newest applied SMS date and the last account edit.
-  static int _accountLastUpdateMillis(BankAccount account) {
-    final sms = account.lastSmsDateMillis ?? 0;
-    final edited = account.updatedAtMillis;
-    return sms > edited ? sms : edited;
   }
 
   List<LedgerDocument> get _transactions {
@@ -497,82 +490,6 @@ class _DashboardPageState extends State<DashboardPage> {
               ],
             ),
           ),
-          const SizedBox(height: ParadiseSpacing.cardGap),
-          const ParadiseSectionHeader(title: 'حساب‌های بانکی'),
-          const SizedBox(height: ParadiseSpacing.sm),
-          if (_accounts.isEmpty)
-            ParadiseEmptyState(
-              icon: Icons.account_balance,
-              title: 'هنوز حسابی از پیامک بانکی ساخته نشده است.',
-              actionLabel: 'اسکن پیامک',
-              onAction: widget.onOpenBankAccounts,
-            )
-          else
-            for (final (index, account) in _accounts.indexed)
-              ParadiseStaggeredEntrance(
-                index: index,
-                child: Padding(
-                  padding: const EdgeInsets.only(bottom: ParadiseSpacing.sm),
-                  child: ParadiseCard(
-                    onTap: widget.onOpenBankAccounts,
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.center,
-                      children: [
-                        // No letter badge (R-254): the bank NAME
-                        // in text is the identifier.
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                account.bankName,
-                                style: ParadiseTypography.cardTitle(
-                                  context.paradisePalette,
-                                ),
-                              ),
-                              Text(
-                                maskNumber(
-                                  account.cardNumber.isNotEmpty
-                                      ? account.cardNumber
-                                      : account.accountNumber,
-                                  'fa',
-                                ),
-                                style: ParadiseTypography.caption(
-                                  context.paradisePalette,
-                                ),
-                              ),
-                              const SizedBox(height: ParadiseSpacing.xs),
-                              // The balance sits under the name, not
-                              // beside it: side by side, a realistic
-                              // balance (~1.2 billion Toman) took the
-                              // whole row and squeezed the bank name
-                              // into one letter per line on a 360 px
-                              // phone (screenshot-pass finding F-011).
-                              ParadiseBalanceText(
-                                amountRial: account.balanceRial,
-                                style: ParadiseTypography.balanceSmall(
-                                  context.paradisePalette,
-                                ),
-                              ),
-                              // Last update (old R-175): the newer
-                              // of the newest applied SMS date and
-                              // the last account edit. Hidden when
-                              // neither exists.
-                              if (_accountLastUpdateMillis(account) > 0)
-                                Text(
-                                  'آخرین به‌روزرسانی: ${formatDateTimeMillis(_accountLastUpdateMillis(account), 'fa')}',
-                                  style: ParadiseTypography.caption(
-                                    context.paradisePalette,
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
           const SizedBox(height: ParadiseSpacing.cardGap),
           const ParadiseSectionHeader(title: 'آخرین تراکنش‌ها'),
           const SizedBox(height: ParadiseSpacing.sm),
