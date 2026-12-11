@@ -1,0 +1,162 @@
+# CI workflow for Paradise-Flutter (F-11).
+#
+# Runs on every pull request and every push to main. It enforces the
+# checks that used to exist only on the author's machine: formatting,
+# static analysis, the full test suite, a secret scan, and debug
+# build smoke tests for both release targets.
+#
+# This workflow NEVER builds a release artifact and NEVER publishes
+# anything. Releases stay in release.yml: tag vX.Y.Z must match
+# pubspec X.Y.Z+build, and the only published assets are the Windows
+# Portable x64 zip and the Android APK ARMv8 (R-027, D-014).
+#
+# Flutter is pinned to 3.50.2, the same version as release.yml, so CI
+# checks exactly what a release would build with.
+
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Format, analyze, secrets, outdated
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.2'
+          channel: stable
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Check formatting
+        # Fails if any file under lib/ or test/ is not dart-formatted.
+        # --output=none checks without rewriting files.
+        run: dart format --output=none --set-exit-if-changed lib/ test/
+
+      - name: Analyze
+        # Infos do not fail the build (--no-fatal-infos); errors and
+        # warnings do.
+        run: flutter analyze --no-fatal-infos
+
+      - name: Secret scan
+        # Grep-based scan over tracked files for likely committed
+        # secrets. The patterns are deliberately tight (real token
+        # formats with length requirements), so mentions of secret
+        # *names* in docs and the fake values in .env.example do
+        # not match. .env.example is excluded outright because it
+        # documents secret names by design. This step must pass on
+        # main; if it ever fails, remove the secret from history,
+        # rotate it, and only then re-run.
+        run: |
+          set -e
+          if git grep -n -E -I \
+            -e 'AKIA[0-9A-Z]{16}' \
+            -e 'ghp_[A-Za-z0-9]{36}' \
+            -e 'github_pat_[A-Za-z0-9_]{22,}' \
+            -e 'xox[baprs]-[A-Za-z0-9-]{10,}' \
+            -e 'sk-[A-Za-z0-9]{20,}' \
+            -e 'AIza[0-9A-Za-z_-]{35}' \
+            -e 'eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+' \
+            -e '-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----' \
+            -- ':!.env.example'; then
+            echo 'Secret scan FAILED: a likely secret was found in a tracked file (see matches above).'
+            echo 'Remove it, rotate the credential, and re-run.'
+            exit 1
+          fi
+          echo 'Secret scan clean.'
+
+      - name: Check for outdated dependencies (advisory only)
+        # Report-only: never fails the build. Outdated packages are
+        # reviewed by a human (see .github/dependabot.yml, F-14).
+        run: flutter pub outdated || true
+
+  test:
+    name: Flutter tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.2'
+          channel: stable
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Run tests
+        run: flutter test
+
+  build:
+    name: Debug build smoke (${{ matrix.target }})
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: android
+          - os: windows-latest
+            target: windows
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Provide unzip for Flutter setup (Expand-Archive shim)
+        if: matrix.target == 'windows'
+        # Same shim as release.yml: subosito/flutter-action's setup.sh
+        # extracts the Flutter SDK with the `unzip` command under Git
+        # Bash, but windows-latest runners no longer ship unzip.exe
+        # on PATH. The shim implements `unzip` with PowerShell's
+        # built-in Expand-Archive, so no hardcoded Git folder paths
+        # and no Chocolatey install are needed. See
+        # .github/workflows/unzip-shim.ps1.
+        shell: pwsh
+        run: |
+          $shimDir = Join-Path $env:RUNNER_TEMP 'paradise-unzip-shim'
+          New-Item -ItemType Directory -Force -Path $shimDir | Out-Null
+          Copy-Item (Join-Path $env:GITHUB_WORKSPACE '.github\workflows\unzip-shim.ps1') (Join-Path $shimDir 'unzip.ps1')
+          Copy-Item (Join-Path $env:GITHUB_WORKSPACE '.github\workflows\unzip-shim.cmd') (Join-Path $shimDir 'unzip.cmd')
+          $shimDir | Out-File -FilePath $env:GITHUB_PATH -Append
+          $found = (where.exe unzip 2>$null | Select-Object -First 1)
+          if (-not $found) { Write-Error 'unzip shim was not found on PATH'; exit 1 }
+          Write-Output "unzip resolves to: $found"
+          # Smoke test the shim itself: zip a file and extract it through `unzip`.
+          $smokeDir = Join-Path $env:RUNNER_TEMP 'paradise-unzip-smoke'
+          New-Item -ItemType Directory -Force -Path $smokeDir | Out-Null
+          'smoke' | Set-Content -Path (Join-Path $smokeDir 'smoke.txt')
+          $smokeZip = Join-Path $smokeDir 'smoke.zip'
+          $smokeOut = Join-Path $smokeDir 'out'
+          Compress-Archive -Path (Join-Path $smokeDir 'smoke.txt') -DestinationPath $smokeZip
+          & (Join-Path $shimDir 'unzip.cmd') -q $smokeZip -d $smokeOut
+          if (-not (Test-Path (Join-Path $smokeOut 'smoke.txt'))) { Write-Error 'unzip shim smoke test failed'; exit 1 }
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.2'
+          channel: stable
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Build Android APK (debug smoke)
+        if: matrix.target == 'android'
+        run: flutter build apk --debug
+
+      - name: Build Windows (debug smoke)
+        if: matrix.target == 'windows'
+        run: flutter build windows --debug
