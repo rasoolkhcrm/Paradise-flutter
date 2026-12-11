@@ -245,7 +245,8 @@ void main() {
     test('rotation headers for an old key bind the body hash', () async {
       final auth = await _auth();
       final legacy = await auth.storeDerivedKey('1234');
-      const newKey = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+      const newKey =
+          'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
       final bodyJson = jsonEncode({'syncKeyHex': newKey});
       final headers = await auth.rotationHeadersForOldKey(
         legacy,
@@ -433,7 +434,9 @@ void main() {
       const error = EdgeFunctionException(
         'Edge Function wipe-data returned status 500',
         status: 500,
-        body: {'deleted': {'transactions': 2}},
+        body: {
+          'deleted': {'transactions': 2}
+        },
       );
       expect(error.status, 500);
       expect(error.body!['deleted'], {'transactions': 2});
@@ -468,8 +471,16 @@ void main() {
           'properties': {'rows': [], 'has_more': false, 'next_cursor': null},
           'deals': {'rows': [], 'has_more': false, 'next_cursor': null},
           'obligations': {'rows': [], 'has_more': false, 'next_cursor': null},
-          'personal_assets': {'rows': [], 'has_more': false, 'next_cursor': null},
-          'journal_entries': {'rows': [], 'has_more': false, 'next_cursor': null},
+          'personal_assets': {
+            'rows': [],
+            'has_more': false,
+            'next_cursor': null
+          },
+          'journal_entries': {
+            'rows': [],
+            'has_more': false,
+            'next_cursor': null
+          },
           'phase5_trash': {'rows': [], 'has_more': false, 'next_cursor': null},
         };
       }
@@ -497,9 +508,8 @@ void main() {
     test('fetchAllPages loops pages and dedupes by id', () async {
       final pull = SyncPullService(invoke: pager);
       final snapshot = await pull.fetchAllPages();
-      final txIds = snapshot['transactions']!
-          .map((row) => row['id'] as String)
-          .toList();
+      final txIds =
+          snapshot['transactions']!.map((row) => row['id'] as String).toList();
       expect(txIds, ['t1', 't2', 't3']);
       expect(snapshot['bank_accounts']!.length, 1);
     });
@@ -548,7 +558,11 @@ void main() {
       final pull = SyncPullService(
         invoke: (_, __) async {
           return {
-            'bank_accounts': {'rows': [], 'has_more': false, 'next_cursor': null},
+            'bank_accounts': {
+              'rows': [],
+              'has_more': false,
+              'next_cursor': null
+            },
             'transactions': {
               'rows': [],
               'has_more': true,
@@ -557,9 +571,21 @@ void main() {
             'properties': {'rows': [], 'has_more': false, 'next_cursor': null},
             'deals': {'rows': [], 'has_more': false, 'next_cursor': null},
             'obligations': {'rows': [], 'has_more': false, 'next_cursor': null},
-            'personal_assets': {'rows': [], 'has_more': false, 'next_cursor': null},
-            'journal_entries': {'rows': [], 'has_more': false, 'next_cursor': null},
-            'phase5_trash': {'rows': [], 'has_more': false, 'next_cursor': null},
+            'personal_assets': {
+              'rows': [],
+              'has_more': false,
+              'next_cursor': null
+            },
+            'journal_entries': {
+              'rows': [],
+              'has_more': false,
+              'next_cursor': null
+            },
+            'phase5_trash': {
+              'rows': [],
+              'has_more': false,
+              'next_cursor': null
+            },
           };
         },
       );
