@@ -6,11 +6,22 @@
 # (Supabase --dart-define values from Actions secrets, Flutter
 # 3.50.2, Android/Windows runners, release signing key and the
 # versionCode check) was approved by the owner in chat on 2026-12-10
-# ("continue", see DECISIONS.md D-013 and D-014).
+# ("continue", see DECISIONS.md D-013 and D-014). The 2026-12-11
+# update (verify job, SHA-pinned actions, secrets moved to env:,
+# shared ensure-unzip action) was ordered by the owner on 2026-12-11
+# ("fix them", Claude deep-audit round, see DECISIONS.md D-090).
 #
 # Supabase values come from the SUPABASE_URL and SUPABASE_ANON_KEY
 # Actions secrets and are passed as --dart-define values. The secrets
 # are never printed and never committed; the repo is public (D-011).
+# Secrets are read once into each job's env: block (R-319) and the
+# scripts use the env names, so no secret reference is inline in a
+# run: script.
+#
+# Actions are pinned by full commit SHA, not by tag, so a moved tag
+# can never change what a release runs (R-319, P-04). The version
+# the SHA came from stays as a trailing comment, so Dependabot can
+# still propose updates to them.
 #
 # Runs only when a version tag (v*) is pushed. It builds exactly two
 # release assets — a Windows portable zip and an Android ARMv8 APK —
@@ -25,58 +36,59 @@ on:
       - 'v*'
 
 jobs:
-  build-windows:
-    runs-on: windows-latest
+  verify:
+    # P-04: a release must never ship code that CI has not checked.
+    # Analyze + the full test suite run on the tagged commit itself,
+    # and the tag commit must be on main (a tag pushed from any
+    # other branch fails here instead of publishing).
+    runs-on: ubuntu-latest
     steps:
       - name: Check out
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          # Full history: the tag-on-main check below needs it.
+          fetch-depth: 0
 
-      - name: Make unzip available
-        # flutter-action's setup script unzips the 1.74 GB Flutter SDK
-        # with `unzip` under Git Bash, but the Git Bash on
-        # windows-latest runners does not have it on PATH. Look for
-        # unzip.exe in the usual Git for Windows folders first; if it
-        # is nowhere, install it with Chocolatey (preinstalled on the
-        # runner). Without this step the run fails with
-        # "unzip: command not found" (exit 127) — seen on the first
-        # v0.1.0 run, 2026-12-10 — or with "unzip.exe not found in
-        # C:\Program Files\Git\usr\bin" — seen on the first v1.0.0
-        # run, 2026-12-10, after the runner image stopped shipping
-        # unzip.exe in that folder. This is the approach that built
-        # v1.3.1 and v1.4.0 successfully.
-        #
-        # NOTE (2026-12-11): a PowerShell `unzip` shim
-        # (.github/workflows/unzip-shim.ps1 + .cmd) was tried instead
-        # and ABANDONED: Git Bash cannot invoke a .cmd file by bare
-        # name, so setup.sh still failed with "unzip: command not
-        # found" even with the shim dir on PATH. Only a real
-        # unzip.exe works here. The shim files were deleted.
-        shell: pwsh
+      - name: Check the tag commit is on main
         run: |
-          $candidates = @(
-            'C:\Program Files\Git\usr\bin\unzip.exe',
-            'C:\Program Files\Git\mingw64\bin\unzip.exe',
-            'C:\Program Files (x86)\Git\usr\bin\unzip.exe'
-          )
-          $found = $null
-          foreach ($c in $candidates) {
-            if (Test-Path $c) { $found = (Split-Path $c); break }
-          }
-          if (-not $found) {
-            $w = (where.exe unzip 2>$null | Select-Object -First 1)
-            if ($w) { $found = (Split-Path $w) }
-          }
-          if (-not $found) {
-            choco install unzip -y --no-progress
-            if ($LASTEXITCODE -ne 0) { Write-Error "choco install unzip failed"; exit 1 }
-            $w = (where.exe unzip 2>$null | Select-Object -First 1)
-            if (-not $w) { Write-Error "unzip still not found after choco install"; exit 1 }
-            $found = (Split-Path $w)
-          }
-          $found | Out-File -FilePath $env:GITHUB_PATH -Append
+          set -e
+          git fetch origin main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "Tag $GITHUB_REF_NAME points at $GITHUB_SHA, which is not on main. Releases are built from main only."
+            exit 1
+          fi
+          echo "Tag commit $GITHUB_SHA is on main."
 
       - name: Set up Flutter
-        uses: subosito/flutter-action@v2
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          flutter-version: '3.50.2'
+          channel: stable
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Analyze
+        run: flutter analyze --no-fatal-infos
+
+      - name: Run tests
+        run: flutter test
+
+  build-windows:
+    needs: verify
+    runs-on: windows-latest
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Make unzip available
+        uses: ./.github/actions/ensure-unzip
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
         with:
           flutter-version: '3.50.2'
           channel: stable
@@ -98,7 +110,7 @@ jobs:
           }
 
       - name: Build Windows (release)
-        run: flutter build windows --release --build-name=${{ env.VERSION_NAME }} --build-number=${{ env.VERSION_CODE }} --dart-define=SUPABASE_URL=${{ secrets.SUPABASE_URL }} --dart-define=SUPABASE_ANON_KEY=${{ secrets.SUPABASE_ANON_KEY }}
+        run: flutter build windows --release --build-name=${{ env.VERSION_NAME }} --build-number=${{ env.VERSION_CODE }} --dart-define=SUPABASE_URL=${{ env.SUPABASE_URL }} --dart-define=SUPABASE_ANON_KEY=${{ env.SUPABASE_ANON_KEY }}
 
       - name: Package portable zip
         shell: pwsh
@@ -109,16 +121,24 @@ jobs:
           "ZIP_NAME=$zip" | Out-File -FilePath $env:GITHUB_ENV -Append
 
       - name: Upload portable zip
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: paradise-windows-portable-x64
           path: ${{ env.ZIP_NAME }}
 
   build-android:
+    needs: verify
     runs-on: ubuntu-latest
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
     steps:
       - name: Check out
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           # Full history: the versionCode check below compares with the
           # previous release tag.
@@ -152,16 +172,16 @@ jobs:
 
       - name: Restore release keystore
         run: |
-          echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 -d > android/app/paradise-release.keystore
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > android/app/paradise-release.keystore
           cat > android/key.properties <<EOF
-          storePassword=${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          keyPassword=${{ secrets.ANDROID_KEY_PASSWORD }}
-          keyAlias=${{ secrets.ANDROID_KEY_ALIAS }}
+          storePassword=$ANDROID_KEYSTORE_PASSWORD
+          keyPassword=$ANDROID_KEY_PASSWORD
+          keyAlias=$ANDROID_KEY_ALIAS
           storeFile=paradise-release.keystore
           EOF
 
       - name: Set up Flutter
-        uses: subosito/flutter-action@v2
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
         with:
           flutter-version: '3.50.2'
           channel: stable
@@ -170,7 +190,7 @@ jobs:
         run: flutter pub get
 
       - name: Build Android APK (release, ARMv8 only)
-        run: flutter build apk --release --target-platform android-arm64 --build-name=${{ env.VERSION_NAME }} --build-number=${{ env.VERSION_CODE }} --dart-define=SUPABASE_URL=${{ secrets.SUPABASE_URL }} --dart-define=SUPABASE_ANON_KEY=${{ secrets.SUPABASE_ANON_KEY }}
+        run: flutter build apk --release --target-platform android-arm64 --build-name=${{ env.VERSION_NAME }} --build-number=${{ env.VERSION_CODE }} --dart-define=SUPABASE_URL=${{ env.SUPABASE_URL }} --dart-define=SUPABASE_ANON_KEY=${{ env.SUPABASE_ANON_KEY }}
 
       - name: Rename APK
         run: |
@@ -180,7 +200,7 @@ jobs:
           echo "APK_NAME=$apk" >> "$GITHUB_ENV"
 
       - name: Upload APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: paradise-android-armv8
           path: ${{ env.APK_NAME }}
@@ -192,19 +212,19 @@ jobs:
       contents: write
     steps:
       - name: Download Windows portable zip
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: paradise-windows-portable-x64
           path: dist
 
       - name: Download Android APK
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: paradise-android-armv8
           path: dist
 
       - name: Publish GitHub release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           tag_name: ${{ github.ref_name }}
           generate_release_notes: true
