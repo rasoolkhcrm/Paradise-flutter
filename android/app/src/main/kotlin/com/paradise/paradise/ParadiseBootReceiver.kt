@@ -5,6 +5,12 @@
 // it first. Declared in AndroidManifest.xml with the BOOT_COMPLETED
 // action and the RECEIVE_BOOT_COMPLETED permission.
 //
+// Gate (F-03): the service restarts only when background
+// processing is enabled — the flag set after the first successful
+// PIN unlock, plus a readable PIN record (checked by
+// ParadiseSmsReceiver.isBackgroundProcessingEnabled). Before the
+// first unlock, a reboot starts nothing.
+//
 // A started service is best-effort: if the system refuses the start,
 // the app still works normally in the foreground, and the inbox
 // re-scan applies any SMS received in the meantime when the app
@@ -20,6 +26,15 @@ import android.content.Intent
 class ParadiseBootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_BOOT_COMPLETED) {
+            return
+        }
+        // F-03: no service starts after a reboot before the owner
+        // unlocked with the PIN at least once (with the permission
+        // gate complete). Before that moment nothing runs in the
+        // background and SMS stays in the system inbox until the
+        // owner opens the app. Fail-closed when the flag or the
+        // PIN record is absent or unreadable.
+        if (!ParadiseSmsReceiver.isBackgroundProcessingEnabled(context)) {
             return
         }
         // The service's own start() catches a refused start, so this
