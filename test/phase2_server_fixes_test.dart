@@ -138,7 +138,7 @@ void main() {
         isNot(wipe.headers['X-Sync-Proof']),
       );
       // Independent recomputation of the path-bound proof.
-      final keyHex = deriveSyncKeyHex('1234');
+      final keyHex = await deriveSyncKeyHex('1234');
       final ts = pull.headers['X-Sync-Timestamp']!;
       final nonce = pull.headers['X-Sync-Nonce']!;
       final bodyHash = sha256.convert(utf8.encode('{}')).toString();
@@ -174,7 +174,7 @@ void main() {
       expect(confirm, isNot(proof));
       // A sync-pull proof is not a wipe confirmation: recompute
       // the confirmation independently and compare.
-      final keyHex = deriveSyncKeyHex('1234');
+      final keyHex = await deriveSyncKeyHex('1234');
       final ts = signed.headers['X-Sync-Timestamp']!;
       final nonce = signed.headers['X-Sync-Nonce']!;
       final expected = Hmac(sha256, _hexToBytes(keyHex))
