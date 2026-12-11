@@ -7,6 +7,7 @@ import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:paradise/supabase/clock_skew.dart';
 import 'package:paradise/supabase/device_auth.dart';
 
 List<int> _hexToBytes(String hex) {
@@ -19,18 +20,24 @@ List<int> _hexToBytes(String hex) {
 
 void main() {
   group('deriveSyncKeyHex', () {
-    test('is deterministic for the same PIN', () {
-      expect(deriveSyncKeyHex('1234'), deriveSyncKeyHex('1234'));
+    test('is deterministic for the same PIN', () async {
+      expect(await deriveSyncKeyHex('1234'), await deriveSyncKeyHex('1234'));
     });
 
-    test('is 64 lowercase hex chars', () {
-      expect(deriveSyncKeyHex('1234'), matches(RegExp(r'^[0-9a-f]{64}$')));
+    test('is 64 lowercase hex chars', () async {
+      expect(
+        await deriveSyncKeyHex('1234'),
+        matches(RegExp(r'^[0-9a-f]{64}$')),
+      );
     });
 
-    test('differs per PIN and from the PIN hash', () {
-      expect(deriveSyncKeyHex('1234'), isNot(deriveSyncKeyHex('4321')));
+    test('differs per PIN and from the PIN hash', () async {
+      expect(
+        await deriveSyncKeyHex('1234'),
+        isNot(await deriveSyncKeyHex('4321')),
+      );
       // Persian digits normalize to the same key as Latin digits.
-      expect(deriveSyncKeyHex('۱۲۳۴'), deriveSyncKeyHex('1234'));
+      expect(await deriveSyncKeyHex('۱۲۳۴'), await deriveSyncKeyHex('1234'));
     });
   });
 
@@ -51,7 +58,7 @@ void main() {
       expect(headers['X-Sync-Device'], isNotNull);
       // Independent recomputation of the v2 pathless HMAC
       // (sync-ingest form: no endpoint name at signing time).
-      final keyHex = deriveSyncKeyHex('1234');
+      final keyHex = await deriveSyncKeyHex('1234');
       final bodyHash = sha256.convert(utf8.encode('{"entries":[]}')).toString();
       final expected = Hmac(sha256, _hexToBytes(keyHex))
           .convert(utf8.encode('POST\n$timestamp\n$nonce\n$bodyHash'))
@@ -72,7 +79,7 @@ void main() {
       final timestamp = headers['X-Sync-Timestamp']!;
       final nonce = headers['X-Sync-Nonce']!;
       final proof = headers['X-Sync-Proof']!;
-      final keyHex = deriveSyncKeyHex('1234');
+      final keyHex = await deriveSyncKeyHex('1234');
       final bodyHash = sha256.convert(utf8.encode('{}')).toString();
       final expected = Hmac(sha256, _hexToBytes(keyHex))
           .convert(
@@ -98,7 +105,7 @@ void main() {
       final timestamp = headers['X-Sync-Timestamp']!;
       final nonce = headers['X-Sync-Nonce']!;
       final confirm = headers['X-Wipe-Confirm']!;
-      final keyHex = deriveSyncKeyHex('1234');
+      final keyHex = await deriveSyncKeyHex('1234');
       final expected = Hmac(sha256, _hexToBytes(keyHex))
           .convert(utf8.encode('wipe-confirm\n$timestamp\n$nonce'))
           .toString();
@@ -154,6 +161,27 @@ void main() {
       await auth.storeDerivedKey('1234');
       expect(await auth.isRegistered, isTrue);
       expect(await auth.loadPrevKeyHex(), isNull);
+    });
+
+    test('proof timestamps use the skew-corrected clock (P-11)', () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final auth = DeviceAuth(prefs: prefs);
+      await auth.storeDerivedKey('1234');
+      // The phone clock is one hour behind the server: the
+      // proof timestamp must be the server time, not the phone
+      // time, or every signed call would 401.
+      ClockSkew.recordServerDate(
+        DateTime.now().add(const Duration(hours: 1)),
+      );
+      addTearDown(ClockSkew.resetForTest);
+      final signed = await auth.signedCall({'entries': []});
+      final timestamp =
+          int.parse(signed.headers['X-Sync-Timestamp']!);
+      final expected =
+          DateTime.now().add(const Duration(hours: 1)).millisecondsSinceEpoch ~/
+              1000;
+      expect((timestamp - expected).abs(), lessThanOrEqualTo(2));
     });
   });
 }
