@@ -311,8 +311,8 @@ bool _isMellatBareFormat(String body) {
     return false;
   }
   final hasAccountLine = RegExp(r'^حساب\s+\d{7,13}$').hasMatch(lines[0]);
-  final hasAmountLine = RegExp(r'^(برداشت|واریز)\s+[0-9][0-9,٬، ]*$')
-      .hasMatch(lines[1]);
+  final hasAmountLine =
+      RegExp(r'^(برداشت|واریز)\s+[0-9][0-9,٬، ]*$').hasMatch(lines[1]);
   final hasBalanceLine = lines.any(
     (line) => RegExp(r'^مانده\s+[0-9][0-9,٬، ]*$').hasMatch(line),
   );
