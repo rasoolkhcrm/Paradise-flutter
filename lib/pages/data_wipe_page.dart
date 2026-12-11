@@ -43,8 +43,7 @@ class DataWipePage extends StatefulWidget {
 }
 
 class _DataWipePageState extends State<DataWipePage> {
-  late final DataWipe _wipe =
-      widget.wipe ??
+  late final DataWipe _wipe = widget.wipe ??
       DataWipe(
         pinAuth: PinAuth(store: SharedPreferencesPinStore()),
         invoke: invokeEdgeFunction,
@@ -141,10 +140,9 @@ class _DataWipePageState extends State<DataWipePage> {
       _busy = false;
       _needsBootstrap = result.outcome == WipeOutcome.notRegistered;
       _error = switch (result.outcome) {
-        WipeOutcome.wrongPin =>
-          result.remainingAttempts > 0
-              ? 'رمز اشتباه است. ${toFaDigits('${result.remainingAttempts}')} تلاش باقی مانده است.'
-              : 'رمز اشتباه است.',
+        WipeOutcome.wrongPin => result.remainingAttempts > 0
+            ? 'رمز اشتباه است. ${toFaDigits('${result.remainingAttempts}')} تلاش باقی مانده است.'
+            : 'رمز اشتباه است.',
         WipeOutcome.locked =>
           'رمز قفل شده است؛ ${toFaDigits('${result.retryAfterSeconds}')} ثانیه دیگر دوباره تلاش کنید.',
         WipeOutcome.offline =>
@@ -243,8 +241,7 @@ class _DataWipePageState extends State<DataWipePage> {
                     'همهٔ اطلاعات هم از این دستگاه و هم از سوپابیس پاک شد.',
                     style: ParadiseTypography.body(palette),
                   ),
-                  if (_serverDeleted != null &&
-                      _serverDeleted!.total > 0)
+                  if (_serverDeleted != null && _serverDeleted!.total > 0)
                     Padding(
                       padding: const EdgeInsetsDirectional.only(
                         top: ParadiseSpacing.sm,
@@ -509,9 +506,8 @@ class _DataWipePageState extends State<DataWipePage> {
           icon: Icons.delete_outline,
           variant: ParadiseButtonVariant.danger,
           fullWidth: true,
-          onPressed: _confirmed
-              ? () => setState(() => _step = _WipeStep.pin)
-              : null,
+          onPressed:
+              _confirmed ? () => setState(() => _step = _WipeStep.pin) : null,
         ),
         const SizedBox(height: ParadiseSpacing.sm),
         ParadiseTextButton(
@@ -609,9 +605,8 @@ class _DataWipePageState extends State<DataWipePage> {
         const SizedBox(height: ParadiseSpacing.lg),
         ParadiseTextButton(
           label: 'بازگشت',
-          onPressed: _busy
-              ? null
-              : () => setState(() => _step = _WipeStep.confirm),
+          onPressed:
+              _busy ? null : () => setState(() => _step = _WipeStep.confirm),
         ),
       ],
     );
