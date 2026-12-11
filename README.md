@@ -18,16 +18,16 @@ The single owner of Paradise: a real estate manager who tracks properties, trans
 
 ## Current status
 
-The live status is in `STATUS.md`. In one line: Phase 7 (parity audit + v1.0.0) done — all 148 carried-over old requirements audited against the code, gaps closed (dark theme with verified tokens, Excel export, tap-on-map picker, Bank SMS review page, server-side device PIN auth), `flutter analyze` 0 errors and `flutter test` 276/276 passed; v1.0.0 published: https://github.com/rasoolkhcrm/Paradise-flutter/releases/tag/v1.0.0 (Windows Portable x64 zip + Android APK ARMv8).
+The live status is in `STATUS.md`. In one line: v1.4.0 published 2026-12-11 — https://github.com/rasoolkhcrm/Paradise-flutter/releases/tag/v1.4.0 (Windows Portable x64 zip + Android APK ARMv8); `flutter analyze` 0 errors and `flutter test` 821/821 passed on main after the Claude deep-audit fix round (2026-12-11). No newer release is built until the owner says so.
 
 ## How to run it
 
 You need the Flutter SDK installed.
 
-1. Install the Flutter SDK and make sure `flutter doctor` reports no blocking problems.
-2. Copy `.env.example` to `.env` and fill in the real Supabase URL and anon key of the Paradise-Flutter project. Never commit the real `.env` file. In CI, the same two values come from the GitHub Actions secrets `SUPABASE_URL` and `SUPABASE_ANON_KEY` as `--dart-define` values.
+1. Install the Flutter SDK and make sure `flutter doctor` reports no blocking problems. Flutter 3.50.2 or newer is required (see `pubspec.yaml`).
+2. Copy `.env.json.example` to `.env.json` and fill in the real Supabase URL and anon key of the Paradise-Flutter project. Never commit the real `.env.json` file. Run with `flutter run --dart-define-from-file=.env.json` (or `flutter run -d windows` / `-d android` with the same flag). The app reads the two values from `--dart-define` only (R-315): there is no `.env` file loading and no flutter_dotenv — the old `.env` flow silently left the app offline. In CI and releases the same two values come from the GitHub Actions secrets `SUPABASE_URL` and `SUPABASE_ANON_KEY` as `--dart-define` values.
 3. Run `flutter pub get` to install dependencies.
-4. Run `flutter run` to start the app. Use `flutter run -d windows` on Windows or `flutter run -d android` on Android.
+4. Run `flutter run --dart-define-from-file=.env.json` to start the app. Use `flutter run -d windows` on Windows or `flutter run -d android` on Android (with the same `--dart-define-from-file=.env.json` flag).
 5. To run the pure Dart logic tests only (no Flutter SDK needed beyond the Dart SDK): `dart test test/`.
 
 ## Upgrading to a new version (R-027)
@@ -37,7 +37,7 @@ A new version always installs OVER the previous one. Never uninstall first, and 
 - **Android:** install the new APK over the old app. This works because the package name never changes (`com.paradise.paradise`), every APK is signed with the same release key, and `versionCode` goes up by 1 on every release. If any of the three changes, Android refuses the update.
 - **Windows Portable:** unpack the new zip over the previous folder. User data is NOT inside that folder: it lives in the platform app-data directory (on Windows, under `%APPDATA%`, for example `%APPDATA%\Paradise` — see `lib/storage/paradise_paths.dart`). Replacing the portable folder never deletes it.
 - **Local data:** stored local data carries a schema version (`lib/storage/local_schema.dart`). A newer app migrates it forward step by step and never drops tables or deletes stored rows. Data written by a newer app version than the one being installed is refused rather than opened, so it cannot be corrupted.
-- **Database (Supabase):** schema changes ship only as numbered migrations under `supabase/migrations/`. Migrations only add things; they never drop a table or a column.
+- **Database (Supabase):** schema changes ship only as numbered migrations under `supabase/migrations/`. Migrations only add things; they never drop a table or a column — with one owner-approved exception: `20261211000001_drop_people.sql` dropped the `people` table (R-265 cleanup), which was empty, referenced by nothing, and backed up first. That exception does not change the rule for future migrations.
 
 ## Project structure
 
@@ -50,7 +50,7 @@ Paradise-flutter/
 ├── STATUS.md        Where the project is now
 ├── DECISIONS.md     Important choices and reasons
 ├── ROADMAP.md       Planned work
-├── .env.example     Fake example settings (copy to .env and fill in real values)
+├── .env.json.example Fake example settings (copy to .env.json and fill in real values)
 ├── docs/            Guides, including PERSIAN_RTL.md
 ├── lib/             Dart source code
 │   ├── sms/         SMS parsing and bank detection
