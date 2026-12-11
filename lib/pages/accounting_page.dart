@@ -18,9 +18,17 @@ import 'package:paradise/ui/paradise_ui.dart';
 import 'package:paradise/pages/phase5_helpers.dart';
 
 class AccountingPage extends StatefulWidget {
-  const AccountingPage({super.key, required this.store});
+  const AccountingPage({super.key, required this.store, this.now});
 
   final Phase5Store store;
+
+  /// Clock for the report period and the dues snapshot
+  /// (screenshot review V2, clock drift): defaults to the real
+  /// clock. Tests pass a fixed "today" so the month label never
+  /// shifts the goldens when the real month rolls over. Write
+  /// paths (new journal entries, exports) still use the real
+  /// clock.
+  final DateTime Function()? now;
 
   @override
   State<AccountingPage> createState() => _AccountingPageState();
@@ -46,10 +54,15 @@ class _AccountingPageState extends State<AccountingPage>
   DateTime? _customFrom;
   DateTime? _customTo;
 
+  /// Pinned "now" for display logic (see the widget's `now`
+  /// field): the report period, the dues snapshot and the
+  /// initial month all read this, never the real clock directly.
+  int get _nowMillis => (widget.now ?? DateTime.now)().millisecondsSinceEpoch;
+
   /// Start (inclusive) and end (exclusive) epoch millis of the
   /// selected period, plus its Persian label.
   ({int startMillis, int endMillis, String label}) get _reportRange {
-    final now = jalaliFromMillis(DateTime.now().millisecondsSinceEpoch);
+    final now = jalaliFromMillis(_nowMillis);
     switch (_periodKind) {
       case 'lastMonth':
         var jy = now.jy;
@@ -82,13 +95,12 @@ class _AccountingPageState extends State<AccountingPage>
         );
       case 'customRange':
         // Custom from-to range (old R-170): both days inclusive.
-        final today = DateTime.now();
+        final today = (widget.now ?? DateTime.now)();
         final from = _customFrom ?? today;
         final to = _customTo ?? today;
         final start =
             DateTime(from.year, from.month, from.day).millisecondsSinceEpoch;
-        final end = DateTime(to.year, to.month, to.day)
-                .millisecondsSinceEpoch +
+        final end = DateTime(to.year, to.month, to.day).millisecondsSinceEpoch +
             24 * 60 * 60 * 1000;
         return (
           startMillis: start,
@@ -169,7 +181,7 @@ class _AccountingPageState extends State<AccountingPage>
   void initState() {
     super.initState();
     _tabs = TabController(length: 2, vsync: this);
-    final now = jalaliFromMillis(DateTime.now().millisecondsSinceEpoch);
+    final now = jalaliFromMillis(_nowMillis);
     _reportJy = now.jy;
     _reportJm = now.jm;
     _load();
@@ -267,7 +279,8 @@ class _AccountingPageState extends State<AccountingPage>
                 ] else
                   ParadiseTextField(
                     label: 'حساب',
-                    controller: kind == 'income' ? toController : fromController,
+                    controller:
+                        kind == 'income' ? toController : fromController,
                   ),
                 if (kind == 'transfer') ...[
                   const SizedBox(height: ParadiseSpacing.sm),
@@ -503,7 +516,7 @@ class _AccountingPageState extends State<AccountingPage>
       range.endMillis,
     );
     final commission = commissionReport(_deals);
-    final now = DateTime.now().millisecondsSinceEpoch;
+    final now = _nowMillis;
     final dues = upcomingDues(_obligations, now);
     return ListView(
       padding: const EdgeInsets.all(ParadiseSpacing.pagePadding),
@@ -682,24 +695,38 @@ class _AccountingPageState extends State<AccountingPage>
                       // 110 px file label on a narrow phone — the
                       // second figure drops to its own line instead
                       // of overflowing (see docs/SCREENSHOT_REVIEW.md).
+                      // P-6: each figure is glued to its word
+                      // ("دریافتی X" / "از Y") inside one Row, so a
+                      // wrap breaks between two complete phrases,
+                      // never mid-phrase.
                       Expanded(
                         child: Wrap(
                           children: [
-                            Text(
-                              'دریافتی ',
-                              style: ParadiseTypography.body(palette),
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  'دریافتی ',
+                                  style: ParadiseTypography.body(palette),
+                                ),
+                                ParadiseBalanceText(
+                                  amountRial: deal.receivedCommissionRial,
+                                  style: ParadiseTypography.body(palette),
+                                ),
+                              ],
                             ),
-                            ParadiseBalanceText(
-                              amountRial: deal.receivedCommissionRial,
-                              style: ParadiseTypography.body(palette),
-                            ),
-                            Text(
-                              ' از ',
-                              style: ParadiseTypography.body(palette),
-                            ),
-                            ParadiseBalanceText(
-                              amountRial: deal.totalCommissionRial,
-                              style: ParadiseTypography.body(palette),
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  ' از ',
+                                  style: ParadiseTypography.body(palette),
+                                ),
+                                ParadiseBalanceText(
+                                  amountRial: deal.totalCommissionRial,
+                                  style: ParadiseTypography.body(palette),
+                                ),
+                              ],
                             ),
                           ],
                         ),
@@ -761,8 +788,9 @@ class _AccountingPageState extends State<AccountingPage>
                   style: ParadiseTypography.label(palette),
                 ),
                 const SizedBox(height: ParadiseSpacing.xs),
-                for (final account in flowByAccount.entries.toList()
-                  ..sort((a, b) => a.key.compareTo(b.key)))
+                for (final account
+                    in flowByAccount.entries.toList()
+                      ..sort((a, b) => a.key.compareTo(b.key)))
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 2),
                     child: Row(
@@ -854,8 +882,7 @@ class _AccountingPageState extends State<AccountingPage>
                               ),
                               Text(
                                 phase5Date(due.dueDateMillis),
-                                style:
-                                    ParadiseTypography.caption(palette),
+                                style: ParadiseTypography.caption(palette),
                               ),
                             ],
                           ),
