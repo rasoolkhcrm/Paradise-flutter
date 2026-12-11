@@ -16,6 +16,8 @@ import 'package:paradise/sms/sms_models.dart';
 import 'package:paradise/sms/sms_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'memory_secure_store.dart';
+
 /// An SMS service that records whether the inbox was ever read.
 /// Any call is proof background processing started.
 class _RecordingSmsService extends SmsService {
@@ -53,15 +55,21 @@ class _ThrowingSmsService extends SmsService {
 void main() {
   late SharedPreferences prefs;
 
+  /// The fake secure storage the PIN record lives in (R-313).
+  /// Shared by the helper and the tests below, so a record
+  /// written through one store is visible to the other.
+  late MemorySecureKeyStore secure;
+
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
     prefs = await SharedPreferences.getInstance();
+    secure = MemorySecureKeyStore();
   });
 
   /// A PIN record in the same store the gate reads.
   Future<PinAuth> setPin() async {
     final pin = PinAuth(
-      store: SharedPreferencesPinStore(prefs: prefs),
+      store: SecurePinStore(secure: secure, prefs: prefs),
       iterations: 100,
     );
     await pin.setPin('1234', '1234');
@@ -101,7 +109,9 @@ void main() {
         isTrue,
       );
       // The record is damaged after the fact: the gate closes.
-      await prefs.setString('pin_auth_v1', 'not json at all');
+      // (The record lives in secure storage since R-313, so the
+      // damage is done there, not in SharedPreferences.)
+      secure.values['pin_auth_v1'] = 'not json at all';
       expect(await pin.status, PinStatus.corrupt);
       expect(
         await BackgroundProcessingGate.isEnabled(
@@ -164,10 +174,14 @@ void main() {
     });
 
     test('proceeds to the inbox once the gate is on', () async {
-      await setPin();
+      final pin = await setPin();
       await BackgroundProcessingGate.enable(prefs: prefs);
       final sms = _RecordingSmsService();
-      final changed = await backgroundSmsMain(smsService: sms);
+      final changed = await backgroundSmsMain(
+        smsService: sms,
+        prefs: prefs,
+        auth: pin,
+      );
       expect(changed, 0);
       // The inbox was actually read: processing proceeded.
       expect(sms.readInboxCalls, 1);
