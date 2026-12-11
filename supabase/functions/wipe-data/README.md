@@ -1,96 +1,87 @@
 # wipe-data Edge Function
 
-The owner's "wipe all data" feature: deletes **all** user data from
-the Paradise-Flutter Supabase project. This is **irreversible**.
-There is no undo, no trash and no recovery. After a successful call
-the server holds no user data at all, and the owner's device must be
-re-registered before the app can sync again (the `device_auth` row
-is deleted too).
+The owner's "wipe all data" feature: deletes **all** user data from the
+Paradise-Flutter Supabase project. This is **irreversible**. There is no undo,
+no trash and no recovery. After a successful call the server holds no user data
+at all, and the owner's device must be re-registered before the app can sync
+again (the `device_auth` row is deleted too).
 
 ## What it does
 
 - Accepts `POST {}` (an empty JSON object) with an
   `Authorization: Bearer <anon key>` header.
-- Deletes **every row** from every user-data table in the public
-  schema, children first so no foreign key can block a delete:
-  `transactions`, `sync_outbox`, `journal_entries`, `obligations`,
-  `deals`, `share_links`, `properties`,
-  `personal_assets`, `phase5_trash`, `bank_accounts`, and
-  `device_auth` **last** (the device proof is verified against that
-  row before anything is deleted).
-- Removes **every object** in the private Storage bucket
-  `property-photos` (listed recursively, removed in batches of
-  100). An empty table or an empty bucket counts as 0 deleted:
-  that is success, not an error.
-- Returns `200 { deleted: { bank_accounts, transactions,
+- Deletes **every row** from every user-data table in the public schema,
+  children first so no foreign key can block a delete: `transactions`,
+  `sync_outbox`, `journal_entries`, `obligations`, `deals`, `share_links`,
+  `properties`, `personal_assets`, `phase5_trash`, `bank_accounts`, and
+  `device_auth` **last** (the device proof is verified against that row before
+  anything is deleted).
+- Removes **every object** in the private Storage bucket `property-photos`
+  (listed recursively, removed in batches of 100). An empty table or an empty
+  bucket counts as 0 deleted: that is success, not an error.
+- Returns
+  `200 { deleted: { bank_accounts, transactions,
   sync_outbox, properties, deals, obligations,
   personal_assets, journal_entries, phase5_trash, share_links,
-  device_auth, property_photos } }` with the counts of rows and
-  objects actually deleted.
+  device_auth, property_photos } }`
+  with the counts of rows and objects actually deleted.
 - If any delete fails, the function aborts with `500 { deleted,
-  errors }`, naming the table or step that failed and reporting
-  how much was already deleted, so a partial wipe is never
-  reported as success.
+  errors }`,
+  naming the table or step that failed and reporting how much was already
+  deleted, so a partial wipe is never reported as success.
 
 ## Authentication
 
-Two gates, both required (same pattern as sync-ingest, D-012 /
-D-033):
+Two gates, both required (same pattern as sync-ingest, D-012 / D-033):
 
-1. **JWT** (`verify_jwt: true`): the Supabase gateway verifies the
-   anon-key JWT before the function runs. A call without a valid
-   `Authorization: Bearer` header is rejected with 401 by the
-   gateway and never reaches the function.
-2. **Device proof (D-033)**: the caller must also prove it knows
-   the device sync key (derived from the owner's PIN) with the
-   `X-Sync-Timestamp` / `X-Sync-Proof` headers, computed over the
-   exact raw request body. A missing, invalid, expired or locked
-   proof returns `401 { errors: [...] }` and deletes nothing.
-   The proof is verified **before** the body is parsed and before
+1. **JWT** (`verify_jwt: true`): the Supabase gateway verifies the anon-key JWT
+   before the function runs. A call without a valid `Authorization: Bearer`
+   header is rejected with 401 by the gateway and never reaches the function.
+2. **Device proof (D-033)**: the caller must also prove it knows the device sync
+   key (derived from the owner's PIN) with the `X-Sync-Timestamp` /
+   `X-Sync-Proof` headers, computed over the exact raw request body. A missing,
+   invalid, expired or locked proof returns `401 { errors: [...] }` and deletes
+   nothing. The proof is verified **before** the body is parsed and before
    anything is deleted.
 
-A malformed body (invalid JSON, or not a JSON object) returns
-`400`. A `500` is returned only on a real server failure.
+A malformed body (invalid JSON, or not a JSON object) returns `400`. A `500` is
+returned only on a real server failure.
 
-Only the owner's registered device can call this function
-successfully. The device must be registered first (through the
-`pin-register` function): with no `device_auth` row the proof
-check answers 401 "device is not registered".
+Only the owner's registered device can call this function successfully. The
+device must be registered first (through the `pin-register` function): with no
+`device_auth` row the proof check answers 401 "device is not registered".
 
 ## Required secret
 
-None to set. The function reads the service_role key **only** from
-the environment variable `SUPABASE_SERVICE_ROLE_KEY`, which
-Supabase injects into Edge Functions automatically — together with
-`SUPABASE_URL`. Do **not** try to set it as a custom project
-secret: the `SUPABASE_` prefix is reserved, and the Management API
-rejects it. The key is never hard-coded, never committed, and never
-logged.
+None to set. The function reads the service_role key **only** from the
+environment variable `SUPABASE_SERVICE_ROLE_KEY`, which Supabase injects into
+Edge Functions automatically — together with `SUPABASE_URL`. Do **not** try to
+set it as a custom project secret: the `SUPABASE_` prefix is reserved, and the
+Management API rejects it. The key is never hard-coded, never committed, and
+never logged.
 
 ## Deploy
 
-Deployed 2026-12-10 via the Supabase Management API deploy
-endpoint (`POST /v1/projects/{ref}/functions/deploy?slug=wipe-data`,
-multipart/form-data with the source file and a metadata part
-`{entrypoint_path: "index.ts", name: "wipe-data", verify_jwt: true}`),
-verified ACTIVE version 1, `verify_jwt: true`. The file part in the
-multipart body is named `file` and its filename is the entrypoint
-path — the server stores files by filename, so a part named
-`index.ts` with filename `file` fails with "Entrypoint path does
-not exist".
+Deployed 2026-12-10 via the Supabase Management API deploy endpoint
+(`POST /v1/projects/{ref}/functions/deploy?slug=wipe-data`, multipart/form-data
+with the source file and a metadata part
+`{entrypoint_path: "index.ts", name: "wipe-data", verify_jwt: true}`), verified
+ACTIVE version 1, `verify_jwt: true`. The file part in the multipart body is
+named `file` and its filename is the entrypoint path — the server stores files
+by filename, so a part named `index.ts` with filename `file` fails with
+"Entrypoint path does not exist".
 
-Deploy note: the device-auth code is **inlined** in `index.ts`
-instead of imported from `../_shared/device_auth.ts`. The
-multipart deploy endpoint stores the uploaded files in one flat
-source directory (entrypoint `index.ts`), so the relative
-`../_shared` import cannot resolve there — the first deploy
-attempt failed to bundle with `Module not found
-".../_shared/device_auth.ts"`. The inlined code is a verbatim copy
-of the shared module's proof verification (constants, HMAC check,
-lockout) and must be kept in sync with it if D-033 ever changes.
-Redeploy after every change to `index.ts` — the live function does
-not follow the repo automatically. The Supabase CLI is not needed;
-the same deploy can also be done from a machine with the CLI:
+Deploy note: the device-auth code is **inlined** in `index.ts` instead of
+imported from `../_shared/device_auth.ts`. The multipart deploy endpoint stores
+the uploaded files in one flat source directory (entrypoint `index.ts`), so the
+relative `../_shared` import cannot resolve there — the first deploy attempt
+failed to bundle with `Module not found
+".../_shared/device_auth.ts"`. The
+inlined code is a verbatim copy of the shared module's proof verification
+(constants, HMAC check, lockout) and must be kept in sync with it if D-033 ever
+changes. Redeploy after every change to `index.ts` — the live function does not
+follow the repo automatically. The Supabase CLI is not needed; the same deploy
+can also be done from a machine with the CLI:
 
 ```sh
 supabase functions deploy wipe-data --project-ref rswkfachflzbpzzhhesg
@@ -98,36 +89,31 @@ supabase functions deploy wipe-data --project-ref rswkfachflzbpzzhhesg
 
 ## Verification (2026-12-10)
 
-- `list-functions` / `get-function` shows `wipe-data` ACTIVE,
-  version 1, `verify_jwt: true`.
-- An unsigned call (no `Authorization` header) returns 401 from
-  the gateway: `Missing authorization header`. The JWT gate works.
-- A call with a valid anon-key JWT but a deliberately wrong
-  `X-Sync-Proof` returns 401 from the function itself. The device
-  gate works, and the function boots and runs correctly (a broken
-  bundle would have answered 500 instead).
-- A call with a valid anon-key JWT but no device headers returns
-  401 `missing X-Sync-Timestamp / X-Sync-Proof`.
-- A live successful wipe was **not** tested: there is no
-  registered owner device key in this environment (the
-  `device_auth` table is empty, so the function currently answers
-  "device is not registered"), and a real wipe would delete the
-  owner's server data. The owner confirms it on his phone after
-  the next release he approves. All tables were verified empty
-  (0 rows) after the 401 tests, so the tests deleted nothing.
+- `list-functions` / `get-function` shows `wipe-data` ACTIVE, version 1,
+  `verify_jwt: true`.
+- An unsigned call (no `Authorization` header) returns 401 from the gateway:
+  `Missing authorization header`. The JWT gate works.
+- A call with a valid anon-key JWT but a deliberately wrong `X-Sync-Proof`
+  returns 401 from the function itself. The device gate works, and the function
+  boots and runs correctly (a broken bundle would have answered 500 instead).
+- A call with a valid anon-key JWT but no device headers returns 401
+  `missing X-Sync-Timestamp / X-Sync-Proof`.
+- A live successful wipe was **not** tested: there is no registered owner device
+  key in this environment (the `device_auth` table is empty, so the function
+  currently answers "device is not registered"), and a real wipe would delete
+  the owner's server data. The owner confirms it on his phone after the next
+  release he approves. All tables were verified empty (0 rows) after the 401
+  tests, so the tests deleted nothing.
 
 ## Security notes
 
-- RLS is enabled on every table with deliberately NO permissive
-  policies, so the anon key cannot read or write any of these
-  tables directly. The service_role key bypasses RLS. It is
-  injected by Supabase into the Edge Function runtime only
-  (`SUPABASE_SERVICE_ROLE_KEY`) and must never appear in the repo,
-  in logs, in a client, or as a custom project secret (the
-  `SUPABASE_` prefix is reserved).
-- No RLS policy was added and no migration was needed: this
-  function changes no schema, it only deletes rows and Storage
-  objects.
-- The old Paradise project (`kzdiaytylivfpuhdmueh`) is untouched.
-  This function is deployed only to the new Paradise-Flutter
-  project (`rswkfachflzbpzzhhesg`).
+- RLS is enabled on every table with deliberately NO permissive policies, so the
+  anon key cannot read or write any of these tables directly. The service_role
+  key bypasses RLS. It is injected by Supabase into the Edge Function runtime
+  only (`SUPABASE_SERVICE_ROLE_KEY`) and must never appear in the repo, in logs,
+  in a client, or as a custom project secret (the `SUPABASE_` prefix is
+  reserved).
+- No RLS policy was added and no migration was needed: this function changes no
+  schema, it only deletes rows and Storage objects.
+- The old Paradise project (`kzdiaytylivfpuhdmueh`) is untouched. This function
+  is deployed only to the new Paradise-Flutter project (`rswkfachflzbpzzhhesg`).
