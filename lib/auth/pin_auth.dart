@@ -1,8 +1,8 @@
-// PIN authentication — pure Dart logic (R-014, D-022).
+// PIN authentication — pure Dart logic (R-014, D-022, R-313, R-314).
 //
 // The app opens only with the owner's PIN. The PIN itself is never
-// stored: only a salted PBKDF2-SHA256 hash is kept, in
-// SharedPreferences (see pin_store.dart), never in a committed file.
+// stored: only a salted PBKDF2-SHA256 hash is kept, in secure
+// storage (see pin_store.dart), never in a committed file.
 // This file has no Flutter imports, so the logic is testable with
 // the Dart SDK alone (`dart test test/pin_auth_test.dart`).
 //
@@ -11,13 +11,23 @@
 //   - PIN is 4-8 digits. Persian and Arabic-Indic digits are
 //     normalized to Latin digits before anything else, so a PIN
 //     typed with a Persian keyboard still matches.
-//   - Hash: PBKDF2-HMAC-SHA256, 100,000 iterations, 16-byte random
-//     salt, 32-byte key. The salt is fresh on every set/change.
+//   - Hash: PBKDF2-HMAC-SHA256, 600,000 iterations (OWASP target,
+//     R-314), 16-byte random salt, 32-byte key. The salt is fresh
+//     on every set/change. Records written before R-314 carry
+//     100,000 iterations (or no iterations field, which means
+//     100,000); a successful verify re-hashes them to the current
+//     target, so old records upgrade without asking the owner.
+//   - The hash runs on a worker isolate ([pbkdf2Sha256Async]),
+//     never on the UI isolate (P-09): 600,000 iterations of
+//     pure-Dart HMAC would visibly freeze the lock screen.
 //   - Lockout: 5 wrong attempts in a row lock the PIN screen for
 //     30 seconds. A lockout that expires and is followed by 5 more
 //     wrong attempts locks again for twice as long (60s, 120s,
 //     240s, 480s), capped at 10 minutes. A correct PIN clears the
-//     failure count and the lockout growth.
+//     failure count and the lockout growth. The lockout clock is
+//     monotonic (R-314): the record keeps the latest time ever
+//     seen, so turning the phone clock back cannot shorten a
+//     lockout that is already running.
 //   - PIN change requires the old PIN, and a wrong old PIN counts
 //     toward the same lockout as a wrong unlock attempt.
 //   - Corrupt record (F-02): the PIN status is three-state
@@ -34,14 +44,21 @@
 // later step; the PIN hash never leaves the device.
 
 import 'dart:convert';
+import 'dart:isolate';
 import 'dart:math';
 
 import 'package:crypto/crypto.dart';
 
-/// PBKDF2 iterations for the PIN hash. The old app's pin-auth
-/// function uses 100,000; tests pass a much smaller number so the
-/// suite stays fast.
-const int defaultPbkdf2Iterations = 100000;
+/// PBKDF2 iterations for a newly written PIN hash (R-314): the
+/// current OWASP recommendation for PBKDF2-HMAC-SHA256 is
+/// ~600,000. Tests pass a much smaller number so the suite stays
+/// fast.
+const int defaultPbkdf2Iterations = 600000;
+
+/// PBKDF2 iterations every record written before R-314 used (and
+/// the value assumed for a record with no `iterations` field):
+/// the old app's pin-auth function and the old default.
+const int legacyPbkdf2Iterations = 100000;
 
 /// The record format version written by [PinRecord.toJson].
 /// A stored record with any other version is unreadable (F-02):
@@ -93,7 +110,7 @@ const int pinSaltBytes = 16;
 const int pinKeyBytes = 32;
 
 /// Storage for the PIN record. Implemented by
-/// [SharedPreferencesPinStore] in pin_store.dart; tests use an
+/// [SecurePinStore] in pin_store.dart; tests use an
 /// in-memory fake. One JSON string holds the whole record.
 abstract class PinStore {
   /// Reads the stored record JSON, or null when no PIN is set.
@@ -196,10 +213,12 @@ class PinRecord {
   const PinRecord({
     required this.saltHex,
     required this.hashHex,
+    this.iterations = legacyPbkdf2Iterations,
     this.failedAttempts = 0,
     this.lockedUntilMillis,
     this.lockoutCount = 0,
     this.pinLength,
+    this.lastSeenMillis,
   });
 
   factory PinRecord.fromJson(Map<String, dynamic> json) {
@@ -216,17 +235,23 @@ class PinRecord {
     if (salt is! String || hash is! String) {
       throw const FormatException('bad PIN record');
     }
+    final iters = json['iterations'];
     final failed = json['failedAttempts'];
     final lockedUntil = json['lockedUntilMillis'];
     final lockouts = json['lockoutCount'];
     final length = json['pinLength'];
+    final lastSeen = json['lastSeenMillis'];
     return PinRecord(
       saltHex: salt,
       hashHex: hash,
+      // A record with no iterations field was written before
+      // R-314, always with 100,000 iterations.
+      iterations: iters is int ? iters : legacyPbkdf2Iterations,
       failedAttempts: failed is int ? failed : 0,
       lockedUntilMillis: lockedUntil is int ? lockedUntil : null,
       lockoutCount: lockouts is int ? lockouts : 0,
       pinLength: length is int ? length : null,
+      lastSeenMillis: lastSeen is int ? lastSeen : null,
     );
   }
 
@@ -235,6 +260,12 @@ class PinRecord {
 
   /// PBKDF2-SHA256 of the PIN with [saltHex], hex-encoded.
   final String hashHex;
+
+  /// PBKDF2 iterations [hashHex] was computed with. Records
+  /// written before R-314 read as [legacyPbkdf2Iterations].
+  /// A successful verify re-hashes the record up to the current
+  /// target when this is lower (see [PinAuth.verify]).
+  final int iterations;
 
   /// Consecutive wrong attempts since the last correct PIN or
   /// expired lockout.
@@ -256,33 +287,47 @@ class PinRecord {
   /// next successful verify (see [PinAuth.verify]).
   final int? pinLength;
 
+  /// The latest wall-clock time (epoch millis) ever seen while
+  /// this record was written (R-314, monotonic lockout guard).
+  /// The effective "now" is never earlier than this: turning the
+  /// phone clock back cannot move a running lockout's end
+  /// earlier. Null for records written before this field existed;
+  /// those gain one on the next write.
+  final int? lastSeenMillis;
+
   Map<String, dynamic> toJson() => {
         'version': pinRecordVersion,
         'saltHex': saltHex,
         'hashHex': hashHex,
+        'iterations': iterations,
         'failedAttempts': failedAttempts,
         'lockedUntilMillis': lockedUntilMillis,
         'lockoutCount': lockoutCount,
         if (pinLength != null) 'pinLength': pinLength,
+        if (lastSeenMillis != null) 'lastSeenMillis': lastSeenMillis,
       };
 
   PinRecord copyWith({
     String? saltHex,
     String? hashHex,
+    int? iterations,
     int? failedAttempts,
     int? lockedUntilMillis,
     int? lockoutCount,
     int? pinLength,
+    int? lastSeenMillis,
     bool clearLock = false,
   }) {
     return PinRecord(
       saltHex: saltHex ?? this.saltHex,
       hashHex: hashHex ?? this.hashHex,
+      iterations: iterations ?? this.iterations,
       failedAttempts: failedAttempts ?? this.failedAttempts,
       lockedUntilMillis:
           clearLock ? null : lockedUntilMillis ?? this.lockedUntilMillis,
       lockoutCount: lockoutCount ?? this.lockoutCount,
       pinLength: pinLength ?? this.pinLength,
+      lastSeenMillis: lastSeenMillis ?? this.lastSeenMillis,
     );
   }
 }
@@ -346,6 +391,27 @@ List<int> pbkdf2Sha256({
   return out.sublist(0, keyLength);
 }
 
+/// The same PBKDF2-HMAC-SHA256, run on a worker isolate (P-09):
+/// 600,000 iterations of pure-Dart HMAC on the UI isolate would
+/// freeze the lock screen for seconds on a slow phone. The
+/// arguments are plain lists of ints, so they cross the isolate
+/// boundary by value; the closure captures nothing else.
+Future<List<int>> pbkdf2Sha256Async({
+  required List<int> password,
+  required List<int> salt,
+  required int iterations,
+  required int keyLength,
+}) {
+  return Isolate.run(
+    () => pbkdf2Sha256(
+      password: password,
+      salt: salt,
+      iterations: iterations,
+      keyLength: keyLength,
+    ),
+  );
+}
+
 /// Constant-time hex comparison, so a wrong PIN takes the same
 /// time no matter how many leading characters match.
 bool constantTimeEqualHex(String a, String b) {
@@ -378,6 +444,9 @@ List<int> _hexToBytes(String hex) {
 /// PIN authentication: setup, verify and change, with the
 /// 5-failure lockout. All state lives in the injected [PinStore];
 /// the clock is injectable so tests can fast-forward a lockout.
+/// [iterations] is the target for newly written hashes and for
+/// rehash-on-login: a record stored with fewer iterations is
+/// re-hashed at this target on the next successful verify.
 class PinAuth {
   PinAuth({
     required PinStore store,
@@ -389,6 +458,19 @@ class PinAuth {
   final PinStore _store;
   final int iterations;
   final DateTime Function() _now;
+
+  /// The effective "now" for a lockout decision (R-314): the
+  /// wall clock, but never earlier than the latest time ever
+  /// seen in the record. Turning the phone clock back cannot
+  /// shorten a running lockout or revive an expired one early.
+  int _effectiveNowMillis(PinRecord? record) {
+    final now = _now().millisecondsSinceEpoch;
+    final lastSeen = record?.lastSeenMillis;
+    if (lastSeen != null && lastSeen > now) {
+      return lastSeen;
+    }
+    return now;
+  }
 
   /// True when a PIN is already set.
   Future<bool> get isSet async {
@@ -438,13 +520,16 @@ class PinAuth {
   }
 
   /// Seconds until the lockout ends, or 0 when not locked.
+  /// Measured against the monotonic "now" (see
+  /// [_effectiveNowMillis]), so a clock turned back still shows
+  /// the full remaining lockout.
   Future<int> remainingLockoutSeconds() async {
     final record = await _load();
     final lockedUntil = record?.lockedUntilMillis;
     if (lockedUntil == null) {
       return 0;
     }
-    final remaining = lockedUntil - _now().millisecondsSinceEpoch;
+    final remaining = lockedUntil - _effectiveNowMillis(record);
     return remaining > 0 ? (remaining / 1000).ceil() : 0;
   }
 
@@ -468,7 +553,7 @@ class PinAuth {
     if (normalizePinDigits(pin) != normalizePinDigits(confirm)) {
       return PinSetupResult.mismatch;
     }
-    final record = _newRecord(normalizePinDigits(pin));
+    final record = await _newRecord(normalizePinDigits(pin));
     final ok = await _store.writeRecord(jsonEncode(record.toJson()));
     return ok ? PinSetupResult.ok : PinSetupResult.storageFailed;
   }
@@ -484,7 +569,10 @@ class PinAuth {
     if (!isValidPinFormat(pin)) {
       return const PinCheck(result: PinVerifyResult.invalidFormat);
     }
-    final nowMillis = _now().millisecondsSinceEpoch;
+    // Monotonic "now" (R-314): the clock, floored at the latest
+    // time ever seen in the record, so turning the clock back
+    // cannot shorten a running lockout.
+    final nowMillis = _effectiveNowMillis(record);
     final lockedUntil = record.lockedUntilMillis;
     if (lockedUntil != null && lockedUntil > nowMillis) {
       return PinCheck(
@@ -496,33 +584,49 @@ class PinAuth {
     // round of 5 starts fresh, but the lockout growth stays.
     var current = record;
     if (lockedUntil != null && lockedUntil <= nowMillis) {
-      current = record.copyWith(failedAttempts: 0, clearLock: true);
+      current = record.copyWith(
+        failedAttempts: 0,
+        clearLock: true,
+        lastSeenMillis: nowMillis,
+      );
     }
     final normalized = normalizePinDigits(pin);
+    // The stored record's own iteration count decides the check:
+    // a legacy record was hashed with 100,000, a current one
+    // with 600,000. The hash runs on a worker isolate (P-09).
     final derived = _bytesToHex(
-      pbkdf2Sha256(
+      await pbkdf2Sha256Async(
         password: utf8.encode(normalized),
         salt: _hexToBytes(current.saltHex),
-        iterations: iterations,
+        iterations: current.iterations,
         keyLength: pinKeyBytes,
       ),
     );
     if (constantTimeEqualHex(derived, current.hashHex)) {
       // A correct PIN also migrates the record: a legacy record
       // without a length gains one, so the next unlock can
-      // auto-submit on the last digit.
-      final migrated = current.pinLength == null
-          ? current.copyWith(
-              failedAttempts: 0,
-              lockoutCount: 0,
-              pinLength: normalized.length,
-              clearLock: true,
-            )
-          : current.copyWith(
-              failedAttempts: 0,
-              lockoutCount: 0,
-              clearLock: true,
-            );
+      // auto-submit on the last digit — and a record stored with
+      // fewer iterations than the current target is re-hashed
+      // (fresh salt, target iterations), so old records upgrade
+      // to the OWASP target without asking the owner (R-314).
+      PinRecord migrated;
+      if (current.iterations < iterations) {
+        migrated = await _newRecord(normalized);
+        migrated = migrated.copyWith(
+          failedAttempts: 0,
+          lockoutCount: 0,
+          clearLock: true,
+          lastSeenMillis: nowMillis,
+        );
+      } else {
+        migrated = current.copyWith(
+          failedAttempts: 0,
+          lockoutCount: 0,
+          pinLength: normalized.length,
+          clearLock: true,
+          lastSeenMillis: nowMillis,
+        );
+      }
       await _store.writeRecord(jsonEncode(migrated.toJson()));
       return const PinCheck(result: PinVerifyResult.ok);
     }
@@ -541,6 +645,7 @@ class PinAuth {
         failedAttempts: 0,
         lockedUntilMillis: nowMillis + seconds * 1000,
         lockoutCount: current.lockoutCount + 1,
+        lastSeenMillis: nowMillis,
       );
       await _store.writeRecord(jsonEncode(locked.toJson()));
       return PinCheck(
@@ -549,7 +654,12 @@ class PinAuth {
       );
     }
     await _store.writeRecord(
-      jsonEncode(current.copyWith(failedAttempts: failures).toJson()),
+      jsonEncode(
+        current.copyWith(
+          failedAttempts: failures,
+          lastSeenMillis: nowMillis,
+        ).toJson(),
+      ),
     );
     return PinCheck(
       result: PinVerifyResult.wrong,
@@ -584,7 +694,7 @@ class PinAuth {
     // A fresh salt on every change: the old hash is useless even
     // if it leaked. The failure state is cleared, since the owner
     // just proved they know the PIN.
-    final fresh = _newRecord(normalizePinDigits(newPin));
+    final fresh = await _newRecord(normalizePinDigits(newPin));
     final ok = await _store.writeRecord(jsonEncode(fresh.toJson()));
     return ok ? PinChangeResult.ok : PinChangeResult.storageFailed;
   }
@@ -619,13 +729,15 @@ class PinAuth {
     }
   }
 
-  PinRecord _newRecord(String pin) {
+  Future<PinRecord> _newRecord(String pin) async {
     final salt = List<int>.generate(
       pinSaltBytes,
       (_) => Random.secure().nextInt(256),
     );
+    // The hash runs on a worker isolate (P-09), at the current
+    // target iteration count.
     final hash = _bytesToHex(
-      pbkdf2Sha256(
+      await pbkdf2Sha256Async(
         password: utf8.encode(pin),
         salt: salt,
         iterations: iterations,
@@ -635,7 +747,9 @@ class PinAuth {
     return PinRecord(
       saltHex: _bytesToHex(salt),
       hashHex: hash,
+      iterations: iterations,
       pinLength: normalizePinDigits(pin).length,
+      lastSeenMillis: _now().millisecondsSinceEpoch,
     );
   }
 }
