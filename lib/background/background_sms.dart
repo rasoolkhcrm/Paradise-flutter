@@ -161,6 +161,5 @@ Future<bool> applySmsToLedger(
     discovery: AccountDiscoveryStore(),
     message: message,
   );
-  return result.outcome == SmsApplyOutcome.applied &&
-      result.balanceChanged;
+  return result.outcome == SmsApplyOutcome.applied && result.balanceChanged;
 }
