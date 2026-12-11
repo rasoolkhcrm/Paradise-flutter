@@ -73,8 +73,10 @@ function jsonResponse(
 /// True when the bytes start with a JPEG, PNG or WebP magic header
 /// (old R-136, same rule as the app's isSupportedImageBytes).
 function isSupportedImageBytes(bytes: Uint8Array): boolean {
-  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 &&
-    bytes[2] === 0xff) {
+  if (
+    bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 &&
+    bytes[2] === 0xff
+  ) {
     return true; // JPEG
   }
   if (
@@ -117,7 +119,9 @@ Deno.serve(async (req: Request) => {
 
   const auth = req.headers.get("Authorization");
   if (auth === null || !auth.startsWith("Bearer ") || auth.length < 10) {
-    return jsonResponse(401, { errors: ["missing Authorization Bearer token"] });
+    return jsonResponse(401, {
+      errors: ["missing Authorization Bearer token"],
+    });
   }
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL");
@@ -135,7 +139,9 @@ Deno.serve(async (req: Request) => {
   const rawBody = await req.text();
   const deviceCheck = await verifyDeviceAuth(req, supabase, rawBody);
   if (!deviceCheck.ok) {
-    return jsonResponse(401, { errors: [deviceCheck.error ?? "device authentication failed"] });
+    return jsonResponse(401, {
+      errors: [deviceCheck.error ?? "device authentication failed"],
+    });
   }
 
   let body: unknown;
@@ -187,8 +193,6 @@ Deno.serve(async (req: Request) => {
       errors: ["photo must be a JPEG, PNG or WebP image"],
     });
   }
-
-  
 
   const { data: property, error: propertyError } = await supabase
     .from("properties")
