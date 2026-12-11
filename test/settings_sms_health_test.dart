@@ -22,8 +22,7 @@ const _packageInfoChannel = MethodChannel(
 );
 
 void main() {
-  testWidgets('settings shows the Bank SMS health counters',
-      (tester) async {
+  testWidgets('settings shows the Bank SMS health counters', (tester) async {
     SharedPreferences.setMockInitialValues(<String, Object>{});
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(_packageInfoChannel, (call) async {
