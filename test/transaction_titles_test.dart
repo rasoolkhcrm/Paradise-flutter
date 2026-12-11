@@ -140,8 +140,7 @@ void main() {
       }
     });
 
-    testWidgets('a long Persian title is RTL and ellipsized',
-        (tester) async {
+    testWidgets('a long Persian title is RTL and ellipsized', (tester) async {
       await _pumpRow(
         tester,
         _doc(description: 'تعدیل به موجودی اعلام‌شده از سوی بانک'),
