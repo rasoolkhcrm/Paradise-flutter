@@ -299,7 +299,7 @@ Future<SharedPreferences> _seedData() async {
 /// check; [invoke] fakes the Edge Function; [dataDir] is the fake
 /// app data directory holding the `paradise_photos` folder.
 Future<({DataWipe wipe, SharedPreferences prefs, Directory dataDir})>
-_buildWipe({
+    _buildWipe({
   required PinAuth pinAuth,
   EdgeFunctionInvoker? invoke,
   Future<bool> Function()? online,
@@ -516,8 +516,7 @@ void main() {
   });
 
   group('DataWipe.wipeAll success', () {
-    test('deletes every local key, the photos and the PIN record',
-        () async {
+    test('deletes every local key, the photos and the PIN record', () async {
       final pinStore = MemoryPinStore();
       final auth = await _setPin(pinStore);
       final built = await _buildWipe(pinAuth: auth);
@@ -548,8 +547,7 @@ void main() {
       );
     });
 
-    test('keeps theme, autostart and photo-retention preferences',
-        () async {
+    test('keeps theme, autostart and photo-retention preferences', () async {
       final pinStore = MemoryPinStore();
       final auth = await _setPin(pinStore);
       final built = await _buildWipe(pinAuth: auth);
