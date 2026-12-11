@@ -20,15 +20,19 @@
 // gone — without any other file having to remember to clear the
 // flag. A corrupt PIN record fails the gate the same way.
 //
-// The Android receivers read the same value natively (see
+// The Android receivers read the same values natively (see
 // ParadiseSmsReceiver, ParadiseBootReceiver and
 // ParadiseForegroundService): the Dart SharedPreferences plugin
 // stores key K as `flutter.K` in the `FlutterSharedPreferences`
 // file (shared_preferences_android 2.5.x, default `flutter.`
 // prefix), so the native read is
 // `getBoolean("flutter.background_processing_enabled", false)`
-// plus a structure check on `flutter.pin_auth_v1`. Keep the key
-// and the record shape in sync with lib/auth/pin_auth.dart and
+// plus `getBoolean("flutter.pin_auth_set", false)` — the
+// "a PIN is set" marker [SecurePinStore] maintains in
+// SharedPreferences. The PIN record itself lives in secure
+// storage (R-313) and the native side never sees it; the marker
+// is what lets the receivers keep gating on "a PIN is set"
+// after a wipe or PIN removal. Keep the key in sync with
 // lib/auth/pin_store.dart.
 
 import 'package:paradise/auth/pin_auth.dart';
@@ -55,8 +59,12 @@ class BackgroundProcessingGate {
       if (store.getBool(flagKey) != true) {
         return false;
       }
-      final pinAuth =
-          auth ?? PinAuth(store: SharedPreferencesPinStore(prefs: store));
+      final pinAuth = auth ??
+          PinAuth(
+            store: SecurePinStore(
+              legacy: SharedPreferencesPinStore(prefs: store),
+            ),
+          );
       return await pinAuth.status == PinStatus.valid;
     } catch (_) {
       return false;
