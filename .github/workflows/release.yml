@@ -104,7 +104,7 @@ jobs:
           "ZIP_NAME=$zip" | Out-File -FilePath $env:GITHUB_ENV -Append
 
       - name: Upload portable zip
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: paradise-windows-portable-x64
           path: ${{ env.ZIP_NAME }}
@@ -175,7 +175,7 @@ jobs:
           echo "APK_NAME=$apk" >> "$GITHUB_ENV"
 
       - name: Upload APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: paradise-android-armv8
           path: ${{ env.APK_NAME }}
