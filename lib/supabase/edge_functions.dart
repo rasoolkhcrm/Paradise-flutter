@@ -20,11 +20,10 @@ import 'package:paradise/supabase/supabase_service.dart';
 
 /// Calls an Edge Function with a JSON body and returns its JSON
 /// object response. Injectable so tests can fake the server.
-typedef EdgeFunctionInvoker =
-    Future<Map<String, dynamic>> Function(
-      String name,
-      Map<String, dynamic> body,
-    );
+typedef EdgeFunctionInvoker = Future<Map<String, dynamic>> Function(
+  String name,
+  Map<String, dynamic> body,
+);
 
 /// Thrown by [invokeEdgeFunction] when the call fails. The HTTP
 /// [status] is kept (unlike a plain [Exception]) so callers can
@@ -44,8 +43,7 @@ class EdgeFunctionException implements Exception {
   final Map<String, dynamic>? body;
 
   @override
-  String toString() =>
-      'Edge Function returned status $status: $message';
+  String toString() => 'Edge Function returned status $status: $message';
 }
 
 /// The real invoker: calls the function through the Supabase client
