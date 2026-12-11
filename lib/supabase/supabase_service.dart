@@ -1,8 +1,12 @@
 // Supabase wiring for Paradise-Flutter (R-006, R-008, R-019, D-009, D-012).
 //
 // Minimal working wiring, not a full app:
-// - Loads the project URL and anon key from the local `.env` file
-//   (never committed) or from `--dart-define` values (used by CI).
+// - Loads the project URL and anon key from `--dart-define`
+//   values: `--dart-define-from-file=.env.json` for local dev,
+//   `--dart-define` from GitHub Actions secrets in CI/release
+//   (R-315). There is no `.env` file loading anymore: the old
+//   flutter_dotenv load silently failed (the file was never a
+//   bundled asset) and left the app offline in dev.
 // - Initializes the Supabase client AFTER the permission gate passes
 //   (see lib/supabase/supabase_bootstrap.dart). No sync starts before
 //   all four permissions are granted (R-021).
@@ -28,11 +32,36 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'package:paradise/supabase/clock_skew.dart';
 import 'package:paradise/supabase/device_auth.dart';
 import 'package:paradise/sync/sync_outbox.dart';
+
+/// Entries per sync-ingest request (R-316): sync-ingest accepts
+/// an array, so the queue uploads in batches instead of one
+/// request per entry. 25 keeps the signed body small on a slow
+/// network while cutting the request count (and the per-request
+/// proof/device/nonce round-trips on the server) by an order of
+/// magnitude for a long queue.
+const int syncIngestBatchSize = 25;
+
+/// Thrown by [SupabaseService] batch uploads when sync-ingest
+/// rejects a batch. The HTTP [status] is kept (unlike a plain
+/// [Exception]) so the uploader can tell a 400 validation
+/// rejection — one bad entry, isolated by re-sending one by
+/// one — apart from a 401/500, where re-sending would fail the
+/// same way. Null when the call failed before any HTTP response
+/// arrived.
+class SyncIngestException implements Exception {
+  const SyncIngestException(this.message, {this.status});
+
+  final String message;
+  final int? status;
+
+  @override
+  String toString() => 'sync-ingest failed (status $status): $message';
+}
 
 /// The new Paradise-Flutter project. The URL is public; the anon key is
 /// a publishable key that must still never be committed (see .env).
@@ -71,9 +100,11 @@ class SupabaseService {
   /// [lastErrorKind] is one of 'timeout' (the server did not
   /// answer in time), 'unreachable' (the lightweight probe got no
   /// answer at all — the network path to supabase.co is down or
-  /// blocked), 'no_key' (no anon key configured) or 'failed'
-  /// (any other error); null means the last attempt succeeded
-  /// (or no attempt has run yet).
+  /// blocked), 'no_key' (no anon key configured), 'clock_skew'
+  /// (the phone clock is so far from the server clock that the
+  /// proof falls outside its 300-second window — see
+  /// [ClockSkew]) or 'failed' (any other error); null means the
+  /// last attempt succeeded (or no attempt has run yet).
   static DateTime? lastAttemptAt;
   static DateTime? lastSuccessfulConnectAt;
   static String? lastErrorKind;
@@ -119,8 +150,18 @@ class SupabaseService {
   /// reported as a generic 'unreachable' again — the fix for it
   /// is in the manifest, not in the network. 'dns' is a failed
   /// host lookup (the name never resolved): DNS or the VPN's
-  /// routing, not the server.
-  static String errorKindFor(Object error, {bool timedOut = false}) {
+  /// routing, not the server. 'clock_skew' (P-11) is a 401
+  /// rejection while the measured server/local clock skew is
+  /// beyond the proof window: the phone clock is wrong, not the
+  /// key — without the skew condition a 401 stays 'failed', so a
+  /// bad key is never misreported as a clock problem. Pass
+  /// [clockSkewBeyondWindow] from [ClockSkew.isBeyondProofWindow]
+  /// at the call site; tests pass it directly.
+  static String errorKindFor(
+    Object error, {
+    bool timedOut = false,
+    bool clockSkewBeyondWindow = false,
+  }) {
     if (timedOut) {
       return 'timeout';
     }
@@ -133,6 +174,10 @@ class SupabaseService {
     }
     if (text.contains('failed host lookup') || text.contains('dns')) {
       return 'dns';
+    }
+    if ((text.contains('401') || text.contains('unauthorized')) &&
+        clockSkewBeyondWindow) {
+      return 'clock_skew';
     }
     if (text.contains('socket') ||
         text.contains('network') ||
@@ -186,31 +231,19 @@ class SupabaseService {
   /// The Supabase client. Only valid after [initialize] succeeds.
   SupabaseClient get client => Supabase.instance.client;
 
-  /// Reads a setting from `--dart-define` first, then from `.env`.
-  /// Dart-define values come from GitHub Actions secrets in CI.
-  /// Reading `dotenv.env` throws when no `.env` was ever loaded
-  /// (release builds carry no .env file), so that read is guarded:
-  /// a missing file must mean "no key", never a throw out of
-  /// [initialize] (R-268: the throw used to escape instead of
-  /// recording a 'no_key' diagnostic).
+  /// Reads a setting from `--dart-define` only (R-315): local
+  /// dev passes `--dart-define-from-file=.env.json`, CI/release
+  /// pass `--dart-define` from GitHub Actions secrets. There is
+  /// no `.env` fallback anymore — flutter_dotenv is gone.
   String? _setting(String key) {
     final fromDefine = String.fromEnvironment(key);
     if (fromDefine.isNotEmpty) {
       return fromDefine;
     }
-    try {
-      final fromEnv = dotenv.env[key];
-      if (fromEnv != null && fromEnv.isNotEmpty) {
-        return fromEnv;
-      }
-    } catch (_) {
-      // No .env was loaded: fall through to "no key".
-    }
     return null;
   }
 
-  /// Loads `.env` if it exists (it does not exist on CI) and
-  /// initializes Supabase. Returns false instead of throwing when
+  /// Initializes Supabase. Returns false instead of throwing when
   /// there is no internet or no key, so the app keeps working
   /// offline (R-019). The caller must check the return value.
   ///
@@ -254,13 +287,6 @@ class SupabaseService {
       _noteDiagnostics();
       return false;
     }
-    try {
-      await dotenv.load(fileName: '.env').timeout(const Duration(seconds: 8));
-    } catch (_) {
-      // No local .env file (for example on CI), or the load timed
-      // out: fall back to --dart-define values. Missing keys are
-      // handled below.
-    }
     final url = _setting('SUPABASE_URL') ?? paradiseSupabaseUrl;
     final anonKey = _setting('SUPABASE_ANON_KEY');
     if (anonKey == null || anonKey.isEmpty) {
@@ -276,7 +302,10 @@ class SupabaseService {
       _noteDiagnostics();
       return false;
     } catch (e) {
-      lastErrorKind = errorKindFor(e);
+      lastErrorKind = errorKindFor(
+        e,
+        clockSkewBeyondWindow: ClockSkew.isBeyondProofWindow,
+      );
       _noteDiagnostics();
       return false;
     }
@@ -292,6 +321,10 @@ class SupabaseService {
   /// health endpoint. Any HTTP response (even an error status)
   /// proves the network path to supabase.co works; a throw or a
   /// timeout means the path is down or blocked. Never throws.
+  /// The response's `Date` header also measures the server/local
+  /// clock skew (P-11, see [ClockSkew]): the probe is the one
+  /// plain-HTTP call the app makes, so it is the only place a
+  /// server timestamp is visible before any signed call.
   Future<bool> _probeReachable() async {
     final client = HttpClient();
     try {
@@ -301,6 +334,15 @@ class SupabaseService {
           .timeout(const Duration(seconds: 10));
       final response =
           await request.close().timeout(const Duration(seconds: 10));
+      final dateHeader = response.headers.value(HttpHeaders.dateHeader);
+      if (dateHeader != null) {
+        try {
+          ClockSkew.recordServerDate(HttpDate.parse(dateHeader));
+        } catch (_) {
+          // An unparsable Date header leaves the previous skew
+          // in place; reachability is unaffected.
+        }
+      }
       await response.drain<void>().timeout(const Duration(seconds: 5));
       return true;
     } catch (_) {
@@ -311,45 +353,62 @@ class SupabaseService {
   }
 
   /// Uploads every queued outbox entry through the `sync-ingest`
-  /// Edge Function, oldest first. The function validates each entry
-  /// and writes it with the service_role key (D-012); the app itself
-  /// never writes to the tables directly, because RLS with no
-  /// permissive policies rejects anon-key writes by design.
-  /// An entry is removed from the local queue only after the
-  /// function confirms it (applied, or skipped because a re-sent SMS
-  /// was already stored). A failed entry stays queued with a
-  /// growing attempt count (see lib/sync/sync_outbox.dart).
+  /// Edge Function, oldest first, in batches of
+  /// [syncIngestBatchSize] (R-316). The function validates each
+  /// entry and writes it with the service_role key (D-012); the
+  /// app itself never writes to the tables directly, because RLS
+  /// with no permissive policies rejects anon-key writes by
+  /// design. An entry is removed from the local queue only after
+  /// the function confirms it (applied, or skipped because a
+  /// re-sent SMS was already stored). A failed entry stays queued
+  /// with a growing attempt count (see lib/sync/sync_outbox.dart).
   /// Exception (R-269): a legacy entry the server no longer
   /// accepts ('person', or a 'delete' for the dropped 'people'
   /// table) is DROPPED, not retried — sync-ingest v6 rejects it
   /// with a clean 400, and retrying it forever only grew its
   /// attempt count and re-fired the repeated-failure notification.
   ///
+  /// Batching (R-316): one signed request carries up to 25
+  /// entries and the response's per-batch {applied, skipped}
+  /// confirms them all at once. The server validates a batch
+  /// all-or-nothing — one bad entry rejects the whole request
+  /// with 400 and nothing is applied — so a 400 (or a response
+  /// whose applied+skipped does not cover the batch) falls back
+  /// to sending the batch one entry at a time: the valid entries
+  /// apply, the bad one stays queued, and the run stops there.
+  /// A 401, 500 or network failure does NOT fall back: singles
+  /// would fail the same way, so only the head entry takes a
+  /// failed attempt and the run stops. Re-sending is safe either
+  /// way: entries upsert by id and transactions ignore on
+  /// sms_hash conflict, so an already-applied entry comes back
+  /// as skipped, never duplicated.
+  ///
   /// Device registration FIRST (D-033, R-285): the device key is
-  /// registered before any entry is sent, and every entry is sent
-  /// SIGNED (see [_ingestEntry]) — sync-ingest verifies the device
-  /// HMAC proof and answers 401 without it, so the old unsigned
-  /// invoke could never upload anything even after registration.
-  /// When registration fails the entries stay queued untouched
-  /// (no attempt is burned on calls the server would reject);
-  /// the next attempt retries the registration. [registerDevice]
-  /// and [ingestEntry] are injectable so tests can prove the
-  /// register → upload → queue-drains order without a Supabase
-  /// connection.
+  /// registered before any entry is sent, and every batch is
+  /// sent SIGNED (see [_ingestBatch]) — sync-ingest verifies the
+  /// device HMAC proof and answers 401 without it, so the old
+  /// unsigned invoke could never upload anything even after
+  /// registration. When registration fails the entries stay
+  /// queued untouched (no attempt is burned on calls the server
+  /// would reject); the next attempt retries the registration.
+  /// [registerDevice] and [ingestEntries] are injectable so
+  /// tests can prove the register → upload → queue-drains order
+  /// without a Supabase connection.
   ///
   /// Repeated failure (R-020): when an entry reaches exactly 3
-  /// failed attempts, [onRepeatedSyncFailure] is called once with the
-  /// number of entries that just hit the threshold in this run, so
-  /// the owner can be notified. Attempts only grow while the device
-  /// is online — the scheduler never attempts an upload while
-  /// offline — so the notification means "the server rejected it",
-  /// not "there is no internet".
+  /// failed attempts, [onRepeatedSyncFailure] is called once with
+  /// the number of entries that just hit the threshold in this
+  /// run, so the owner can be notified. Attempts only grow while
+  /// the device is online — the scheduler never attempts an
+  /// upload while offline — so the notification means "the server
+  /// rejected it", not "there is no internet".
   ///
   /// Returns the number of entries confirmed in this run.
   Future<int> uploadOutbox(
     SyncOutbox outbox, {
     Future<bool> Function()? registerDevice,
-    Future<Map<String, dynamic>> Function(OutboxEntry entry)? ingestEntry,
+    Future<Map<String, dynamic>> Function(List<OutboxEntry> entries)?
+        ingestEntries,
   }) async {
     // Legacy drop (R-269): entries the server no longer accepts
     // ('person', and 'delete' for the dropped 'people' table) are
@@ -362,11 +421,7 @@ class SupabaseService {
     // there is nothing left on the server to delete. This sweep
     // runs first so a queue of only legacy entries is cleaned
     // even when the uploader is otherwise idle.
-    for (final entry in List.of(outbox.entries)) {
-      if (isLegacyDroppedEntry(entry)) {
-        outbox.removeConfirmed(entry.id);
-      }
-    }
+    _dropLegacyEntries(outbox);
     if (!_initialized) {
       return 0;
     }
@@ -378,29 +433,127 @@ class SupabaseService {
     if (!await register()) {
       return 0;
     }
+    final ingest = ingestEntries ?? _ingestBatch;
     var confirmed = 0;
     var newlyRepeated = 0;
-    while (true) {
-      final entry = outbox.next;
-      if (entry == null) {
-        return confirmed;
-      }
+    while (outbox.pendingCount > 0) {
       // A legacy entry enqueued while this run is already going
       // is dropped the same way, never uploaded (R-269).
+      _dropLegacyEntries(outbox);
+      if (outbox.pendingCount == 0) {
+        break;
+      }
+      final batch = outbox.entries.take(syncIngestBatchSize).toList();
+      final result = await _uploadBatch(outbox, batch, ingest);
+      confirmed += result.confirmed;
+      newlyRepeated += result.newlyRepeated;
+      if (result.stopped) {
+        break;
+      }
+    }
+    _notifyRepeatedFailure(newlyRepeated);
+    return confirmed;
+  }
+
+  /// Removes every legacy entry the server no longer accepts
+  /// (see [isLegacyDroppedEntry]).
+  void _dropLegacyEntries(SyncOutbox outbox) {
+    for (final entry in List.of(outbox.entries)) {
       if (isLegacyDroppedEntry(entry)) {
         outbox.removeConfirmed(entry.id);
+      }
+    }
+  }
+
+  /// Uploads one batch and reports how many entries it
+  /// confirmed, how many just hit the repeated-failure
+  /// threshold, and whether the run must stop. A batch whose
+  /// applied+skipped covers every entry confirms the whole
+  /// batch at once; anything else falls back to one-by-one
+  /// sends (see [_uploadSingles]).
+  Future<({int confirmed, int newlyRepeated, bool stopped})> _uploadBatch(
+    SyncOutbox outbox,
+    List<OutboxEntry> batch,
+    Future<Map<String, dynamic>> Function(List<OutboxEntry> entries) ingest,
+  ) async {
+    try {
+      final data = await ingest(batch);
+      final applied = data['applied'];
+      final skipped = data['skipped'];
+      if (applied is int &&
+          skipped is int &&
+          applied + skipped >= batch.length) {
+        for (final entry in batch) {
+          outbox.removeConfirmed(entry.id);
+        }
+        return (
+          confirmed: batch.length,
+          newlyRepeated: 0,
+          stopped: false,
+        );
+      }
+      // A partial (or malformed) confirmation: the server
+      // applies a batch all-or-nothing, so this response cannot
+      // be trusted as a whole — re-send one by one to isolate
+      // which entries actually applied.
+      return await _uploadSingles(outbox, batch, ingest);
+    } on SyncIngestException catch (e) {
+      if (e.status == 400) {
+        // One bad entry rejected the whole batch: isolate it
+        // with single sends.
+        return await _uploadSingles(outbox, batch, ingest);
+      }
+      // 401, 500 or any other rejection: singles would fail the
+      // same way, so only the head entry takes a failed attempt
+      // and the run stops. A 401 while the clock skew is beyond
+      // the proof window is recorded as a clock problem (P-11).
+      _noteClockSkewIf401(e);
+      outbox.markFailed(batch.first.id, e.toString());
+      final repeated = reachesRepeatedFailureThreshold(
+        batch.first.attempts,
+      )
+          ? 1
+          : 0;
+      return (confirmed: 0, newlyRepeated: repeated, stopped: true);
+    } catch (e) {
+      // Offline or any other failure before a response: same as
+      // above — the head entry takes the failed attempt and the
+      // run stops.
+      outbox.markFailed(batch.first.id, e.toString());
+      final repeated = reachesRepeatedFailureThreshold(
+        batch.first.attempts,
+      )
+          ? 1
+          : 0;
+      return (confirmed: 0, newlyRepeated: repeated, stopped: true);
+    }
+  }
+
+  /// Uploads [batch] one entry at a time, in order, and stops at
+  /// the first failure (its entry stays queued). Used after a
+  /// batch 400, so one bad entry can be isolated, and after a
+  /// partial batch response. Returns how many entries were
+  /// confirmed, how many just hit the repeated-failure
+  /// threshold, and whether the run stopped early.
+  Future<({int confirmed, int newlyRepeated, bool stopped})> _uploadSingles(
+    SyncOutbox outbox,
+    List<OutboxEntry> batch,
+    Future<Map<String, dynamic>> Function(List<OutboxEntry> entries) ingest,
+  ) async {
+    var confirmed = 0;
+    var newlyRepeated = 0;
+    for (final entry in batch) {
+      if (!outbox.entries.any((e) => e.id == entry.id)) {
         continue;
       }
       try {
-        // The function answers {applied, skipped, errors}. A single
-        // valid entry is either applied (1) or skipped (1, because
-        // its sms_hash was already stored); anything else means the
-        // entry was not confirmed and must stay queued.
-        final data = await (ingestEntry ?? _ingestEntry)(entry);
+        final data = await ingest([entry]);
         final applied = data['applied'];
         final skipped = data['skipped'];
         if (applied is! int || skipped is! int || applied + skipped < 1) {
-          throw Exception('sync-ingest did not confirm the entry');
+          throw const SyncIngestException(
+            'sync-ingest did not confirm the entry',
+          );
         }
         outbox.removeConfirmed(entry.id);
         confirmed++;
@@ -408,31 +561,58 @@ class SupabaseService {
         // Offline, function rejection (400/401/500), or any other
         // failure: keep the entry queued for a later retry. Never
         // delete on failure.
+        if (e is SyncIngestException) {
+          _noteClockSkewIf401(e);
+        }
         outbox.markFailed(entry.id, e.toString());
         if (reachesRepeatedFailureThreshold(entry.attempts)) {
           newlyRepeated++;
         }
-        _notifyRepeatedFailure(newlyRepeated);
-        return confirmed;
+        return (
+          confirmed: confirmed,
+          newlyRepeated: newlyRepeated,
+          stopped: true,
+        );
       }
+    }
+    return (
+      confirmed: confirmed,
+      newlyRepeated: newlyRepeated,
+      stopped: false,
+    );
+  }
+
+  /// Records a 'clock_skew' diagnostic when [error] is a 401
+  /// rejection and the measured clock skew is beyond the proof
+  /// window (P-11): the phone clock is wrong, and the owner
+  /// needs that explanation in Settings instead of a generic
+  /// "failed". Never throws.
+  void _noteClockSkewIf401(SyncIngestException error) {
+    if (error.status == 401 && ClockSkew.isBeyondProofWindow) {
+      lastErrorKind = 'clock_skew';
+      _noteDiagnostics();
     }
   }
 
-  /// Signs and sends one outbox entry to sync-ingest (D-033) and
-  /// returns the response object. The body is signed with the
-  /// device key (exact JSON string, sent verbatim) so the server's
-  /// HMAC over the raw body matches; without the proof headers
-  /// sync-ingest answers 401. Throws on a non-200 status or a
-  /// non-object response, so the caller keeps the entry queued.
-  Future<Map<String, dynamic>> _ingestEntry(OutboxEntry entry) async {
-    final payload = jsonDecode(entry.payloadJson);
+  /// Signs and sends a batch of outbox entries to sync-ingest
+  /// (D-033) and returns the response object. The body is signed
+  /// with the device key (exact JSON string, sent verbatim) so
+  /// the server's HMAC over the raw body matches; without the
+  /// proof headers sync-ingest answers 401. Throws
+  /// [SyncIngestException] (with the HTTP status) on a non-200
+  /// status or a non-object response, so the caller keeps the
+  /// entries queued.
+  Future<Map<String, dynamic>> _ingestBatch(
+    List<OutboxEntry> entries,
+  ) async {
     final signed = await DeviceAuth().signedCall({
       'entries': [
-        {
-          'entity': entry.entity,
-          'entity_id': entry.entityId,
-          'payload': payload,
-        },
+        for (final entry in entries)
+          {
+            'entity': entry.entity,
+            'entity_id': entry.entityId,
+            'payload': jsonDecode(entry.payloadJson),
+          },
       ],
     });
     final response = await client.functions.invoke(
@@ -441,14 +621,18 @@ class SupabaseService {
       headers: signed.headers,
     );
     if (response.status != 200) {
-      throw Exception(
-        'sync-ingest did not confirm the entry '
+      throw SyncIngestException(
+        'sync-ingest did not confirm the batch '
         '(status ${response.status})',
+        status: response.status,
       );
     }
     final data = response.data;
     if (data is! Map<String, dynamic>) {
-      throw Exception('sync-ingest returned a non-object response');
+      throw SyncIngestException(
+        'sync-ingest returned a non-object response',
+        status: response.status,
+      );
     }
     return data;
   }
