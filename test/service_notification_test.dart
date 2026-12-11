@@ -203,8 +203,7 @@ void main() {
       expect(pushedBody, 'به‌محض اتصال همگام می‌شود');
     });
 
-    test('refresher pushes the rate summary when rates are given',
-        () async {
+    test('refresher pushes the rate summary when rates are given', () async {
       String? pushedBody;
       final refresher = ServiceNotificationRefresher(
         isConnected: () => true,
