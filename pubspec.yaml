@@ -39,6 +39,11 @@ dependencies:
   path_provider: ^2.1.0
   connectivity_plus: ^7.3.2
   image_picker: ^1.2.4
+  # Random per-device sync key in secure storage (F-08): the
+  # sync key is no longer PIN-derived or kept in
+  # SharedPreferences. flutter_secure_storage keeps it in the
+  # Android Keystore / Windows Credential Vault.
+  flutter_secure_storage: ^9.2.0
   # Excel export for the reports (old R-170, R-180): the `excel`
   # package writes real .xlsx files with no native code, so the
   # export works on Android and Windows alike.
