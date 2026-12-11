@@ -360,7 +360,10 @@ export async function verifyDeviceAuth(
     return { ok: false, error: malformed };
   }
   if (!/^[0-9a-f]{64}$/.test(proof)) {
-    return { ok: false, error: "X-Sync-Proof must be a lowercase hex HMAC-SHA256" };
+    return {
+      ok: false,
+      error: "X-Sync-Proof must be a lowercase hex HMAC-SHA256",
+    };
   }
 
   // Source lockout first: a locked source is rejected without
@@ -370,8 +373,10 @@ export async function verifyDeviceAuth(
     .select("locked_until")
     .eq("source_key", source)
     .maybeSingle();
-  if (sourceRow !== null && sourceRow.locked_until !== null &&
-    new Date(sourceRow.locked_until).getTime() > Date.now()) {
+  if (
+    sourceRow !== null && sourceRow.locked_until !== null &&
+    new Date(sourceRow.locked_until).getTime() > Date.now()
+  ) {
     return {
       ok: false,
       error: "source is locked after too many failed proofs",
@@ -383,8 +388,10 @@ export async function verifyDeviceAuth(
     await recordFailure(supabase, source, null);
     return { ok: false, error: "device is not registered" };
   }
-  if (device.row.locked_until !== null &&
-    new Date(device.row.locked_until).getTime() > Date.now()) {
+  if (
+    device.row.locked_until !== null &&
+    new Date(device.row.locked_until).getTime() > Date.now()
+  ) {
     return {
       ok: false,
       error: "device is locked after too many failed proofs",
@@ -507,15 +514,20 @@ export async function verifyRotationProof(
     }
   }
   if (!/^[0-9a-f]{64}$/.test(proof)) {
-    return { ok: false, error: "X-Sync-Proof must be a lowercase hex HMAC-SHA256" };
+    return {
+      ok: false,
+      error: "X-Sync-Proof must be a lowercase hex HMAC-SHA256",
+    };
   }
   const device = await loadDevice(supabase, deviceId);
   if (device === null) {
     await recordFailure(supabase, source, null);
     return { ok: false, error: "device is not registered" };
   }
-  if (device.row.locked_until !== null &&
-    new Date(device.row.locked_until).getTime() > Date.now()) {
+  if (
+    device.row.locked_until !== null &&
+    new Date(device.row.locked_until).getTime() > Date.now()
+  ) {
     return {
       ok: false,
       error: "device is locked after too many failed proofs",
