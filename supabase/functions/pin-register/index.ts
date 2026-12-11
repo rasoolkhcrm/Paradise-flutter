@@ -28,8 +28,11 @@
 //   proof is the HMAC-SHA256 of the v2 rotation message
 //   `pin-register\nPOST\n/functions/v1/pin-register\n<timestamp>`
 //   `\n<nonce>\n<sha256(body)>` keyed by the OLD sync key, or the
-//   legacy message `pin-register\n<timestamp>`. The old key
-//   authenticates the rotation; the body carries the new key.
+//   legacy message `pin-register\n<timestamp>\n<sha256(body)>`.
+//   Both forms bind the rotation to the exact body (P-02): a
+//   captured proof cannot be replayed with a different body.
+//   The old key authenticates the rotation; the body carries the
+//   new key.
 //
 // Lockout (F-04): per-source rate limiting (5 failures from one
 // source lock it for 5 minutes) plus a per-device backstop, both
@@ -47,8 +50,7 @@
 //   anything else is 400. The key and the code are never logged
 //   or returned.
 
-import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2.120.0";
 import {
   PIN_REGISTER_PATH,
   clientSourceKey,
@@ -94,7 +96,7 @@ async function consumeBootstrapCode(
   return true;
 }
 
-serve(async (req: Request) => {
+Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { status: 204 });
   }
