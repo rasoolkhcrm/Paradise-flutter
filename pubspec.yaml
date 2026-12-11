@@ -47,7 +47,7 @@ dependencies:
   package_info_plus: ^8.0.0
   # Start with Windows (old R-021 auto-start on Windows): creates
   # the Startup-folder entry for the portable app.
-  launch_at_startup: ^0.3.0
+  launch_at_startup: ^0.6.0
   # Map picker for property locations (old R-041): OpenStreetMap
   # tiles, tap to place the pin; coordinates fields stay as the
   # offline fallback.
