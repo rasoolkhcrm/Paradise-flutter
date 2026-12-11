@@ -18,7 +18,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   group('map picker offline (R-085)', () {
-    testWidgets('offline asks to go online, shows no map and no '
+    testWidgets(
+        'offline asks to go online, shows no map and no '
         'manual coordinate input', (tester) async {
       await tester.pumpWidget(
         MaterialApp(
@@ -61,8 +62,7 @@ void main() {
       );
     });
 
-    testWidgets('online shows the map with the new hint text',
-        (tester) async {
+    testWidgets('online shows the map with the new hint text', (tester) async {
       // No initial point: the banner shows the hint, not the
       // picked-location line.
       await tester.pumpWidget(
@@ -97,7 +97,8 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    testWidgets('no manual coordinate inputs; offline shows the '
+    testWidgets(
+        'no manual coordinate inputs; offline shows the '
         'ask-to-go-online banner', (tester) async {
       final store = Phase5Store(JsonStore());
       await pumpForm(
@@ -123,7 +124,8 @@ void main() {
       expect(find.text('انتخاب روی نقشه'), findsOneWidget);
     });
 
-    testWidgets('online form has no offline banner and no manual '
+    testWidgets(
+        'online form has no offline banner and no manual '
         'coordinate inputs', (tester) async {
       final store = Phase5Store(JsonStore());
       await pumpForm(
@@ -140,7 +142,8 @@ void main() {
       expect(find.text('انتخاب روی نقشه'), findsOneWidget);
     });
 
-    testWidgets('an existing property keeps its picked location '
+    testWidgets(
+        'an existing property keeps its picked location '
         'shown, with no manual inputs', (tester) async {
       final store = Phase5Store(JsonStore());
       final existing = PropertyFile(
