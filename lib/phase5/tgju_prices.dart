@@ -43,7 +43,8 @@ const String goldRateKey = 'geram18';
 /// One live quote: unit price in Rial, verbatim from TGJU, with the
 /// time TGJU itself reports for the quote.
 class TgjuQuote {
-  TgjuQuote({required this.rateKey, required this.priceRial, this.quotedAt = ''});
+  TgjuQuote(
+      {required this.rateKey, required this.priceRial, this.quotedAt = ''});
 
   final String rateKey;
   final int priceRial;
@@ -184,8 +185,7 @@ class TgjuPriceRefresher {
     Future<void> Function(Duration duration)? delay,
   }) async {
     final attempts = maxAttempts < 1 ? 1 : maxAttempts;
-    final attempt =
-        fetchOnce ?? (() => fetchTgjuPrices(rateKeys: rateKeys));
+    final attempt = fetchOnce ?? (() => fetchTgjuPrices(rateKeys: rateKeys));
     final sleep = delay ?? _wait;
     for (var i = 0; i < attempts; i++) {
       if (_cancelled) {
