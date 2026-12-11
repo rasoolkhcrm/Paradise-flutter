@@ -1,0 +1,54 @@
+# Shared composite action: make `unzip` available on Windows runners.
+#
+# flutter-action's setup script unzips the Flutter SDK with `unzip`
+# under Git Bash, but the Git Bash on windows-latest runners does not
+# have it on PATH. Look for unzip.exe in the usual Git for Windows
+# folders first; if it is nowhere, install it with Chocolatey
+# (preinstalled on the runner). Without this step the run fails with
+# "unzip: command not found" (exit 127) — seen on the first v0.1.0
+# run, 2026-12-10 — or with "unzip.exe not found in
+# C:\Program Files\Git\usr\bin" — seen on the first v1.0.0 run,
+# 2026-12-10, after the runner image stopped shipping unzip.exe in
+# that folder. This is the approach that built v1.3.1 and v1.4.0
+# successfully.
+#
+# NOTE (2026-12-11): a PowerShell `unzip` shim
+# (.github/workflows/unzip-shim.ps1 + .cmd) was tried instead and
+# ABANDONED: Git Bash cannot invoke a .cmd file by bare name, so
+# setup.sh still failed with "unzip: command not found" even with
+# the shim dir on PATH. Only a real unzip.exe works here. The shim
+# files were deleted. Do not reintroduce a shim (R-319).
+#
+# Used by .github/workflows/ci.yml and .github/workflows/release.yml
+# (R-319, P-04).
+
+name: Ensure unzip
+description: Make a real unzip.exe available on PATH on Windows runners.
+
+runs:
+  using: composite
+  steps:
+    - name: Make unzip available
+      shell: pwsh
+      run: |
+        $candidates = @(
+          'C:\Program Files\Git\usr\bin\unzip.exe',
+          'C:\Program Files\Git\mingw64\bin\unzip.exe',
+          'C:\Program Files (x86)\Git\usr\bin\unzip.exe'
+        )
+        $found = $null
+        foreach ($c in $candidates) {
+          if (Test-Path $c) { $found = (Split-Path $c); break }
+        }
+        if (-not $found) {
+          $w = (where.exe unzip 2>$null | Select-Object -First 1)
+          if ($w) { $found = (Split-Path $w) }
+        }
+        if (-not $found) {
+          choco install unzip -y --no-progress
+          if ($LASTEXITCODE -ne 0) { Write-Error "choco install unzip failed"; exit 1 }
+          $w = (where.exe unzip 2>$null | Select-Object -First 1)
+          if (-not $w) { Write-Error "unzip still not found after choco install"; exit 1 }
+          $found = (Split-Path $w)
+        }
+        $found | Out-File -FilePath $env:GITHUB_PATH -Append
