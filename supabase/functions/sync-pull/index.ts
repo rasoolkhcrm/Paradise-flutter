@@ -39,8 +39,7 @@
 // that has a pending outbox entry (see lib/sync/sync_pull.dart);
 // transactions are deduplicated by sms_hash.
 
-import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2.120.0";
 import { verifyDeviceAuth } from "../_shared/device_auth.ts";
 
 const TABLES = [
@@ -71,7 +70,7 @@ function isRecord(value: unknown): value is JsonObject {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-serve(async (req: Request) => {
+Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { status: 204 });
   }
