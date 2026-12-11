@@ -61,9 +61,7 @@ Future<List<int>> _visibleBox(ui.Image image) async {
         // decode rounding. The previous version of this check
         // wrongly required every near-opaque pixel to be exactly
         // 255, which flags correct soft-edge pixels.
-        if (r != g ||
-            g != b ||
-            (r - a).abs() > 2) {
+        if (r != g || g != b || (r - a).abs() > 2) {
           nonWhiteVisible++;
         }
         if (x < left) left = x;
@@ -85,8 +83,7 @@ void main() {
       final size = entry.value;
       test('$density exists, is a $size px white palm filling the canvas',
           () async {
-        final path =
-            'android/app/src/main/res/$density/ic_notification.png';
+        final path = 'android/app/src/main/res/$density/ic_notification.png';
         final file = File(path);
         expect(file.existsSync(), isTrue, reason: '$path must exist');
 
