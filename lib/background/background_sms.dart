@@ -9,12 +9,20 @@
 // message is never lost and never applied twice (the ledger
 // dedupes by SMS hash). The foreground service destroys the
 // engine when the work is done (see ParadiseForegroundService).
+//
+// Gate (F-03): this runs only after the owner has unlocked with
+// the PIN at least once — [BackgroundProcessingGate] is checked
+// first, before any SMS permission check or inbox read. The
+// receivers check the same flag natively before starting the
+// engine at all; this Dart check is the second layer, so a
+// stray engine start still does no work.
 library;
 
 import 'dart:async';
 
 import 'package:paradise/accounting/ledger_store.dart';
 import 'package:paradise/accounting/shared_preferences_store.dart';
+import 'package:paradise/background/background_gate.dart';
 import 'package:paradise/notifications/service_notification_refresher.dart';
 import 'package:paradise/sms/account_discovery.dart';
 import 'package:paradise/sms/sms_checkpoint.dart';
@@ -22,12 +30,23 @@ import 'package:paradise/sms/sms_models.dart';
 import 'package:paradise/sms/sms_service.dart';
 import 'package:paradise/sms/sms_sweep.dart';
 import 'package:paradise/supabase/supabase_service.dart';
+import 'package:paradise/sync/persistent_outbox.dart';
 
 /// Applies the whole inbox to the ledger from a background engine.
 /// Returns the number of messages that changed an account. Never
 /// throws: a background entry point must not crash the engine.
+///
+/// F-03: the gate is checked FIRST, before the SMS permission, the
+/// inbox read or any ledger write. When the owner has never
+/// unlocked with the PIN (or the PIN record is gone or corrupt),
+/// this returns 0 at once: the SMS stays in the system inbox,
+/// untouched, until the owner opens the app and the foreground
+/// re-scan applies it.
 Future<int> backgroundSmsMain({SmsService? smsService}) async {
   try {
+    if (!await BackgroundProcessingGate.isEnabled()) {
+      return 0;
+    }
     final sms = smsService ?? SmsService();
     if (!sms.supportsSms) {
       return 0;
@@ -58,6 +77,13 @@ Future<int> backgroundSmsMain({SmsService? smsService}) async {
     );
     final inbox = await sweep.run();
     final changed = await applyInboxToLedger(inbox);
+    // F-09: the engine must not report done until any queued
+    // outbox write is durable. The background path itself
+    // enqueues nothing today (the foreground re-scan re-enqueues
+    // the ledger snapshot), so this is a durability barrier for
+    // any write a parallel path queued — the engine never exits
+    // with a save still in flight.
+    await PersistentOutbox.instance.flush();
     if (changed > 0) {
       // New transactions landed while the app was closed (R-244):
       // the persistent notification must show the new count even
