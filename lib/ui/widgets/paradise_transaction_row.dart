@@ -58,7 +58,11 @@ class ParadiseTransactionRow extends StatelessWidget {
     final reason = doc.reason.trim();
     if (reason.isNotEmpty) {
       detailLines.add('دلیل: $reason');
-    } else if (!doc.isOwnTransfer) {
+    } else if (!doc.isOwnTransfer && !doc.rejected) {
+      // M-3 (screenshot review V2): a rejected transaction is no
+      // longer waiting for a reason — showing both "در انتظار دلیل"
+      // and "رد شده" contradicts itself. Only the rejected state
+      // shows below.
       detailLines.add('در انتظار دلیل');
     }
     // Classification links (old R-128, R-154) and rejection
@@ -89,9 +93,7 @@ class ParadiseTransactionRow extends StatelessWidget {
                     width: 40,
                     height: 40,
                     decoration: BoxDecoration(
-                      color: bankGradient == null
-                          ? palette.primarySoft
-                          : null,
+                      color: bankGradient == null ? palette.primarySoft : null,
                       gradient: bankGradient == null
                           ? null
                           : LinearGradient(
@@ -104,9 +106,8 @@ class ParadiseTransactionRow extends StatelessWidget {
                     alignment: Alignment.center,
                     child: Icon(
                       incoming ? Icons.arrow_downward : Icons.arrow_upward,
-                      color: bankGradient == null
-                          ? palette.primary
-                          : Colors.white,
+                      color:
+                          bankGradient == null ? palette.primary : Colors.white,
                       size: ParadiseIconSizes.md,
                     ),
                   ),
@@ -180,6 +181,17 @@ class ParadiseTransactionRow extends StatelessWidget {
                           child: ParadiseMoneyText(
                             amountRial: doc.amountRial,
                           ),
+                        ),
+                        // P-4 (screenshot review V2): the amount
+                        // carries its unit — a bare number in a row
+                        // reads as unit-less. The unit sits under
+                        // the amount as a caption so the figure
+                        // itself keeps its full size.
+                        Text(
+                          'تومان',
+                          style: ParadiseTypography.caption(palette),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                         ),
                         if (doc.source == 'manual') ...[
                           const SizedBox(height: ParadiseSpacing.hairline),
