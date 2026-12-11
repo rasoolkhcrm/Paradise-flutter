@@ -34,8 +34,7 @@ class SharePage extends StatefulWidget {
 }
 
 class _SharePageState extends State<SharePage> {
-  late final ShareLinkService _service =
-      widget.service ?? ShareLinkService();
+  late final ShareLinkService _service = widget.service ?? ShareLinkService();
   List<ShareLink> _links = [];
   bool _loading = true;
   bool _creating = false;
@@ -44,9 +43,8 @@ class _SharePageState extends State<SharePage> {
   bool _allowLocation = false;
   final Set<String> _chosenPhotos = {};
 
-  List<String> get _uploadedPhotos => widget.file.photoUrls
-      .where(PhotoService.isStorageReference)
-      .toList();
+  List<String> get _uploadedPhotos =>
+      widget.file.photoUrls.where(PhotoService.isStorageReference).toList();
 
   List<String> get _localOnlyPhotos => widget.file.photoPaths
       .where((path) => !widget.file.photoUrls.contains(path))
@@ -194,7 +192,8 @@ class _SharePageState extends State<SharePage> {
                       decoration:
                           const InputDecoration(labelText: 'انقضای لینک'),
                       items: const [
-                        DropdownMenuItem(value: null, child: Text('بدون انقضا')),
+                        DropdownMenuItem(
+                            value: null, child: Text('بدون انقضا')),
                         DropdownMenuItem(value: 7, child: Text('۷ روز')),
                         DropdownMenuItem(value: 30, child: Text('۳۰ روز')),
                       ],
@@ -205,8 +204,7 @@ class _SharePageState extends State<SharePage> {
                       SwitchListTile(
                         title: const Text('نمایش موقعیت مکانی در صفحهٔ عمومی'),
                         value: _allowLocation,
-                        onChanged: (v) =>
-                            setState(() => _allowLocation = v),
+                        onChanged: (v) => setState(() => _allowLocation = v),
                       ),
                     ],
                     if (_uploadedPhotos.isNotEmpty) ...[
@@ -290,8 +288,7 @@ class _SharePageState extends State<SharePage> {
                                     ParadiseIconButton(
                                       icon: Icons.copy_outlined,
                                       tooltip: 'کپی لینک',
-                                      onPressed: () =>
-                                          _copy(_links[i].url),
+                                      onPressed: () => _copy(_links[i].url),
                                     ),
                                   ],
                                 ),
@@ -319,8 +316,7 @@ class _SharePageState extends State<SharePage> {
                                       ParadiseTextButton(
                                         label: 'لغو لینک',
                                         danger: true,
-                                        onPressed: () =>
-                                            _revoke(_links[i]),
+                                        onPressed: () => _revoke(_links[i]),
                                       ),
                                   ],
                                 ),
