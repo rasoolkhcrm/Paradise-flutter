@@ -21,6 +21,8 @@ import 'package:flutter/services.dart';
 
 import 'package:paradise/auth/pin_auth.dart';
 import 'package:paradise/auth/pin_store.dart';
+import 'package:paradise/supabase/bootstrap_code_dialog.dart';
+import 'package:paradise/supabase/device_auth.dart';
 import 'package:paradise/supabase/edge_functions.dart';
 import 'package:paradise/sync/data_wipe.dart';
 import 'package:paradise/ui/paradise_ui.dart';
@@ -58,6 +60,20 @@ class _DataWipePageState extends State<DataWipePage> {
   bool _succeeded = false;
   ServerDeletedCounts? _serverDeleted;
   String? _error;
+
+  /// A partial server wipe (F-05): the server deleted some data
+  /// and returned the operation id and resume token. The page
+  /// shows the real counts and a resume button instead of
+  /// claiming nothing was deleted.
+  WipeResult? _partial;
+
+  /// True when the wipe failed as not-registered, so the page
+  /// offers the bootstrap-code dialog (F-04).
+  bool _needsBootstrap = false;
+
+  /// A short notice (not an error): e.g. the bootstrap code was
+  /// saved and the owner should re-enter the PIN to retry.
+  String? _notice;
 
   @override
   void initState() {
@@ -99,6 +115,9 @@ class _DataWipePageState extends State<DataWipePage> {
     setState(() {
       _busy = true;
       _error = null;
+      _notice = null;
+      _partial = null;
+      _needsBootstrap = false;
     });
     final result = await _wipe.wipeAll(pin: pin);
     if (!mounted) return;
@@ -111,8 +130,16 @@ class _DataWipePageState extends State<DataWipePage> {
       return;
     }
     _pinController.clear();
+    if (result.isPartial) {
+      setState(() {
+        _busy = false;
+        _partial = result;
+      });
+      return;
+    }
     setState(() {
       _busy = false;
+      _needsBootstrap = result.outcome == WipeOutcome.notRegistered;
       _error = switch (result.outcome) {
         WipeOutcome.wrongPin =>
           result.remainingAttempts > 0
@@ -125,12 +152,66 @@ class _DataWipePageState extends State<DataWipePage> {
         WipeOutcome.notRegistered =>
           'دستگاه در سرور ثبت نشده است؛ اول با رمز وارد شوید تا دستگاه ثبت شود، بعد دوباره تلاش کنید. هیچ اطلاعاتی پاک نشده است.',
         WipeOutcome.serverFailed =>
-          'پاک کردن اطلاعات از سرور ممکن نشد${result.serverStatus != null ? ' (خطای ${toFaDigits('${result.serverStatus}')})' : ''}؛ هیچ اطلاعاتی پاک نشده است. دوباره تلاش کنید.',
+          'پاک کردن اطلاعات از سرور ممکن نشد${result.serverStatus != null ? ' (خطای ${toFaDigits('${result.serverStatus}')})' : ''}؛ ${result.serverDeleted.total > 0 ? '${toFaDigits('${result.serverDeleted.total}')} مورد از سرور پاک شد، ولی پاک کردن کامل نشد. ' : 'هیچ اطلاعاتی پاک نشده است. '}دوباره تلاش کنید.',
         WipeOutcome.invalidPin => 'رمز باید ۴ تا ۸ رقم باشد.',
         WipeOutcome.pinNotSet =>
           'روی این دستگاه رمزی تنظیم نشده است؛ چیزی برای پاک کردن نیست.',
         WipeOutcome.success => null,
+        WipeOutcome.partial => null,
       };
+    });
+  }
+
+  /// Resumes a partial wipe (F-05) with the operation id and
+  /// resume token the server returned. No PIN is asked again:
+  /// the token is the authentication.
+  Future<void> _resumeWipe() async {
+    final partial = _partial;
+    if (_busy || partial == null) return;
+    final operationId = partial.operationId;
+    final resumeToken = partial.resumeToken;
+    if (operationId == null || resumeToken == null) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    final result = await _wipe.resumeWipe(
+      operationId: operationId,
+      resumeToken: resumeToken,
+    );
+    if (!mounted) return;
+    if (result.succeeded) {
+      setState(() {
+        _busy = false;
+        _partial = null;
+        _succeeded = true;
+        _serverDeleted = result.serverDeleted;
+      });
+      return;
+    }
+    setState(() {
+      _busy = false;
+      if (result.isPartial) {
+        _partial = result;
+        _error = null;
+      } else {
+        _partial = null;
+        _error = 'ادامهٔ پاک کردن ممکن نشد؛ دوباره تلاش کنید.';
+      }
+    });
+  }
+
+  /// Asks for the one-time bootstrap code (F-04) and stores it
+  /// for the next registration attempt. The owner creates the
+  /// code in the Supabase Dashboard SQL editor first.
+  Future<void> _enterBootstrapCode() async {
+    final code = await showBootstrapCodeDialog(context);
+    if (code == null || !mounted) return;
+    await DeviceAuth().storeBootstrapCode(code);
+    setState(() {
+      _needsBootstrap = false;
+      _notice =
+          'کد ذخیره شد. حالا دوباره رمز را وارد کنید تا دستگاه ثبت شود و پاک کردن انجام شود.';
     });
   }
 
@@ -478,6 +559,53 @@ class _DataWipePageState extends State<DataWipePage> {
             ],
           ),
         ),
+        if (_notice != null) ...[
+          const SizedBox(height: ParadiseSpacing.md),
+          ParadiseCard(
+            child: Text(
+              _notice!,
+              style: ParadiseTypography.body(palette),
+            ),
+          ),
+        ],
+        if (_needsBootstrap) ...[
+          const SizedBox(height: ParadiseSpacing.md),
+          ParadiseButton(
+            label: 'وارد کردن کد راه‌اندازی دستگاه',
+            icon: Icons.key_outlined,
+            fullWidth: true,
+            onPressed: _busy ? null : _enterBootstrapCode,
+          ),
+        ],
+        if (_partial != null) ...[
+          const SizedBox(height: ParadiseSpacing.lg),
+          ParadiseCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'پاک کردن سرور نیمه‌کاره ماند',
+                  style: ParadiseTypography.cardTitle(
+                    palette,
+                  ).copyWith(color: palette.danger),
+                ),
+                const SizedBox(height: ParadiseSpacing.sm),
+                Text(
+                  '${toFaDigits('${_partial!.serverDeleted.total}')} مورد از سرور پاک شد، ولی پاک کردن کامل نشد. اطلاعات این دستگاه هنوز پاک نشده است.',
+                  style: ParadiseTypography.body(palette),
+                ),
+                const SizedBox(height: ParadiseSpacing.md),
+                ParadiseButton(
+                  label: 'ادامهٔ پاک کردن',
+                  icon: Icons.play_arrow_outlined,
+                  variant: ParadiseButtonVariant.danger,
+                  fullWidth: true,
+                  onPressed: _busy ? null : _resumeWipe,
+                ),
+              ],
+            ),
+          ),
+        ],
         const SizedBox(height: ParadiseSpacing.lg),
         ParadiseTextButton(
           label: 'بازگشت',
