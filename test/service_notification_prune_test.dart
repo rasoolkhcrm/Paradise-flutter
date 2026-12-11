@@ -136,4 +136,60 @@ void main() {
     expect(pushedBody, 'آفلاین — به‌محض اتصال همگام می‌شود');
     expect((await ledger.pendingReasonDocuments()).length, 1);
   });
+
+  test('stale and non-SMS pending ids are never counted (R-283)', () async {
+    // V3 audit: the Assets page used to read the RAW pending id
+    // list (loadPendingReasons) for its "جدید" marks while the
+    // notification count used the RESOLVED set
+    // (pendingReasonDocuments). The raw list can hold ids that no
+    // longer resolve to a document (a deleted transaction) or to
+    // a document that is not an SMS transaction — those must never
+    // count anywhere, or the marks would disagree with the
+    // notification number. The fix makes every consumer read the
+    // resolved set; this test proves the resolved set is the
+    // single source of truth.
+    final ledger = LedgerStore(backend: MemoryLedgerBackend());
+    final account = await _seedAccount(ledger);
+    await ledger.recordInstallMomentIfAbsent(nowMillis: 2000);
+    await _applySms(ledger, account, smsDateMillis: 3000);
+    // A manual (non-SMS) document whose id reached the pending
+    // list, and a stale id with no document at all. (Appended to
+    // the existing documents — saveDocuments replaces the list.)
+    final docs = await ledger.loadDocuments();
+    docs.add(
+      LedgerDocument(
+        id: 'doc-manual',
+        accountId: account.id,
+        kind: 'transaction',
+        amountRial: 5000000,
+        smsDateMillis: 3000,
+        description: 'دستی',
+        createdAtMillis: 3000,
+        source: 'manual',
+      ),
+    );
+    await ledger.saveDocuments(docs);
+    await ledger.enqueuePendingReason('doc-manual');
+    await ledger.enqueuePendingReason('doc-gone');
+
+    // The raw list holds all three ids...
+    expect((await ledger.loadPendingReasons()).length, 3);
+    // ...but only the real post-install SMS transaction counts.
+    expect((await ledger.pendingReasonDocuments()).length, 1);
+    expect(
+      (await ledger.pendingReasonDocuments()).single.id,
+      isNot(anyOf('doc-manual', 'doc-gone')),
+    );
+
+    String? pushedTitle;
+    final refresher = ServiceNotificationRefresher(
+      ledger: ledger,
+      isConnected: () => false,
+      update: ({required String title, required String body}) async {
+        pushedTitle = title;
+      },
+    );
+    await refresher.refresh();
+    expect(pushedTitle, '۱ تراکنش جدید');
+  });
 }
