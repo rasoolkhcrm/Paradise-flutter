@@ -80,8 +80,7 @@ void main() {
     expect(restarted.next, isNull);
   });
 
-  test('failure keeps the entry queued with a growing attempt count',
-      () async {
+  test('failure keeps the entry queued with a growing attempt count', () async {
     final first = PersistentOutbox(prefs: prefs);
     await first.enqueue(entry());
     await first.markFailed('sync-tx-doc-1', 'offline');
