@@ -51,9 +51,9 @@ class ParadiseButton extends StatelessWidget {
     final (background, foreground) = switch (variant) {
       ParadiseButtonVariant.primary => (palette.primary, palette.onPrimary),
       ParadiseButtonVariant.secondary => (
-        palette.primarySoft,
-        palette.primary,
-      ),
+          palette.primarySoft,
+          palette.primary,
+        ),
       ParadiseButtonVariant.danger => (palette.danger, palette.onDanger),
     };
     final button = SizedBox(
@@ -64,7 +64,14 @@ class ParadiseButton extends StatelessWidget {
           backgroundColor: background,
           foregroundColor: foreground,
           disabledBackgroundColor: palette.surface2,
-          disabledForegroundColor: palette.textTertiary,
+          // P-11 (screenshot review V2): the disabled foreground
+          // must stay readable on surface2 in both themes —
+          // textTertiary was barely readable in dark, and the
+          // label below hard-coded the enabled (white) foreground,
+          // so a disabled primary button showed white text on a
+          // pale surface. textSecondary reads on surface2 in both
+          // themes and still reads as disabled.
+          disabledForegroundColor: palette.textSecondary,
           shape: const RoundedRectangleBorder(
             borderRadius: BorderRadius.all(
               Radius.circular(ParadiseRadii.full),
@@ -85,9 +92,15 @@ class ParadiseButton extends StatelessWidget {
                 : Icon(icon, size: ParadiseIconSizes.md),
         label: Text(
           label,
-          style: ParadiseTypography.label(
-            palette,
-          ).copyWith(color: foreground, fontSize: 15),
+          style: ParadiseTypography.label(palette).copyWith(
+            // P-11: the label must NOT hard-code the enabled
+            // foreground — that painted white text on the pale
+            // disabled surface. Disabled, the label takes the
+            // same readable textSecondary the button's disabled
+            // foreground uses.
+            color: _disabled ? palette.textSecondary : foreground,
+            fontSize: 15,
+          ),
         ),
       ),
     );
