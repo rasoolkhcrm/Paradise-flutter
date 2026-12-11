@@ -8,6 +8,28 @@ import 'package:paradise/ui/paradise_tokens.dart';
 // never colour alone. Unselected is the surface with a hairline
 // border.
 
+/// A filter-chip row that WRAPS instead of scrolling (M-1,
+/// screenshot review V2): a horizontally scrolling chip row cuts
+/// the last visible chip mid-word at 360 px ("این ماه" showing
+/// only its edge, "سررسیدگذشته" cut to "سد"), which reads as a
+/// bug. Wrapped chips are never cut — every chip is whole, on
+/// one or two lines. Use this for every filter-chip row; do not
+/// put [ParadiseChip]s in a horizontal SingleChildScrollView.
+class ParadiseChipRow extends StatelessWidget {
+  const ParadiseChipRow({super.key, required this.children});
+
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    return Wrap(
+      spacing: ParadiseSpacing.sm,
+      runSpacing: ParadiseSpacing.sm,
+      children: children,
+    );
+  }
+}
+
 /// A selectable filter chip.
 class ParadiseChip extends StatelessWidget {
   const ParadiseChip({
@@ -54,33 +76,41 @@ class ParadiseChip extends StatelessWidget {
               ),
             ),
           ),
-          alignment: Alignment.center,
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (icon != null) ...[
-                Icon(
-                  icon,
-                  size: ParadiseIconSizes.sm,
-                  color: selected ? palette.primary : palette.textSecondary,
+          // No `alignment` here, on purpose: a Container with an
+          // alignment expands to fill its parent's width, so inside
+          // a Wrap every chip became a full-width row (M-1). The
+          // SizedBox below keeps the 48 dp height and centres the
+          // row's children vertically, so the label stays centred
+          // in the pill without the chip expanding.
+          child: SizedBox(
+            height: ParadiseTargets.min,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (icon != null) ...[
+                  Icon(
+                    icon,
+                    size: ParadiseIconSizes.sm,
+                    color: selected ? palette.primary : palette.textSecondary,
+                  ),
+                  const SizedBox(width: ParadiseSpacing.xs),
+                ],
+                Text(
+                  label,
+                  style: ParadiseTypography.label(palette).copyWith(
+                    color: selected ? palette.primary : palette.textSecondary,
+                  ),
                 ),
-                const SizedBox(width: ParadiseSpacing.xs),
+                if (selected) ...[
+                  const SizedBox(width: ParadiseSpacing.xs),
+                  Icon(
+                    Icons.check,
+                    size: ParadiseIconSizes.sm,
+                    color: palette.primary,
+                  ),
+                ],
               ],
-              Text(
-                label,
-                style: ParadiseTypography.label(palette).copyWith(
-                  color: selected ? palette.primary : palette.textSecondary,
-                ),
-              ),
-              if (selected) ...[
-                const SizedBox(width: ParadiseSpacing.xs),
-                Icon(
-                  Icons.check,
-                  size: ParadiseIconSizes.sm,
-                  color: palette.primary,
-                ),
-              ],
-            ],
+            ),
           ),
         ),
       ),
