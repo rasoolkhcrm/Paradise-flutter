@@ -558,16 +558,14 @@ class DataWipe {
         legacyKey,
         bodyJson,
       );
-      final response =
-          await SupabaseService.instance.client.functions.invoke(
+      final response = await SupabaseService.instance.client.functions.invoke(
         'pin-register',
         body: bodyJson,
         headers: {'Content-Type': 'application/json', ...headers},
       );
       final data = response.data;
-      final ok = response.status == 200 &&
-          data is Map &&
-          data['rotated'] == true;
+      final ok =
+          response.status == 200 && data is Map && data['rotated'] == true;
       if (ok) {
         await auth.completeKeyMigration();
       }
