@@ -119,37 +119,50 @@ jobs:
       - name: Check out
         uses: actions/checkout@v4
 
-      - name: Provide unzip for Flutter setup (Expand-Archive shim)
+      - name: Make unzip available
         if: matrix.target == 'windows'
-        # Same shim as release.yml: subosito/flutter-action's setup.sh
-        # extracts the Flutter SDK with the `unzip` command under Git
-        # Bash, but windows-latest runners no longer ship unzip.exe
-        # on PATH. The shim implements `unzip` with PowerShell's
-        # built-in Expand-Archive, so no hardcoded Git folder paths
-        # and no Chocolatey install are needed. See
-        # .github/workflows/unzip-shim.ps1.
+        # flutter-action's setup script unzips the Flutter SDK with
+        # `unzip` under Git Bash, but the Git Bash on windows-latest
+        # runners does not have it on PATH. Look for unzip.exe in the
+        # usual Git for Windows folders first; if it is nowhere,
+        # install it with Chocolatey (preinstalled on the runner).
+        # Without this step the run fails with "unzip: command not
+        # found" (exit 127) — seen on the first v0.1.0 run,
+        # 2026-12-10 — or with "unzip.exe not found in
+        # C:\Program Files\Git\usr\bin" — seen on the first v1.0.0
+        # run, 2026-12-10, after the runner image stopped shipping
+        # unzip.exe in that folder. This is the approach that built
+        # v1.3.1 and v1.4.0 successfully.
+        #
+        # NOTE (2026-12-11): a PowerShell `unzip` shim
+        # (.github/workflows/unzip-shim.ps1 + .cmd) was tried instead
+        # and ABANDONED: Git Bash cannot invoke a .cmd file by bare
+        # name, so setup.sh still failed with "unzip: command not
+        # found" even with the shim dir on PATH. Only a real
+        # unzip.exe works here. The shim files were deleted.
         shell: pwsh
         run: |
-          $shimDir = Join-Path $env:RUNNER_TEMP 'paradise-unzip-shim'
-          New-Item -ItemType Directory -Force -Path $shimDir | Out-Null
-          Copy-Item (Join-Path $env:GITHUB_WORKSPACE '.github\workflows\unzip-shim.ps1') (Join-Path $shimDir 'unzip.ps1')
-          Copy-Item (Join-Path $env:GITHUB_WORKSPACE '.github\workflows\unzip-shim.cmd') (Join-Path $shimDir 'unzip.cmd')
-          $shimDir | Out-File -FilePath $env:GITHUB_PATH -Append
-          # GITHUB_PATH only takes effect in LATER steps, so the where.exe
-          # check below would fail in this step without this line.
-          $env:PATH = "$shimDir;$env:PATH"
-          $found = (where.exe unzip 2>$null | Select-Object -First 1)
-          if (-not $found) { Write-Error 'unzip shim was not found on PATH'; exit 1 }
-          Write-Output "unzip resolves to: $found"
-          # Smoke test the shim itself: zip a file and extract it through `unzip`.
-          $smokeDir = Join-Path $env:RUNNER_TEMP 'paradise-unzip-smoke'
-          New-Item -ItemType Directory -Force -Path $smokeDir | Out-Null
-          'smoke' | Set-Content -Path (Join-Path $smokeDir 'smoke.txt')
-          $smokeZip = Join-Path $smokeDir 'smoke.zip'
-          $smokeOut = Join-Path $smokeDir 'out'
-          Compress-Archive -Path (Join-Path $smokeDir 'smoke.txt') -DestinationPath $smokeZip
-          & (Join-Path $shimDir 'unzip.cmd') -q $smokeZip -d $smokeOut
-          if (-not (Test-Path (Join-Path $smokeOut 'smoke.txt'))) { Write-Error 'unzip shim smoke test failed'; exit 1 }
+          $candidates = @(
+            'C:\Program Files\Git\usr\bin\unzip.exe',
+            'C:\Program Files\Git\mingw64\bin\unzip.exe',
+            'C:\Program Files (x86)\Git\usr\bin\unzip.exe'
+          )
+          $found = $null
+          foreach ($c in $candidates) {
+            if (Test-Path $c) { $found = (Split-Path $c); break }
+          }
+          if (-not $found) {
+            $w = (where.exe unzip 2>$null | Select-Object -First 1)
+            if ($w) { $found = (Split-Path $w) }
+          }
+          if (-not $found) {
+            choco install unzip -y --no-progress
+            if ($LASTEXITCODE -ne 0) { Write-Error "choco install unzip failed"; exit 1 }
+            $w = (where.exe unzip 2>$null | Select-Object -First 1)
+            if (-not $w) { Write-Error "unzip still not found after choco install"; exit 1 }
+            $found = (Split-Path $w)
+          }
+          $found | Out-File -FilePath $env:GITHUB_PATH -Append
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
