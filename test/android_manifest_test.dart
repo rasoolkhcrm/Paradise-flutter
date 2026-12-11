@@ -1,5 +1,5 @@
 // Android release manifest must declare the INTERNET permission
-// (R-285).
+// (R-285) and must forbid cleartext traffic (R-324, P-16).
 //
 // Root cause of "never connected": the release (main) manifest
 // never declared android.permission.INTERNET, so Android refused
@@ -57,6 +57,16 @@ void main() {
       ]) {
         expect(manifest, contains(permission));
       }
+    });
+
+    test('release manifest forbids cleartext traffic (R-324, P-16)', () {
+      final manifest = _readManifest('main');
+      expect(
+        manifest,
+        contains('android:usesCleartextTraffic="false"'),
+        reason: 'the app talks to Supabase over HTTPS only; '
+            'cleartext traffic must stay explicitly forbidden',
+      );
     });
   });
 }
