@@ -297,8 +297,7 @@ class DeviceAuth {
 
   /// The pending (staged, not yet promoted) key hex, or null.
   /// Tests and the migration trigger only — never signed with.
-  Future<String?> loadPendingKeyHex() =>
-      _readSecure(securePendingKeyKey);
+  Future<String?> loadPendingKeyHex() => _readSecure(securePendingKeyKey);
 
   /// True once pin-register confirmed the stored key.
   Future<bool> get isRegistered async {
@@ -459,13 +458,11 @@ class DeviceAuth {
     if (keyHex == null) {
       // No current key to hash into the v2 message: fall back to
       // the legacy rotation proof (prefix + timestamp).
-      final timestamp =
-          '${DateTime.now().millisecondsSinceEpoch ~/ 1000}';
+      final timestamp = '${DateTime.now().millisecondsSinceEpoch ~/ 1000}';
       return {
         'X-Sync-Device': id,
         'X-Sync-Timestamp': timestamp,
-        'X-Sync-Proof':
-            _hmacHex(prevHex, '$rotationMessagePrefix$timestamp'),
+        'X-Sync-Proof': _hmacHex(prevHex, '$rotationMessagePrefix$timestamp'),
       };
     }
     return rotationHeadersForOldKey(
