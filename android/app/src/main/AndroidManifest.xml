@@ -3,6 +3,15 @@
          manifest permission: it is a manufacturer setting the owner
          enables manually. See android/AndroidManifest-sms-snippet.xml
          for the notes behind each permission. -->
+    <!-- INTERNET (R-285): the release build MUST declare this.
+         Without it Android refuses every socket the app opens
+         (Permission denied, errno 13), so Supabase, the rate feed
+         and every server call fail while the phone's own internet
+         works fine — the app reported "offline" forever, from
+         v0.1.0 through v1.4.0, although the server was healthy.
+         The debug/profile manifests already declare it; only the
+         release (main) manifest was missing it. Never remove it. -->
+    <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.READ_SMS"/>
     <uses-permission android:name="android.permission.RECEIVE_SMS"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
