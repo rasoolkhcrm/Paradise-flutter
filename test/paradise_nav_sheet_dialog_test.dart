@@ -70,8 +70,7 @@ void main() {
     expect(tappedIndex, 2);
   });
 
-  testWidgets('bottom nav shows the badge count on a tab',
-      (tester) async {
+  testWidgets('bottom nav shows the badge count on a tab', (tester) async {
     await pumpNav(
       tester,
       items: const [
