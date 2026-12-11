@@ -1,22 +1,30 @@
-// wipe-data Edge Function (Paradise-Flutter).
+// wipe-data Edge Function (Paradise-Flutter, F-01/F-05).
 //
 // The owner's "wipe all data" feature: deletes EVERY user-data row
 // from every table in the public schema of the Paradise-Flutter
 // Supabase project, plus every object in the private Storage bucket
 // `property-photos`. This is irreversible. There is no undo, no
-// trash, no recovery: once the function returns 200, the server
-// holds no user data at all, and the owner's device must be
-// re-registered (the device_auth row is deleted too, last).
+// trash, no recovery: once the function returns 200 with
+// wipe_state "completed", the server holds no user data at all,
+// and the owner's device must be re-registered (the device_auth
+// row is deleted too, last) with a fresh bootstrap code.
 //
 // Security rules (same pattern as sync-ingest, D-012 / D-033):
 // - The Supabase gateway verifies the anon-key JWT first
 //   (verify_jwt: true). The JWT alone is not enough.
-// - Device authentication (D-033): the caller must also prove it
-//   knows the device sync key (derived from the owner's PIN) with
-//   the X-Sync-Timestamp / X-Sync-Proof headers, computed over the
-//   exact raw request body. Without a valid proof the function
-//   answers 401 and deletes nothing. See
-//   supabase/functions/_shared/device_auth.ts.
+// - Device authentication (D-033, v2 protocol): the caller must
+//   also prove it knows the device sync key with the
+//   X-Sync-Device / X-Sync-Timestamp / X-Sync-Nonce / X-Sync-Proof
+//   headers, bound to this endpoint. Without a valid proof the
+//   function answers 401 and deletes nothing. See
+//   supabase/functions/_shared/device_auth.ts (imported, not
+//   inlined — the Management API multipart deploy stores both
+//   files, so the relative import resolves; F-13).
+// - Wipe confirmation (F-01): the caller must ALSO send the
+//   X-Wipe-Confirm header, a second HMAC over
+//   `wipe-confirm\n<timestamp>\n<nonce>` with the same timestamp
+//   and nonce as the device proof. A sync-pull proof is not a
+//   wipe confirmation.
 // - The service_role key comes ONLY from the Deno environment
 //   (SUPABASE_SERVICE_ROLE_KEY). Supabase injects this variable
 //   into Edge Functions automatically; it must NOT be set as a
@@ -26,267 +34,73 @@
 // - RLS is enabled on every table with deliberately NO permissive
 //   policies, so the anon key cannot read or write any of these
 //   tables directly. The service_role key bypasses RLS.
-// - The device_auth row is deleted LAST, after the proof has
-//   already been verified: deleting it first would destroy the
-//   very key the proof is checked against.
+// - The device_auth row is deleted LAST, inside the same
+//   transaction as every other table: deleting it first would
+//   destroy the very key the proof is checked against.
 //
-// Behaviour:
+// Behaviour (F-05: a resumable workflow, not one shot):
 // - Accepts POST {} (an empty JSON object) with an
-//   `Authorization: Bearer <anon key>` header.
-// - Deletes all rows from bank_accounts, transactions,
-//   sync_outbox, properties, deals, obligations,
-//   personal_assets, journal_entries, phase5_trash, share_links
-//   and device_auth (the former 'people' table was dropped,
-//   migration 20261211000001 — R-260), and removes every object in the
-//   `property-photos` bucket. An empty table or an empty bucket
-//   counts as 0 deleted: that is success, not an error.
-// - Returns 200 { deleted: { bank_accounts, transactions,
-//   sync_outbox, properties, deals, obligations,
-//   personal_assets, journal_entries, phase5_trash, share_links,
-//   device_auth, property_photos } } with the counts of rows and
-//   objects actually deleted.
-// - A missing/invalid JWT or a missing/invalid/expired/locked
-//   device proof returns 401 { errors: [...] } and deletes
-//   nothing. A malformed body returns 400. A 500 is returned only
-//   on a real server failure (a delete that errors), naming the
-//   table or step that failed and reporting how much was already
-//   deleted, so a partial wipe is never reported as success.
+//   `Authorization: Bearer <anon key>` header, or POST
+//   { resume: true, operation_id, resume_token } to resume an
+//   interrupted wipe. A resume is authenticated by the one-time
+//   resume token returned when the wipe started (only its
+//   SHA-256 is stored server-side), because the device_auth row
+//   is already gone by then and no device proof can verify.
+// - The relational deletes run in ONE SQL transaction
+//   (wipe_all_tables RPC): either every table is empty or the
+//   operation stays "pending" and can be retried. The operation
+//   row (wipe_operations) records the deleted counts and the
+//   state: pending, database_done, completed, failed.
+// - Storage deletes run in batches of 100 (the Storage API limit
+//   per call); the remaining paths are stored after every batch,
+//   so a resume continues from the last completed batch instead
+//   of starting over.
+// - Returns 200 { deleted, operation_id, resume_token,
+//   wipe_state: "completed" } on success, or 500 with the same
+//   fields (wipe_state "failed", deleted counts so far, and the
+//   operation_id + resume_token needed to resume) when a step
+//   fails. An empty table or an empty bucket counts as 0 deleted:
+//   that is success, not an error.
+// - A missing/invalid JWT, device proof or wipe confirmation
+//   returns 401 { errors: [...] } and deletes nothing. A resume
+//   with a wrong operation id or token returns 401. A malformed
+//   body returns 400.
+// - If the connection drops during a wipe before the response
+//   arrives, the client has no operation id or token: the owner
+//   re-registers the device with a fresh bootstrap code and
+//   wipes again — the second wipe finds empty tables and deletes
+//   whatever storage is left.
 
 import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-
-// Device authentication (D-033), INLINED from
-// supabase/functions/_shared/device_auth.ts instead of imported:
-// the Management API multipart deploy endpoint stores the uploaded
-// files in one flat source directory (entrypoint `index.ts`), so a
-// relative import of `../_shared/device_auth.ts` cannot resolve —
-// verified 2026-12-10, the deploy failed to bundle with
-// 'Module not found ".../_shared/device_auth.ts"'. The code below
-// is a verbatim copy of the shared module's proof verification
-// (constants, HMAC check, lockout) and must be kept in sync with
-// it if D-033 ever changes. The behaviour is identical: the
-// caller proves it knows the device sync key (derived from the
-// owner's PIN) with the X-Sync-Timestamp / X-Sync-Proof headers
-// (lowercase hex HMAC-SHA256 of `timestamp + "\n" + raw request
-// body`); the timestamp must be within 300 seconds of the server
-// clock; 5 failed proofs lock the device for 5 minutes; a
-// successful proof resets the counter.
-
-/** The single device-auth row id (single-manager app, D-018). */
-const DEVICE_AUTH_ID = "primary";
-
-/** Timestamp window in seconds: proofs older or newer are refused. */
-const PROOF_WINDOW_SECONDS = 300;
-
-/** Failed proofs before the device locks. */
-const MAX_PROOF_FAILURES = 5;
-
-/** Lock duration in minutes after too many failed proofs. */
-const PROOF_LOCK_MINUTES = 5;
-
-function hexToBytes(hex: string): Uint8Array | null {
-  if (!/^[0-9a-fA-F]+$/.test(hex) || hex.length % 2 !== 0) {
-    return null;
-  }
-  const bytes = new Uint8Array(hex.length / 2);
-  for (let i = 0; i < bytes.length; i++) {
-    bytes[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
-  }
-  return bytes;
-}
-
-async function hmacHex(
-  keyBytes: Uint8Array,
-  message: string,
-): Promise<string> {
-  const key = await crypto.subtle.importKey(
-    "raw",
-    // hexToBytes returns a fresh array with offset 0, so its
-    // buffer is exactly the 32 key bytes.
-    keyBytes.buffer as ArrayBuffer,
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign"],
-  );
-  const signature = await crypto.subtle.sign(
-    "HMAC",
-    key,
-    new TextEncoder().encode(message),
-  );
-  return [...new Uint8Array(signature)]
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
-}
-
-/// Constant-time comparison of two lowercase hex strings: same
-/// length required, every byte compared, no early exit.
-function constantTimeEqualHex(a: string, b: string): boolean {
-  if (a.length !== b.length) {
-    return false;
-  }
-  let diff = 0;
-  for (let i = 0; i < a.length; i++) {
-    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  }
-  return diff === 0;
-}
-
-/// Verifies one proof against the registered sync key. [message]
-/// is the exact string that was signed (for normal calls:
-/// `timestamp + "\n" + raw body`). Counts a failure and locks the
-/// device after too many. Returns the error message, or null when
-/// the proof is valid.
-async function verifyDeviceProof(
-  // deno-lint-ignore no-explicit-any
-  supabase: any,
-  timestamp: string,
-  proof: string,
-  message: string,
-): Promise<string | null> {
-  const timestampSeconds = Number(timestamp);
-  if (!Number.isInteger(timestampSeconds) || timestamp.length === 0) {
-    return "X-Sync-Timestamp must be unix seconds";
-  }
-  const nowSeconds = Math.floor(Date.now() / 1000);
-  if (Math.abs(nowSeconds - timestampSeconds) > PROOF_WINDOW_SECONDS) {
-    return "X-Sync-Timestamp is outside the allowed window";
-  }
-  if (!/^[0-9a-f]{64}$/.test(proof)) {
-    return "X-Sync-Proof must be a lowercase hex HMAC-SHA256";
-  }
-  const { data, error } = await supabase
-    .from("device_auth")
-    .select("sync_key, failed_attempts, locked_until")
-    .eq("id", DEVICE_AUTH_ID)
-    .maybeSingle();
-  if (error) {
-    return "device lookup failed";
-  }
-  if (data === null) {
-    return "device is not registered";
-  }
-  if (data.locked_until !== null &&
-    new Date(data.locked_until).getTime() > Date.now()) {
-    return "device is locked after too many failed proofs";
-  }
-  const keyBytes = hexToBytes(data.sync_key as string);
-  if (keyBytes === null || keyBytes.length !== 32) {
-    return "registered key is invalid";
-  }
-  const expected = await hmacHex(keyBytes, message);
-  if (!constantTimeEqualHex(expected, proof)) {
-    const failures = (data.failed_attempts as number) + 1;
-    const lockedUntil = failures >= MAX_PROOF_FAILURES
-      ? new Date(Date.now() + PROOF_LOCK_MINUTES * 60 * 1000)
-        .toISOString()
-      : null;
-    await supabase.from("device_auth").update({
-      failed_attempts: failures,
-      locked_until: lockedUntil,
-      updated_at: new Date().toISOString(),
-    }).eq("id", DEVICE_AUTH_ID);
-    return "proof does not match";
-  }
-  await supabase.from("device_auth").update({
-    failed_attempts: 0,
-    locked_until: null,
-    updated_at: new Date().toISOString(),
-  }).eq("id", DEVICE_AUTH_ID);
-  return null;
-}
-
-/// Verifies the device headers of a protected call against its
-/// raw request body. Returns { ok: true } or { ok: false, error }.
-async function verifyDeviceAuth(
-  req: Request,
-  // deno-lint-ignore no-explicit-any
-  supabase: any,
-  rawBody: string,
-): Promise<{ ok: boolean; error?: string }> {
-  const timestamp = req.headers.get("X-Sync-Timestamp");
-  const proof = req.headers.get("X-Sync-Proof");
-  if (timestamp === null || proof === null) {
-    return { ok: false, error: "missing X-Sync-Timestamp / X-Sync-Proof" };
-  }
-  const error = await verifyDeviceProof(
-    supabase,
-    timestamp,
-    proof,
-    `${timestamp}\n${rawBody}`,
-  );
-  if (error !== null) {
-    return { ok: false, error };
-  }
-  return { ok: true };
-}
+import {
+  sha256Hex,
+  verifyDeviceAuth,
+  verifyWipeConfirm,
+} from "../_shared/device_auth.ts";
 
 const BUCKET = "property-photos";
 
-/// Tables wiped, in deletion order: children before parents, so a
-/// foreign key can never block a delete (transactions reference
-/// bank_accounts, deals reference properties, obligations and
-/// journal entries reference deals, share_links reference
-/// properties). device_auth is deliberately last: the device proof
-/// is verified against that row before anything is deleted.
-const TABLES = [
-  "transactions",
-  "sync_outbox",
-  "journal_entries",
-  "obligations",
-  "deals",
-  "share_links",
-  "properties",
-  "personal_assets",
-  "phase5_trash",
-  "bank_accounts",
-  "device_auth",
-] as const;
+type JsonObject = Record<string, unknown>;
 
-type TableName = (typeof TABLES)[number];
-
-/// Response keys, in the contract order: the financial tables
-/// first, then the Phase 5 tables, then the auth row, then the
-/// Storage bucket count.
-type DeletedCounts = {
-  bank_accounts: number;
-  transactions: number;
-  sync_outbox: number;
-  properties: number;
-  deals: number;
-  obligations: number;
-  personal_assets: number;
-  journal_entries: number;
-  phase5_trash: number;
-  share_links: number;
-  device_auth: number;
-  property_photos: number;
-};
-
-function emptyDeleted(): DeletedCounts {
-  return {
-    bank_accounts: 0,
-    transactions: 0,
-    sync_outbox: 0,
-    properties: 0,
-    deals: 0,
-    obligations: 0,
-    personal_assets: 0,
-    journal_entries: 0,
-    phase5_trash: 0,
-    share_links: 0,
-    device_auth: 0,
-    property_photos: 0,
-  };
-}
-
-function jsonResponse(
-  status: number,
-  body: { deleted?: DeletedCounts; errors: string[] },
-): Response {
+function jsonResponse(status: number, body: JsonObject): Response {
   return new Response(JSON.stringify(body), {
     status,
     headers: { "Content-Type": "application/json" },
   });
+}
+
+function isRecord(value: unknown): value is JsonObject {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/// A fresh 256-bit resume token (64 hex chars). Only its SHA-256
+/// is stored in wipe_operations; the token itself is returned to
+/// the caller once, like a password.
+function newResumeToken(): string {
+  const bytes = new Uint8Array(32);
+  crypto.getRandomValues(bytes);
+  return [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 /// Lists every object path in the bucket, recursing into folders
@@ -344,81 +158,242 @@ serve(async (req: Request) => {
     auth: { persistSession: false, autoRefreshToken: false },
   });
 
-  // Device authentication (D-033): the proof is computed over the
-  // exact raw body bytes, so the body is read as text first, and
-  // the proof is verified BEFORE the body is parsed and before
-  // anything is deleted. A failed proof deletes nothing.
+  // The body is read as text first: the device proof is computed
+  // over the exact raw body bytes.
   const rawBody = await req.text();
-  const deviceCheck = await verifyDeviceAuth(req, supabase, rawBody);
-  if (!deviceCheck.ok) {
-    return jsonResponse(401, {
-      errors: [deviceCheck.error ?? "device authentication failed"],
-    });
-  }
-
-  let body: unknown;
+  let body: unknown = {};
   try {
-    body = JSON.parse(rawBody);
+    body = rawBody.length === 0 ? {} : JSON.parse(rawBody);
   } catch {
     return jsonResponse(400, {
       errors: ["request body must be valid JSON"],
     });
   }
-  if (
-    typeof body !== "object" || body === null || Array.isArray(body)
-  ) {
+  if (!isRecord(body)) {
     return jsonResponse(400, {
       errors: ["request body must be a JSON object"],
     });
   }
 
-  const deleted = emptyDeleted();
+  const isResume = body.resume === true;
+  const operationId = typeof body.operation_id === "string"
+    ? body.operation_id
+    : null;
+  const resumeToken = typeof body.resume_token === "string"
+    ? body.resume_token
+    : null;
 
-  // Storage first: if removing the photos fails, the tables are
-  // still untouched, so the wipe can be retried cleanly.
-  const listed = await listBucketObjects(supabase);
-  if (listed.error !== null) {
-    return jsonResponse(500, { deleted, errors: [listed.error] });
-  }
-  if (listed.paths.length > 0) {
-    // Remove in batches of 100 (the Storage API limit per call).
-    for (let i = 0; i < listed.paths.length; i += 100) {
-      const batch = listed.paths.slice(i, i + 100);
-      const { data, error } = await supabase.storage
-        .from(BUCKET)
-        .remove(batch);
-      if (error) {
-        return jsonResponse(500, {
-          deleted,
-          errors: [`failed to delete objects from ${BUCKET}: ${error.message}`],
-        });
-      }
-      deleted.property_photos += data?.length ?? 0;
-    }
-  }
+  // deno-lint-ignore no-explicit-any
+  let operation: any = null;
+  let deviceId: string;
+  let resumeTokenPlain: string;
 
-  // Then every table, device_auth last.
-  for (const table of TABLES) {
-    // Every table has an `id` primary key. The uuid tables never
-    // hold the all-zero uuid; device_auth holds the single text id
-    // 'primary', never the empty string. So "not equal to the
-    // impossible id" deletes every row and nothing else.
-    const impossibleId = table === "device_auth"
-      ? ""
-      : "00000000-0000-0000-0000-000000000000";
-    const { data, error } = await supabase
-      .from(table)
-      .delete()
-      .neq("id", impossibleId)
-      .select("id");
-    if (error) {
-      return jsonResponse(500, {
-        deleted,
-        errors: [`failed to delete ${table}: ${error.message}`],
+  if (isResume) {
+    // Resume: the device_auth row is already gone, so the
+    // one-time resume token is the authentication. The token
+    // itself is never stored; only its SHA-256 is compared.
+    if (operationId === null || resumeToken === null) {
+      return jsonResponse(401, {
+        errors: ["resume needs operation_id and resume_token"],
       });
     }
-    deleted[table as TableName] = data?.length ?? 0;
+    const { data, error } = await supabase
+      .from("wipe_operations")
+      .select("*")
+      .eq("id", operationId)
+      .maybeSingle();
+    if (error || data === null) {
+      return jsonResponse(401, { errors: ["unknown wipe operation"] });
+    }
+    if (data.state === "completed") {
+      return jsonResponse(200, {
+        deleted: data.deleted ?? {},
+        operation_id: data.id,
+        wipe_state: "completed",
+        errors: [],
+      });
+    }
+    const tokenHash = await sha256Hex(resumeToken);
+    if (data.resume_token_hash !== tokenHash) {
+      return jsonResponse(401, { errors: ["invalid resume token"] });
+    }
+    operation = data;
+    deviceId = data.device_id as string;
+    resumeTokenPlain = resumeToken;
+  } else {
+    // Fresh wipe: the device proof AND the wipe confirmation
+    // must both verify, before anything is deleted.
+    const deviceCheck = await verifyDeviceAuth(req, supabase, rawBody);
+    if (!deviceCheck.ok) {
+      return jsonResponse(401, {
+        errors: [deviceCheck.error ?? "device authentication failed"],
+      });
+    }
+    deviceId = deviceCheck.deviceId as string;
+    const confirmError = await verifyWipeConfirm(
+      supabase,
+      deviceId,
+      req.headers.get("X-Sync-Timestamp"),
+      req.headers.get("X-Sync-Nonce"),
+      req.headers.get("X-Wipe-Confirm"),
+    );
+    if (confirmError !== null) {
+      return jsonResponse(401, { errors: [confirmError] });
+    }
+    resumeTokenPlain = newResumeToken();
+    const { data, error } = await supabase
+      .from("wipe_operations")
+      .insert({
+        device_id: deviceId,
+        state: "pending",
+        resume_token_hash: await sha256Hex(resumeTokenPlain),
+      })
+      .select("id")
+      .single();
+    if (error || data === null) {
+      return jsonResponse(500, {
+        errors: ["failed to start the wipe operation"],
+      });
+    }
+    operation = { ...data, state: "pending", deleted: {} };
   }
 
-  return jsonResponse(200, { deleted, errors: [] });
+  const opId = operation.id as string;
+  // deno-lint-ignore no-explicit-any
+  const fail = async (message: string, deleted: any) => {
+    await supabase.from("wipe_operations").update({
+      state: "failed",
+      error: message,
+      updated_at: new Date().toISOString(),
+    }).eq("id", opId);
+    return jsonResponse(500, {
+      deleted,
+      operation_id: opId,
+      resume_token: resumeTokenPlain,
+      wipe_state: "failed",
+      errors: [message],
+    });
+  };
+
+  // Step 1: the relational deletes, in ONE transaction
+  // (wipe_all_tables RPC), device_auth last. Skipped only when a
+  // resumed operation already finished this step (state
+  // database_done): a failure during step 1 leaves the state at
+  // pending/failed, and the transaction rolled back, so the step
+  // must run again on resume.
+  // deno-lint-ignore no-explicit-any
+  let deleted: any = operation.deleted ?? {};
+  if (operation.state !== "database_done" &&
+    operation.state !== "completed") {
+    const { data, error } = await supabase.rpc("wipe_all_tables");
+    if (error) {
+      return await fail(
+        `failed to delete tables: ${error.message}`,
+        deleted,
+      );
+    }
+    deleted = data ?? {};
+    const { error: updateError } = await supabase
+      .from("wipe_operations")
+      .update({
+        state: "database_done",
+        deleted,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", opId);
+    if (updateError) {
+      return await fail(
+        `failed to record the wipe progress: ${updateError.message}`,
+        deleted,
+      );
+    }
+    operation = { ...operation, state: "database_done", deleted };
+  }
+
+  // Step 2: the Storage bucket, in batches of 100, resuming
+  // from the stored remaining paths when this is a resume.
+  // deno-lint-ignore no-explicit-any
+  let remaining: string[] = Array.isArray(operation.storage_remaining)
+    ? (operation.storage_remaining as string[])
+    : [];
+  let storageDeleted = (operation.storage_deleted as number) ?? 0;
+  if (!operation.storage_done && remaining.length === 0 &&
+    operation.state === "database_done") {
+    // First storage pass (or a resume whose remaining list was
+    // never stored): list the bucket now.
+    const listed = await listBucketObjects(supabase);
+    if (listed.error !== null) {
+      return await fail(listed.error, deleted);
+    }
+    remaining = listed.paths;
+    const { error: updateError } = await supabase
+      .from("wipe_operations")
+      .update({
+        storage_total: remaining.length,
+        storage_remaining: remaining,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", opId);
+    if (updateError) {
+      return await fail(
+        `failed to record the wipe progress: ${updateError.message}`,
+        deleted,
+      );
+    }
+  }
+  while (remaining.length > 0) {
+    const batch = remaining.slice(0, 100);
+    const { data, error } = await supabase.storage
+      .from(BUCKET)
+      .remove(batch);
+    if (error) {
+      return await fail(
+        `failed to delete objects from ${BUCKET}: ${error.message}`,
+        deleted,
+      );
+    }
+    storageDeleted += data?.length ?? 0;
+    remaining = remaining.slice(batch.length);
+    const { error: updateError } = await supabase
+      .from("wipe_operations")
+      .update({
+        storage_deleted: storageDeleted,
+        storage_remaining: remaining,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", opId);
+    if (updateError) {
+      return await fail(
+        `failed to record the wipe progress: ${updateError.message}`,
+        deleted,
+      );
+    }
+  }
+
+  deleted = {
+    ...(deleted as JsonObject),
+    property_photos: storageDeleted,
+  };
+  const { error: doneError } = await supabase
+    .from("wipe_operations")
+    .update({
+      state: "completed",
+      deleted,
+      storage_done: true,
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", opId);
+  if (doneError) {
+    return await fail(
+      `failed to record the wipe completion: ${doneError.message}`,
+      deleted,
+    );
+  }
+  return jsonResponse(200, {
+    deleted,
+    operation_id: opId,
+    resume_token: resumeTokenPlain,
+    wipe_state: "completed",
+    errors: [],
+  });
 });
