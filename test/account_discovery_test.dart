@@ -151,8 +151,7 @@ void main() {
       expect(stored.single.messageCount, 1);
     });
 
-    test('a skipped candidate stays skipped after a new message',
-        () async {
+    test('a skipped candidate stays skipped after a new message', () async {
       final first = candidateFromMessage(
         SmsRecord(
           sender: 'tejarat',
@@ -222,8 +221,7 @@ void main() {
   });
 
   group('applyOrDiscover', () {
-    test('an unknown-account SMS is discovered, nothing is created',
-        () async {
+    test('an unknown-account SMS is discovered, nothing is created', () async {
       final result = await applyOrDiscover(
         ledger: ledger,
         discovery: discovery,
