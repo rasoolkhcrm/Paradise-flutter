@@ -16,8 +16,7 @@ import 'package:paradise/ui/paradise_theme.dart';
 
 /// Shows a Paradise snackbar. [isError] switches to the danger
 /// styling. Returns the controller so the caller can hide it.
-ScaffoldFeatureController<SnackBar, SnackBarClosedReason>
-showParadiseSnackBar(
+ScaffoldFeatureController<SnackBar, SnackBarClosedReason> showParadiseSnackBar(
   BuildContext context,
   String message, {
   String? actionLabel,
