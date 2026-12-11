@@ -33,7 +33,6 @@ class MemoryPinStore implements PinStore {
 
 void main() {
   testWidgets('minimal DataWipePage pump settles', (tester) async {
-
     SharedPreferences.setMockInitialValues(<String, Object>{});
     final prefs = await SharedPreferences.getInstance();
 
@@ -63,6 +62,5 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('چه چیزی پاک می‌شود'), findsOneWidget);
-
   });
 }
