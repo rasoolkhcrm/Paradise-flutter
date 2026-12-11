@@ -121,7 +121,9 @@ android {
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
+        // The Application ID is the Android package name
+        // (com.paradise.paradise, R-027): never change it, or
+        // updates over the installed app stop working.
         applicationId = "com.paradise.paradise"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
