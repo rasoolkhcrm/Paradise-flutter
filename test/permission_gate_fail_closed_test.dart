@@ -58,8 +58,7 @@ void main() {
 
     tearDown(clearPermissionMock);
 
-    testWidgets('a timing-out check does NOT pass the gate',
-        (tester) async {
+    testWidgets('a timing-out check does NOT pass the gate', (tester) async {
       // A hung platform channel: the check never returns.
       installPermissionMock(hang: true);
 
@@ -77,8 +76,7 @@ void main() {
       expect(find.text('تلاش دوباره'), findsOneWidget);
     });
 
-    testWidgets('a throwing check does NOT pass the gate',
-        (tester) async {
+    testWidgets('a throwing check does NOT pass the gate', (tester) async {
       // A broken platform channel: every check throws.
       installPermissionMock(throwError: true);
 
@@ -110,8 +108,7 @@ void main() {
       expect(find.text('تلاش دوباره'), findsNothing);
     });
 
-    testWidgets('a denied notification keeps the gate blocked',
-        (tester) async {
+    testWidgets('a denied notification keeps the gate blocked', (tester) async {
       // Notification denied, battery granted: a plain denial, not
       // a check failure, so there is no retry banner — the owner
       // grants the next permission through the normal button.
@@ -126,8 +123,7 @@ void main() {
       expect(find.text('اعطای مجوز بعدی'), findsOneWidget);
     });
 
-    testWidgets('granted permissions pass the gate at once',
-        (tester) async {
+    testWidgets('granted permissions pass the gate at once', (tester) async {
       installPermissionMock();
 
       await _pumpGate(tester, sms: FakeGateSmsService());
