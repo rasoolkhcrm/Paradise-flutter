@@ -320,7 +320,8 @@ void main() {
       expect(await store.accountBalance(account.id), 18500000);
     });
 
-    test('re-applying the same Blu SMS never duplicates the transaction', () async {
+    test('re-applying the same Blu SMS never duplicates the transaction',
+        () async {
       // Changed from Locket: opening balance 20,000,000 Rial (was
       // 2,000,000 Toman); the +3,000,000 Rial deposit (was 300,000
       // Toman) lands once, ending at 23,000,000 Rial.
