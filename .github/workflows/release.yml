@@ -187,13 +187,13 @@ jobs:
       contents: write
     steps:
       - name: Download Windows portable zip
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: paradise-windows-portable-x64
           path: dist
 
       - name: Download Android APK
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: paradise-android-armv8
           path: dist
