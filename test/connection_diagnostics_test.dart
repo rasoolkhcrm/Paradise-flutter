@@ -196,8 +196,7 @@ void main() {
       expect(outbox.entries.single.entity, 'transaction');
     });
 
-    test('legacy person deletes resolve locally: trash only, no delete',
-        () {
+    test('legacy person deletes resolve locally: trash only, no delete', () {
       final record = TrashRecord(
         id: 'rec1',
         kind: 'person',
@@ -317,6 +316,52 @@ void main() {
       );
       expect(find.text('آخرین خطا'), findsOneWidget);
       expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('Bootstrap code button (F-04)', () {
+    Future<void> pumpSettingsWith(
+      WidgetTester tester,
+      Map<String, Object> initialValues,
+    ) async {
+      SharedPreferences.setMockInitialValues(initialValues);
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(_packageInfoChannel, (call) async {
+        return <String, dynamic>{
+          'appName': 'Paradise',
+          'packageName': 'com.paradise.paradise',
+          'version': '1.0.0',
+          'buildNumber': '8',
+          'buildSignature': '',
+        };
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: const Locale('fa'),
+          theme: paradiseLightTheme(),
+          home: const SettingsPage(),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('offers entering the code while not registered',
+        (tester) async {
+      await pumpSettingsWith(tester, <String, Object>{});
+
+      expect(find.text('دستگاه در سرور ثبت شده'), findsOneWidget);
+      expect(find.text('خیر'), findsOneWidget);
+      expect(find.text('وارد کردن کد راه‌اندازی'), findsOneWidget);
+    });
+
+    testWidgets('hides the code button once registered', (tester) async {
+      await pumpSettingsWith(
+        tester,
+        <String, Object>{'sync_key_registered': true},
+      );
+
+      expect(find.text('بله'), findsOneWidget);
+      expect(find.text('وارد کردن کد راه‌اندازی'), findsNothing);
     });
   });
 }
