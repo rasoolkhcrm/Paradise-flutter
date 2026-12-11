@@ -61,8 +61,7 @@ class LocalAuthBiometricAuth implements BiometricAuth {
   Future<bool> authenticate() async {
     try {
       return await _auth.authenticate(
-        localizedReason:
-            'برای باز شدن پارادایس، اثر انگشت خود را وارد کنید.',
+        localizedReason: 'برای باز شدن پارادایس، اثر انگشت خود را وارد کنید.',
         biometricOnly: true,
         persistAcrossBackgrounding: true,
       );
