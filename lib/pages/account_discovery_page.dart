@@ -100,12 +100,10 @@ class _AccountDiscoveryPageState extends State<AccountDiscoveryPage> {
     }
   }
 
-  List<DiscoveredAccount> get _pending => _candidates
-      .where((c) => c.status == DiscoveryStatus.pending)
-      .toList();
-  List<DiscoveredAccount> get _skipped => _candidates
-      .where((c) => c.status == DiscoveryStatus.skipped)
-      .toList();
+  List<DiscoveredAccount> get _pending =>
+      _candidates.where((c) => c.status == DiscoveryStatus.pending).toList();
+  List<DiscoveredAccount> get _skipped =>
+      _candidates.where((c) => c.status == DiscoveryStatus.skipped).toList();
 
   /// Creates the account for one candidate and applies its stored
   /// messages, oldest first (R-246).
@@ -132,11 +130,9 @@ class _AccountDiscoveryPageState extends State<AccountDiscoveryPage> {
         sender: candidate.sender,
         bankName: candidate.bankName,
         clue: candidate.clue.isEmpty ? null : candidate.clue,
-        cardNumber:
-            candidate.cardNumber.isEmpty ? null : candidate.cardNumber,
-        accountNumber: candidate.accountNumber.isEmpty
-            ? null
-            : candidate.accountNumber,
+        cardNumber: candidate.cardNumber.isEmpty ? null : candidate.cardNumber,
+        accountNumber:
+            candidate.accountNumber.isEmpty ? null : candidate.accountNumber,
         openingBalance: openingBalance,
         smsDateMillis: messages.isEmpty
             ? candidate.lastSmsDateMillis
@@ -234,9 +230,7 @@ class _AccountDiscoveryPageState extends State<AccountDiscoveryPage> {
 
   /// Confirms every selected pending candidate, one by one.
   Future<void> _confirmSelected() async {
-    final selected = _pending
-        .where((c) => _selected.contains(c.key))
-        .toList();
+    final selected = _pending.where((c) => _selected.contains(c.key)).toList();
     for (final candidate in selected) {
       await _confirmCandidate(candidate);
     }
@@ -333,17 +327,15 @@ class _AccountDiscoveryPageState extends State<AccountDiscoveryPage> {
                   label: 'افزودن حساب',
                   icon: Icons.add,
                   loading: _working,
-                  onPressed: _working
-                      ? null
-                      : () => _confirmCandidate(candidate),
+                  onPressed:
+                      _working ? null : () => _confirmCandidate(candidate),
                 ),
               ),
               if (candidate.status == DiscoveryStatus.pending) ...[
                 const SizedBox(width: ParadiseSpacing.sm),
                 ParadiseTextButton(
                   label: 'نادیده گرفتن',
-                  onPressed:
-                      _working ? null : () => _skipCandidate(candidate),
+                  onPressed: _working ? null : () => _skipCandidate(candidate),
                 ),
               ],
             ],
@@ -425,8 +417,7 @@ class _AccountDiscoveryPageState extends State<AccountDiscoveryPage> {
                                 'افزودن انتخاب‌شده‌ها (${toFaDigits('${_selected.length}')})',
                             icon: Icons.check,
                             loading: _working,
-                            onPressed:
-                                _working ? null : _confirmSelected,
+                            onPressed: _working ? null : _confirmSelected,
                           ),
                       ],
                     ),
