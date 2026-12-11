@@ -55,7 +55,7 @@ class SettingsPage extends StatefulWidget {
 
 class _SettingsPageState extends State<SettingsPage> {
   late final PinAuth _auth =
-      widget.auth ?? PinAuth(store: SharedPreferencesPinStore());
+      widget.auth ?? PinAuth(store: SecurePinStore());
 
   final _oldPinController = TextEditingController();
   final _newPinController = TextEditingController();
@@ -590,6 +590,9 @@ class _SettingsPageState extends State<SettingsPage> {
   /// attempt succeeded, or none has run yet). 'permission' is the
   /// missing-INTERNET-permission case (R-285): the system refused
   /// the socket itself. 'dns' is a failed host lookup.
+  /// 'clock_skew' (P-11) is a phone clock far from the server
+  /// clock: the proof falls outside its 300-second window, so
+  /// every signed call is refused until the clock is fixed.
   String _connectionErrorFa(String? kind) => switch (kind) {
         'timeout' =>
           'اتصال به‌موقع برقرار نشد؛ شبکه کند است یا سرور دیر جواب می‌دهد',
@@ -598,6 +601,8 @@ class _SettingsPageState extends State<SettingsPage> {
         'permission' => 'برنامه اجازهٔ دسترسی به اینترنت را ندارد',
         'dns' => 'نام سرور پیدا نشد؛ اینترنت یا فیلترشکن را بررسی کنید',
         'no_key' => 'کلید اتصال تنظیم نشده است',
+        'clock_skew' =>
+          'ساعت گوشی با سرور هماهنگ نیست؛ ساعت را روی خودکار بگذارید و دوباره تلاش کنید',
         'failed' => 'اتصال به سرور ناموفق بود',
         _ => '—',
       };
