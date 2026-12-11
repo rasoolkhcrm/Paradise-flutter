@@ -38,10 +38,11 @@
 //     setup, and the app stays fail-closed behind the recovery
 //     screen in lib/auth/pin_lock.dart.
 //
-// Honest limit: this PIN locks the app on the device. It does NOT
-// yet authenticate the sync-ingest calls to Supabase — those still
-// use the anon key (D-012). Server-side PIN authentication is a
-// later step; the PIN hash never leaves the device.
+// The PIN locks the app on the device AND authenticates sync calls
+// server-side (D-033, replaces D-012): every protected Edge Function
+// verifies an HMAC proof made with the device sync key, so the anon
+// key alone is no longer enough. The PIN hash itself never leaves
+// the device.
 
 import 'dart:convert';
 import 'dart:isolate';
