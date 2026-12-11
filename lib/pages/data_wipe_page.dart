@@ -45,7 +45,7 @@ class DataWipePage extends StatefulWidget {
 class _DataWipePageState extends State<DataWipePage> {
   late final DataWipe _wipe = widget.wipe ??
       DataWipe(
-        pinAuth: PinAuth(store: SharedPreferencesPinStore()),
+        pinAuth: PinAuth(store: SecurePinStore()),
         invoke: invokeEdgeFunction,
       );
 
