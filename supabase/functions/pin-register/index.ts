@@ -52,8 +52,8 @@
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.120.0";
 import {
-  PIN_REGISTER_PATH,
   clientSourceKey,
+  PIN_REGISTER_PATH,
   sha256Hex,
   verifyRotationProof,
 } from "../_shared/device_auth.ts";
@@ -106,7 +106,9 @@ Deno.serve(async (req: Request) => {
 
   const auth = req.headers.get("Authorization");
   if (auth === null || !auth.startsWith("Bearer ") || auth.length < 10) {
-    return jsonResponse(401, { errors: ["missing Authorization Bearer <redacted>"] });
+    return jsonResponse(401, {
+      errors: ["missing Authorization Bearer <redacted>"],
+    });
   }
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL");
@@ -153,8 +155,10 @@ Deno.serve(async (req: Request) => {
     .select("locked_until")
     .eq("source_key", source)
     .maybeSingle();
-  if (sourceRow !== null && sourceRow.locked_until !== null &&
-    new Date(sourceRow.locked_until).getTime() > Date.now()) {
+  if (
+    sourceRow !== null && sourceRow.locked_until !== null &&
+    new Date(sourceRow.locked_until).getTime() > Date.now()
+  ) {
     return jsonResponse(401, {
       errors: ["source is locked after too many failed proofs"],
     });
@@ -175,8 +179,10 @@ Deno.serve(async (req: Request) => {
     // or the body, and is consumed atomically on success.
     const code = req.headers.get("X-Bootstrap-Code") ??
       (typeof body.bootstrapCode === "string" ? body.bootstrapCode : null);
-    if (code === null || code.length < 8 || code.length > 64 ||
-      /\s/.test(code)) {
+    if (
+      code === null || code.length < 8 || code.length > 64 ||
+      /\s/.test(code)
+    ) {
       await supabase.rpc("record_proof_failure", {
         p_source: source,
         p_device_id: null,
