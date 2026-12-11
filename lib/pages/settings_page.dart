@@ -63,6 +63,11 @@ class _SettingsPageState extends State<SettingsPage> {
   bool _isError = false;
   bool _busy = false;
 
+  /// True while a manual reconnect attempt is running (R-286):
+  /// the retry button shows its spinner and ignores taps until
+  /// the attempt records its result in the diagnostics.
+  bool _retrying = false;
+
   /// App version line (old R-122): "1.0.0 (8)" from the package
   /// info; empty until loaded.
   String _versionLine = '';
@@ -164,6 +169,30 @@ class _SettingsPageState extends State<SettingsPage> {
     _newPinController.dispose();
     _confirmController.dispose();
     super.dispose();
+  }
+
+  /// Forces one reconnect attempt right now (R-286): the
+  /// background retry loop also keeps trying, but the owner
+  /// should not have to wait up to two minutes to learn whether
+  /// a fix (or a VPN change) worked. The attempt records itself
+  /// in the diagnostics, so the rows below update live through
+  /// the listeners; on success the bootstrap's own listener also
+  /// refreshes the notification. Never throws.
+  Future<void> _retryConnection() async {
+    if (_retrying) {
+      return;
+    }
+    setState(() => _retrying = true);
+    try {
+      await SupabaseService.instance.initialize();
+    } catch (_) {
+      // initialize() already records the failure kind.
+    }
+    if (!mounted) {
+      return;
+    }
+    setState(() => _retrying = false);
+    await _loadInfo();
   }
 
   Future<void> _changePin() async {
@@ -442,6 +471,11 @@ class _SettingsPageState extends State<SettingsPage> {
             // state, and the pending outbox count — all honest,
             // all updating live through the SupabaseService
             // listeners. No amounts or account numbers here.
+            // The server host is shown too (R-286): the host is
+            // public, the key never is — so the owner can see
+            // exactly which server the app is trying to reach.
+            // The retry button (R-286) forces one connect attempt
+            // now instead of waiting for the background backoff.
             const ParadiseSectionHeader(title: 'همگام‌سازی'),
             const SizedBox(height: ParadiseSpacing.sm),
             ParadiseCard(
@@ -451,6 +485,10 @@ class _SettingsPageState extends State<SettingsPage> {
                   _infoRow(
                     'وضعیت اتصال',
                     _connected ? 'متصل' : 'آفلاین',
+                  ),
+                  _infoRow(
+                    'سرور',
+                    Uri.parse(paradiseSupabaseUrl).host,
                   ),
                   _infoRow(
                     'آخرین اتصال موفق',
@@ -472,6 +510,14 @@ class _SettingsPageState extends State<SettingsPage> {
                     'همگام‌سازی خودکار است؛ با وصل‌شدن اینترنت، موارد در صف خودشان ارسال می‌شوند.',
                     style: ParadiseTypography.body(palette),
                   ),
+                  const SizedBox(height: ParadiseSpacing.md),
+                  ParadiseButton(
+                    label: 'تلاش دوباره برای اتصال',
+                    variant: ParadiseButtonVariant.secondary,
+                    fullWidth: true,
+                    loading: _retrying,
+                    onPressed: _retrying ? null : _retryConnection,
+                  ),
                 ],
               ),
             ),
@@ -482,18 +528,29 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   /// The last connection failure kind, in plain Persian
-  /// (R-268). '—' when there is no recorded failure (the last
-  /// attempt succeeded, or none has run yet).
+  /// (R-268, R-286). '—' when there is no recorded failure (the last
+  /// attempt succeeded, or none has run yet). 'permission' is the
+  /// missing-INTERNET-permission case (R-285): the system refused
+  /// the socket itself. 'dns' is a failed host lookup.
   String _connectionErrorFa(String? kind) => switch (kind) {
         'timeout' =>
           'اتصال به‌موقع برقرار نشد؛ شبکه کند است یا سرور دیر جواب می‌دهد',
         'unreachable' =>
           'سرور در دسترس نیست؛ اینترنت یا فیلترشکن را بررسی کنید',
+        'permission' =>
+          'برنامه اجازهٔ دسترسی به اینترنت را ندارد',
+        'dns' => 'نام سرور پیدا نشد؛ اینترنت یا فیلترشکن را بررسی کنید',
         'no_key' => 'کلید اتصال تنظیم نشده است',
         'failed' => 'اتصال به سرور ناموفق بود',
         _ => '—',
       };
 
+  /// One label/value row. The value wraps instead of overflowing
+  /// (R-287): the old Row let a long error text run off the card
+  /// and clip the label itself ("آخرین خطا" rendered as "خرین
+  /// خطا" on the owner's phone). The label stays fixed on the
+  /// right; the value takes the rest and wraps to as many lines
+  /// as it needs.
   Widget _infoRow(String label, String value) {
     final palette = context.paradisePalette;
     return Padding(
@@ -501,13 +558,18 @@ class _SettingsPageState extends State<SettingsPage> {
         vertical: ParadiseSpacing.xs,
       ),
       child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(label, style: ParadiseTypography.body(palette)),
-          Text(
-            value,
-            style: ParadiseTypography.label(palette).copyWith(
-              color: palette.textSecondary,
+          const SizedBox(width: ParadiseSpacing.md),
+          Expanded(
+            child: Text(
+              value,
+              textAlign: TextAlign.end,
+              softWrap: true,
+              style: ParadiseTypography.label(palette).copyWith(
+                color: palette.textSecondary,
+              ),
             ),
           ),
         ],
