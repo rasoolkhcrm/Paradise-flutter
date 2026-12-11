@@ -36,8 +36,7 @@ import 'package:paradise/sync/sync_outbox.dart';
 
 /// The new Paradise-Flutter project. The URL is public; the anon key is
 /// a publishable key that must still never be committed (see .env).
-const String paradiseSupabaseUrl =
-    'https://rswkfachflzbpzzhhesg.supabase.co';
+const String paradiseSupabaseUrl = 'https://rswkfachflzbpzzhhesg.supabase.co';
 
 /// Loads settings and owns the Supabase client. Call [initialize] once,
 /// after the permission gate passes.
@@ -129,12 +128,10 @@ class SupabaseService {
     if (text.contains('timeout') || text.contains('timed out')) {
       return 'timeout';
     }
-    if (text.contains('permission denied') ||
-        text.contains('errno = 13')) {
+    if (text.contains('permission denied') || text.contains('errno = 13')) {
       return 'permission';
     }
-    if (text.contains('failed host lookup') ||
-        text.contains('dns')) {
+    if (text.contains('failed host lookup') || text.contains('dns')) {
       return 'dns';
     }
     if (text.contains('socket') ||
@@ -258,9 +255,7 @@ class SupabaseService {
       return false;
     }
     try {
-      await dotenv
-          .load(fileName: '.env')
-          .timeout(const Duration(seconds: 8));
+      await dotenv.load(fileName: '.env').timeout(const Duration(seconds: 8));
     } catch (_) {
       // No local .env file (for example on CI), or the load timed
       // out: fall back to --dart-define values. Missing keys are
@@ -304,9 +299,8 @@ class SupabaseService {
       final request = await client
           .getUrl(Uri.parse('$paradiseSupabaseUrl/auth/v1/health'))
           .timeout(const Duration(seconds: 10));
-      final response = await request
-          .close()
-          .timeout(const Duration(seconds: 10));
+      final response =
+          await request.close().timeout(const Duration(seconds: 10));
       await response.drain<void>().timeout(const Duration(seconds: 5));
       return true;
     } catch (_) {
@@ -405,9 +399,7 @@ class SupabaseService {
         final data = await (ingestEntry ?? _ingestEntry)(entry);
         final applied = data['applied'];
         final skipped = data['skipped'];
-        if (applied is! int ||
-            skipped is! int ||
-            applied + skipped < 1) {
+        if (applied is! int || skipped is! int || applied + skipped < 1) {
           throw Exception('sync-ingest did not confirm the entry');
         }
         outbox.removeConfirmed(entry.id);
@@ -460,6 +452,7 @@ class SupabaseService {
     }
     return data;
   }
+
   /// Registers (or rotates) the device sync key on the server
   /// (D-033): pin-register confirms the key derived from the
   /// owner's PIN, so the protected functions accept this device's
@@ -476,6 +469,11 @@ class SupabaseService {
     try {
       final auth = DeviceAuth();
       if (await auth.isRegistered) {
+        // Already registered: rotate a legacy PIN-derived key to
+        // a random one in the background of this call (F-08).
+        // Best-effort: a failed migration keeps the old key
+        // signing, so sync is never blocked by it.
+        await _tryMigrateSyncKey();
         return true;
       }
       final keyHex = await auth.loadKeyHex();
@@ -497,6 +495,9 @@ class SupabaseService {
           (data['registered'] == true || data['rotated'] == true);
       if (ok) {
         await auth.markRegistered(true);
+        // Freshly registered with a legacy key: rotate it to a
+        // random one now (F-08), best-effort as above.
+        await _tryMigrateSyncKey();
       }
       return ok;
     } catch (_) {
@@ -504,6 +505,43 @@ class SupabaseService {
     }
   }
 
+  /// Migrates a legacy PIN-derived key to a random key (F-08):
+  /// stages a random pending key, rotates it server-side with a
+  /// proof keyed by the old key, and promotes it only after the
+  /// server confirms. Best-effort and silent: any failure leaves
+  /// the old key signing, so the owner is never locked out by a
+  /// failed migration. Never throws. Mirrors the same helper in
+  /// DataWipe; both call sites retry on the next registration
+  /// attempt, so a missed trigger in one place still migrates.
+  Future<void> _tryMigrateSyncKey() async {
+    try {
+      final auth = DeviceAuth();
+      if (!await auth.needsKeyMigration) return;
+      final legacyKey = await auth.loadKeyHex();
+      if (legacyKey == null) return;
+      final pending = await auth.beginKeyMigration();
+      if (pending == null) return;
+      final bodyJson = jsonEncode({'syncKeyHex': pending});
+      final headers = await auth.rotationHeadersForOldKey(
+        legacyKey,
+        bodyJson,
+      );
+      final response = await client.functions.invoke(
+        'pin-register',
+        body: bodyJson,
+        headers: {'Content-Type': 'application/json', ...headers},
+      );
+      final data = response.data;
+      final ok =
+          response.status == 200 && data is Map && data['rotated'] == true;
+      if (ok) {
+        await auth.completeKeyMigration();
+      }
+    } catch (_) {
+      // The old key keeps signing; the next registration
+      // attempt retries the migration.
+    }
+  }
 
   /// Calls [onRepeatedSyncFailure] once when [count] entries just
   /// reached 3 failed attempts. Never throws and never blocks the
