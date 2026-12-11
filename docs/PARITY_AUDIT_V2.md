@@ -1,5 +1,10 @@
 # Parity audit V2 — old Paradise requirements in Flutter (re-audit, 2026-12-10)
 
+> Superseded by [PARITY_AUDIT_V3.md](PARITY_AUDIT_V3.md) (deep audit,
+> 2026-12-11): 139 Done / 6 In progress / 2 Planned / 0 Verified / 1
+> Superseded. This document is kept as the dated record of the
+> 2026-12-10 re-audit.
+
 Date: 2026-12-10. Auditor: PØKI (re-audit coordinator). Method: every
 carried-over old R- row in `REQUIREMENTS.md` section 6 (148 rows) was
 re-verified against the REAL Flutter code in `lib/`, `android/`,
