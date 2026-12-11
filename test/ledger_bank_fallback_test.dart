@@ -20,8 +20,7 @@ void main() {
       expect(detectBank('', _tejaratBody)?.englishName, 'Tejarat');
     });
 
-    test('unknown sender + single account of the bank → matched',
-        () async {
+    test('unknown sender + single account of the bank → matched', () async {
       final store = LedgerStore(backend: MemoryLedgerBackend());
       final account = await store.createAccountFromSender(
         sender: 'tejarat-owner',
@@ -38,8 +37,7 @@ void main() {
       expect(matched.bankName, 'Tejarat');
     });
 
-    test('unknown sender + two accounts of the bank → not matched',
-        () async {
+    test('unknown sender + two accounts of the bank → not matched', () async {
       final store = LedgerStore(backend: MemoryLedgerBackend());
       await store.createAccountFromSender(
         sender: 'sender-a',
