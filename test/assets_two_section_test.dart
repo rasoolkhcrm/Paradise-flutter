@@ -140,8 +140,7 @@ Future<void> _openPersonalTab(WidgetTester tester) async {
 
 void main() {
   group('Assets top tabs (R-252)', () {
-    testWidgets('both tabs exist and the bank tab shows first',
-        (tester) async {
+    testWidgets('both tabs exist and the bank tab shows first', (tester) async {
       final store = await _seedBankData();
       await _pumpAssets(tester, store);
 
@@ -155,14 +154,12 @@ void main() {
       expect(find.text('هنوز دارایی ثبت نشده است'), findsNothing);
     });
 
-    testWidgets('the first tab sits on the right in RTL',
-        (tester) async {
+    testWidgets('the first tab sits on the right in RTL', (tester) async {
       final store = await _seedBankData();
       await _pumpAssets(tester, store);
 
       final bankX = tester.getTopLeft(find.text('حساب‌های بانکی')).dx;
-      final personalX =
-          tester.getTopLeft(find.text('دارایی‌های شخصی')).dx;
+      final personalX = tester.getTopLeft(find.text('دارایی‌های شخصی')).dx;
       // RTL: the first tab (bank accounts) is rightmost.
       expect(bankX, greaterThan(personalX));
     });
@@ -189,8 +186,7 @@ void main() {
       expect(find.text('مجموع دارایی‌های شخصی'), findsNothing);
     });
 
-    testWidgets(
-        'transactions are newest-first with the pending one marked new',
+    testWidgets('transactions are newest-first with the pending one marked new',
         (tester) async {
       final store = await _seedBankData();
       await _pumpAssets(tester, store);
@@ -210,8 +206,7 @@ void main() {
       expect(find.text('جدید'), findsOneWidget);
     });
 
-    testWidgets('every transaction row shows its bank name',
-        (tester) async {
+    testWidgets('every transaction row shows its bank name', (tester) async {
       final store = await _seedBankData();
       await _pumpAssets(tester, store);
 
@@ -230,8 +225,7 @@ void main() {
       );
     });
 
-    testWidgets('withdrawal and deposit show signed amounts',
-        (tester) async {
+    testWidgets('withdrawal and deposit show signed amounts', (tester) async {
       final store = await _seedBankData();
       await _pumpAssets(tester, store);
 
@@ -245,8 +239,7 @@ void main() {
       expect(find.byIcon(Icons.arrow_downward), findsOneWidget);
     });
 
-    testWidgets('tapping a transaction opens the reason sheet',
-        (tester) async {
+    testWidgets('tapping a transaction opens the reason sheet', (tester) async {
       final store = await _seedBankData();
       await _pumpAssets(tester, store);
 
@@ -286,17 +279,15 @@ void main() {
       expect(find.text('واریز بلو'), findsNothing);
     });
 
-    testWidgets('the first card sits on the right in RTL',
-        (tester) async {
+    testWidgets('the first card is the one showing', (tester) async {
       final store = await _seedTwoBankAccounts();
       await _pumpAssets(tester, store);
 
-      final tejaratX =
-          tester.getCenter(find.text('Tejarat')).dx;
-      final bluX = tester.getCenter(find.text('Blu')).dx;
-      // RTL: the first card (Tejarat) is rightmost; the Blu card
-      // only peeks in from the left.
-      expect(tejaratX, greaterThan(bluX));
+      // M-5/P-1 (screenshot review V2): one full card, no peek —
+      // the second card is not built until the owner swipes to it.
+      expect(find.text('Tejarat'), findsOneWidget);
+      expect(find.text('Blu'), findsNothing);
+      expect(find.text('۱ از ۲'), findsOneWidget);
     });
 
     testWidgets('swiping switches the account and its transactions',
