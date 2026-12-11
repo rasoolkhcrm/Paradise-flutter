@@ -1,5 +1,5 @@
 // Connection diagnostics and legacy-person outbox drop tests
-// (R-268, R-269).
+// (R-268, R-269, R-285, R-286, R-287).
 //
 // R-268: the notification still said "offline" on v1.3.1 even
 // though the R-255 listener was in place — because the connect
@@ -91,7 +91,19 @@ void main() {
         SupabaseService.errorKindFor(
           Exception('SocketException: Failed host lookup'),
         ),
-        'unreachable',
+        'dns',
+        reason: 'a failed host lookup is DNS, not the server',
+      );
+      expect(
+        SupabaseService.errorKindFor(
+          Exception(
+            'SocketException: Connection failed '
+            '(OS Error: Permission denied, errno = 13)',
+          ),
+        ),
+        'permission',
+        reason: 'Android refused the socket itself: the app has '
+            'no INTERNET permission (R-285), not a network outage',
       );
       expect(
         SupabaseService.errorKindFor(Exception('TimeoutException')),
@@ -276,6 +288,35 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('—'), findsOneWidget);
+    });
+
+    testWidgets('shows the server host and a retry button (R-286)',
+        (tester) async {
+      await pumpSettings(tester);
+
+      expect(find.text('سرور'), findsOneWidget);
+      expect(
+        find.text('rswkfachflzbpzzhhesg.supabase.co'),
+        findsOneWidget,
+      );
+      expect(find.text('تلاش دوباره برای اتصال'), findsOneWidget);
+    });
+
+    testWidgets('a long error text wraps instead of overflowing (R-287)',
+        (tester) async {
+      // The exact text from the owner's phone: it used to run off
+      // the card and clip the label itself ("آخرین خطا" rendered
+      // as "خرین خطا"). At 360 px wide it must wrap, not overflow.
+      SupabaseService.lastErrorKind = 'unreachable';
+
+      await pumpSettings(tester);
+
+      expect(
+        find.text('سرور در دسترس نیست؛ اینترنت یا فیلترشکن را بررسی کنید'),
+        findsOneWidget,
+      );
+      expect(find.text('آخرین خطا'), findsOneWidget);
+      expect(tester.takeException(), isNull);
     });
   });
 }
