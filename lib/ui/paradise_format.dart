@@ -53,6 +53,23 @@ String formatRial(int rial) {
 /// Toman amount with the unit word, for display (e.g. "۱۲٬۳۴۵ تومان").
 String formatTomanWithUnit(int rial) => '${formatToman(rial)} تومان';
 
+/// Area in square metres (M-2, screenshot review V2): a whole area
+/// shows with no fractional part ("۱۲۰", never "۱۲۰.۰" — the tiny
+/// ".۰" reads as "۱۲۰۰" at a glance); a real fraction keeps only
+/// its significant decimals ("۱۲۰.۵" stays, "۱۲۰.۵۰" becomes
+/// "۱۲۰.۵"). The "." mark matches the coordinates display
+/// elsewhere in the app.
+String formatAreaSqm(double area) {
+  if (area == area.truncateToDouble()) {
+    return toFaDigits('${area.toInt()}');
+  }
+  var text = area.toString();
+  if (text.contains('.')) {
+    text = text.replaceAll(RegExp(r'0+$'), '').replaceAll(RegExp(r'\.$'), '');
+  }
+  return toFaDigits(text);
+}
+
 String _groupThousands(String digits) {
   final buffer = StringBuffer();
   for (var i = 0; i < digits.length; i++) {
@@ -71,9 +88,8 @@ String maskNumber(String number, String locale) {
   if (digits.isEmpty) {
     return '';
   }
-  final last4 = digits.length <= 4
-      ? digits
-      : digits.substring(digits.length - 4);
+  final last4 =
+      digits.length <= 4 ? digits : digits.substring(digits.length - 4);
   return '•••• ${isFaLocale(locale) ? toFaDigits(last4) : last4}';
 }
 
@@ -149,8 +165,7 @@ int _mod(int a, int b) => a - (a / b).truncate() * b;
 }
 
 int _g2d(int gy, int gm, int gd) {
-  final d =
-      _div((gy + _div(gm - 8, 6) + 100100) * 1461, 4) +
+  final d = _div((gy + _div(gm - 8, 6) + 100100) * 1461, 4) +
       _div(153 * _mod(gm + 9, 12) + 2, 5) +
       gd -
       34840408;
