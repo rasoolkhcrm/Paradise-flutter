@@ -68,8 +68,7 @@ Future<bool> showTransactionReasonSheet({
   // A reason that is not one of the presets is free text, so the
   // sheet opens with the "Other" preset selected and the field
   // visible; a preset reason opens with that row selected.
-  var showFreeText =
-      doc.reason.isNotEmpty && !presets.contains(doc.reason);
+  var showFreeText = doc.reason.isNotEmpty && !presets.contains(doc.reason);
   var ownTransfer = doc.isOwnTransfer;
   String? linkedDealId = doc.dealId.isEmpty ? null : doc.dealId;
   String? linkedDueId = doc.dueId.isEmpty ? null : doc.dueId;
@@ -105,8 +104,7 @@ Future<bool> showTransactionReasonSheet({
           if (!ok) return;
           setSheetState(() {
             linkedDealId = deal.id;
-            linkedDealLabel =
-                'فایل ${toFaDigits(deal.propertyCode)}';
+            linkedDealLabel = 'فایل ${toFaDigits(deal.propertyCode)}';
           });
         }
 
@@ -180,8 +178,7 @@ Future<bool> showTransactionReasonSheet({
           if (!linked) return;
           setSheetState(() {
             linkedDealId = picked.id;
-            linkedDealLabel =
-                'فایل ${toFaDigits(picked.propertyCode)}';
+            linkedDealLabel = 'فایل ${toFaDigits(picked.propertyCode)}';
           });
         }
 
@@ -209,8 +206,7 @@ Future<bool> showTransactionReasonSheet({
             ...presets.map(
               (preset) => _ReasonPresetRow(
                 label: preset,
-                selected:
-                    !showFreeText && controller.text == preset,
+                selected: !showFreeText && controller.text == preset,
                 onTap: () {
                   setSheetState(() {
                     controller.text = preset;
@@ -393,8 +389,7 @@ class _ReasonPresetRow extends StatelessWidget {
                 selected
                     ? Icons.radio_button_checked
                     : Icons.radio_button_unchecked,
-                color:
-                    selected ? palette.primary : palette.textSecondary,
+                color: selected ? palette.primary : palette.textSecondary,
               ),
               const SizedBox(width: ParadiseSpacing.sm),
               Expanded(
@@ -566,8 +561,7 @@ Future<Obligation?> _createObligationPlan(
                       context: context,
                       initialDate: due,
                       firstDate: DateTime.now(),
-                      lastDate:
-                          DateTime.now().add(const Duration(days: 3650)),
+                      lastDate: DateTime.now().add(const Duration(days: 3650)),
                     );
                     if (picked != null) setDialogState(() => due = picked);
                   },
