@@ -6,7 +6,28 @@
 // Never commit the keystore or key.properties, and never change the
 // key or the package name (com.paradise.paradise): Android refuses to
 // install an update signed with a different key or package.
-// Local builds without key.properties fall back to the debug key.
+//
+// F-12: a release build FAILS without the key. There is deliberately
+// no silent fallback to debug signing any more: a debug-signed APK
+// that looks like a release artifact cannot upgrade-install over the
+// properly signed one, so producing one by accident was worse than
+// failing loudly. The check runs at configuration time, but only
+// when a release assemble/bundle task was actually requested, so
+// debug builds, `flutter test`, `flutter analyze`, and IDE sync keep
+// working without the key.
+//
+// Local release-mode testing, two explicit ways (both clearly
+// debug-signed and never to be published):
+//   1. Direct Gradle: ./gradlew assembleInternal — the `internal`
+//      build type below is release-shaped (not debuggable) but
+//      always debug-signed. Its name says what it is.
+//   2. Flutter CLI: `flutter run --release` / `flutter build apk
+//      --release` with `allowDebugSigning=true` in your user-level
+//      ~/.gradle/gradle.properties (never commit it, and never put
+//      it in this project's gradle.properties). The build prints a
+//      loud warning when this opt-in is active. The Flutter CLI
+//      cannot select a custom build type, which is why the property
+//      opt-in exists alongside the `internal` build type.
 
 import java.util.Properties
 
@@ -14,6 +35,73 @@ val keystoreProperties = Properties()
 val keystorePropertiesFile = rootProject.file("key.properties")
 if (keystorePropertiesFile.exists()) {
     keystoreProperties.load(keystorePropertiesFile.inputStream())
+}
+
+// Explicit opt-in for local release-mode testing only (see the header
+// comment). Set it in ~/.gradle/gradle.properties, or pass
+// -PallowDebugSigning=true to a direct ./gradlew invocation. CI never
+// sets it, so a release build without the keystore always fails there.
+val allowDebugSigning = (project.findProperty("allowDebugSigning") as String?) == "true"
+
+// (Lambda, not a fun, so it captures the script scope reliably
+// under the Kotlin DSL.)
+val keystoreProperty = { name: String ->
+    (keystoreProperties[name] as String?)?.takeIf { it.isNotBlank() }
+}
+
+// Fail fast, at configuration time, when a real release build is
+// requested without the release key and without the explicit local
+// opt-in. Only the requested tasks are inspected, so configuring the
+// project for any other purpose (debug builds, tests, IDE sync) is
+// unaffected. This covers the normal paths (`flutter build apk
+// --release`, `flutter run --release`, `./gradlew assembleRelease`
+// / `bundleRelease`). Kept as a lambda (not a fun) so it captures the
+// script's project scope reliably under the Kotlin DSL.
+val checkReleaseSigningConfig = {
+    if (!keystorePropertiesFile.exists()) {
+        if (!allowDebugSigning) {
+            throw GradleException(
+                "Release signing key not configured: android/key.properties is missing. " +
+                    "The release build refuses to fall back to debug signing (F-12), because a " +
+                    "debug-signed APK cannot upgrade-install over the properly signed release. " +
+                    "In CI the keystore is restored from GitHub Actions secrets before building. " +
+                    "For local release-mode testing only, use the `internal` build type " +
+                    "(./gradlew assembleInternal) or set allowDebugSigning=true in " +
+                    "~/.gradle/gradle.properties."
+            )
+        }
+        logger.warn(
+            "WARNING: building the release variant with the DEBUG signing key " +
+                "(allowDebugSigning=true). This APK must never be published: it cannot " +
+                "upgrade-install over the properly signed release."
+        )
+    } else {
+        val missing = listOf("storeFile", "storePassword", "keyAlias", "keyPassword")
+            .filter { keystoreProperty(it) == null }
+        if (missing.isNotEmpty()) {
+            throw GradleException(
+                "android/key.properties is missing required entries: ${missing.joinToString(", ")}. " +
+                    "The release build cannot be signed with an incomplete key configuration."
+            )
+        }
+    }
+}
+val releaseTaskRequested = gradle.startParameter.taskNames.any { taskName ->
+    taskName.contains("Release") &&
+        (taskName.startsWith("assemble") || taskName.startsWith("bundle"))
+}
+if (releaseTaskRequested) {
+    checkReleaseSigningConfig()
+}
+// Backstop for indirect invocations (e.g. `./gradlew build`, which
+// runs the release packaging without naming a release task): refuse
+// to package/sign the release variant without the key, before any
+// signing happens. The `internal` build type is intentionally
+// debug-signed, so its packaging tasks are not guarded.
+tasks.configureEach {
+    if (name == "packageRelease" || name == "packageReleaseBundle") {
+        doFirst { checkReleaseSigningConfig() }
+    }
 }
 
 plugins {
@@ -51,23 +139,37 @@ android {
         create("release") {
             // PKCS12 keystore (created with openssl; no JDK on the build VM).
             storeType = "PKCS12"
-            keyAlias = keystoreProperties["keyAlias"] as String?
-            keyPassword = keystoreProperties["keyPassword"] as String?
-            storeFile = keystoreProperties["storeFile"]?.let { file(it) }
-            storePassword = keystoreProperties["storePassword"] as String?
+            keyAlias = keystoreProperty("keyAlias")
+            keyPassword = keystoreProperty("keyPassword")
+            storeFile = keystoreProperty("storeFile")?.let { file(it) }
+            storePassword = keystoreProperty("storePassword")
         }
     }
 
     buildTypes {
         release {
-            // Release signing when key.properties exists (CI and local
-            // release builds); debug signing otherwise, so
-            // `flutter run --release` still works without the key.
+            // Release signing ONLY when key.properties exists (CI and
+            // local release builds with the key). Without it the
+            // configuration-time guard above has already failed the
+            // build — unless allowDebugSigning was explicitly opted
+            // into, in which case debug signing is used with a loud
+            // warning. There is no silent fallback any more (F-12).
             signingConfig = if (keystorePropertiesFile.exists()) {
                 signingConfigs.getByName("release")
             } else {
                 signingConfigs.getByName("debug")
             }
+        }
+        create("internal") {
+            // Local release-mode testing only (F-12): release-shaped
+            // (not debuggable) but ALWAYS debug-signed. Never publish
+            // this: it cannot upgrade-install over the properly
+            // signed release. Build it directly with
+            // ./gradlew assembleInternal — the Flutter CLI cannot
+            // select a custom build type.
+            initWith(getByName("release"))
+            signingConfig = signingConfigs.getByName("debug")
+            isDebuggable = false
         }
     }
 }
