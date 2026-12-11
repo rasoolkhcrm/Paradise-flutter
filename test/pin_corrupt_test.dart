@@ -1,0 +1,240 @@
+// PIN corrupt-record tests (F-02).
+//
+// A stored PIN record that cannot be read — bad JSON, bad
+// structure, unknown version, or a storage read error — is
+// CORRUPT, never absent. Only "absent" may show the new-PIN setup
+// form; a corrupt record stays fail-closed behind the recovery
+// screen (retry, or an explicit reset that wipes local data
+// first), and the app content never opens.
+
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:paradise/auth/pin_auth.dart';
+import 'package:paradise/auth/pin_lock.dart';
+import 'package:paradise/auth/pin_store.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+/// In-memory [PinStore] so the logic tests never touch the device.
+class MemoryPinStore implements PinStore {
+  String? record;
+
+  @override
+  Future<String?> readRecord() async => record;
+
+  @override
+  Future<bool> writeRecord(String json) async {
+    record = json;
+    return true;
+  }
+
+  @override
+  Future<bool> deleteRecord() async {
+    record = null;
+    return true;
+  }
+}
+
+/// A store whose reads always throw, to prove a storage read error
+/// is corrupt (fail closed), not absent (setup form).
+class ThrowingPinStore implements PinStore {
+  @override
+  Future<String?> readRecord() async {
+    throw Exception('storage read failed');
+  }
+
+  @override
+  Future<bool> writeRecord(String json) async => false;
+
+  @override
+  Future<bool> deleteRecord() async => false;
+}
+
+void main() {
+  PinAuth auth(PinStore store) => PinAuth(store: store, iterations: 100);
+
+  group('PinStatus', () {
+    test('absent when no record is stored', () async {
+      final pin = auth(MemoryPinStore());
+      expect(await pin.status, PinStatus.absent);
+      expect(await pin.isSet, isFalse);
+    });
+
+    test('valid for a record written by setPin', () async {
+      final store = MemoryPinStore();
+      final pin = auth(store);
+      await pin.setPin('1234', '1234');
+      expect(await pin.status, PinStatus.valid);
+      expect(await pin.isSet, isTrue);
+    });
+
+    test('valid for a legacy record without a version field',
+        () async {
+      final store = MemoryPinStore();
+      final pin = auth(store);
+      await pin.setPin('1234', '1234');
+      final decoded = jsonDecode(store.record!) as Map<String, dynamic>;
+      decoded.remove('version');
+      store.record = jsonEncode(decoded);
+      expect(await pin.status, PinStatus.valid);
+      expect((await pin.verify('1234')).result, PinVerifyResult.ok);
+    });
+
+    test('corrupt for unreadable JSON', () async {
+      final store = MemoryPinStore()..record = 'not json at all';
+      final pin = auth(store);
+      expect(await pin.status, PinStatus.corrupt);
+      expect(await pin.isSet, isFalse);
+    });
+
+    test('corrupt for unexpected structure', () async {
+      // A JSON array, not an object.
+      final arrayStore = MemoryPinStore()..record = '[]';
+      expect(await auth(arrayStore).status, PinStatus.corrupt);
+      // An object without the hash.
+      final noHash = MemoryPinStore()
+        ..record = '{"version":1,"saltHex":"00"}';
+      expect(await auth(noHash).status, PinStatus.corrupt);
+      // A non-string salt.
+      final badSalt = MemoryPinStore()
+        ..record = '{"version":1,"saltHex":42,"hashHex":"00"}';
+      expect(await auth(badSalt).status, PinStatus.corrupt);
+    });
+
+    test('corrupt for an unknown record version', () async {
+      final store = MemoryPinStore();
+      final pin = auth(store);
+      await pin.setPin('1234', '1234');
+      final decoded = jsonDecode(store.record!) as Map<String, dynamic>;
+      decoded['version'] = 99;
+      store.record = jsonEncode(decoded);
+      expect(await pin.status, PinStatus.corrupt);
+      expect(await pin.isSet, isFalse);
+    });
+
+    test('corrupt when the storage read throws', () async {
+      final pin = auth(ThrowingPinStore());
+      expect(await pin.status, PinStatus.corrupt);
+      expect(await pin.isSet, isFalse);
+    });
+
+    test('setPin refuses to overwrite a corrupt record', () async {
+      final store = MemoryPinStore()..record = 'not json at all';
+      final pin = auth(store);
+      expect(
+        await pin.setPin('5678', '5678'),
+        PinSetupResult.alreadySet,
+      );
+      // The corrupt record is untouched: no fresh setup overwrote it.
+      expect(store.record, 'not json at all');
+      expect(await pin.status, PinStatus.corrupt);
+    });
+
+    test('verify on a corrupt record never unlocks', () async {
+      final store = MemoryPinStore()..record = 'not json at all';
+      final pin = auth(store);
+      expect(
+        (await pin.verify('1234')).result,
+        PinVerifyResult.notSet,
+      );
+      expect(await pin.status, PinStatus.corrupt);
+    });
+  });
+
+  group('PinLock corrupt screen', () {
+    /// The app behind the lock: visible only after an unlock.
+    const unlockedChild = Text('bank accounts page');
+
+    testWidgets(
+        'a corrupt record shows the recovery screen, never the setup form or the app',
+        (tester) async {
+      final store = MemoryPinStore()..record = 'not json at all';
+      await tester.pumpWidget(
+        MaterialApp(
+          home: PinLock(
+            auth: auth(store),
+            child: unlockedChild,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('خطا در خواندن رمز عبور'), findsOneWidget);
+      expect(find.text('تعیین رمز عبور'), findsNothing);
+      expect(find.text('ورود با رمز عبور'), findsNothing);
+      expect(find.text('bank accounts page'), findsNothing);
+      expect(
+        find.text('بازنشانی رمز و پاک‌کردن داده‌های محلی'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets(
+        'retry keeps the recovery screen when the record is still corrupt',
+        (tester) async {
+      final store = MemoryPinStore()..record = 'not json at all';
+      await tester.pumpWidget(
+        MaterialApp(
+          home: PinLock(
+            auth: auth(store),
+            child: unlockedChild,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('تلاش دوباره برای خواندن'));
+      await tester.pumpAndSettle();
+      expect(find.text('خطا در خواندن رمز عبور'), findsOneWidget);
+      expect(find.text('bank accounts page'), findsNothing);
+    });
+
+    testWidgets(
+        'reset asks twice, wipes the record and shows the fresh setup screen',
+        (tester) async {
+      // The production store: the record lives in
+      // SharedPreferences, so the reset's prefs.clear() genuinely
+      // deletes it (a MemoryPinStore would survive the clear and
+      // the test would prove nothing).
+      SharedPreferences.setMockInitialValues({
+        'pin_auth_v1': 'not json at all',
+      });
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString('pin_auth_v1'), 'not json at all');
+      await tester.pumpWidget(
+        MaterialApp(
+          home: PinLock(
+            auth: PinAuth(
+              store: SharedPreferencesPinStore(prefs: prefs),
+              iterations: 100,
+            ),
+            child: unlockedChild,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('خطا در خواندن رمز عبور'), findsOneWidget);
+
+      // Cancel first: the dialog closes, the app stays locked.
+      await tester.tap(
+        find.text('بازنشانی رمز و پاک‌کردن داده‌های محلی'),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('بازنشانی رمز عبور؟'), findsOneWidget);
+      await tester.tap(find.text('انصراف'));
+      await tester.pumpAndSettle();
+      expect(find.text('خطا در خواندن رمز عبور'), findsOneWidget);
+      expect(prefs.getString('pin_auth_v1'), isNotNull);
+
+      // Confirm: the record is wiped and the setup screen shows.
+      await tester.tap(
+        find.text('بازنشانی رمز و پاک‌کردن داده‌های محلی'),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('پاک‌کردن داده‌ها و بازنشانی'));
+      await tester.pumpAndSettle();
+      expect(prefs.getString('pin_auth_v1'), isNull);
+      expect(find.text('تعیین رمز عبور'), findsOneWidget);
+      expect(find.text('bank accounts page'), findsNothing);
+    });
+  });
+}
