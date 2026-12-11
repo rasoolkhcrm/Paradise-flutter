@@ -77,11 +77,8 @@ class _PhotoCleanupPageState extends State<PhotoCleanupPage> {
     final photosDir = Directory('${dir.path}/paradise_photos');
     var files = <File>[];
     if (await photosDir.exists()) {
-      files = await photosDir
-          .list()
-          .where((e) => e is File)
-          .cast<File>()
-          .toList();
+      files =
+          await photosDir.list().where((e) => e is File).cast<File>().toList();
     }
     final orphans = findOrphanPhotoPaths(
       referencedPaths: referenced,
@@ -207,9 +204,8 @@ class _PhotoCleanupPageState extends State<PhotoCleanupPage> {
     for (final entry in removedByProperty.entries) {
       final property = _propertiesById[entry.key];
       if (property == null) continue;
-      final remaining = property.photoPaths
-          .where((p) => !entry.value.contains(p))
-          .toList();
+      final remaining =
+          property.photoPaths.where((p) => !entry.value.contains(p)).toList();
       await widget.store.upsertProperty(
         property.copyWith(
           photoPaths: remaining,
@@ -265,7 +261,10 @@ class _PhotoCleanupPageState extends State<PhotoCleanupPage> {
                         ),
                         const SizedBox(height: ParadiseSpacing.sm),
                         Text(
-                          toFaDigits('${_orphans.length}'),
+                          // P-3: the bare "۰" reads as a lone dot —
+                          // the unit word rides with the number, so
+                          // zero reads as "۰ عکس", never as missing.
+                          '${toFaDigits('${_orphans.length}')} عکس',
                           style: ParadiseTypography.display(
                             palette,
                           ).copyWith(color: Colors.white),
