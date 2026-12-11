@@ -144,8 +144,7 @@ Widget phase5Money(int rial, {TextStyle? style}) {
   return Builder(
     builder: (context) => Text(
       formatTomanWithUnit(rial),
-      style:
-          style ?? ParadiseTypography.balanceSmall(context.paradisePalette),
+      style: style ?? ParadiseTypography.balanceSmall(context.paradisePalette),
     ),
   );
 }
