@@ -21,12 +21,18 @@ import 'package:paradise/sync/sync_scheduler.dart';
 import 'package:paradise/ui/paradise_ui.dart';
 
 class HomeShell extends StatefulWidget {
-  const HomeShell({super.key, this.openBankSmsReview = false});
+  const HomeShell({super.key, this.openBankSmsReview = false, this.now});
 
   /// True when this launch came from a notification tap (R-244):
   /// open the Bank SMS review page on top of the shell instead
   /// of landing on the home tab.
   final bool openBankSmsReview;
+
+  /// Clock for the due badge and the dashboard tab (screenshot
+  /// review V2, clock drift): defaults to the real clock. Tests
+  /// pass a fixed "today" so the seeded due dates never shift
+  /// the goldens when the real day rolls over.
+  final DateTime Function()? now;
 
   @override
   State<HomeShell> createState() => _HomeShellState();
@@ -91,11 +97,13 @@ class _HomeShellState extends State<HomeShell>
     if (!mounted) return;
     setState(() {
       // The badge counts obligation alerts plus due reminders
-      // (old R-167), not obligations alone.
+      // (old R-167), not obligations alone. Pinned clock (see
+      // the `now` field): the real clock would let a seeded due
+      // date flip the badge when the day rolls.
       _dueBadgeCount = dueBadgeCount(
         obligations,
         reminders,
-        DateTime.now().millisecondsSinceEpoch,
+        (widget.now ?? DateTime.now)().millisecondsSinceEpoch,
       );
     });
   }
@@ -154,10 +162,15 @@ class _HomeShellState extends State<HomeShell>
         onOpenTab: _setIndex,
         onOpenBankAccounts: _openBankAccounts,
         scrollToTopSignal: _scrollToTopSignal,
+        now: widget.now,
       ),
       AssetsPage(store: _store, scrollToTopSignal: _scrollToTopSignal),
       PropertiesPage(store: _store, scrollToTopSignal: _scrollToTopSignal),
-      ObligationsPage(store: _store, scrollToTopSignal: _scrollToTopSignal),
+      ObligationsPage(
+        store: _store,
+        scrollToTopSignal: _scrollToTopSignal,
+        now: widget.now,
+      ),
       MorePage(store: _store, scrollToTopSignal: _scrollToTopSignal),
     ];
     return Scaffold(
