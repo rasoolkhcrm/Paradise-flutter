@@ -71,7 +71,7 @@ dev_dependencies:
   # Dart SDK alone (`dart test`); flutter_test exposes the same
   # test/group/expect API.
   test: ^1.25.0
-  flutter_lints: ^4.0.0
+  flutter_lints: ^6.0.0
   # The Excel round-trip test reads the raw xlsx zip.
   archive: ^3.6.1
 
