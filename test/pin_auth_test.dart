@@ -5,6 +5,8 @@
 // 30 seconds, growing on repeated lockouts. PIN change requires
 // the old PIN.
 
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:paradise/auth/pin_auth.dart';
 
@@ -296,6 +298,100 @@ void main() {
         await pin.changePin('1234', '5678', '5678'),
         PinChangeResult.notSet,
       );
+    });
+  });
+
+  group('iterations and monotonic lockout (R-314, P-09)', () {
+    test('a new record stores the iteration count', () async {
+      final store = MemoryPinStore();
+      await auth(store).setPin('1234', '1234');
+      final decoded = jsonDecode(store.record!) as Map<String, dynamic>;
+      expect(decoded['iterations'], 100);
+    });
+
+    test('a successful verify re-hashes an old record to the target',
+        () async {
+      final store = MemoryPinStore();
+      await auth(store).setPin('1234', '1234');
+      // The same PIN, verified by an auth whose target is higher:
+      // the record is re-hashed (fresh salt) at the new target.
+      final upgraded = PinAuth(store: store, iterations: 200, now: () => now);
+      expect((await upgraded.verify('1234')).result, PinVerifyResult.ok);
+      final decoded = jsonDecode(store.record!) as Map<String, dynamic>;
+      expect(decoded['iterations'], 200);
+      // And the new hash still verifies, at the new target.
+      expect(
+        (await upgraded.verify('1234')).result,
+        PinVerifyResult.ok,
+      );
+      // A wrong PIN does not re-hash: the iterations and the
+      // hash are untouched (only the failure count moves).
+      final store2 = MemoryPinStore();
+      await auth(store2).setPin('1234', '1234');
+      final before = jsonDecode(store2.record!) as Map<String, dynamic>;
+      final other = PinAuth(store: store2, iterations: 200, now: () => now);
+      expect((await other.verify('0000')).result, PinVerifyResult.wrong);
+      final after = jsonDecode(store2.record!) as Map<String, dynamic>;
+      expect(after['iterations'], before['iterations']);
+      expect(after['hashHex'], before['hashHex']);
+    });
+
+    test('a legacy record without an iterations field verifies at 100k',
+        () async {
+      // A record written before R-314: hash computed with
+      // 100,000 iterations, no iterations field stored.
+      final salt = List<int>.generate(16, (i) => i);
+      final hash = pbkdf2Sha256(
+        password: utf8.encode('1234'),
+        salt: salt,
+        iterations: 100000,
+        keyLength: 32,
+      );
+      final hex = hash
+          .map((b) => b.toRadixString(16).padLeft(2, '0'))
+          .join();
+      final saltHex = salt
+          .map((b) => b.toRadixString(16).padLeft(2, '0'))
+          .join();
+      final store = MemoryPinStore()
+        ..record = jsonEncode({
+          'version': 1,
+          'saltHex': saltHex,
+          'hashHex': hex,
+          'failedAttempts': 0,
+          'lockoutCount': 0,
+          'pinLength': 4,
+        });
+      // Verified with the legacy count, then re-hashed to a
+      // higher target on success (rehash only ever upgrades,
+      // never downgrades).
+      final pin = PinAuth(store: store, iterations: 101000, now: () => now);
+      expect((await pin.verify('1234')).result, PinVerifyResult.ok);
+      final decoded = jsonDecode(store.record!) as Map<String, dynamic>;
+      expect(decoded['iterations'], 101000);
+    });
+
+    test('turning the clock back does not shorten a lockout', () async {
+      final store = MemoryPinStore();
+      final pin = auth(store);
+      await pin.setPin('1234', '1234');
+      for (var i = 0; i < 5; i++) {
+        await pin.verify('0000');
+      }
+      expect((await pin.verify('1234')).result, PinVerifyResult.locked);
+      expect(await pin.remainingLockoutSeconds(), 30);
+      // The clock goes back an hour: the lockout must still
+      // show its full remaining time, not open early.
+      now = now.subtract(const Duration(hours: 1));
+      expect((await pin.verify('1234')).result, PinVerifyResult.locked);
+      expect(await pin.remainingLockoutSeconds(), 30);
+      // And a wrong attempt during the moved-back lockout still
+      // reports locked, never counting a fresh round.
+      expect((await pin.verify('0000')).result, PinVerifyResult.locked);
+      // Moving forward past the lockout (from the latest seen
+      // time, not the moved-back clock) unlocks again.
+      now = now.add(const Duration(hours: 1, seconds: 31));
+      expect((await pin.verify('1234')).result, PinVerifyResult.ok);
     });
   });
 }
