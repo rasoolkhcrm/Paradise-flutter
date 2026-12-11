@@ -140,8 +140,7 @@ class PinLock extends StatefulWidget {
 }
 
 class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
-  late final PinAuth _auth =
-      widget.auth ?? PinAuth(store: SecurePinStore());
+  late final PinAuth _auth = widget.auth ?? PinAuth(store: SecurePinStore());
   DateTime Function() get _now => widget.now ?? DateTime.now;
 
   _PinPhase _phase = _PinPhase.checking;

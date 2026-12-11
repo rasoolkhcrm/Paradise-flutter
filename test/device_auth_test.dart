@@ -176,8 +176,7 @@ void main() {
       );
       addTearDown(ClockSkew.resetForTest);
       final signed = await auth.signedCall({'entries': []});
-      final timestamp =
-          int.parse(signed.headers['X-Sync-Timestamp']!);
+      final timestamp = int.parse(signed.headers['X-Sync-Timestamp']!);
       final expected =
           DateTime.now().add(const Duration(hours: 1)).millisecondsSinceEpoch ~/
               1000;

@@ -39,7 +39,9 @@ void main() {
       expect(
         ClockSkew.nowSeconds(),
         closeTo(
-          DateTime.now().add(const Duration(minutes: 10)).millisecondsSinceEpoch ~/
+          DateTime.now()
+                  .add(const Duration(minutes: 10))
+                  .millisecondsSinceEpoch ~/
               1000,
           2,
         ),

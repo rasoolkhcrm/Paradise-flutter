@@ -656,10 +656,12 @@ class PinAuth {
     }
     await _store.writeRecord(
       jsonEncode(
-        current.copyWith(
-          failedAttempts: failures,
-          lastSeenMillis: nowMillis,
-        ).toJson(),
+        current
+            .copyWith(
+              failedAttempts: failures,
+              lastSeenMillis: nowMillis,
+            )
+            .toJson(),
       ),
     );
     return PinCheck(

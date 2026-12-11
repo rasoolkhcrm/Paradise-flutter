@@ -309,8 +309,7 @@ void main() {
       expect(decoded['iterations'], 100);
     });
 
-    test('a successful verify re-hashes an old record to the target',
-        () async {
+    test('a successful verify re-hashes an old record to the target', () async {
       final store = MemoryPinStore();
       await auth(store).setPin('1234', '1234');
       // The same PIN, verified by an auth whose target is higher:
@@ -347,12 +346,9 @@ void main() {
         iterations: 100000,
         keyLength: 32,
       );
-      final hex = hash
-          .map((b) => b.toRadixString(16).padLeft(2, '0'))
-          .join();
-      final saltHex = salt
-          .map((b) => b.toRadixString(16).padLeft(2, '0'))
-          .join();
+      final hex = hash.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+      final saltHex =
+          salt.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
       final store = MemoryPinStore()
         ..record = jsonEncode({
           'version': 1,

@@ -126,8 +126,7 @@ class SecurePinStore implements PinStore {
       _legacy ?? SharedPreferencesPinStore(prefs: _prefs);
 
   Future<SharedPreferences> _markerStore() async {
-    return _cachedPrefs ??=
-        _prefs ?? await SharedPreferences.getInstance();
+    return _cachedPrefs ??= _prefs ?? await SharedPreferences.getInstance();
   }
 
   /// True once the one-time migration has run (successfully or

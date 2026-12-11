@@ -54,8 +54,7 @@ class SettingsPage extends StatefulWidget {
 }
 
 class _SettingsPageState extends State<SettingsPage> {
-  late final PinAuth _auth =
-      widget.auth ?? PinAuth(store: SecurePinStore());
+  late final PinAuth _auth = widget.auth ?? PinAuth(store: SecurePinStore());
 
   final _oldPinController = TextEditingController();
   final _newPinController = TextEditingController();

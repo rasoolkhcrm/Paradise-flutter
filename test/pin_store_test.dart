@@ -67,8 +67,7 @@ void main() {
       expect(await pinStore.readRecord(), isNull);
     });
 
-    test('a secure record wins and a stale legacy copy is dropped',
-        () async {
+    test('a secure record wins and a stale legacy copy is dropped', () async {
       final secure = MemorySecureKeyStore();
       secure.values['pin_auth_v1'] = '{"version":1,"n":2}';
       await prefs.setString('pin_auth_v1', '{"version":1,"n":1}');
@@ -78,8 +77,7 @@ void main() {
       expect(prefs.getString('pin_auth_v1'), isNull);
     });
 
-    test('a failed migration leaves the legacy copy and reads it',
-        () async {
+    test('a failed migration leaves the legacy copy and reads it', () async {
       await prefs.setString('pin_auth_v1', '{"version":1}');
       final pinStore = SecurePinStore(
         secure: ThrowingSecureKeyStore(),
