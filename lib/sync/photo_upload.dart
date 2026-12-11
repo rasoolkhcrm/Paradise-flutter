@@ -93,8 +93,7 @@ class PhotoUploadQueue {
 
   static PhotoUploadQueue? _instance;
 
-  static PhotoUploadQueue get instance =>
-      _instance ??= PhotoUploadQueue();
+  static PhotoUploadQueue get instance => _instance ??= PhotoUploadQueue();
 
   static Future<void> init() async {
     final prefs = await SharedPreferences.getInstance();
@@ -114,8 +113,7 @@ class PhotoUploadQueue {
 
   final List<PendingPhotoUpload> _pending = [];
 
-  List<PendingPhotoUpload> get pending =>
-      List.unmodifiable(_pending);
+  List<PendingPhotoUpload> get pending => List.unmodifiable(_pending);
 
   int get pendingCount => _pending.length;
 
@@ -211,9 +209,8 @@ class PhotoService {
   PhotoService({
     EdgeFunctionInvoker? invoke,
     Future<List<int>> Function(String path)? readBytes,
-  }) : _invoke = invoke ?? invokeEdgeFunction,
-       _readBytes =
-           readBytes ?? ((path) => File(path).readAsBytes());
+  })  : _invoke = invoke ?? invokeEdgeFunction,
+        _readBytes = readBytes ?? ((path) => File(path).readAsBytes());
 
   final EdgeFunctionInvoker _invoke;
   final Future<List<int>> Function(String path) _readBytes;
@@ -301,8 +298,7 @@ class PhotoService {
             await store.upsertProperty(
               file.copyWith(
                 photoUrls: [...file.photoUrls, ref],
-                updatedAtMillis:
-                    DateTime.now().millisecondsSinceEpoch,
+                updatedAtMillis: DateTime.now().millisecondsSinceEpoch,
               ),
             );
           }
