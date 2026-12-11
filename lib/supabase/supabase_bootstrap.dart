@@ -161,8 +161,7 @@ class _SupabaseBootstrapState extends State<SupabaseBootstrap> {
   /// that needed more time on a slow network). Stops when the
   /// widget is disposed.
   Future<void> _connectInBackground() async {
-    final initialize =
-        widget.initialize ?? SupabaseService.instance.initialize;
+    final initialize = widget.initialize ?? SupabaseService.instance.initialize;
     var delayIndex = 0;
     while (!_disposed && !_connected) {
       bool ok = false;
@@ -185,8 +184,7 @@ class _SupabaseBootstrapState extends State<SupabaseBootstrap> {
           // Failures stay queued; uploadOutbox never throws.
           try {
             final upload =
-                widget.uploadOutbox ??
-                SupabaseService.instance.uploadOutbox;
+                widget.uploadOutbox ?? SupabaseService.instance.uploadOutbox;
             await upload(outbox);
           } catch (_) {
             // The queue keeps the entries for the next attempt.
@@ -200,9 +198,7 @@ class _SupabaseBootstrapState extends State<SupabaseBootstrap> {
       final delays = widget.retryDelays;
       final delay = delays.isEmpty
           ? const Duration(seconds: 120)
-          : delays[delayIndex < delays.length
-              ? delayIndex
-              : delays.length - 1];
+          : delays[delayIndex < delays.length ? delayIndex : delays.length - 1];
       delayIndex++;
       // A cancellable delay (not Future.delayed): dispose() cancels
       // the timer, so no timer outlives the widget.
