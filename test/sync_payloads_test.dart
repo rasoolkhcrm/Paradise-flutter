@@ -22,8 +22,7 @@ void main() {
       expect(syncUuidPattern.hasMatch(uuid), isTrue);
     });
 
-    test('is deterministic: the same local id always maps to one uuid',
-        () {
+    test('is deterministic: the same local id always maps to one uuid', () {
       expect(
         syncUuidForLocalId('doc-abc'),
         syncUuidForLocalId('doc-abc'),
@@ -76,8 +75,7 @@ void main() {
       );
     });
 
-    test('falls back to the account number last4 when there is no card',
-        () {
+    test('falls back to the account number last4 when there is no card', () {
       final account = BankAccount(
         id: 'acc-0123456789abcdef',
         bankName: 'Blu',
@@ -225,13 +223,11 @@ void main() {
       final entry = bankAccountOutboxEntry(account);
       expect(entry.entity, 'bank_account');
       expect(syncUuidPattern.hasMatch(entry.entityId), isTrue);
-      final payload =
-          jsonDecode(entry.payloadJson) as Map<String, dynamic>;
+      final payload = jsonDecode(entry.payloadJson) as Map<String, dynamic>;
       expect(payload['id'], entry.entityId);
     });
 
-    test('transaction entry: uuid entity id matching the payload id',
-        () {
+    test('transaction entry: uuid entity id matching the payload id', () {
       final doc = LedgerDocument(
         id: 'doc-0123456789abcdef',
         accountId: 'acc-0123456789abcdef',
@@ -244,8 +240,7 @@ void main() {
       final entry = transactionOutboxEntry(doc);
       expect(entry.entity, 'transaction');
       expect(syncUuidPattern.hasMatch(entry.entityId), isTrue);
-      final payload =
-          jsonDecode(entry.payloadJson) as Map<String, dynamic>;
+      final payload = jsonDecode(entry.payloadJson) as Map<String, dynamic>;
       expect(payload['id'], entry.entityId);
       expect(payload['sms_hash'], doc.id);
     });
