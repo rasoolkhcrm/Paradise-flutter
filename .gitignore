@@ -2,6 +2,11 @@
 .env
 .env.*
 !.env.example
+# Local dev settings for --dart-define-from-file (R-315): the
+# real file stays out of version control, like .env. The example
+# with fake values is committed (see the negation below).
+.env.json
+!.env.json.example
 *.pem
 *.key
 # Android release signing key (R-027): the keystore and its passwords
