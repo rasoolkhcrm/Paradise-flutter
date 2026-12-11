@@ -91,8 +91,7 @@ ServiceNotificationContent buildServiceNotificationContent({
   String? rateSummary,
 }) {
   final count = newTransactionCount < 0 ? 0 : newTransactionCount;
-  final pending =
-      count == 0 ? '' : '${toFaDigits('$count')} تراکنش جدید';
+  final pending = count == 0 ? '' : '${toFaDigits('$count')} تراکنش جدید';
   final rates = rateSummary == null || rateSummary.trim().isEmpty
       ? ''
       : ' • ${rateSummary.trim()}';
