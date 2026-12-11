@@ -57,8 +57,7 @@ void _expectNoChevron(WidgetTester tester) {
     find.byWidgetPredicate(
       (w) =>
           w is Icon &&
-          (w.icon == Icons.chevron_left ||
-              w.icon == Icons.chevron_right),
+          (w.icon == Icons.chevron_left || w.icon == Icons.chevron_right),
     ),
     findsNothing,
   );
