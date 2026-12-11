@@ -31,17 +31,16 @@ import 'package:paradise/background/background_service.dart';
 
 /// Sends a notification. The default sender is the native platform
 /// channel; tests inject a recording fake.
-typedef NotificationSender =
-    Future<void> Function({
-      required String title,
-      required String body,
-      required String kind,
-    });
+typedef NotificationSender = Future<void> Function({
+  required String title,
+  required String body,
+  required String kind,
+});
 
 /// Local notifications for new bank transactions and sync problems.
 class ParadiseNotifications {
   ParadiseNotifications({NotificationSender? sender})
-    : _sender = sender ?? _defaultSender;
+      : _sender = sender ?? _defaultSender;
 
   /// The default sender: posts through the native channel.
   static Future<void> _defaultSender({
@@ -86,9 +85,7 @@ class ParadiseNotifications {
   /// owner is told sync is failing so they can check the internet,
   /// not that anything was lost.
   Future<void> showSyncProblem({required int failedCount}) {
-    final count = failedCount == 1
-        ? 'یک مورد'
-        : '$failedCount مورد';
+    final count = failedCount == 1 ? 'یک مورد' : '$failedCount مورد';
     return _sender(
       title: 'همگام‌سازی',
       body:
