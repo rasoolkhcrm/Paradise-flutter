@@ -87,8 +87,7 @@ String toLatinDigits(String input) {
 bool isRialDenominated(String body) {
   final lower = body.toLowerCase();
   final hasRial = body.contains('ریال') || lower.contains('rial');
-  final hasToman =
-      body.contains('تومان') ||
+  final hasToman = body.contains('تومان') ||
       body.contains('تومن') ||
       lower.contains('toman');
   if (!hasRial && !hasToman) {
