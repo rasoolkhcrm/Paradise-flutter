@@ -34,8 +34,7 @@ void main() {
 
     tearDown(SupabaseService.resetDiagnosticsForTest);
 
-    test('register, then upload each entry, then the queue drains',
-        () async {
+    test('register, then upload each entry, then the queue drains', () async {
       final outbox = SyncOutbox();
       outbox.enqueue(_entry('e1'));
       outbox.enqueue(_entry('e2'));
@@ -58,8 +57,7 @@ void main() {
       expect(outbox.pendingCount, 0);
     });
 
-    test('a failed registration uploads nothing and keeps the queue',
-        () async {
+    test('a failed registration uploads nothing and keeps the queue', () async {
       final outbox = SyncOutbox();
       outbox.enqueue(_entry('e1'));
       outbox.enqueue(_entry('e2'));
