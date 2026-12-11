@@ -128,8 +128,7 @@ void main() {
       expect(x0, closeTo((x1 + x3) / 2, 1.0));
     });
 
-    testWidgets('keys are 76 dp with the display digit style',
-        (tester) async {
+    testWidgets('keys are 76 dp with the display digit style', (tester) async {
       final store = _MemoryPinStore();
       await auth(store).setPin('1234', '1234');
       await pumpLocked(tester, store);
@@ -245,8 +244,7 @@ void main() {
       expect(find.byIcon(Icons.fingerprint), findsNothing);
     });
 
-    testWidgets(
-        'a biometric success without a stored device key stays locked',
+    testWidgets('a biometric success without a stored device key stays locked',
         (tester) async {
       final store = _MemoryPinStore();
       await auth(store).setPin('1234', '1234');
@@ -268,8 +266,7 @@ void main() {
       );
     });
 
-    testWidgets(
-        'a biometric success unlocks once a device key is stored',
+    testWidgets('a biometric success unlocks once a device key is stored',
         (tester) async {
       final store = _MemoryPinStore();
       await auth(store).setPin('1234', '1234');
