@@ -34,7 +34,8 @@ const Map<String, String> storedTransactionTitles = {
 /// description falls back to the Persian kind label; a known
 /// stored key maps to its Persian title; anything else is shown
 /// exactly as stored.
-String displayTransactionTitle(String? description, {String kind = 'transaction'}) {
+String displayTransactionTitle(String? description,
+    {String kind = 'transaction'}) {
   final raw = description?.trim() ?? '';
   if (raw.isEmpty) {
     return transactionKindLabel(kind);
