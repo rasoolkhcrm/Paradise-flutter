@@ -11,6 +11,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:paradise/auth/pin_auth.dart';
 import 'package:paradise/auth/pin_lock.dart';
 import 'package:paradise/pages/settings_page.dart';
+import 'package:paradise/supabase/device_auth.dart';
+
+import 'isolate_test_helpers.dart';
 
 /// In-memory [PinStore] so the widget tests never touch the device.
 class MemoryPinStore implements PinStore {
@@ -109,10 +112,18 @@ void main() {
       );
       await tester.pumpAndSettle();
       final fields = find.byType(TextField);
-      await tester.enterText(fields.at(0), '1234');
-      await tester.enterText(fields.at(1), '1234');
       // Auto-submit: the full confirmation submits by itself.
-      await tester.pumpAndSettle();
+      // setPin hashes on a worker isolate (P-09), so the submit
+      // must run inside runAsync and wait for the record to
+      // land — pumpAndSettle alone never waits for an isolate.
+      await runIsolateInteraction(
+        tester,
+        () async {
+          await tester.enterText(fields.at(0), '1234');
+          await tester.enterText(fields.at(1), '1234');
+        },
+        () => store.record != null,
+      );
       expect(find.text('bank accounts page'), findsOneWidget);
       expect(unlocked, isTrue);
       expect(store.record, isNotNull);
@@ -122,7 +133,7 @@ void main() {
   group('PinLock unlock', () {
     testWidgets('a set PIN shows the lock screen, not the app', (tester) async {
       final store = MemoryPinStore();
-      await auth(store).setPin('1234', '1234');
+      await runIsolateWork(tester, () => auth(store).setPin('1234', '1234'));
       await tester.pumpWidget(
         MaterialApp(
           home: PinLock(
@@ -139,7 +150,7 @@ void main() {
 
     testWidgets('a wrong PIN shows an error and stays locked', (tester) async {
       final store = MemoryPinStore();
-      await auth(store).setPin('1234', '1234');
+      await runIsolateWork(tester, () => auth(store).setPin('1234', '1234'));
       await tester.pumpWidget(
         MaterialApp(
           home: PinLock(
@@ -150,29 +161,45 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.enterText(find.byType(TextField), '0000');
+      // A wrong verify writes the failed attempt back to the
+      // record, so the record changing is the signal that the
+      // isolate work landed.
+      final before = store.record;
+      await runIsolateInteraction(
+        tester,
+        () async {
+          await tester.enterText(find.byType(TextField), '0000');
+        },
+        () => store.record != before,
+      );
       // Auto-submit: the full PIN submits by itself.
-      await tester.pumpAndSettle();
       expect(find.textContaining('رمز اشتباه است'), findsOneWidget);
       expect(find.text('bank accounts page'), findsNothing);
     });
 
     testWidgets('the correct PIN opens the app', (tester) async {
       final store = MemoryPinStore();
-      await auth(store).setPin('1234', '1234');
+      await runIsolateWork(tester, () => auth(store).setPin('1234', '1234'));
+      var unlocked = false;
       await tester.pumpWidget(
         MaterialApp(
           home: PinLock(
             auth: auth(store),
             now: () => now,
+            onUnlocked: () => unlocked = true,
             child: unlockedChild,
           ),
         ),
       );
       await tester.pumpAndSettle();
-      await tester.enterText(find.byType(TextField), '1234');
+      await runIsolateInteraction(
+        tester,
+        () async {
+          await tester.enterText(find.byType(TextField), '1234');
+        },
+        () => unlocked,
+      );
       // Auto-submit: the full PIN submits by itself.
-      await tester.pumpAndSettle();
       expect(find.text('bank accounts page'), findsOneWidget);
     });
   });
@@ -181,7 +208,8 @@ void main() {
     testWidgets('resume after the timeout asks for the PIN again',
         (tester) async {
       final store = MemoryPinStore();
-      await auth(store).setPin('1234', '1234');
+      await runIsolateWork(tester, () => auth(store).setPin('1234', '1234'));
+      var unlocked = false;
       await tester.pumpWidget(
         MaterialApp(
           home: PinLock(
@@ -189,14 +217,20 @@ void main() {
             now: () => now,
             // A 1-second timeout so the test can fast-forward it.
             lockTimeout: const Duration(seconds: 1),
+            onUnlocked: () => unlocked = true,
             child: unlockedChild,
           ),
         ),
       );
       await tester.pumpAndSettle();
-      await tester.enterText(find.byType(TextField), '1234');
+      await runIsolateInteraction(
+        tester,
+        () async {
+          await tester.enterText(find.byType(TextField), '1234');
+        },
+        () => unlocked,
+      );
       // Auto-submit: the full PIN submits by itself.
-      await tester.pumpAndSettle();
       expect(find.text('bank accounts page'), findsOneWidget);
       // Background, then forward the clock past the timeout.
       tester.binding.handleAppLifecycleStateChanged(
@@ -213,21 +247,28 @@ void main() {
 
     testWidgets('resume within the timeout does not re-lock', (tester) async {
       final store = MemoryPinStore();
-      await auth(store).setPin('1234', '1234');
+      await runIsolateWork(tester, () => auth(store).setPin('1234', '1234'));
+      var unlocked = false;
       await tester.pumpWidget(
         MaterialApp(
           home: PinLock(
             auth: auth(store),
             now: () => now,
             lockTimeout: const Duration(minutes: 5),
+            onUnlocked: () => unlocked = true,
             child: unlockedChild,
           ),
         ),
       );
       await tester.pumpAndSettle();
-      await tester.enterText(find.byType(TextField), '1234');
+      await runIsolateInteraction(
+        tester,
+        () async {
+          await tester.enterText(find.byType(TextField), '1234');
+        },
+        () => unlocked,
+      );
       // Auto-submit: the full PIN submits by itself.
-      await tester.pumpAndSettle();
       expect(find.text('bank accounts page'), findsOneWidget);
       tester.binding.handleAppLifecycleStateChanged(
         AppLifecycleState.paused,
@@ -245,7 +286,7 @@ void main() {
     testWidgets('change with the wrong old PIN shows an error', (tester) async {
       final store = MemoryPinStore();
       final pin = auth(store);
-      await pin.setPin('1234', '1234');
+      await runIsolateWork(tester, () => pin.setPin('1234', '1234'));
       await tester.pumpWidget(
         MaterialApp(home: SettingsPage(auth: pin)),
       );
@@ -257,16 +298,27 @@ void main() {
       await tester.ensureVisible(
         find.widgetWithText(FilledButton, 'تغییر رمز عبور'),
       );
-      await tester.tap(find.widgetWithText(FilledButton, 'تغییر رمز عبور'));
-      await tester.pumpAndSettle();
+      // A wrong old PIN writes the failed attempt back, so the
+      // record changing is the signal the isolate work landed.
+      final before = store.record;
+      await runIsolateInteraction(
+        tester,
+        () async {
+          await tester.tap(find.widgetWithText(FilledButton, 'تغییر رمز عبور'));
+        },
+        () => store.record != before,
+      );
       expect(find.text('رمز قبلی اشتباه است.'), findsOneWidget);
-      expect((await pin.verify('1234')).result, PinVerifyResult.ok);
+      expect(
+        (await runIsolateWork(tester, () => pin.verify('1234'))).result,
+        PinVerifyResult.ok,
+      );
     });
 
     testWidgets('change with the correct old PIN succeeds', (tester) async {
       final store = MemoryPinStore();
       final pin = auth(store);
-      await pin.setPin('1234', '1234');
+      await runIsolateWork(tester, () => pin.setPin('1234', '1234'));
       await tester.pumpWidget(
         MaterialApp(home: SettingsPage(auth: pin)),
       );
@@ -278,13 +330,29 @@ void main() {
       await tester.ensureVisible(
         find.widgetWithText(FilledButton, 'تغییر رمز عبور'),
       );
-      await tester.tap(find.widgetWithText(FilledButton, 'تغییر رمز عبور'));
-      await tester.pumpAndSettle();
+      // The success message is set only after the device key
+      // is re-derived on a worker isolate (P-09, D-033): the
+      // record alone changes too early (it is written before
+      // the key rotation), so wait for the new key itself to
+      // land in preferences.
+      await runIsolateInteraction(
+        tester,
+        () async {
+          await tester.tap(find.widgetWithText(FilledButton, 'تغییر رمز عبور'));
+        },
+        () async {
+          final prefs = await SharedPreferences.getInstance();
+          return prefs.getString(syncKeyHexKey) != null;
+        },
+      );
       expect(
         find.text('رمز عبور با موفقیت تغییر کرد.'),
         findsOneWidget,
       );
-      expect((await pin.verify('5678')).result, PinVerifyResult.ok);
+      expect(
+        (await runIsolateWork(tester, () => pin.verify('5678'))).result,
+        PinVerifyResult.ok,
+      );
     });
   });
 }
