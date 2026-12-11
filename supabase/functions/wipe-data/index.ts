@@ -54,7 +54,10 @@
 // - Storage deletes run in batches of 100 (the Storage API limit
 //   per call); the remaining paths are stored after every batch,
 //   so a resume continues from the last completed batch instead
-//   of starting over.
+//   of starting over. Listing paginates past 1000 objects per
+//   folder (P-05), and after the last batch the bucket is listed
+//   once more: the wipe reports "completed" only when the bucket
+//   is really empty, and fails (resumable) when objects remain.
 // - Returns 200 { deleted, operation_id, resume_token,
 //   wipe_state: "completed" } on success, or 500 with the same
 //   fields (wipe_state "failed", deleted counts so far, and the
@@ -71,8 +74,7 @@
 //   wipes again — the second wipe finds empty tables and deletes
 //   whatever storage is left.
 
-import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2.120.0";
 import {
   sha256Hex,
   verifyDeviceAuth,
@@ -105,7 +107,10 @@ function newResumeToken(): string {
 
 /// Lists every object path in the bucket, recursing into folders
 /// (photos live under `property-photos/<property uuid>/<file>`).
-/// Returns the paths, or an error message when listing fails.
+/// Paginates with offset (P-05): a folder with more than 1000
+/// objects lists them all, page by page, instead of silently
+/// dropping everything past the first page. Returns the paths,
+/// or an error message when listing fails.
 async function listBucketObjects(
   // deno-lint-ignore no-explicit-any
   supabase: any,
@@ -114,26 +119,34 @@ async function listBucketObjects(
   const folders: string[] = [""];
   while (folders.length > 0) {
     const folder = folders.pop() as string;
-    const { data, error } = await supabase.storage
-      .from(BUCKET)
-      .list(folder, { limit: 1000 });
-    if (error) {
-      return { paths: [], error: `failed to list ${BUCKET}/${folder}: ${error.message}` };
-    }
-    for (const item of data ?? []) {
-      const path = folder === "" ? item.name : `${folder}/${item.name}`;
-      // A listed item with no id is a folder; a file has an id.
-      if (item.id === null) {
-        folders.push(path);
-      } else {
-        paths.push(path);
+    for (let offset = 0;; offset += 1000) {
+      const { data, error } = await supabase.storage
+        .from(BUCKET)
+        .list(folder, {
+          limit: 1000,
+          offset,
+          sortBy: { column: "name", order: "asc" },
+        });
+      if (error) {
+        return { paths: [], error: `failed to list ${BUCKET}/${folder}: ${error.message}` };
       }
+      for (const item of data ?? []) {
+        const path = folder === "" ? item.name : `${folder}/${item.name}`;
+        // A listed item with no id is a folder; a file has an id.
+        if (item.id === null) {
+          folders.push(path);
+        } else {
+          paths.push(path);
+        }
+      }
+      // A short page is the last page of this folder.
+      if ((data?.length ?? 0) < 1000) break;
     }
   }
   return { paths, error: null };
 }
 
-serve(async (req: Request) => {
+Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { status: 204 });
   }
@@ -368,6 +381,37 @@ serve(async (req: Request) => {
         deleted,
       );
     }
+  }
+
+  // Final verification (P-05): list the bucket once more and
+  // only report "completed" when it is really empty. If objects
+  // remain (a delete silently skipped one, or a file appeared
+  // mid-wipe), the wipe FAILS instead of claiming success: the
+  // remaining paths are stored, so a resume retries exactly
+  // those files instead of starting over.
+  const verify = await listBucketObjects(supabase);
+  if (verify.error !== null) {
+    return await fail(verify.error, deleted);
+  }
+  if (verify.paths.length > 0) {
+    const { error: updateError } = await supabase
+      .from("wipe_operations")
+      .update({
+        storage_remaining: verify.paths,
+        storage_done: false,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", opId);
+    if (updateError) {
+      return await fail(
+        `failed to record the wipe progress: ${updateError.message}`,
+        deleted,
+      );
+    }
+    return await fail(
+      `storage still holds ${verify.paths.length} object(s) after delete; wipe not completed`,
+      deleted,
+    );
   }
 
   deleted = {
