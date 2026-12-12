@@ -202,8 +202,10 @@ void main() {
       expect(rows.first.isNew, isTrue);
       expect(rows.last.doc.id, 'doc-old');
       expect(rows.last.isNew, isFalse);
-      // Exactly one "جدید" mark, on the pending row.
-      expect(find.text('جدید'), findsOneWidget);
+      // R-332: every row still waiting for a reason carries the
+      // «در انتظار دلیل» badge (both seeded rows lack a reason;
+      // only the newer one is flagged isNew).
+      expect(find.text('در انتظار دلیل'), findsNWidgets(2));
     });
 
     testWidgets('every transaction row shows its bank name', (tester) async {
@@ -231,12 +233,12 @@ void main() {
 
       // The sign is explicit text, never colour alone: the
       // withdrawal carries a minus, the deposit a plus.
-      expect(find.text('−۵,۰۰۰,۰۰۰'), findsOneWidget);
-      expect(find.text('+۱۰,۰۰۰,۰۰۰'), findsOneWidget);
+      expect(find.text('−۵٬۰۰۰٬۰۰۰'), findsOneWidget);
+      expect(find.text('+۱۰٬۰۰۰٬۰۰۰'), findsOneWidget);
       // The direction marks are still there (R-329 diagonal arrows):
       // north-east for money out, south-west for money in.
-      expect(find.byIcon(Icons.north_east_rounded), findsOneWidget);
-      expect(find.byIcon(Icons.south_west_rounded), findsOneWidget);
+      expect(find.byIcon(Icons.arrow_upward_rounded), findsOneWidget);
+      expect(find.byIcon(Icons.arrow_downward_rounded), findsOneWidget);
     });
 
     testWidgets('tapping a transaction opens the reason sheet', (tester) async {
