@@ -6,14 +6,15 @@ import 'package:paradise/ui/paradise_tokens.dart';
 // Paradise buttons. One widget, three variants; loading and
 // disabled are states, not separate widgets. A null [onPressed]
 // disables the button. Buttons are at least 48 dp tall and use
-// the pill radius from the theme.
+// the control radius from the theme.
 
-/// The button variant. `primary` is the emerald filled button,
-/// `secondary` is the soft emerald fill, `danger` is the filled
-/// red button for destructive actions.
-enum ParadiseButtonVariant { primary, secondary, danger }
+/// The button variant (R-332 prototype .btn): `primary` is the
+/// brand filled button, `secondary` the brand-soft fill,
+/// `outline` a surface button with a line border, `danger` the
+/// filled red button for destructive actions.
+enum ParadiseButtonVariant { primary, secondary, outline, danger }
 
-/// A Paradise button: filled pill, Vazirmatn label, optional
+/// A Paradise button: 12 px control radius, Vazirmatn label, optional
 /// leading icon, optional loading spinner in place of the icon.
 /// [fullWidth] stretches the button to the available width (the
 /// default for primary actions in forms).
@@ -54,6 +55,7 @@ class ParadiseButton extends StatelessWidget {
           palette.primarySoft,
           palette.primary,
         ),
+      ParadiseButtonVariant.outline => (palette.surface, palette.text),
       ParadiseButtonVariant.danger => (palette.danger, palette.onDanger),
     };
     final button = SizedBox(
@@ -72,11 +74,15 @@ class ParadiseButton extends StatelessWidget {
           // pale surface. textSecondary reads on surface2 in both
           // themes and still reads as disabled.
           disabledForegroundColor: palette.textSecondary,
-          shape: const RoundedRectangleBorder(
-            borderRadius: BorderRadius.all(
-              Radius.circular(ParadiseRadii.full),
+          shape: RoundedRectangleBorder(
+            borderRadius: const BorderRadius.all(
+              Radius.circular(ParadiseRadii.control),
             ),
+            side: variant == ParadiseButtonVariant.outline
+                ? BorderSide(color: palette.border, width: 1.5)
+                : BorderSide.none,
           ),
+          padding: const EdgeInsets.symmetric(horizontal: 18),
         ),
         icon: loading
             ? SizedBox(
@@ -99,7 +105,8 @@ class ParadiseButton extends StatelessWidget {
             // same readable textSecondary the button's disabled
             // foreground uses.
             color: _disabled ? palette.textSecondary : foreground,
-            fontSize: 15,
+            fontSize: 14.5,
+            fontWeight: FontWeight.w700,
           ),
         ),
       ),
