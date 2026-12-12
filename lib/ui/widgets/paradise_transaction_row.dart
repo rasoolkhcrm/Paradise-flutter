@@ -9,18 +9,19 @@ import 'package:paradise/ui/paradise_tokens.dart';
 import 'package:paradise/ui/widgets/paradise_card.dart';
 import 'package:paradise/ui/widgets/paradise_money_text.dart';
 
-// Paradise transaction row (R-329 restyle): round direction
-// avatar with the diagonal arrows (money in = south-west arrow on
-// pine-50, money out = north-east arrow on clay-100 — and a bank
-// brand gradient circle when given), title, Jalali date subtitle,
-// detail lines, and the signed tabular amount trailing.
-// Direction and kind are told apart by icon and text, never by
-// colour alone.
+// Paradise transaction row (R-332, approved prototype .tx):
+// compact row — direction icon in a soft tinted rounded square
+// (pink/red tint + up arrow for money out, green tint + down
+// arrow for money in; a bank brand gradient square when given),
+// title with a small «در انتظار دلیل» badge while pending, a
+// bank + Jalali date/time secondary line, and the coloured
+// signed amount with its unit below it. Direction is told by
+// icon, sign and colour together, never colour alone.
 //
-// [framed] (default) keeps the standalone look — its own cream
+// [framed] (default) keeps the standalone look — its own white
 // card — for pages not yet migrated. Inside a [ParadiseListGroup]
 // pass framed: false: the GROUP is the surface, the row is just a
-// padded line between the group's hairline dividers.
+// padded line between the group's line-soft dividers.
 
 /// One transaction row.
 class ParadiseTransactionRow extends StatelessWidget {
@@ -41,15 +42,14 @@ class ParadiseTransactionRow extends StatelessWidget {
   final VoidCallback? onTap;
 
   /// The account's per-bank brand gradient (R-247): when given,
-  /// the leading circle carries the bank's own colours, so the
-  /// bank is obvious at a glance. Null keeps the plain
-  /// primary-coloured circle (the Dashboard and Bank Accounts
-  /// rows).
+  /// the leading rounded square carries the bank's own colours,
+  /// so the bank is obvious at a glance. Null keeps the soft
+  /// direction tint (the Dashboard and Bank Accounts rows).
   final (Color, Color)? bankGradient;
 
-  /// A NEW transaction (R-247): still waiting for a reason, so it
-  /// gets a solid pine "جدید" pill next to its title. False by
-  /// default.
+  /// A NEW transaction (R-247): still waiting for a reason. It
+  /// shows the same «در انتظار دلیل» badge as any pending row.
+  /// False by default.
   final bool isNew;
 
   /// Wrap the row in its own card (the standalone look). Default
@@ -61,30 +61,26 @@ class ParadiseTransactionRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = context.paradisePalette;
     final incoming = doc.amountRial >= 0;
-    // R-329 direction avatar: the diagonal arrows of the reference
-    // — money IN travels down into the account (south-west), money
-    // OUT leaves it (north-east).
+    // R-332 direction mark: money OUT leaves with an up arrow on
+    // the danger-soft tint, money IN arrives with a down arrow on
+    // the brand-soft tint (prototype .tx .dir).
     final directionIcon =
-        incoming ? Icons.south_west_rounded : Icons.north_east_rounded;
+        incoming ? Icons.arrow_downward_rounded : Icons.arrow_upward_rounded;
     // R-270: the stored description may be a legacy English key
     // ('Bank SMS', 'Adjustment to stated bank balance', ...); it
     // is mapped to Persian at display time, never rewritten in
     // storage. The title is explicitly RTL so a long Persian
     // title ellipsizes at the correct (left) end.
     final title = displayTransactionTitle(doc.description, kind: doc.kind);
-    final detailLines = <String>[];
-    if (accountLabel.isNotEmpty) {
-      detailLines.add(accountLabel);
-    }
     final reason = doc.reason.trim();
+    // M-3 (screenshot review V2): a rejected transaction is no
+    // longer waiting for a reason — showing both "در انتظار دلیل"
+    // and "رد شده" contradicts itself. Only the rejected state
+    // shows below.
+    final pending = reason.isEmpty && !doc.isOwnTransfer && !doc.rejected;
+    final detailLines = <String>[];
     if (reason.isNotEmpty) {
       detailLines.add('دلیل: $reason');
-    } else if (!doc.isOwnTransfer && !doc.rejected) {
-      // M-3 (screenshot review V2): a rejected transaction is no
-      // longer waiting for a reason — showing both "در انتظار دلیل"
-      // and "رد شده" contradicts itself. Only the rejected state
-      // shows below.
-      detailLines.add('در انتظار دلیل');
     }
     // Classification links (old R-128, R-154) and rejection
     // (old R-179) are visible on the row.
@@ -97,23 +93,34 @@ class ParadiseTransactionRow extends StatelessWidget {
     if (doc.rejected) {
       detailLines.add('رد شده');
     }
+    if (doc.source == 'manual') {
+      detailLines.add('دستی');
+    }
+    // Secondary line: bank + Jalali date/time (prototype
+    // "بانک بلو · ۱۹ آذر، ۲۰:۵۸").
+    final dateTime = formatDateTimeMillis(
+      doc.smsDateMillis ?? doc.createdAtMillis,
+      locale,
+    );
+    final secondary =
+        accountLabel.isEmpty ? dateTime : '$accountLabel · $dateTime';
     return LayoutBuilder(
       builder: (context, constraints) {
         final amountMaxWidth = constraints.maxWidth < 340 ? 92.0 : 110.0;
         final content = Padding(
-          padding: const EdgeInsets.all(ParadiseSpacing.md),
+          padding: const EdgeInsets.symmetric(
+            horizontal: 14,
+            vertical: ParadiseSpacing.md,
+          ),
           child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               Container(
-                width: 40,
-                height: 40,
+                width: 38,
+                height: 38,
                 decoration: BoxDecoration(
-                  // R-329: money in sits on the pine soft fill, money
-                  // out on the clay soft fill; a bank brand gradient
-                  // replaces the fill when given.
                   color: bankGradient == null
-                      ? (incoming ? palette.successSoft : palette.dangerSoft)
+                      ? (incoming ? palette.primarySoft : palette.dangerSoft)
                       : null,
                   gradient: bankGradient == null
                       ? null
@@ -122,7 +129,9 @@ class ParadiseTransactionRow extends StatelessWidget {
                           begin: Alignment.topRight,
                           end: Alignment.bottomLeft,
                         ),
-                  shape: BoxShape.circle,
+                  borderRadius: const BorderRadius.all(
+                    Radius.circular(ParadiseRadii.control),
+                  ),
                 ),
                 alignment: Alignment.center,
                 child: Icon(
@@ -130,17 +139,18 @@ class ParadiseTransactionRow extends StatelessWidget {
                   color: bankGradient == null
                       ? (incoming ? palette.success : palette.danger)
                       : Colors.white,
-                  size: ParadiseIconSizes.md,
+                  size: 18,
                 ),
               ),
               const SizedBox(width: ParadiseSpacing.md),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
                   children: [
                     Row(
                       children: [
-                        Expanded(
+                        Flexible(
                           child: Text(
                             title,
                             style: ParadiseTypography.cardTitle(palette),
@@ -149,29 +159,28 @@ class ParadiseTransactionRow extends StatelessWidget {
                             textDirection: TextDirection.rtl,
                           ),
                         ),
-                        if (isNew) ...[
-                          const SizedBox(width: ParadiseSpacing.sm),
+                        if (pending || isNew) ...[
+                          const SizedBox(width: 7),
                           Container(
                             padding: const EdgeInsets.symmetric(
                               horizontal: ParadiseSpacing.sm,
-                              vertical: ParadiseSpacing.xs,
+                              vertical: 2,
                             ),
                             decoration: BoxDecoration(
-                              // R-329: solid pine pill with white
-                              // text, like the reference's new mark.
-                              color: palette.primary,
+                              color: palette.warningSoft,
                               borderRadius: BorderRadius.circular(
                                 ParadiseRadii.full,
                               ),
                             ),
                             child: Text(
-                              'جدید',
+                              'در انتظار دلیل',
                               style: ParadiseTypography.label(
                                 palette,
                               ).copyWith(
-                                color: palette.onPrimary,
-                                fontWeight: FontWeight.w800,
-                                fontSize: 10,
+                                color: palette.warning,
+                                fontWeight: FontWeight.w700,
+                                fontSize: 10.5,
+                                height: 1.7,
                               ),
                             ),
                           ),
@@ -180,11 +189,11 @@ class ParadiseTransactionRow extends StatelessWidget {
                     ),
                     const SizedBox(height: ParadiseSpacing.hairline),
                     Text(
-                      formatDateTimeMillis(
-                        doc.smsDateMillis ?? doc.createdAtMillis,
-                        locale,
-                      ),
-                      style: ParadiseTypography.caption(palette),
+                      secondary,
+                      style: ParadiseTypography.secondary(palette)
+                          .copyWith(fontSize: 12),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                     ),
                     if (detailLines.isNotEmpty) ...[
                       const SizedBox(height: ParadiseSpacing.hairline),
@@ -196,7 +205,7 @@ class ParadiseTransactionRow extends StatelessWidget {
                   ],
                 ),
               ),
-              const SizedBox(width: ParadiseSpacing.sm),
+              const SizedBox(width: ParadiseSpacing.md),
               ConstrainedBox(
                 constraints: BoxConstraints(maxWidth: amountMaxWidth),
                 child: Column(
@@ -210,33 +219,22 @@ class ParadiseTransactionRow extends StatelessWidget {
                         amountRial: doc.amountRial,
                       ),
                     ),
-                    // P-4 (screenshot review V2): the amount
-                    // carries its unit — a bare number in a row
-                    // reads as unit-less. The unit sits under
-                    // the amount as a caption so the figure
-                    // itself keeps its full size.
+                    // The unit sits under the amount (prototype
+                    // .tx .amt .u) so the figure keeps its size.
                     Text(
                       'تومان',
-                      style: ParadiseTypography.caption(palette),
+                      style: ParadiseTypography.caption(palette)
+                          .copyWith(fontSize: 11),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
-                    if (doc.source == 'manual') ...[
-                      const SizedBox(height: ParadiseSpacing.hairline),
-                      Text(
-                        'دستی',
-                        style: ParadiseTypography.caption(palette),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ],
                   ],
                 ),
               ),
             ],
           ),
         );
-        // framed (default): the standalone look — its own cream card
+        // framed (default): the standalone look — its own white card
         // with the list gap. Unframed: a bare padded row for inside
         // a ParadiseListGroup; the group is the surface.
         if (!framed) {
