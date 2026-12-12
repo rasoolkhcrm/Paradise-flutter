@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'package:paradise/ui/paradise_format.dart';
 import 'package:paradise/ui/paradise_theme.dart';
 
 // Paradise badge: a small count pill (notification bell) or a
@@ -46,11 +47,11 @@ class ParadiseBadge extends StatelessWidget {
         ),
       );
     }
-    final text = count > 99 ? '۹۹+' : '$count';
+    final text = count > 99 ? '۹۹+' : toFaDigits('$count');
     return Semantics(
       label: label,
       child: Container(
-        constraints: const BoxConstraints(minWidth: 20, minHeight: 20),
+        constraints: const BoxConstraints(minWidth: 17, minHeight: 17),
         padding: const EdgeInsets.symmetric(
           horizontal: ParadiseSpacing.xs,
         ),
@@ -65,7 +66,11 @@ class ParadiseBadge extends StatelessWidget {
           text,
           style: ParadiseTypography.caption(
             palette,
-          ).copyWith(color: palette.onDanger, fontWeight: FontWeight.w700),
+          ).copyWith(
+            color: palette.onDanger,
+            fontWeight: FontWeight.w700,
+            fontSize: 10.5,
+          ),
           textAlign: TextAlign.center,
         ),
       ),
