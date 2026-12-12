@@ -63,7 +63,7 @@ void main() {
         ],
       ),
     );
-    expect(find.text('5'), findsOneWidget);
+    expect(find.text('۵'), findsOneWidget);
     expect(find.byType(ParadiseBadge), findsNWidgets(2));
   });
 
@@ -106,7 +106,7 @@ void main() {
       ),
     );
     expect(find.text('خرید'), findsOneWidget);
-    expect(find.text('−۲۵,۰۰۰'), findsOneWidget);
+    expect(find.text('−۲۵٬۰۰۰'), findsOneWidget);
     // Detail lines are joined into one Text widget.
     expect(find.textContaining('بانک تجارت'), findsOneWidget);
     expect(find.textContaining('در انتظار دلیل'), findsOneWidget);
@@ -136,7 +136,7 @@ void main() {
         onTap: () => tapped = true,
       ),
     );
-    expect(find.text('+۵۰,۰۰۰'), findsOneWidget);
+    expect(find.text('+۵۰٬۰۰۰'), findsOneWidget);
     await tester.tap(find.text('خرید'));
     expect(tapped, isTrue);
   });
