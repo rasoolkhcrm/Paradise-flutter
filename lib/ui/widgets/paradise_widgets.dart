@@ -42,6 +42,7 @@ export 'package:paradise/ui/widgets/paradise_transaction_row.dart';
 import 'package:flutter/material.dart';
 
 import 'package:paradise/ui/paradise_theme.dart';
+import 'package:paradise/ui/paradise_tokens.dart';
 import 'package:paradise/ui/widgets/paradise_button.dart';
 
 /// Warning / info banner strip.
@@ -62,8 +63,13 @@ class ParadiseBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = context.paradisePalette;
-    final background = isWarning ? palette.warningSoft : palette.primarySoft;
+    // R-332 action banner: white surface, warm gold-tint border
+    // for warnings, brand-tint border for info; the icon sits in
+    // its soft tinted circle.
+    final background = palette.surface;
     final foreground = isWarning ? palette.warning : palette.primary;
+    final iconBackground =
+        isWarning ? palette.warningSoft : palette.primarySoft;
     return Container(
       padding: const EdgeInsets.all(ParadiseSpacing.md),
       decoration: BoxDecoration(
@@ -71,20 +77,37 @@ class ParadiseBanner extends StatelessWidget {
         borderRadius: const BorderRadius.all(
           Radius.circular(ParadiseRadii.card),
         ),
+        border: Border.fromBorderSide(
+          BorderSide(
+            color: isWarning
+                ? (Theme.of(context).brightness == Brightness.dark
+                    ? palette.goldSoft
+                    : ParadiseColors.goldTintSoft)
+                : palette.border,
+          ),
+        ),
       ),
       child: Row(
         children: [
-          Icon(
-            isWarning ? Icons.warning_amber_outlined : Icons.info_outline,
-            color: foreground,
+          Container(
+            width: 40,
+            height: 40,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: iconBackground,
+              shape: BoxShape.circle,
+            ),
+            child: Icon(
+              isWarning ? Icons.warning_amber_outlined : Icons.info_outline,
+              color: foreground,
+              size: ParadiseIconSizes.md,
+            ),
           ),
           const SizedBox(width: ParadiseSpacing.sm),
           Expanded(
             child: Text(
               message,
-              style: ParadiseTypography.body(
-                palette,
-              ).copyWith(color: foreground),
+              style: ParadiseTypography.body(palette),
             ),
           ),
           if (actionLabel != null && onAction != null) ...[
