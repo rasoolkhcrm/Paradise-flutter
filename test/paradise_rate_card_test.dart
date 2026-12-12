@@ -48,8 +48,8 @@ void main() {
     // 10,000,000 Rial = 1,000,000 Toman; 50,000,000 Rial =
     // 5,000,000 Toman — truncated, Persian digits, plain-comma
     // thousands separators (the formatToman rule).
-    expect(find.text('۱,۰۰۰,۰۰۰ تومان'), findsOneWidget);
-    expect(find.text('۵,۰۰۰,۰۰۰ تومان'), findsOneWidget);
+    expect(find.text('۱٬۰۰۰٬۰۰۰ تومان'), findsOneWidget);
+    expect(find.text('۵٬۰۰۰٬۰۰۰ تومان'), findsOneWidget);
     expect(find.text('زنده'), findsOneWidget);
     expect(find.textContaining('TGJU'), findsOneWidget);
   });
@@ -67,7 +67,7 @@ void main() {
       ),
     );
     await tester.pump();
-    expect(find.text('۱,۰۰۰,۰۰۰ تومان'), findsOneWidget);
+    expect(find.text('۱٬۰۰۰٬۰۰۰ تومان'), findsOneWidget);
     expect(find.text('آفلاین'), findsOneWidget);
     // R-271: a stale price is never shown without its time — the
     // caption names the last known rate and its fetch time.
