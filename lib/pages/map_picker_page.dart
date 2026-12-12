@@ -115,50 +115,73 @@ class _MapPickerPageState extends State<MapPickerPage> {
                 // and the attribution logo missed the screenshot
                 // capture). If the check then says offline, this
                 // branch is replaced by the ask-online state above.
-                : FlutterMap(
-                    options: MapOptions(
-                      initialCenter: center,
-                      initialZoom: 14,
-                      // P-7: the map background follows the
-                      // theme — the default is a light
-                      // yellow-grey, so in dark mode the whole
-                      // map area stayed light and the pale pin
-                      // vanished on it. On the dark surface the
-                      // pin reads again.
-                      backgroundColor: palette.surface,
-                      onTap: (_, latLng) {
-                        setState(() => _picked = latLng);
-                      },
+                : Padding(
+                    padding: const EdgeInsetsDirectional.fromSTEB(
+                      ParadiseSpacing.pagePadding,
+                      0,
+                      ParadiseSpacing.pagePadding,
+                      ParadiseSpacing.sm,
                     ),
-                    children: [
-                      TileLayer(
-                        urlTemplate:
-                            'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                        userAgentPackageName: 'com.paradise.paradise',
+                    child: ClipRRect(
+                      borderRadius: const BorderRadius.all(
+                        Radius.circular(ParadiseRadii.card),
                       ),
-                      if (_picked != null)
-                        MarkerLayer(
-                          markers: [
-                            Marker(
-                              point: _picked!,
-                              width: ParadiseTargets.min,
-                              height: ParadiseTargets.min,
-                              child: Icon(
-                                Icons.location_on,
-                                color: palette.danger,
-                                size: ParadiseIconSizes.xl,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          border: Border.fromBorderSide(
+                            BorderSide(color: palette.border),
+                          ),
+                          borderRadius: const BorderRadius.all(
+                            Radius.circular(ParadiseRadii.card),
+                          ),
+                        ),
+                        child: FlutterMap(
+                          options: MapOptions(
+                            initialCenter: center,
+                            initialZoom: 14,
+                            // P-7: the map background follows the
+                            // theme — the default is a light
+                            // yellow-grey, so in dark mode the whole
+                            // map area stayed light and the pale pin
+                            // vanished on it. On the dark surface the
+                            // pin reads again.
+                            backgroundColor: palette.surface,
+                            onTap: (_, latLng) {
+                              setState(() => _picked = latLng);
+                            },
+                          ),
+                          children: [
+                            TileLayer(
+                              urlTemplate:
+                                  'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                              userAgentPackageName: 'com.paradise.paradise',
+                            ),
+                            if (_picked != null)
+                              MarkerLayer(
+                                markers: [
+                                  Marker(
+                                    point: _picked!,
+                                    width: ParadiseTargets.min,
+                                    height: ParadiseTargets.min,
+                                    child: Icon(
+                                      Icons.location_on,
+                                      color: palette.danger,
+                                      size: ParadiseIconSizes.xl,
+                                    ),
+                                  ),
+                                ],
                               ),
+                            const RichAttributionWidget(
+                              attributions: [
+                                TextSourceAttribution(
+                                  'OpenStreetMap contributors',
+                                ),
+                              ],
                             ),
                           ],
                         ),
-                      const RichAttributionWidget(
-                        attributions: [
-                          TextSourceAttribution(
-                            'OpenStreetMap contributors',
-                          ),
-                        ],
                       ),
-                    ],
+                    ),
                   ),
           ),
           SafeArea(
