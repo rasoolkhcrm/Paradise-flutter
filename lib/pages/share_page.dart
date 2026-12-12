@@ -155,7 +155,10 @@ class _SharePageState extends State<SharePage> {
     final hasCoordinates =
         widget.file.latitude != null && widget.file.longitude != null;
     return Scaffold(
-      appBar: const ParadiseAppBar(title: 'اشتراک‌گذاری فایل'),
+      appBar: ParadiseAppBar(
+        title: 'اشتراک‌گذاری فایل',
+        subtitle: widget.file.title.isEmpty ? null : widget.file.title,
+      ),
       body: _loading
           ? const Padding(
               padding: EdgeInsets.all(ParadiseSpacing.pagePadding),
@@ -187,68 +190,92 @@ class _SharePageState extends State<SharePage> {
                     const SizedBox(height: ParadiseSpacing.md),
                     const ParadiseSectionHeader(title: 'لینک جدید'),
                     const SizedBox(height: ParadiseSpacing.sm),
-                    DropdownButtonFormField<int?>(
-                      value: _expiryDays,
-                      decoration:
-                          const InputDecoration(labelText: 'انقضای لینک'),
-                      items: const [
-                        DropdownMenuItem(
-                            value: null, child: Text('بدون انقضا')),
-                        DropdownMenuItem(value: 7, child: Text('۷ روز')),
-                        DropdownMenuItem(value: 30, child: Text('۳۰ روز')),
-                      ],
-                      onChanged: (v) => setState(() => _expiryDays = v),
-                    ),
-                    if (hasCoordinates) ...[
-                      const SizedBox(height: ParadiseSpacing.sm),
-                      SwitchListTile(
-                        title: const Text('نمایش موقعیت مکانی در صفحهٔ عمومی'),
-                        value: _allowLocation,
-                        onChanged: (v) => setState(() => _allowLocation = v),
-                      ),
-                    ],
-                    if (_uploadedPhotos.isNotEmpty) ...[
-                      const SizedBox(height: ParadiseSpacing.sm),
-                      Text(
-                        'عکس‌های این لینک',
-                        style: ParadiseTypography.label(
-                          context.paradisePalette,
-                        ),
-                      ),
-                      for (final ref in _uploadedPhotos)
-                        CheckboxListTile(
-                          title: Text(
-                            ref.split('/').last,
-                            textDirection: TextDirection.ltr,
+                    ParadiseCard(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'انقضای لینک',
+                            style: ParadiseTypography.label(
+                              context.paradisePalette,
+                            ),
                           ),
-                          value: _chosenPhotos.contains(ref),
-                          onChanged: (v) => setState(() {
-                            if (v == true) {
-                              _chosenPhotos.add(ref);
-                            } else {
-                              _chosenPhotos.remove(ref);
-                            }
-                          }),
-                        ),
-                    ],
-                    if (_localOnlyPhotos.isNotEmpty)
-                      Padding(
-                        padding: const EdgeInsets.only(
-                          top: ParadiseSpacing.sm,
-                        ),
-                        child: Text(
-                          '${toFaDigits('${_localOnlyPhotos.length}')} عکس هنوز فقط روی گوشی است و بعد از بارگذاری اینترنتی قابل اشتراک می‌شود.',
-                          style: ParadiseTypography.caption(
-                            context.paradisePalette,
+                          const SizedBox(height: ParadiseSpacing.sm),
+                          ParadiseChipRow(
+                            children: [
+                              for (final expiry in const <(int?, String)>[
+                                (null, 'بدون انقضا'),
+                                (7, '۷ روز'),
+                                (30, '۳۰ روز'),
+                              ])
+                                ParadiseChip(
+                                  label: expiry.$2,
+                                  selected: _expiryDays == expiry.$1,
+                                  onSelected: (_) =>
+                                      setState(() => _expiryDays = expiry.$1),
+                                ),
+                            ],
                           ),
-                        ),
+                          if (hasCoordinates) ...[
+                            const SizedBox(height: ParadiseSpacing.sm),
+                            SwitchListTile(
+                              contentPadding: EdgeInsets.zero,
+                              title: const Text(
+                                  'نمایش موقعیت مکانی در صفحهٔ عمومی'),
+                              value: _allowLocation,
+                              onChanged: (v) =>
+                                  setState(() => _allowLocation = v),
+                            ),
+                          ],
+                          if (_uploadedPhotos.isNotEmpty) ...[
+                            const SizedBox(height: ParadiseSpacing.sm),
+                            Text(
+                              'عکس‌های این لینک',
+                              style: ParadiseTypography.label(
+                                context.paradisePalette,
+                              ),
+                            ),
+                            for (final ref in _uploadedPhotos)
+                              CheckboxListTile(
+                                contentPadding: EdgeInsets.zero,
+                                controlAffinity:
+                                    ListTileControlAffinity.leading,
+                                title: Text(
+                                  ref.split('/').last,
+                                  textDirection: TextDirection.ltr,
+                                ),
+                                value: _chosenPhotos.contains(ref),
+                                onChanged: (v) => setState(() {
+                                  if (v == true) {
+                                    _chosenPhotos.add(ref);
+                                  } else {
+                                    _chosenPhotos.remove(ref);
+                                  }
+                                }),
+                              ),
+                          ],
+                          if (_localOnlyPhotos.isNotEmpty)
+                            Padding(
+                              padding: const EdgeInsets.only(
+                                top: ParadiseSpacing.sm,
+                              ),
+                              child: Text(
+                                '${toFaDigits('${_localOnlyPhotos.length}')} عکس هنوز فقط روی گوشی است و بعد از بارگذاری اینترنتی قابل اشتراک می‌شود.',
+                                style: ParadiseTypography.caption(
+                                  context.paradisePalette,
+                                ),
+                              ),
+                            ),
+                          const SizedBox(height: ParadiseSpacing.md),
+                          ParadiseButton(
+                            label: 'ساخت لینک اشتراک',
+                            icon: Icons.link_outlined,
+                            onPressed: _creating ? null : _create,
+                            loading: _creating,
+                            fullWidth: true,
+                          ),
+                        ],
                       ),
-                    const SizedBox(height: ParadiseSpacing.md),
-                    ParadiseButton(
-                      label: 'ساخت لینک اشتراک',
-                      onPressed: _creating ? null : _create,
-                      loading: _creating,
-                      fullWidth: true,
                     ),
                     if (_error != null) ...[
                       const SizedBox(height: ParadiseSpacing.md),
@@ -258,11 +285,10 @@ class _SharePageState extends State<SharePage> {
                     const ParadiseSectionHeader(title: 'لینک‌های این فایل'),
                     const SizedBox(height: ParadiseSpacing.sm),
                     if (_links.isEmpty)
-                      ParadiseEmptyState(
+                      const ParadiseEmptyState(
                         icon: Icons.link_outlined,
                         title: 'هنوز لینکی ساخته نشده است.',
-                        actionLabel: 'ساخت لینک اشتراک',
-                        onAction: _create,
+                        message: 'با فرم بالا اولین لینک را بسازید.',
                       ),
                     for (var i = 0; i < _links.length; i++)
                       ParadiseStaggeredEntrance(
@@ -277,6 +303,12 @@ class _SharePageState extends State<SharePage> {
                               children: [
                                 Row(
                                   children: [
+                                    const ParadiseIconTile(
+                                      icon: Icons.link_outlined,
+                                    ),
+                                    const SizedBox(
+                                      width: ParadiseSpacing.md,
+                                    ),
                                     Expanded(
                                       child: Text(
                                         _links[i].url,
