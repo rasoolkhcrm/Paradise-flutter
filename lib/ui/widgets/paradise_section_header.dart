@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 
 import 'package:paradise/ui/paradise_theme.dart';
-import 'package:paradise/ui/paradise_tokens.dart';
 
 // Paradise section header (R-329 restyle): a compact extrabold
 // section title plus an optional trailing action — the pine
