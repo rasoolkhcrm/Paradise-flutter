@@ -59,6 +59,9 @@ class _BankSmsPageState extends State<BankSmsPage>
       vsync: this,
       initialIndex: widget.initialTab.clamp(0, 2),
     );
+    _tabs.addListener(() {
+      if (mounted) setState(() {});
+    });
     _load();
   }
 
@@ -140,23 +143,14 @@ class _BankSmsPageState extends State<BankSmsPage>
 
   @override
   Widget build(BuildContext context) {
-    final palette = context.paradisePalette;
     return Scaffold(
       appBar: ParadiseAppBar(
         title: 'پیامک‌های بانکی',
-        bottom: TabBar(
-          controller: _tabs,
-          labelColor: palette.primary,
-          unselectedLabelColor: palette.textSecondary,
-          indicatorColor: palette.primary,
-          tabs: [
-            Tab(
-                text:
-                    'نیازمند بررسی (${toFaDigits('${_needsReview.length}')})'),
-            Tab(text: 'ثبت‌شده (${toFaDigits('${_recorded.length}')})'),
-            Tab(text: 'ردشده (${toFaDigits('${_rejected.length}')})'),
-          ],
-        ),
+        subtitle: _loading
+            ? null
+            : _needsReview.isEmpty
+                ? 'همهٔ تراکنش‌ها بررسی شده‌اند'
+                : '${toFaDigits('${_needsReview.length}')} تراکنش در انتظار دلیل',
       ),
       body: _loading
           // Skeleton mirroring the grouped list (one day card +
@@ -169,12 +163,65 @@ class _BankSmsPageState extends State<BankSmsPage>
                 ParadiseSkeletonList(itemCount: 4),
               ],
             )
-          : TabBarView(
-              controller: _tabs,
+          : Column(
               children: [
-                _reviewList(_needsReview, 'تراکنشی در انتظار بررسی نیست.'),
-                _reviewList(_recorded, 'هنوز تراکنشی ثبت نشده است.'),
-                _reviewList(_rejected, 'تراکنش ردشده‌ای نیست.'),
+                Padding(
+                  padding: const EdgeInsetsDirectional.fromSTEB(
+                    ParadiseSpacing.pagePadding,
+                    ParadiseSpacing.sm,
+                    ParadiseSpacing.pagePadding,
+                    ParadiseSpacing.sm,
+                  ),
+                  child: Row(
+                    children: [
+                      const ParadiseLivePill(),
+                      const Spacer(),
+                      Text(
+                        '${toFaDigits('${_documents.length}')} پیامک',
+                        style: ParadiseTypography.caption(
+                          context.paradisePalette,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsetsDirectional.fromSTEB(
+                    ParadiseSpacing.pagePadding,
+                    0,
+                    ParadiseSpacing.pagePadding,
+                    ParadiseSpacing.md,
+                  ),
+                  child: ParadiseSegmentedTabs(
+                    tabs: [
+                      ParadiseSegmentedTab(
+                        label:
+                            'نیازمند بررسی (${toFaDigits('${_needsReview.length}')})',
+                      ),
+                      ParadiseSegmentedTab(
+                        label: 'ثبت‌شده (${toFaDigits('${_recorded.length}')})',
+                      ),
+                      ParadiseSegmentedTab(
+                        label: 'ردشده (${toFaDigits('${_rejected.length}')})',
+                      ),
+                    ],
+                    selectedIndex: _tabs.index,
+                    onChanged: (index) => _tabs.animateTo(index),
+                  ),
+                ),
+                Expanded(
+                  child: TabBarView(
+                    controller: _tabs,
+                    children: [
+                      _reviewList(
+                        _needsReview,
+                        'تراکنشی در انتظار بررسی نیست.',
+                      ),
+                      _reviewList(_recorded, 'هنوز تراکنشی ثبت نشده است.'),
+                      _reviewList(_rejected, 'تراکنش ردشده‌ای نیست.'),
+                    ],
+                  ),
+                ),
               ],
             ),
     );
