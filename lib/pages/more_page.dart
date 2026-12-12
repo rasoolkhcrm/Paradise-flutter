@@ -446,7 +446,12 @@ class _TrashPageState extends State<TrashPage> {
   Widget build(BuildContext context) {
     final palette = context.paradisePalette;
     return Scaffold(
-      appBar: const ParadiseAppBar(title: 'سطل زباله'),
+      appBar: ParadiseAppBar(
+        title: 'سطل زباله',
+        subtitle: _loading || _trash.isEmpty
+            ? 'موارد حذف‌شده تا یک ماه قابل بازیابی‌اند'
+            : '${toFaDigits('${_trash.length}')} مورد حذف‌شده',
+      ),
       body: _loading
           ? ListView(
               padding: const EdgeInsetsDirectional.all(
@@ -462,6 +467,8 @@ class _TrashPageState extends State<TrashPage> {
                       const ParadiseEmptyState(
                         icon: Icons.delete_outline,
                         title: 'سطل زباله خالی است',
+                        message:
+                            'موردی حذف نشده است؛ موارد حذف‌شده تا یک ماه اینجا می‌مانند و قابل بازیابی‌اند.',
                       ),
                       if (_purged > 0)
                         Padding(
@@ -540,22 +547,27 @@ class _TrashPageState extends State<TrashPage> {
                               else
                                 Row(
                                   children: [
-                                    ParadiseButton(
-                                      label: 'بازیابی',
-                                      icon: Icons.restore_outlined,
-                                      onPressed: () async {
-                                        final ok = await widget.store
-                                            .restoreTrash(record.id);
-                                        if (!context.mounted) return;
-                                        showParadiseSnackBar(
-                                          context,
-                                          ok
-                                              ? 'بازیابی شد.'
-                                              : 'بازیابی ممکن نشد.',
-                                          isError: !ok,
-                                        );
-                                        await _load();
-                                      },
+                                    Expanded(
+                                      child: ParadiseButton(
+                                        label: 'بازیابی',
+                                        icon: Icons.restore_outlined,
+                                        variant:
+                                            ParadiseButtonVariant.secondary,
+                                        fullWidth: true,
+                                        onPressed: () async {
+                                          final ok = await widget.store
+                                              .restoreTrash(record.id);
+                                          if (!context.mounted) return;
+                                          showParadiseSnackBar(
+                                            context,
+                                            ok
+                                                ? 'بازیابی شد.'
+                                                : 'بازیابی ممکن نشد.',
+                                            isError: !ok,
+                                          );
+                                          await _load();
+                                        },
+                                      ),
                                     ),
                                   ],
                                 ),
