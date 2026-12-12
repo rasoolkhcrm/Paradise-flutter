@@ -134,8 +134,8 @@ void main() {
       expect(find.text('خرید'), findsOneWidget);
     });
   });
-  group('R-213 add button lives in the tabs row', () {
-    testWidgets('no full-width add button at the bottom; + opens the dialog',
+  group('R-213 add button (R-332 stage 6: header + and pill FAB)', () {
+    testWidgets('header + opens the dialog; pill FAB names the kind',
         (tester) async {
       SharedPreferences.setMockInitialValues({});
       final store = Phase5Store(JsonStore());
@@ -152,15 +152,17 @@ void main() {
       await tester.pumpWidget(_wrap(ObligationsPage(store: store)));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
-      // The tabs row carries a + button for the current kind…
+      // The header carries a + button for the current kind…
       expect(find.byTooltip('چک جدید'), findsOneWidget);
-      // …and there is no full-width button labelled with it.
-      expect(find.text('چک جدید'), findsNothing);
+      // …and the dark pill FAB (prototype .fab) names the kind
+      // once — never a full-width add button.
+      expect(find.text('چک جدید'), findsOneWidget);
       await tester.tap(find.byTooltip('چک جدید'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
-      // The tap opened the add dialog for the current tab's kind.
-      expect(find.text('چک جدید'), findsOneWidget);
+      // The tap opened the add dialog for the current tab's kind
+      // (its title is the second «چک جدید» on screen).
+      expect(find.text('چک جدید'), findsNWidgets(2));
     });
   });
 
