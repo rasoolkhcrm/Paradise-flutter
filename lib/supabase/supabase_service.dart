@@ -237,10 +237,30 @@ class SupabaseService {
   /// dev passes `--dart-define-from-file=.env.json`, CI/release
   /// pass `--dart-define` from GitHub Actions secrets. There is
   /// no `.env` fallback anymore — flutter_dotenv is gone.
+  ///
+  /// CONST-CONTEXT FIX (R-331, D-103): a
+  /// `String.fromEnvironment(key)` call with a VARIABLE key is not
+  /// resolved at compile time in AOT release builds — it returns
+  /// '' at runtime, so every release APK ever shipped saw no key
+  /// at all (binary-proven: no JWT inside any shipped libapp.so)
+  /// and stayed 'no_key' offline forever, while JIT debug runs read
+  /// the same defines fine (that is exactly why local dev runs
+  /// connected but the owner's phone never did). The lookups are
+  /// now CONST declarations, which the compiler evaluates at
+  /// compile time and bakes into the snapshot.
+  static const String _urlDefine = String.fromEnvironment(
+    'SUPABASE_URL',
+  );
+  static const String _anonKeyDefine = String.fromEnvironment(
+    'SUPABASE_ANON_KEY',
+  );
+
   String? _setting(String key) {
-    final fromDefine = String.fromEnvironment(key);
-    if (fromDefine.isNotEmpty) {
-      return fromDefine;
+    switch (key) {
+      case 'SUPABASE_URL':
+        return _urlDefine.isEmpty ? null : _urlDefine;
+      case 'SUPABASE_ANON_KEY':
+        return _anonKeyDefine.isEmpty ? null : _anonKeyDefine;
     }
     return null;
   }
