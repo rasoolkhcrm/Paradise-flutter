@@ -306,36 +306,26 @@ class _PhotoCleanupPageState extends State<PhotoCleanupPage> {
                         style: ParadiseTypography.body(palette),
                       ),
                       const SizedBox(height: ParadiseSpacing.md),
-                      DropdownButtonFormField<int>(
-                        value: _retentionDays,
-                        decoration: const InputDecoration(
-                          labelText: 'نگهداری عکس پس از تکمیل معامله',
-                        ),
-                        items: const [
-                          DropdownMenuItem(
-                            value: 0,
-                            child: Text('خاموش'),
-                          ),
-                          DropdownMenuItem(
-                            value: 30,
-                            child: Text('۳۰ روز'),
-                          ),
-                          DropdownMenuItem(
-                            value: 90,
-                            child: Text('۹۰ روز'),
-                          ),
-                          DropdownMenuItem(
-                            value: 180,
-                            child: Text('۱۸۰ روز'),
-                          ),
-                          DropdownMenuItem(
-                            value: 365,
-                            child: Text('۳۶۵ روز'),
-                          ),
+                      Text(
+                        'نگهداری عکس پس از تکمیل معامله',
+                        style: ParadiseTypography.label(palette),
+                      ),
+                      const SizedBox(height: ParadiseSpacing.sm),
+                      ParadiseChipRow(
+                        children: [
+                          for (final retention in const [
+                            (0, 'خاموش'),
+                            (30, '۳۰ روز'),
+                            (90, '۹۰ روز'),
+                            (180, '۱۸۰ روز'),
+                            (365, '۳۶۵ روز'),
+                          ])
+                            ParadiseChip(
+                              label: retention.$2,
+                              selected: _retentionDays == retention.$1,
+                              onSelected: (_) => _setRetention(retention.$1),
+                            ),
                         ],
-                        onChanged: (value) {
-                          if (value != null) _setRetention(value);
-                        },
                       ),
                     ],
                   ),
@@ -480,10 +470,7 @@ class _PhotoCleanupPageState extends State<PhotoCleanupPage> {
                 ],
                 if (_result != null) ...[
                   const SizedBox(height: ParadiseSpacing.md),
-                  Text(
-                    _result!,
-                    style: ParadiseTypography.body(palette),
-                  ),
+                  ParadiseBanner(message: _result!, isWarning: false),
                 ],
               ],
             ),
