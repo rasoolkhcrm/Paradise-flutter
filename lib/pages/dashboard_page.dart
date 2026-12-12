@@ -1,19 +1,21 @@
-// Dashboard (old R-030, R-174, R-196, R-203, R-204, R-167).
+// Dashboard / home (R-332 stage 3, owner-approved prototype).
 //
-// One summary screen: estimated total wealth in Toman (hero card,
-// the ONLY brand-gradient card on the page — old R-204), the latest
-// deposit and withdrawal, an assets summary, recent activity, a
-// "needs action" card and a "My reminders" card (old R-167).
-// Bank accounts are NOT listed here (R-326): they live only in the
-// Assets tab with the swipeable bank-card carousel. No asset-value
-// trend chart (old R-203: removed entirely).
+// Order: header (title, Jalali date, due bell), the dark total-
+// wealth hero with the cumulative monthly cash-flow chart inside
+// it, soft needs-action banners, four quick-access tiles, the
+// daily-rate market card, recent activity, then the older extra
+// sections (latest deposit/withdrawal, assets summary, reminders)
+// restyled into the same language — nothing dropped.
 //
-// Data comes from the local ledger (bank accounts + SMS documents)
-// and the Phase 5 store (properties, deals, obligations, assets,
-// reminders). Everything is local-first; the page works offline.
+// Bank accounts are NOT listed here (R-326): they live only in
+// the Assets tab. There is no manual SMS scan or refresh button;
+// the page updates itself from the local ledger and Phase 5 store
+// and works fully offline.
 library;
 
 import 'dart:async';
+import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:paradise/accounting/accounting_models.dart';
@@ -29,19 +31,31 @@ import 'package:paradise/pages/bank_sms_page.dart';
 import 'package:paradise/pages/deals_page.dart';
 import 'package:paradise/pages/obligations_page.dart';
 import 'package:paradise/pages/phase5_helpers.dart';
+import 'package:paradise/pages/reason_sheet.dart';
 import 'package:paradise/sms/bank_detector.dart' hide isFaLocale;
 import 'package:paradise/ui/paradise_ui.dart';
-import 'package:paradise/ui/widgets/paradise_glass_icon_button.dart';
-import 'package:paradise/ui/widgets/paradise_hero_texture.dart';
 
-/// Dashboard tab of the home shell. [onOpenTab] switches the shell's
-/// bottom-navigation tab (for example the needs-action card opens
-/// Obligations, the new-file tile opens Properties).
+/// One needs-action banner's content.
+typedef _NeedsAction = ({
+  String title,
+  String subtitle,
+  String actionLabel,
+  IconData icon,
+  bool opensSmsReview,
+});
+
+/// Cumulative income/expense at the end of one Jalali day.
+typedef _FlowDay = ({int day, int incomeRial, int expenseRial});
+
+/// Dashboard tab of the home shell. [onOpenTab] switches the
+/// shell's bottom-navigation tab (the bell and the needs-action
+/// banners open Obligations, the new-file tile opens Properties).
 class DashboardPage extends StatefulWidget {
   const DashboardPage({
     super.key,
     required this.store,
     required this.onOpenTab,
+    this.onOpenRateDetails,
     this.scrollToTopSignal,
     this.now,
   });
@@ -49,17 +63,19 @@ class DashboardPage extends StatefulWidget {
   final Phase5Store store;
   final void Function(int tabIndex) onOpenTab;
 
-  /// Bumped by the home shell whenever its tab is tapped (R-212f):
-  /// the page scrolls its list to the top.
+  /// Opens the Assets personal tab from the rate card's
+  /// «جزئیات» link. Falls back to the Assets tab when unset.
+  final VoidCallback? onOpenRateDetails;
+
+  /// Bumped by the home shell whenever its tab is tapped
+  /// (R-212f): the page scrolls its list to the top.
   final ValueNotifier<int>? scrollToTopSignal;
 
-  /// Clock for the badge / needs-action / current-month logic
-  /// (screenshot review V2, clock drift): defaults to the real
-  /// clock. Tests pass a fixed "today" so the seeded due dates
-  /// never shift the goldens when the real day rolls over — the
-  /// reminder due the next day used to flip the badge 3→4 at noon
-  /// and fail the dashboard goldens. User actions (the add
-  /// reminder dialog) still use the real clock.
+  /// Clock for the badge / needs-action / current-month logic:
+  /// defaults to the real clock. Tests pass a fixed "today" so
+  /// seeded due dates never shift the goldens when the real day
+  /// rolls over. User actions (the add-reminder sheet) still use
+  /// the real clock.
   final DateTime Function()? now;
 
   @override
@@ -82,8 +98,8 @@ class _DashboardPageState extends State<DashboardPage> {
   List<TgjuPrices> _priceHistory = [];
   bool _loading = true;
 
-  /// Balance privacy toggle (R-329): the hero's eye button hides
-  /// every amount on the hero (total + the two month chips).
+  /// Balance privacy toggle: the hero's eye button hides every
+  /// amount on the hero card, chart values included.
   bool _hideBalance = false;
 
   /// Retrying rate fetch (R-271): owned by this page, cancelled
@@ -118,12 +134,8 @@ class _DashboardPageState extends State<DashboardPage> {
   Future<void> _load() async {
     // R-256: record the install moment once and prune historical
     // pending reasons BEFORE counting them. The Dashboard is the
-    // first screen at every launch, and it used to count the raw
-    // pending list — so the 81 historical entries from v1.1.0's
-    // auto-scan were re-pushed to the notification on every launch
-    // even though v1.2.0's prune existed (it only ran when the
-    // standalone BankAccountsPage opened). Best-effort: a failure
-    // here must never block the dashboard.
+    // first screen at every launch. Best-effort: a failure here
+    // must never block the dashboard.
     try {
       await _ledger.recordInstallMomentIfAbsent();
       await _ledger.pruneHistoricalPendingReasons();
@@ -156,26 +168,19 @@ class _DashboardPageState extends State<DashboardPage> {
     });
     // The dashboard opens at every launch, so it refreshes the
     // persistent notification with the count it just computed
-    // (R-244): the lock-screen text stays fresh even when the
-    // bank accounts page is never opened.
+    // (R-244).
     unawaited(
       ServiceNotificationRefresher().refresh(
         newTransactionCount: pending.length,
       ),
     );
-    // Due-date bell (old R-104, D-032): dues coming up notify once
-    // per obligation per day, and the bell below shows the count.
-    // Fire-and-forget on purpose: a notification problem must never
-    // block the dashboard.
+    // Due-date bell (old R-104, D-032): fire-and-forget.
     unawaited(DueAlertService.instance.checkAndNotify(obligations));
-    // Live TGJU prices are best-effort (old R-036, R-067): when the
-    // fetch fails the dashboard keeps the purchase-price values
-    // and the rate card shows the last known price from history,
-    // clearly marked offline (R-244). The fetch itself retries
-    // with backoff (R-271), and once it settles — fresh rates or
-    // the cached last-known ones — the notification is refreshed
-    // again with the rate summary, so the lock-screen text
-    // carries the daily rates too.
+    // Live TGJU prices are best-effort (old R-036, R-067): when
+    // the fetch fails the rate card shows the last known price
+    // from history, clearly marked offline (R-244). The fetch
+    // retries with backoff (R-271), and once it settles the
+    // notification is refreshed again with the rate summary.
     final prices = await _ratesRefresher.fetch();
     if (prices != null) {
       await recordPriceHistory(prices);
@@ -213,15 +218,12 @@ class _DashboardPageState extends State<DashboardPage> {
   int get _totalWealthRial =>
       _bankTotalRial + _assetsTotalRial + _propertyFilesRial;
 
-  /// Value of the available property files (old R-030): the
-  /// total price of files still on the market. Sold, rented and
-  /// archived files do not count.
+  /// Value of the available property files (old R-030).
   int get _propertyFilesRial => _properties
       .where((p) => p.status == 'available')
       .fold(0, (sum, p) => sum + (p.totalPriceRial ?? 0));
 
-  /// Total value of the personal assets of one kind (old R-030),
-  /// live-priced when possible, else at purchase price.
+  /// Total value of the personal assets of one kind (old R-030).
   int _kindTotalRial(String kind) {
     var total = 0;
     for (final asset in _assets.where((a) => a.kind == kind)) {
@@ -239,70 +241,72 @@ class _DashboardPageState extends State<DashboardPage> {
     return docs;
   }
 
-  /// Needs-action items. The pending-reasons item opens the Bank
-  /// SMS review page (R-184); the rest are information only and
-  /// the card's button opens Obligations.
-  List<({String text, bool opensSmsReview})> get _needsAction {
-    final items = <({String text, bool opensSmsReview})>[];
-    // Pinned clock (see the `now` field): the real clock would
-    // let a seeded due date flip this card when the day rolls.
+  /// Needs-action banners, most urgent first. The pending-
+  /// reasons banner opens the Bank SMS review page (R-184); the
+  /// rest open the Obligations tab. Nothing that needs the
+  /// owner's attention is dropped.
+  List<_NeedsAction> get _needsAction {
+    final items = <_NeedsAction>[];
     final now = (widget.now ?? DateTime.now)().millisecondsSinceEpoch;
     if (_pendingReasons > 0) {
-      items.add(
-        (
-          text:
-              '${toFaDigits('$_pendingReasons')} تراکنش بانکی در انتظار ثبت دلیل است.',
-          opensSmsReview: true,
-        ),
-      );
+      items.add((
+        title: '${toFaDigits('$_pendingReasons')} تراکنش در انتظار ثبت دلیل',
+        subtitle: 'برای گزارش دقیق ماه، دلیل‌ها را مشخص کنید',
+        actionLabel: 'بررسی',
+        icon: Icons.warning_amber_rounded,
+        opensSmsReview: true,
+      ));
     }
     final overdue =
         _obligations.where((o) => !o.isSettled && o.dueDateMillis < now).length;
     if (overdue > 0) {
-      items.add(
-        (
-          text: '${toFaDigits('$overdue')} تعهد سررسیدگذشته دارید.',
-          opensSmsReview: false,
-        ),
-      );
+      items.add((
+        title: '${toFaDigits('$overdue')} تعهد سررسیدگذشته دارید.',
+        subtitle: 'سررسیدشان گذشته است؛ برای جلوگیری از تأخیر بررسی کنید.',
+        actionLabel: 'مشاهده',
+        icon: Icons.event_busy_outlined,
+        opensSmsReview: false,
+      ));
     }
     final dueSoon = _obligations
         .where((o) =>
             !o.isSettled && o.dueWithin(7, now) && o.dueDateMillis >= now)
         .length;
     if (dueSoon > 0) {
-      items.add(
-        (
-          text: '${toFaDigits('$dueSoon')} تعهد در ۷ روز آینده سررسید می‌شود.',
-          opensSmsReview: false,
-        ),
-      );
+      items.add((
+        title: '${toFaDigits('$dueSoon')} تعهد در ۷ روز آینده سررسید می‌شود.',
+        subtitle: 'در هفتهٔ پیش رو سررسید می‌شوند.',
+        actionLabel: 'مشاهده',
+        icon: Icons.schedule_outlined,
+        opensSmsReview: false,
+      ));
     }
     final dueReminders =
         _reminders.where((r) => !r.done && r.dueDateMillis <= now).length;
     if (dueReminders > 0) {
-      items.add(
-        (
-          text: '${toFaDigits('$dueReminders')} یادآوری سررسیده دارید.',
-          opensSmsReview: false,
-        ),
-      );
+      items.add((
+        title: '${toFaDigits('$dueReminders')} یادآوری سررسیده دارید.',
+        subtitle: 'زمان انجامشان رسیده است.',
+        actionLabel: 'مشاهده',
+        icon: Icons.notifications_outlined,
+        opensSmsReview: false,
+      ));
     }
     final incompleteDeals = _deals.where((d) => d.status == 'active').length;
     if (incompleteDeals > 0) {
-      items.add(
-        (
-          text: '${toFaDigits('$incompleteDeals')} معاملهٔ ناتمام دارید.',
-          opensSmsReview: false,
-        ),
-      );
+      items.add((
+        title: '${toFaDigits('$incompleteDeals')} معاملهٔ ناتمام دارید.',
+        subtitle: 'برای تکمیل معامله‌ها اقدام کنید.',
+        actionLabel: 'مشاهده',
+        icon: Icons.handshake_outlined,
+        opensSmsReview: false,
+      ));
     }
     return items;
   }
 
   /// Opens the Bank SMS review page on the needs-review view
-  /// (R-184) — the same route the notification deep-link (R-244)
-  /// uses.
+  /// (R-184).
   void _openSmsReview() {
     Navigator.of(context).push(
       paradisePageRoute(
@@ -314,8 +318,6 @@ class _DashboardPageState extends State<DashboardPage> {
   @override
   Widget build(BuildContext context) {
     if (_loading) {
-      // Skeleton mirroring the real layout (hero, one card, list
-      // rows) instead of a bare spinner on a blank screen.
       return ListView(
         controller: _scroll,
         padding: ParadiseSafeZone.pageInsets(context),
@@ -329,23 +331,30 @@ class _DashboardPageState extends State<DashboardPage> {
       );
     }
     final txs = _transactions;
-    // Own transfers are neither income nor expense (R-010, R-118),
-    // so the latest deposit/withdrawal skip them.
+    // Own transfers are neither income nor expense (R-010,
+    // R-118), so the latest deposit/withdrawal skip them.
     final latestIn =
         txs.where((d) => d.amountRial > 0 && !d.isOwnTransfer).firstOrNull;
     final latestOut =
         txs.where((d) => d.amountRial < 0 && !d.isOwnTransfer).firstOrNull;
     final needsAction = _needsAction;
-    // Hero chips (old R-196): income and expense of the CURRENT
-    // Jalali month, from the journal/ledger — transfers excluded
-    // (they are neither income nor expense).
     final pinnedNow = (widget.now ?? DateTime.now)();
     final nowJalali = jalaliFromMillis(pinnedNow.millisecondsSinceEpoch);
     final monthRange = jalaliMonthRange(nowJalali.jy, nowJalali.jm);
+    final prevJy = nowJalali.jm == 1 ? nowJalali.jy - 1 : nowJalali.jy;
+    final prevJm = nowJalali.jm == 1 ? 12 : nowJalali.jm - 1;
+    final prevRange = jalaliMonthRange(prevJy, prevJm);
+    // Month cash flow from the journal — transfers excluded
+    // (they are neither income nor expense).
     final monthFlow = cashFlowReport(
       _journal,
       monthRange.startMillis,
       monthRange.endMillis,
+    );
+    final prevFlow = cashFlowReport(
+      _journal,
+      prevRange.startMillis,
+      prevRange.endMillis,
     );
     final dueCount = dueBadgeCount(
       _obligations,
@@ -354,605 +363,1226 @@ class _DashboardPageState extends State<DashboardPage> {
     );
     final upcomingReminders = _reminders.where((r) => !r.done).toList()
       ..sort((a, b) => a.dueDateMillis.compareTo(b.dueDateMillis));
-    return RefreshIndicator(
-      onRefresh: _load,
-      child: ListView(
-        controller: _scroll,
-        padding: ParadiseSafeZone.pageInsets(context),
-        children: [
-          // Bell (old R-104, old R-154, D-032; old R-167): dues
-          // coming up. The badge counts obligations needing an
-          // alert (cheques 3 days, others 7 days, overdue always)
-          // PLUS due reminders. Tapping opens the Obligations tab.
-          Row(
-            children: [
-              Text(
-                'داشبورد',
-                style: ParadiseTypography.title(context.paradisePalette),
-              ),
-              const Spacer(),
-              Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  ParadiseIconButton(
-                    icon: dueCount > 0
-                        ? Icons.notifications
-                        : Icons.notifications_outlined,
-                    tooltip: 'سررسیدها',
-                    onPressed: () => widget.onOpenTab(3),
+
+    return ListView(
+      controller: _scroll,
+      padding: ParadiseSafeZone.pageInsets(context),
+      children: [
+        Align(
+          alignment: Alignment.topCenter,
+          child: ConstrainedBox(
+            // Phone-first design; on a wide window the column
+            // stays a readable measure instead of stretching.
+            constraints: const BoxConstraints(maxWidth: 820),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _header(pinnedNow, nowJalali, dueCount),
+                const SizedBox(height: 6),
+                ParadiseStaggeredEntrance(
+                  index: 0,
+                  child: _hero(
+                    monthName: jalaliMonthNamesFa[nowJalali.jm - 1],
+                    prevMonthName: jalaliMonthNamesFa[prevJm - 1],
+                    flow: monthFlow,
+                    prevFlow: prevFlow,
+                    days: _flowDays(nowJalali),
                   ),
-                  PositionedDirectional(
-                    top: ParadiseSpacing.hairline,
-                    end: ParadiseSpacing.hairline,
-                    child: ParadiseBadge(
-                      count: dueCount,
-                      semanticLabel: 'سررسیدها',
-                    ),
-                  ),
+                ),
+                if (needsAction.isNotEmpty) ...[
+                  const SizedBox(height: 14),
+                  for (var i = 0; i < needsAction.length; i++) ...[
+                    if (i > 0) const SizedBox(height: ParadiseSpacing.cardGap),
+                    _actionBanner(needsAction[i]),
+                  ],
                 ],
-              ),
-            ],
-          ),
-          const SizedBox(height: ParadiseSpacing.sm),
-          // Hero: estimated total wealth (old R-196, R-204). The only
-          // brand-gradient card on the page. The total counts up
-          // over 400 ms (never while loading — the skeleton covers
-          // loading); the captions are pure white, not white 70%.
-          ParadiseStaggeredEntrance(
-            index: 0,
-            child: ParadiseHeroCard(
-              child: Stack(
-                children: [
-                  const ParadiseHeroTexture(),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                const SizedBox(height: ParadiseSpacing.section),
+                const ParadiseSectionHeader(title: 'دسترسی سریع'),
+                const SizedBox(height: 10),
+                ParadiseStaggeredEntrance(
+                  index: 1,
+                  child: _quickAccess(),
+                ),
+                const SizedBox(height: ParadiseSpacing.section),
+                ParadiseSectionHeader(
+                  title: 'نرخ روز',
+                  actionLabel: 'جزئیات',
+                  onAction:
+                      widget.onOpenRateDetails ?? () => widget.onOpenTab(1),
+                ),
+                const SizedBox(height: 10),
+                ParadiseStaggeredEntrance(
+                  index: 2,
+                  child: ParadiseRateCard(
+                    prices: _prices,
+                    history: _priceHistory,
+                  ),
+                ),
+                const SizedBox(height: ParadiseSpacing.section),
+                ParadiseSectionHeader(
+                  title: 'فعالیت‌های اخیر',
+                  actionLabel: 'همه تراکنش‌ها',
+                  onAction: () => widget.onOpenTab(1),
+                ),
+                const SizedBox(height: 10),
+                if (txs.isEmpty)
+                  const ParadiseEmptyState(
+                    icon: Icons.receipt_long_outlined,
+                    title: 'فعالیت اخیری نیست.',
+                  )
+                else
+                  ParadiseListGroup(
                     children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              'مجموع دارایی (تخمینی)',
-                              style: ParadiseTypography.caption(
-                                context.paradisePalette,
-                              ).copyWith(color: Colors.white),
-                            ),
-                          ),
-                          // Balance privacy eye (R-329): hides the
-                          // hero's amounts; a small glass disc so it
-                          // reads on the gradient.
-                          ParadiseGlassIconButton(
-                            icon: _hideBalance
-                                ? Icons.visibility_off_outlined
-                                : Icons.visibility_outlined,
-                            tooltip: _hideBalance
-                                ? 'نمایش مبالغ'
-                                : 'پنهان‌کردن مبالغ',
-                            semanticLabel: 'نمایش یا پنهان‌کردن مبالغ',
-                            onTap: () => setState(
-                              () => _hideBalance = !_hideBalance,
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: ParadiseSpacing.sm),
-                      if (_hideBalance)
-                        Text(
-                          '••••••',
-                          style: ParadiseTypography.display(
-                            context.paradisePalette,
-                          ).copyWith(color: Colors.white),
-                          maxLines: 1,
-                        )
-                      else
-                        ParadiseCountUpMoney(
-                          amountRial: _totalWealthRial,
-                          style: ParadiseTypography.display(
-                            context.paradisePalette,
-                          ).copyWith(color: Colors.white),
-                          withUnit: true,
+                      for (final doc in txs.take(5))
+                        ParadiseTransactionRow(
+                          doc: doc,
+                          accountLabel: _txAccountLabel(doc),
+                          locale: 'fa',
+                          framed: false,
+                          onTap: () => _openReasonSheet(doc),
                         ),
-                      const SizedBox(height: ParadiseSpacing.md),
-                      Row(
-                        children: [
-                          _heroChip('درآمد این ماه', monthFlow.incomeRial),
-                          const SizedBox(width: ParadiseSpacing.sm),
-                          _heroChip('هزینهٔ این ماه', monthFlow.expenseRial),
-                        ],
-                      ),
                     ],
                   ),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(height: ParadiseSpacing.section),
-          // Needs-action comes BEFORE quick actions (old R-174):
-          // what needs the owner's attention outranks shortcuts.
-          // R-329: ONE slim gold banner — the message rows inside a
-          // single soft-gold container with ONE pine CTA ("act in
-          // one touch"), not a stack of cards.
-          if (needsAction.isNotEmpty) ...[
-            _needsActionBlock(needsAction),
-            const SizedBox(height: ParadiseSpacing.xs),
-          ],
-          // Quick-access actions: new deal, new file, scan SMS and
-          // a new reminder — four flat tinted tiles (R-329), no
-          // card chrome. New deal opens the Deals page; «ثبت چک
-          // جدید» (R-331, replaces the confusing «اسکن پیامک» —
-          // the owner asked for a different action here) opens
-          // the Obligations page with the new-cheque dialog already
-          // open; new file opens the Properties tab; the
-          // reminder tile opens the reminder dialog.
-          ParadiseStaggeredEntrance(
-            index: 1,
-            child: Row(
-              children: [
-                _quickAction(
-                  icon: Icons.handshake_outlined,
-                  label: 'معامله جدید',
-                  tone: ParadiseTileTone.primary,
-                  onPressed: () {
-                    Navigator.of(context).push(
-                      paradisePageRoute(
-                        (_) => DealsPage(store: widget.store),
-                      ),
-                    );
-                  },
-                ),
-                const SizedBox(width: ParadiseSpacing.cardGap),
-                _quickAction(
-                  icon: Icons.receipt_outlined,
-                  label: 'ثبت چک جدید',
-                  tone: ParadiseTileTone.gold,
-                  onPressed: () {
-                    Navigator.of(context).push(
-                      paradisePageRoute(
-                        (_) => ObligationsPage(
-                          store: widget.store,
-                          autoOpenAdd: true,
-                        ),
-                      ),
-                    );
-                  },
-                ),
-                const SizedBox(width: ParadiseSpacing.cardGap),
-                _quickAction(
-                  icon: Icons.folder_outlined,
-                  label: 'فایل جدید',
-                  tone: ParadiseTileTone.primary,
-                  onPressed: () => widget.onOpenTab(2),
-                ),
-                const SizedBox(width: ParadiseSpacing.cardGap),
-                _quickAction(
-                  icon: Icons.alarm_add_outlined,
-                  label: 'یادآوری',
-                  tone: ParadiseTileTone.gold,
-                  onPressed: () => _addReminder(context),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: ParadiseSpacing.section),
-          // Weekly cashflow (R-329): twin bars per day, in and out,
-          // from the ledger's transactions — one glance instead of
-          // "latest deposit/withdrawal" arithmetic.
-          const ParadiseSectionHeader(title: 'جریان نقد این هفته'),
-          const SizedBox(height: ParadiseSpacing.sm),
-          ParadiseCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
+                const SizedBox(height: ParadiseSpacing.section),
+                const ParadiseSectionHeader(title: 'آخرین تراکنش‌ها'),
+                const SizedBox(height: 10),
+                ParadiseListGroup(children: [
+                  if (latestIn != null)
+                    _latestTxRow(
+                      'آخرین واریز',
+                      latestIn.amountRial,
+                      latestIn.smsDateMillis ?? latestIn.createdAtMillis,
+                    ),
+                  if (latestOut != null)
+                    _latestTxRow(
+                      'آخرین برداشت',
+                      latestOut.amountRial,
+                      latestOut.smsDateMillis ?? latestOut.createdAtMillis,
+                    ),
+                  if (latestIn == null && latestOut == null)
+                    Padding(
+                      padding: const EdgeInsets.all(ParadiseSpacing.md),
                       child: Text(
-                        'واریز و برداشت ۷ روز اخیر',
-                        style: ParadiseTypography.caption(
+                        'هنوز تراکنشی ثبت نشده است.',
+                        style: ParadiseTypography.body(
                           context.paradisePalette,
                         ),
                       ),
                     ),
-                    _chartLegend(
-                      color: ParadiseColors.pine500,
-                      label: 'درآمد',
-                    ),
-                    const SizedBox(width: ParadiseSpacing.md),
-                    _chartLegend(
-                      color:
-                          context.paradisePalette.danger.withValues(alpha: 0.8),
-                      label: 'هزینه',
-                    ),
-                  ],
-                ),
-                const SizedBox(height: ParadiseSpacing.md),
-                ParadiseCashflowBars(days: _cashflowDays(pinnedNow)),
-              ],
-            ),
-          ),
-          const SizedBox(height: ParadiseSpacing.section),
-          const ParadiseSectionHeader(title: 'آخرین تراکنش‌ها'),
-          const SizedBox(height: ParadiseSpacing.sm),
-          ParadiseListGroup(children: [
-            if (latestIn != null)
-              _latestTxRow(
-                'آخرین واریز',
-                latestIn.amountRial,
-                latestIn.smsDateMillis ?? latestIn.createdAtMillis,
-              ),
-            if (latestOut != null)
-              _latestTxRow(
-                'آخرین برداشت',
-                latestOut.amountRial,
-                latestOut.smsDateMillis ?? latestOut.createdAtMillis,
-              ),
-            if (latestIn == null && latestOut == null)
-              Padding(
-                padding: const EdgeInsets.all(ParadiseSpacing.md),
-                child: const Text('هنوز تراکنشی ثبت نشده است.'),
-              ),
-          ]),
-          const SizedBox(height: ParadiseSpacing.section),
-          const ParadiseSectionHeader(title: 'خلاصهٔ دارایی‌ها'),
-          const SizedBox(height: ParadiseSpacing.sm),
-          ParadiseCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                phase5InfoRow(
-                  'ملک شخصی',
-                  toFaDigits(
-                      '${_assets.where((a) => a.kind == 'other').length} مورد'),
-                ),
-                // Per-kind lines (old R-030): gold, coins and
-                // currency are broken out instead of one total.
-                if (_kindTotalRial('gold') > 0)
-                  phase5InfoRow(
-                    'طلا',
-                    formatTomanWithUnit(_kindTotalRial('gold')),
-                  ),
-                if (_kindTotalRial('coin') > 0)
-                  phase5InfoRow(
-                    'سکه',
-                    formatTomanWithUnit(_kindTotalRial('coin')),
-                  ),
-                if (_kindTotalRial('dollar') > 0)
-                  phase5InfoRow(
-                    'دلار',
-                    formatTomanWithUnit(_kindTotalRial('dollar')),
-                  ),
-                if (_kindTotalRial('cash') > 0)
-                  phase5InfoRow(
-                    'نقد',
-                    formatTomanWithUnit(_kindTotalRial('cash')),
-                  ),
-                phase5InfoRow(
-                  'فایل‌های ملکی',
-                  _propertyFilesRial > 0
-                      ? '${toFaDigits('${_properties.length}')} فایل (${toFaDigits('${_properties.where((p) => p.status == 'available').length}')} فعال) · ${formatTomanWithUnit(_propertyFilesRial)}'
-                      : '${toFaDigits('${_properties.length}')} فایل (${toFaDigits('${_properties.where((p) => p.status == 'available').length}')} فعال)',
-                ),
-                phase5InfoRow(
-                  'معامله‌ها',
-                  '${toFaDigits('${_deals.length}')} معامله (${toFaDigits('${_deals.where((d) => d.status == 'active').length}')} فعال)',
-                ),
-                if (_prices == null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: ParadiseSpacing.sm),
-                    child: Text(
-                      'قیمت زنده در دسترس نیست؛ ارزش‌ها با قیمت خرید محاسبه شده‌اند.',
-                      style:
-                          ParadiseTypography.caption(context.paradisePalette),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-          const SizedBox(height: ParadiseSpacing.section),
-          // Daily-rate summary (R-244): dollar and gold as a
-          // compact card with real-history sparklines, replacing
-          // the one-line TGJU caption that used to sit inside the
-          // assets summary. Offline it shows the last known price
-          // from history, clearly marked.
-          const ParadiseSectionHeader(title: 'نرخ روز'),
-          const SizedBox(height: ParadiseSpacing.sm),
-          ParadiseStaggeredEntrance(
-            index: 0,
-            child: ParadiseRateCard(
-              prices: _prices,
-              history: _priceHistory,
-            ),
-          ),
-          const SizedBox(height: ParadiseSpacing.section),
-          ParadiseSectionHeader(
-            title: 'فعالیت‌های اخیر',
-            actionLabel: 'همه تراکنش‌ها',
-            onAction: () => widget.onOpenTab(1),
-          ),
-          const SizedBox(height: ParadiseSpacing.sm),
-          if (txs.isEmpty)
-            const ParadiseEmptyState(
-              icon: Icons.receipt_long,
-              title: 'فعالیت اخیری نیست.',
-            )
-          else
-            ParadiseStaggeredEntrance(
-              index: 0,
-              // R-329: one grouped surface — the rows sit inside a
-              // single ListGroup separated by hairlines, not a
-              // stack of cards.
-              child: ParadiseListGroup(
-                children: [
-                  for (final doc in txs.take(5))
-                    ParadiseTransactionRow(
-                      doc: doc,
-                      accountLabel: _txAccountLabel(doc),
-                      locale: 'fa',
-                      framed: false,
-                    ),
-                ],
-              ),
-            ),
-          const SizedBox(height: ParadiseSpacing.section),
-          // My reminders (old R-167): create + upcoming list, as a
-          // grouped surface with gold bell tiles (R-329).
-          const ParadiseSectionHeader(title: 'یادآوری‌های من'),
-          const SizedBox(height: ParadiseSpacing.sm),
-          if (upcomingReminders.isEmpty)
-            const ParadiseEmptyState(
-              icon: Icons.notifications_outlined,
-              title: 'یادآوری فعالی نیست.',
-            )
-          else ...[
-            ParadiseListGroup(
-              children: [
-                for (final reminder in upcomingReminders.take(5))
-                  _reminderRow(reminder),
-              ],
-            ),
-            const SizedBox(height: ParadiseSpacing.sm),
-            ParadiseButton(
-              label: 'یادآوری جدید',
-              icon: Icons.add,
-              variant: ParadiseButtonVariant.secondary,
-              fullWidth: true,
-              onPressed: () => _addReminder(context),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
-  /// The needs-action block (R-329): ONE soft-gold container —
-  /// each message row tappable for its own target (the
-  /// pending-reasons row opens the Bank SMS review page, R-184;
-  /// the others open the Obligations tab) — with ONE pine CTA
-  /// for the most urgent action at the bottom.
-  Widget _needsActionBlock(
-    List<({String text, bool opensSmsReview})> items,
-  ) {
-    final palette = context.paradisePalette;
-    final urgent =
-        items.firstWhere((i) => i.opensSmsReview, orElse: () => items.first);
-    return Container(
-      decoration: BoxDecoration(
-        color: palette.warningSoft.withValues(alpha: 0.7),
-        borderRadius: const BorderRadius.all(
-          Radius.circular(ParadiseRadii.inner),
-        ),
-        border: Border.fromBorderSide(
-          BorderSide(
-            color: ParadiseColors.gold500.withValues(alpha: 0.30),
-          ),
-        ),
-      ),
-      child: Column(
-        children: [
-          for (final item in items)
-            Material(
-              color: Colors.transparent,
-              child: InkWell(
-                onTap: item.opensSmsReview
-                    ? _openSmsReview
-                    : () => widget.onOpenTab(3),
-                child: Padding(
-                  padding: const EdgeInsetsDirectional.fromSTEB(
-                    ParadiseSpacing.md,
-                    ParadiseSpacing.sm,
-                    ParadiseSpacing.md,
-                    ParadiseSpacing.sm,
-                  ),
-                  child: Row(
+                ]),
+                const SizedBox(height: ParadiseSpacing.section),
+                const ParadiseSectionHeader(title: 'خلاصهٔ دارایی‌ها'),
+                const SizedBox(height: 10),
+                _assetsSummary(),
+                const SizedBox(height: ParadiseSpacing.section),
+                const ParadiseSectionHeader(title: 'یادآوری‌های من'),
+                const SizedBox(height: 10),
+                if (upcomingReminders.isEmpty)
+                  const ParadiseEmptyState(
+                    icon: Icons.notifications_outlined,
+                    title: 'یادآوری فعالی نیست.',
+                  )
+                else ...[
+                  ParadiseListGroup(
                     children: [
-                      const ParadiseIconTile(
-                        icon: Icons.warning_amber_outlined,
-                        tone: ParadiseTileTone.warning,
-                        size: 32,
-                      ),
-                      const SizedBox(width: ParadiseSpacing.md),
-                      Expanded(
-                        child: Text(
-                          item.text,
-                          style: ParadiseTypography.label(palette).copyWith(
-                            fontWeight: FontWeight.w700,
-                            color: palette.textHeading,
-                          ),
-                        ),
-                      ),
+                      for (final reminder in upcomingReminders.take(5))
+                        _reminderRow(reminder),
                     ],
                   ),
-                ),
-              ),
-            ),
-          Padding(
-            padding: const EdgeInsetsDirectional.fromSTEB(
-              ParadiseSpacing.md,
-              ParadiseSpacing.xs,
-              ParadiseSpacing.md,
-              ParadiseSpacing.sm,
-            ),
-            child: Row(
-              children: [
-                const Spacer(),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: ParadiseSpacing.md,
-                    vertical: ParadiseSpacing.xs + 2,
+                  const SizedBox(height: ParadiseSpacing.cardGap),
+                  ParadiseButton(
+                    label: 'یادآوری جدید',
+                    icon: Icons.add,
+                    variant: ParadiseButtonVariant.secondary,
+                    fullWidth: true,
+                    onPressed: _addReminder,
                   ),
-                  decoration: BoxDecoration(
-                    color: palette.primary,
-                    borderRadius: const BorderRadius.all(
-                      Radius.circular(ParadiseRadii.full),
-                    ),
-                  ),
-                  child: InkWell(
-                    onTap: urgent.opensSmsReview
-                        ? _openSmsReview
-                        : () => widget.onOpenTab(3),
-                    child: Text(
-                      urgent.opensSmsReview ? 'ثبت دلیل' : 'مشاهدهٔ تعهدات',
-                      style: ParadiseTypography.label(palette).copyWith(
-                        color: palette.onPrimary,
-                        fontWeight: FontWeight.w800,
-                        fontSize: 11,
-                      ),
-                    ),
-                  ),
-                ),
+                ],
               ],
             ),
           ),
-        ],
-      ),
-    );
-  }
-
-  /// One quick-action tile (R-329): a flat tinted icon tile over a
-  /// one-line label, no card chrome — the whole tile is the tap
-  /// target, sizes 56 with a hairline ring like the reference.
-  Widget _quickAction({
-    required IconData icon,
-    required String label,
-    required ParadiseTileTone tone,
-    required VoidCallback onPressed,
-  }) {
-    final palette = context.paradisePalette;
-    return Expanded(
-      child: InkWell(
-        onTap: onPressed,
-        borderRadius: BorderRadius.circular(ParadiseRadii.inner),
-        child: Column(
-          children: [
-            Container(
-              width: 56,
-              height: 56,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: tone == ParadiseTileTone.gold
-                    ? palette.goldSoft
-                    : palette.primarySoft,
-                borderRadius: BorderRadius.circular(ParadiseRadii.inner),
-                border: Border.fromBorderSide(
-                  BorderSide(color: palette.border),
-                ),
-              ),
-              child: Icon(
-                icon,
-                size: ParadiseIconSizes.lg,
-                color: tone == ParadiseTileTone.gold
-                    ? palette.gold
-                    : palette.primary,
-              ),
-            ),
-            const SizedBox(height: ParadiseSpacing.sm),
-            Text(
-              label,
-              style: ParadiseTypography.label(palette).copyWith(
-                fontSize: 11,
-                fontWeight: FontWeight.w700,
-              ),
-              textAlign: TextAlign.center,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  /// One legend dot + label for the cashflow card.
-  Widget _chartLegend({required Color color, required String label}) {
-    final palette = context.paradisePalette;
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Container(
-          width: 8,
-          height: 8,
-          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-        ),
-        const SizedBox(width: ParadiseSpacing.xs),
-        Text(
-          label,
-          style: ParadiseTypography.caption(palette),
         ),
       ],
     );
   }
 
-  /// The last seven days of ledger transactions as twin-bar
-  /// cashflow data (R-329): money in / money out per day,
-  /// transfers and rejected rows excluded (they are neither
-  /// income nor expense). Day labels are the Persian weekday
-  /// initials, oldest first.
-  List<ParadiseCashflowDay> _cashflowDays(DateTime now) {
-    const initials = ['ش', 'ی', 'د', 'س', 'چ', 'پ', 'ج'];
-    final txs =
-        _transactions.where((d) => !d.isOwnTransfer && !d.rejected).toList();
-    final days = <ParadiseCashflowDay>[];
-    final today = DateTime(now.year, now.month, now.day);
-    for (var back = 6; back >= 0; back--) {
-      final day = today.subtract(Duration(days: back));
-      final next = day.add(const Duration(days: 1));
-      var income = 0;
-      var expense = 0;
-      for (final tx in txs) {
-        final at = DateTime.fromMillisecondsSinceEpoch(
-          tx.smsDateMillis ?? tx.createdAtMillis,
-        );
-        if (at.isBefore(day) || at.isAfter(next)) continue;
-        if (tx.amountRial > 0) {
-          income += tx.amountRial;
-        } else if (tx.amountRial < 0) {
-          expense += -tx.amountRial;
-        }
-      }
-      days.add(
-        ParadiseCashflowDay(
-          label: initials[day.weekday % 7],
-          incomeRial: income,
-          expenseRial: expense,
+  /// Page head: «داشبورد», the Jalali date under it, and the due
+  /// bell with its red count badge (old R-104, D-032). Tapping
+  /// the bell opens the Obligations tab.
+  Widget _header(
+    DateTime pinnedNow,
+    ({int jy, int jm, int jd}) jalali,
+    int dueCount,
+  ) {
+    final palette = context.paradisePalette;
+    const weekdays = [
+      'دوشنبه',
+      'سه‌شنبه',
+      'چهارشنبه',
+      'پنجشنبه',
+      'جمعه',
+      'شنبه',
+      'یکشنبه',
+    ];
+    final date = '${weekdays[pinnedNow.weekday - 1]}، '
+        '${toFaDigits('${jalali.jd}')} '
+        '${jalaliMonthNamesFa[jalali.jm - 1]} '
+        '${toFaDigits('${jalali.jy}')}';
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                'داشبورد',
+                style: ParadiseTypography.title(palette),
+              ),
+              const SizedBox(height: ParadiseSpacing.hairline),
+              Text(
+                date,
+                style: ParadiseTypography.secondary(palette),
+              ),
+            ],
+          ),
         ),
-      );
+        Stack(
+          clipBehavior: Clip.none,
+          children: [
+            ParadiseIconButton(
+              icon: dueCount > 0
+                  ? Icons.notifications_outlined
+                  : Icons.notifications_none_outlined,
+              tooltip: 'سررسیدها',
+              color: palette.textHeading,
+              onPressed: () => widget.onOpenTab(3),
+            ),
+            PositionedDirectional(
+              top: ParadiseSpacing.hairline,
+              start: ParadiseSpacing.hairline,
+              child: ParadiseBadge(
+                count: dueCount,
+                semanticLabel: 'سررسیدها',
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  /// Cumulative income/expense for each day of the current
+  /// Jalali month up to today, from the journal (transfers
+  /// excluded). An empty month is a flat zero series — rendered
+  /// honestly, never a fake curve.
+  List<_FlowDay> _flowDays(({int jy, int jm, int jd}) nowJalali) {
+    final days = <_FlowDay>[];
+    var income = 0;
+    var expense = 0;
+    for (var day = 1; day <= nowJalali.jd; day++) {
+      final start = jalaliToMillis(nowJalali.jy, nowJalali.jm, day);
+      final end = day == jalaliMonthLength(nowJalali.jy, nowJalali.jm)
+          ? jalaliMonthRange(nowJalali.jy, nowJalali.jm).endMillis
+          : jalaliToMillis(nowJalali.jy, nowJalali.jm, day + 1);
+      for (final entry in _journal) {
+        if (entry.dateMillis < start || entry.dateMillis >= end) continue;
+        if (entry.kind == 'income') income += entry.totalCredits;
+        if (entry.kind == 'expense') expense += entry.totalDebits;
+      }
+      days.add((day: day, incomeRial: income, expenseRial: expense));
     }
     return days;
   }
 
-  /// One latest-deposit/withdrawal row for the summary group
-  /// (R-329: a grouped row, not a card): gold/pine direction tile,
-  /// label + Jalali date, signed amount.
+  /// The dark total-wealth hero with the monthly cash-flow
+  /// chart, the income/expense split and the net row inside it.
+  Widget _hero({
+    required String monthName,
+    required String prevMonthName,
+    required ({int incomeRial, int expenseRial, int netRial}) flow,
+    required ({int incomeRial, int expenseRial, int netRial}) prevFlow,
+    required List<_FlowDay> days,
+  }) {
+    final palette = context.paradisePalette;
+    // Wealth change implied by this month's recorded cash flow:
+    // net against the wealth at the month's start. With no
+    // recorded flow (or no positive starting wealth) there is
+    // nothing honest to show, so the badge stays away.
+    final startingWealth = _totalWealthRial - flow.netRial;
+    final wealthPercent =
+        (flow.incomeRial + flow.expenseRial) > 0 && startingWealth > 0
+            ? flow.netRial / startingWealth * 100
+            : null;
+    return Container(
+      decoration: BoxDecoration(
+        gradient: ParadiseColors.paradiseHeroGradient,
+        borderRadius: const BorderRadius.all(
+          Radius.circular(ParadiseRadii.card),
+        ),
+        border: Border.fromBorderSide(
+          BorderSide(color: Colors.white.withValues(alpha: 0.07)),
+        ),
+        boxShadow: ParadiseElevation.hero,
+      ),
+      child: ClipRRect(
+        borderRadius: const BorderRadius.all(
+          Radius.circular(ParadiseRadii.card),
+        ),
+        child: Stack(
+          children: [
+            PositionedDirectional(
+              top: -80,
+              start: -50,
+              child: Container(
+                width: 240,
+                height: 240,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: RadialGradient(
+                    colors: [
+                      ParadiseColors.chartIncome.withValues(alpha: 0.18),
+                      ParadiseColors.chartIncome.withValues(alpha: 0),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsetsDirectional.fromSTEB(18, 17, 18, 15),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Text(
+                        'مجموع دارایی',
+                        style: ParadiseTypography.body(palette).copyWith(
+                          color: ParadiseColors.mutedOnDark,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      _eyeButton(),
+                      const Spacer(),
+                      if (wealthPercent != null && !_hideBalance)
+                        _wealthDeltaPill(wealthPercent),
+                    ],
+                  ),
+                  const SizedBox(height: ParadiseSpacing.sm),
+                  _heroAmount(palette),
+                  const SizedBox(height: 3),
+                  Text(
+                    'حساب‌های بانکی و دارایی‌های شخصی · به‌روزرسانی لحظه‌ای',
+                    style: ParadiseTypography.caption(palette).copyWith(
+                      color: ParadiseColors.mutedOnDark3,
+                    ),
+                  ),
+                  const SizedBox(height: 13),
+                  Container(
+                    padding: const EdgeInsets.only(top: 12),
+                    decoration: BoxDecoration(
+                      border: Border(
+                        top: BorderSide(
+                          color: Colors.white.withValues(alpha: 0.08),
+                        ),
+                      ),
+                    ),
+                    child: _CashFlowChart(
+                      monthName: monthName,
+                      days: days,
+                      hidden: _hideBalance,
+                    ),
+                  ),
+                  const SizedBox(height: 11),
+                  Container(
+                    padding: const EdgeInsets.only(top: 12),
+                    decoration: BoxDecoration(
+                      border: Border(
+                        top: BorderSide(
+                          color: Colors.white.withValues(alpha: 0.08),
+                        ),
+                      ),
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: _flowSplit(
+                            palette,
+                            label: 'درآمد این ماه',
+                            dot: ParadiseColors.chartIncome,
+                            amountRial: flow.incomeRial,
+                            percent: _percentChange(
+                              flow.incomeRial,
+                              prevFlow.incomeRial,
+                            ),
+                            prevMonthName: prevMonthName,
+                            expense: false,
+                          ),
+                        ),
+                        Container(
+                          width: 1,
+                          height: 74,
+                          margin: const EdgeInsets.symmetric(horizontal: 16),
+                          color: Colors.white.withValues(alpha: 0.08),
+                        ),
+                        Expanded(
+                          child: _flowSplit(
+                            palette,
+                            label: 'هزینهٔ این ماه',
+                            dot: ParadiseColors.chartExpense,
+                            amountRial: flow.expenseRial,
+                            percent: _percentChange(
+                              flow.expenseRial,
+                              prevFlow.expenseRial,
+                            ),
+                            prevMonthName: prevMonthName,
+                            expense: true,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 11),
+                  Container(
+                    padding: const EdgeInsets.only(top: 10),
+                    decoration: BoxDecoration(
+                      border: Border(
+                        top: BorderSide(
+                          color: Colors.white.withValues(alpha: 0.08),
+                        ),
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        Text(
+                          'خالص جریان نقدی $monthName',
+                          style: ParadiseTypography.secondary(palette)
+                              .copyWith(color: ParadiseColors.mutedOnDark),
+                        ),
+                        const Spacer(),
+                        if (_hideBalance)
+                          Text(
+                            '••••',
+                            style: ParadiseTypography.label(palette).copyWith(
+                              color: ParadiseColors.mutedOnDark,
+                              fontSize: 14,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          )
+                        else
+                          _signedAmount(
+                            palette,
+                            flow.netRial,
+                            color: flow.netRial < 0
+                                ? ParadiseColors.chartExpense
+                                : ParadiseColors.brightOnDark,
+                            fontSize: 14,
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _eyeButton() {
+    return Semantics(
+      button: true,
+      label: _hideBalance ? 'نمایش مبالغ' : 'پنهان‌کردن مبالغ',
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          key: const ValueKey('dashboard-eye-toggle'),
+          onTap: () => setState(() => _hideBalance = !_hideBalance),
+          customBorder: const CircleBorder(),
+          child: SizedBox(
+            width: 44,
+            height: 44,
+            child: Icon(
+              _hideBalance
+                  ? Icons.visibility_off_outlined
+                  : Icons.visibility_outlined,
+              size: ParadiseIconSizes.md,
+              color: ParadiseColors.mutedOnDark3,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _wealthDeltaPill(double percent) {
+    final up = percent >= 0;
+    final color = up ? ParadiseColors.brightOnDark : const Color(0xFFF5A08D);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      decoration: BoxDecoration(
+        color: (up ? ParadiseColors.chartIncome : ParadiseColors.chartExpense)
+            .withValues(alpha: 0.14),
+        borderRadius: const BorderRadius.all(
+          Radius.circular(ParadiseRadii.full),
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            up ? Icons.arrow_upward_rounded : Icons.arrow_downward_rounded,
+            size: 13,
+            color: color,
+          ),
+          const SizedBox(width: ParadiseSpacing.xs),
+          Directionality(
+            textDirection: TextDirection.ltr,
+            child: Text(
+              _formatSignedPercent(percent),
+              style: TextStyle(
+                fontFamily: ParadiseTypography.fontFamily,
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: color,
+              ),
+            ),
+          ),
+          const SizedBox(width: ParadiseSpacing.xs),
+          Text(
+            'از ماه گذشته',
+            style: TextStyle(
+              fontFamily: ParadiseTypography.fontFamily,
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: color,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _heroAmount(ParadisePalette palette) {
+    final numberStyle = ParadiseTypography.heroNumber(palette).copyWith(
+      color: Colors.white,
+      fontSize: 30,
+    );
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: AlignmentDirectional.centerStart,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.baseline,
+        textBaseline: TextBaseline.alphabetic,
+        children: [
+          if (_hideBalance)
+            Text('••••••••', style: numberStyle, maxLines: 1)
+          else
+            ParadiseCountUpMoney(
+              amountRial: _totalWealthRial,
+              style: numberStyle,
+              withUnit: false,
+            ),
+          const SizedBox(width: ParadiseSpacing.sm),
+          Text(
+            'تومان',
+            style: ParadiseTypography.body(palette).copyWith(
+              color: ParadiseColors.mutedOnDark2,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// One side of the income/expense split under the chart.
+  Widget _flowSplit(
+    ParadisePalette palette, {
+    required String label,
+    required Color dot,
+    required int amountRial,
+    required double? percent,
+    required String prevMonthName,
+    required bool expense,
+  }) {
+    // For expense, down is good; for income, up is good.
+    final good = percent == null
+        ? null
+        : expense
+            ? percent <= 0
+            : percent >= 0;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Container(
+              width: 7,
+              height: 7,
+              decoration: BoxDecoration(color: dot, shape: BoxShape.circle),
+            ),
+            const SizedBox(width: 6),
+            Flexible(
+              child: Text(
+                label,
+                style: ParadiseTypography.secondary(palette).copyWith(
+                  color: ParadiseColors.mutedOnDark,
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 5),
+        if (_hideBalance)
+          Text(
+            '••••••',
+            style: ParadiseTypography.label(palette).copyWith(
+              color: ParadiseColors.mutedOnDark,
+              fontSize: 15.5,
+              fontWeight: FontWeight.w700,
+            ),
+          )
+        else
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: AlignmentDirectional.centerStart,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.baseline,
+              textBaseline: TextBaseline.alphabetic,
+              children: [
+                Text(
+                  formatToman(amountRial),
+                  style: ParadiseTypography.label(palette).copyWith(
+                    color: Colors.white,
+                    fontSize: 15.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                  maxLines: 1,
+                ),
+                const SizedBox(width: ParadiseSpacing.xs),
+                Text(
+                  'تومان',
+                  style: ParadiseTypography.caption(palette).copyWith(
+                    color: ParadiseColors.mutedOnDark2,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        const SizedBox(height: ParadiseSpacing.xs),
+        if (_hideBalance)
+          Text(
+            '•••',
+            style: ParadiseTypography.caption(palette).copyWith(
+              color: ParadiseColors.mutedOnDark3,
+            ),
+          )
+        else if (percent == null)
+          Text(
+            'بدون دادهٔ $prevMonthName',
+            style: ParadiseTypography.caption(palette).copyWith(
+              color: ParadiseColors.mutedOnDark3,
+            ),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          )
+        else
+          Row(
+            children: [
+              Directionality(
+                textDirection: TextDirection.ltr,
+                child: Text(
+                  _formatSignedPercent(percent),
+                  style: ParadiseTypography.caption(palette).copyWith(
+                    color: good!
+                        ? ParadiseColors.brightOnDark
+                        : const Color(0xFFF5A08D),
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              const SizedBox(width: ParadiseSpacing.xs),
+              Flexible(
+                child: Text(
+                  'نسبت به $prevMonthName',
+                  style: ParadiseTypography.caption(palette).copyWith(
+                    color: ParadiseColors.mutedOnDark3,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ],
+          ),
+      ],
+    );
+  }
+
+  Widget _signedAmount(
+    ParadisePalette palette,
+    int amountRial, {
+    required Color color,
+    required double fontSize,
+  }) {
+    final sign = amountRial > 0
+        ? '+'
+        : amountRial < 0
+            ? '−'
+            : '';
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: AlignmentDirectional.centerEnd,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.baseline,
+        textBaseline: TextBaseline.alphabetic,
+        children: [
+          Directionality(
+            textDirection: TextDirection.ltr,
+            child: Text(
+              '$sign${formatToman(amountRial.abs())}',
+              style: ParadiseTypography.label(palette).copyWith(
+                color: color,
+                fontSize: fontSize,
+                fontWeight: FontWeight.w800,
+              ),
+              maxLines: 1,
+            ),
+          ),
+          const SizedBox(width: ParadiseSpacing.xs),
+          Text(
+            'تومان',
+            style: ParadiseTypography.caption(palette).copyWith(
+              color: ParadiseColors.mutedOnDark2,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Percent change of [current] against [previous]; null when
+  /// there is no previous base to compare against.
+  double? _percentChange(int current, int previous) {
+    if (previous == 0) return current == 0 ? 0 : null;
+    return (current - previous) / previous * 100;
+  }
+
+  /// One soft needs-action banner: white surface, warm hairline,
+  /// circled icon, title + subtitle, and the brand pill action.
+  Widget _actionBanner(_NeedsAction item) {
+    final palette = context.paradisePalette;
+    void open() {
+      if (item.opensSmsReview) {
+        _openSmsReview();
+      } else {
+        widget.onOpenTab(3);
+      }
+    }
+
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: open,
+        borderRadius: const BorderRadius.all(
+          Radius.circular(ParadiseRadii.card),
+        ),
+        child: Container(
+          padding: const EdgeInsetsDirectional.fromSTEB(14, 13, 14, 13),
+          decoration: BoxDecoration(
+            color: palette.surface,
+            borderRadius: const BorderRadius.all(
+              Radius.circular(ParadiseRadii.card),
+            ),
+            border: Border.fromBorderSide(
+              BorderSide(
+                color: palette.brightnessIsDark
+                    ? palette.border
+                    : const Color(0xFFEFE3C2),
+              ),
+            ),
+            boxShadow: ParadiseElevation.raised,
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 42,
+                height: 42,
+                decoration: BoxDecoration(
+                  color: palette.warningSoft,
+                  shape: BoxShape.circle,
+                  border: Border.fromBorderSide(
+                    BorderSide(
+                      color: palette.brightnessIsDark
+                          ? palette.border
+                          : const Color(0xFFF0DFAE),
+                    ),
+                  ),
+                ),
+                alignment: Alignment.center,
+                child: Icon(
+                  item.icon,
+                  size: 21,
+                  color: palette.warning,
+                ),
+              ),
+              const SizedBox(width: ParadiseSpacing.md),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      item.title,
+                      style: ParadiseTypography.cardTitle(palette).copyWith(
+                        fontWeight: FontWeight.w700,
+                        color: palette.textHeading,
+                      ),
+                    ),
+                    Text(
+                      item.subtitle,
+                      style: ParadiseTypography.secondary(palette),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: ParadiseSpacing.md),
+              Semantics(
+                button: true,
+                label: item.actionLabel,
+                child: Material(
+                  color: Colors.transparent,
+                  child: InkWell(
+                    onTap: open,
+                    borderRadius: const BorderRadius.all(
+                      Radius.circular(ParadiseRadii.full),
+                    ),
+                    child: Container(
+                      constraints: const BoxConstraints(minHeight: 44),
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: palette.primary,
+                        borderRadius: const BorderRadius.all(
+                          Radius.circular(ParadiseRadii.full),
+                        ),
+                      ),
+                      child: Text(
+                        item.actionLabel,
+                        style: ParadiseTypography.label(palette).copyWith(
+                          color: palette.onPrimary,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Exactly four quick-access tiles in one row. No SMS-scan
+  /// tile exists anywhere on the dashboard.
+  Widget _quickAccess() {
+    return Row(
+      children: [
+        _quickTile(
+          key: const ValueKey('quick-deal'),
+          icon: Icons.handshake_outlined,
+          label: 'معاملهٔ جدید',
+          lightBackground: const Color(0xFFE2F2E9),
+          lightForeground: const Color(0xFF0C6B4A),
+          onTap: () {
+            Navigator.of(context).push(
+              paradisePageRoute((_) => DealsPage(store: widget.store)),
+            );
+          },
+        ),
+        const SizedBox(width: ParadiseSpacing.sm),
+        _quickTile(
+          key: const ValueKey('quick-file'),
+          icon: Icons.folder_outlined,
+          label: 'فایل جدید',
+          lightBackground: const Color(0xFFE3EDFB),
+          lightForeground: const Color(0xFF2456A8),
+          onTap: () => widget.onOpenTab(2),
+        ),
+        const SizedBox(width: ParadiseSpacing.sm),
+        _quickTile(
+          key: const ValueKey('quick-cheque'),
+          icon: Icons.receipt_long_outlined,
+          label: 'چک جدید',
+          lightBackground: const Color(0xFFFDF0D7),
+          lightForeground: const Color(0xFF96650A),
+          onTap: _openChequeBankPicker,
+        ),
+        const SizedBox(width: ParadiseSpacing.sm),
+        _quickTile(
+          key: const ValueKey('quick-reminder'),
+          icon: Icons.notifications_none_outlined,
+          label: 'یادآوری جدید',
+          lightBackground: const Color(0xFFF3E8FB),
+          lightForeground: const Color(0xFF7A3FA3),
+          onTap: _addReminder,
+        ),
+      ],
+    );
+  }
+
+  Widget _quickTile({
+    required Key key,
+    required IconData icon,
+    required String label,
+    required Color lightBackground,
+    required Color lightForeground,
+    required VoidCallback onTap,
+  }) {
+    final palette = context.paradisePalette;
+    final dark = palette.brightnessIsDark;
+    return Expanded(
+      child: Semantics(
+        button: true,
+        label: label,
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            key: key,
+            onTap: onTap,
+            borderRadius: const BorderRadius.all(
+              Radius.circular(ParadiseRadii.card),
+            ),
+            child: Container(
+              constraints: const BoxConstraints(minHeight: 92),
+              padding: const EdgeInsetsDirectional.fromSTEB(2, 14, 2, 11),
+              decoration: BoxDecoration(
+                color: palette.surface,
+                borderRadius: const BorderRadius.all(
+                  Radius.circular(ParadiseRadii.card),
+                ),
+                border: Border.fromBorderSide(
+                  BorderSide(color: palette.borderSoft),
+                ),
+                boxShadow: ParadiseElevation.raised,
+              ),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Container(
+                    width: 42,
+                    height: 42,
+                    decoration: BoxDecoration(
+                      color: dark
+                          ? lightForeground.withValues(alpha: 0.22)
+                          : lightBackground,
+                      borderRadius: const BorderRadius.all(
+                        Radius.circular(14),
+                      ),
+                    ),
+                    alignment: Alignment.center,
+                    child: Icon(
+                      icon,
+                      size: 21,
+                      color: dark
+                          ? Color.lerp(lightForeground, Colors.white, 0.45)
+                          : lightForeground,
+                    ),
+                  ),
+                  const SizedBox(height: 9),
+                  Text(
+                    label,
+                    style: ParadiseTypography.label(palette).copyWith(
+                      color: palette.textHeading,
+                      fontWeight: FontWeight.w700,
+                    ),
+                    textAlign: TextAlign.center,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Bank-picker sheet for «چک جدید»: the owner's own account
+  /// banks first, then every recognised bank. Continuing opens
+  /// the real new-cheque flow with the bank already filled in.
+  Future<void> _openChequeBankPicker() async {
+    final banks = <String>[];
+    for (final account in _accounts) {
+      final name = bankDisplayName(account.bankName, 'fa');
+      if (name.isNotEmpty && !banks.contains(name)) banks.add(name);
+    }
+    for (final bank in iranianBanks) {
+      final name = 'بانک ${bank.persianName}';
+      if (!banks.contains(name)) banks.add(name);
+    }
+    var selected = banks.first;
+    final picked = await showParadiseSheet<String>(
+      context: context,
+      title: 'چک جدید',
+      child: StatefulBuilder(
+        builder: (sheetContext, setSheetState) {
+          final palette = sheetContext.paradisePalette;
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'بانک صادرکننده را انتخاب کنید؛ مبلغ و سررسید در مرحلهٔ بعد ثبت می‌شود.',
+                style: ParadiseTypography.secondary(palette),
+              ),
+              const SizedBox(height: ParadiseSpacing.md),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 320),
+                child: ListView(
+                  shrinkWrap: true,
+                  children: [
+                    for (final bank in banks)
+                      _sheetOption(
+                        sheetContext,
+                        label: bank,
+                        selected: bank == selected,
+                        onTap: () => setSheetState(() => selected = bank),
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: ParadiseSpacing.md),
+              Row(
+                children: [
+                  Expanded(
+                    child: ParadiseButton(
+                      label: 'انصراف',
+                      variant: ParadiseButtonVariant.outline,
+                      onPressed: () => Navigator.of(sheetContext).pop(),
+                    ),
+                  ),
+                  const SizedBox(width: ParadiseSpacing.cardGap),
+                  Expanded(
+                    child: ParadiseButton(
+                      label: 'ادامه',
+                      onPressed: () => Navigator.of(sheetContext).pop(selected),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    if (picked == null || !mounted) return;
+    await Navigator.of(context).push(
+      paradisePageRoute(
+        (_) => ObligationsPage(
+          store: widget.store,
+          autoOpenAdd: true,
+          initialBankName: picked,
+        ),
+      ),
+    );
+    if (mounted) await _load();
+  }
+
+  /// One radio-style option row inside a Paradise sheet.
+  Widget _sheetOption(
+    BuildContext sheetContext, {
+    required String label,
+    required bool selected,
+    required VoidCallback onTap,
+  }) {
+    final palette = sheetContext.paradisePalette;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: ParadiseSpacing.sm),
+      child: Semantics(
+        button: true,
+        selected: selected,
+        label: label,
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: const BorderRadius.all(
+              Radius.circular(ParadiseRadii.control),
+            ),
+            child: Container(
+              constraints: const BoxConstraints(minHeight: 52),
+              padding: const EdgeInsets.symmetric(
+                horizontal: ParadiseSpacing.md,
+              ),
+              decoration: BoxDecoration(
+                color: selected ? palette.brandTint : palette.surface,
+                borderRadius: const BorderRadius.all(
+                  Radius.circular(ParadiseRadii.control),
+                ),
+                border: Border.fromBorderSide(
+                  BorderSide(
+                    color: selected ? palette.primary : palette.border,
+                    width: selected ? 1.5 : 1,
+                  ),
+                ),
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    width: 20,
+                    height: 20,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      border: Border.fromBorderSide(
+                        BorderSide(
+                          color:
+                              selected ? palette.primary : palette.borderStrong,
+                          width: 2,
+                        ),
+                      ),
+                    ),
+                    alignment: Alignment.center,
+                    child: selected
+                        ? Container(
+                            width: 10,
+                            height: 10,
+                            decoration: BoxDecoration(
+                              color: palette.primary,
+                              shape: BoxShape.circle,
+                            ),
+                          )
+                        : null,
+                  ),
+                  const SizedBox(width: ParadiseSpacing.md),
+                  Expanded(
+                    child: Text(
+                      label,
+                      style: ParadiseTypography.body(palette).copyWith(
+                        color: palette.textHeading,
+                        fontWeight:
+                            selected ? FontWeight.w700 : FontWeight.w400,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Opens the shared reason sheet for one recent transaction
+  /// (one-tap reason recording, R-088).
+  Future<void> _openReasonSheet(LedgerDocument doc) async {
+    final changed = await showTransactionReasonSheet(
+      context: context,
+      ledger: _ledger,
+      doc: doc,
+      phase5Store: widget.store,
+    );
+    if (changed && mounted) await _load();
+  }
+
+  /// Assets summary (old R-030), restyled as one grouped card.
+  Widget _assetsSummary() {
+    final palette = context.paradisePalette;
+    return ParadiseCard(
+      padding: const EdgeInsetsDirectional.fromSTEB(16, 8, 16, 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          phase5InfoRow(
+            'ملک شخصی',
+            toFaDigits(
+                '${_assets.where((a) => a.kind == 'other').length} مورد'),
+          ),
+          if (_kindTotalRial('gold') > 0)
+            phase5InfoRow(
+              'طلا',
+              formatTomanWithUnit(_kindTotalRial('gold')),
+            ),
+          if (_kindTotalRial('coin') > 0)
+            phase5InfoRow(
+              'سکه',
+              formatTomanWithUnit(_kindTotalRial('coin')),
+            ),
+          if (_kindTotalRial('dollar') > 0)
+            phase5InfoRow(
+              'دلار',
+              formatTomanWithUnit(_kindTotalRial('dollar')),
+            ),
+          if (_kindTotalRial('cash') > 0)
+            phase5InfoRow(
+              'نقد',
+              formatTomanWithUnit(_kindTotalRial('cash')),
+            ),
+          phase5InfoRow(
+            'فایل‌های ملکی',
+            _propertyFilesRial > 0
+                ? '${toFaDigits('${_properties.length}')} فایل (${toFaDigits('${_properties.where((p) => p.status == 'available').length}')} فعال) · ${formatTomanWithUnit(_propertyFilesRial)}'
+                : '${toFaDigits('${_properties.length}')} فایل (${toFaDigits('${_properties.where((p) => p.status == 'available').length}')} فعال)',
+          ),
+          phase5InfoRow(
+            'معامله‌ها',
+            '${toFaDigits('${_deals.length}')} معامله (${toFaDigits('${_deals.where((d) => d.status == 'active').length}')} فعال)',
+          ),
+          if (_prices == null)
+            Padding(
+              padding: const EdgeInsets.only(
+                top: ParadiseSpacing.sm,
+                bottom: ParadiseSpacing.sm,
+              ),
+              child: Text(
+                'قیمت زنده در دسترس نیست؛ ارزش‌ها با قیمت خرید محاسبه شده‌اند.',
+                style: ParadiseTypography.caption(palette),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  /// One latest-deposit/withdrawal row.
   Widget _latestTxRow(String label, int amountRial, int atMillis) {
     final palette = context.paradisePalette;
     final incoming = amountRial >= 0;
     return Padding(
-      padding: const EdgeInsets.all(ParadiseSpacing.md),
+      padding: const EdgeInsets.symmetric(
+        horizontal: 14,
+        vertical: ParadiseSpacing.md,
+      ),
       child: Row(
         children: [
-          ParadiseIconTile(
-            icon:
-                incoming ? Icons.south_west_rounded : Icons.north_east_rounded,
-            tone: incoming ? ParadiseTileTone.success : ParadiseTileTone.danger,
+          Container(
+            width: 38,
+            height: 38,
+            decoration: BoxDecoration(
+              color: incoming ? palette.primarySoft : palette.dangerSoft,
+              borderRadius: const BorderRadius.all(
+                Radius.circular(ParadiseRadii.control),
+              ),
+            ),
+            alignment: Alignment.center,
+            child: Icon(
+              incoming
+                  ? Icons.arrow_downward_rounded
+                  : Icons.arrow_upward_rounded,
+              size: 18,
+              color: incoming ? palette.success : palette.danger,
+            ),
           ),
           const SizedBox(width: ParadiseSpacing.md),
           Expanded(
@@ -961,14 +1591,11 @@ class _DashboardPageState extends State<DashboardPage> {
               children: [
                 Text(
                   label,
-                  style: ParadiseTypography.label(palette).copyWith(
-                    fontWeight: FontWeight.w800,
-                    color: palette.textHeading,
-                  ),
+                  style: ParadiseTypography.cardTitle(palette),
                 ),
                 Text(
                   phase5Date(atMillis),
-                  style: ParadiseTypography.caption(palette),
+                  style: ParadiseTypography.secondary(palette),
                 ),
               ],
             ),
@@ -979,40 +1606,61 @@ class _DashboardPageState extends State<DashboardPage> {
     );
   }
 
-  /// One reminder row inside the reminders group (R-329): gold
-  /// bell tile, title + Jalali due date, and the done checkbox —
-  /// the checkbox keeps the exact old behavior (R-167).
+  /// One reminder row: bell tile, title + Jalali due date, and
+  /// the done checkbox (exact old behaviour, R-167).
   Widget _reminderRow(Reminder reminder) {
     final palette = context.paradisePalette;
+    final dark = palette.brightnessIsDark;
     return Padding(
       padding: const EdgeInsetsDirectional.fromSTEB(
-        ParadiseSpacing.md,
+        14,
         ParadiseSpacing.xs,
-        ParadiseSpacing.md,
+        ParadiseSpacing.sm,
         ParadiseSpacing.xs,
       ),
       child: Row(
         children: [
-          const ParadiseIconTile(
-            icon: Icons.notifications_outlined,
-            tone: ParadiseTileTone.gold,
-            size: 36,
+          Container(
+            width: 38,
+            height: 38,
+            decoration: BoxDecoration(
+              color: dark
+                  ? const Color(0xFF7A3FA3).withValues(alpha: 0.22)
+                  : const Color(0xFFF3E8FB),
+              borderRadius: const BorderRadius.all(
+                Radius.circular(ParadiseRadii.control),
+              ),
+            ),
+            alignment: Alignment.center,
+            child: Icon(
+              Icons.notifications_none_outlined,
+              size: 19,
+              color: dark
+                  ? Color.lerp(
+                      const Color(0xFF7A3FA3),
+                      Colors.white,
+                      0.45,
+                    )
+                  : const Color(0xFF7A3FA3),
+            ),
           ),
           const SizedBox(width: ParadiseSpacing.md),
           Expanded(
-            child: Text(
-              reminder.title,
-              style: ParadiseTypography.label(palette).copyWith(
-                fontWeight: FontWeight.w700,
-                color: palette.textHeading,
-              ),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  reminder.title,
+                  style: ParadiseTypography.cardTitle(palette),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                Text(
+                  phase5Date(reminder.dueDateMillis),
+                  style: ParadiseTypography.secondary(palette),
+                ),
+              ],
             ),
-          ),
-          Text(
-            phase5Date(reminder.dueDateMillis),
-            style: ParadiseTypography.caption(palette),
           ),
           Checkbox(
             value: reminder.done,
@@ -1034,171 +1682,660 @@ class _DashboardPageState extends State<DashboardPage> {
     );
   }
 
-  /// Bank + masked-number label for a dashboard activity row, so
-  /// the row says which account the money moved on (same label as
-  /// the Bank Accounts unified list). Empty when the account is
-  /// gone, so the row simply shows no account line.
+  /// Bank label for a dashboard activity row (bank + date is
+  /// the prototype's secondary line).
   String _txAccountLabel(LedgerDocument doc) {
     for (final account in _accounts) {
-      if (account.id != doc.accountId) {
-        continue;
-      }
-      final number = account.cardNumber.isNotEmpty
-          ? account.cardNumber
-          : account.accountNumber;
-      final masked = maskNumber(number, 'fa');
-      final name = bankDisplayName(account.bankName, 'fa');
-      if (name.isEmpty) {
-        return masked;
-      }
-      if (masked.isEmpty) {
-        return name;
-      }
-      return '$name • $masked';
+      if (account.id != doc.accountId) continue;
+      return bankDisplayName(account.bankName, 'fa');
     }
     return '';
   }
 
-  Widget _heroChip(String label, int amountRial) {
-    final palette = context.paradisePalette;
-    return Expanded(
-      child: Container(
-        padding: const EdgeInsets.all(ParadiseSpacing.sm),
-        decoration: BoxDecoration(
-          // Translucent white scrim on the hero gradient; the
-          // text on top stays pure white (AA on the gradient).
-          color: Colors.white.withValues(alpha: 0.12),
-          borderRadius: const BorderRadius.all(
-            Radius.circular(ParadiseRadii.inner),
-          ),
-          border: Border.fromBorderSide(
-            BorderSide(color: Colors.white.withValues(alpha: 0.10)),
-          ),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(
-                  // The reference's diagonal direction arrows.
-                  label.contains('هزینه')
-                      ? Icons.north_east_rounded
-                      : Icons.south_west_rounded,
-                  size: ParadiseIconSizes.sm,
-                  color: label.contains('هزینه')
-                      ? const Color(0xFFFCA5A5)
-                      : const Color(0xFF6EE7B7),
-                ),
-                const SizedBox(width: ParadiseSpacing.xs),
-                Text(
-                  label,
-                  style: ParadiseTypography.caption(
-                    palette,
-                  ).copyWith(color: Colors.white),
-                ),
-              ],
-            ),
-            const SizedBox(height: ParadiseSpacing.xs),
-            // The chips count up with the hero total; CountUpMoney
-            // (unlike BalanceText, which forces the body text
-            // colour) keeps the passed white style, so the value
-            // stays readable on the gradient. No unit here: the
-            // hero total above already shows تومان. The privacy
-            // toggle hides the amounts (R-329).
-            _hideBalance
-                ? Text(
-                    '••••',
-                    style: ParadiseTypography.body(
-                      palette,
-                    ).copyWith(
-                        color: Colors.white, fontWeight: FontWeight.w800),
-                  )
-                : ParadiseCountUpMoney(
-                    amountRial: amountRial,
-                    style: ParadiseTypography.body(
-                      palette,
-                    ).copyWith(
-                        color: Colors.white, fontWeight: FontWeight.w700),
-                    withUnit: false,
-                  ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Future<void> _addReminder(BuildContext context) async {
+  /// New-reminder sheet: title plus a time choice (tomorrow
+  /// 9:00, in three days, next week, or a custom date/time),
+  /// saved through the existing reminder flow.
+  Future<void> _addReminder() async {
     final titleController = TextEditingController();
-    DateTime due = DateTime.now().add(const Duration(days: 1));
-    final saved = await showParadiseDialog<bool>(
+    final now = DateTime.now();
+    DateTime atNine(DateTime day) => DateTime(day.year, day.month, day.day, 9);
+    final options = <({String label, DateTime due})>[
+      (
+        label: 'فردا، ساعت ۹ صبح',
+        due: atNine(now.add(const Duration(days: 1)))
+      ),
+      (
+        label: 'سه روز دیگر',
+        due: atNine(now.add(const Duration(days: 3))),
+      ),
+      (
+        label: 'هفتهٔ آینده',
+        due: atNine(now.add(const Duration(days: 7))),
+      ),
+    ];
+    var selectedIndex = 0;
+    DateTime? customDue;
+    final saved = await showParadiseSheet<({String title, DateTime due})>(
       context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (context, setDialogState) => ParadiseDialog(
-          title: 'یادآوری جدید',
-          content: Column(
+      title: 'یادآوری جدید',
+      child: StatefulBuilder(
+        builder: (sheetContext, setSheetState) {
+          final palette = sheetContext.paradisePalette;
+          final due = customDue ?? options[selectedIndex].due;
+          return Column(
             mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              Text(
+                'زمان یادآوری را انتخاب کنید.',
+                style: ParadiseTypography.secondary(palette),
+              ),
+              const SizedBox(height: ParadiseSpacing.md),
               ParadiseTextField(
                 controller: titleController,
                 label: 'عنوان',
+                onChanged: (_) => setSheetState(() {}),
+              ),
+              const SizedBox(height: ParadiseSpacing.md),
+              for (var i = 0; i < options.length; i++)
+                _sheetOption(
+                  sheetContext,
+                  label: options[i].label,
+                  selected: customDue == null && selectedIndex == i,
+                  onTap: () => setSheetState(() {
+                    selectedIndex = i;
+                    customDue = null;
+                  }),
+                ),
+              _sheetOption(
+                sheetContext,
+                label: customDue == null
+                    ? 'زمان دیگر…'
+                    : 'زمان دیگر: ${formatDateTimeMillis(customDue!.millisecondsSinceEpoch, 'fa')}',
+                selected: customDue != null,
+                onTap: () async {
+                  final pickedDate = await showDatePicker(
+                    context: sheetContext,
+                    initialDate: due,
+                    firstDate: DateTime.now(),
+                    lastDate: DateTime.now().add(const Duration(days: 3650)),
+                  );
+                  if (pickedDate == null || !sheetContext.mounted) return;
+                  final pickedTime = await showTimePicker(
+                    context: sheetContext,
+                    initialTime: TimeOfDay.fromDateTime(due),
+                  );
+                  if (pickedTime == null || !sheetContext.mounted) return;
+                  setSheetState(() {
+                    customDue = DateTime(
+                      pickedDate.year,
+                      pickedDate.month,
+                      pickedDate.day,
+                      pickedTime.hour,
+                      pickedTime.minute,
+                    );
+                  });
+                },
               ),
               const SizedBox(height: ParadiseSpacing.md),
               Row(
                 children: [
                   Expanded(
-                    child: Text(
-                      'سررسید: ${phase5Date(due.millisecondsSinceEpoch)}',
-                      style: ParadiseTypography.body(
-                        context.paradisePalette,
-                      ),
+                    child: ParadiseButton(
+                      label: 'انصراف',
+                      variant: ParadiseButtonVariant.outline,
+                      onPressed: () => Navigator.of(sheetContext).pop(),
                     ),
                   ),
-                  ParadiseTextButton(
-                    label: 'تغییر',
-                    onPressed: () async {
-                      final picked = await showDatePicker(
-                        context: context,
-                        initialDate: due,
-                        firstDate: DateTime.now(),
-                        lastDate: DateTime.now().add(
-                          const Duration(days: 3650),
-                        ),
-                      );
-                      if (picked != null) {
-                        setDialogState(() => due = picked);
-                      }
-                    },
+                  const SizedBox(width: ParadiseSpacing.cardGap),
+                  Expanded(
+                    child: ParadiseButton(
+                      label: 'ثبت یادآوری',
+                      onPressed: titleController.text.trim().isEmpty
+                          ? null
+                          : () => Navigator.of(sheetContext).pop((
+                                title: titleController.text.trim(),
+                                due: due,
+                              )),
+                    ),
                   ),
                 ],
               ),
             ],
-          ),
-          actions: [
-            ParadiseButton(
-              label: 'انصراف',
-              variant: ParadiseButtonVariant.secondary,
-              onPressed: () => Navigator.of(dialogContext).pop(false),
+          );
+        },
+      ),
+    );
+    // The sheet's exit animation still builds the field after
+    // the future completes, so the controller is left to the
+    // garbage collector like the other dialog controllers.
+    if (saved == null || !mounted) return;
+    await widget.store.upsertReminder(
+      Reminder(
+        id: newPhase5Id('rem'),
+        title: saved.title,
+        dueDateMillis: saved.due.millisecondsSinceEpoch,
+        createdAtMillis: DateTime.now().millisecondsSinceEpoch,
+      ),
+    );
+    await _load();
+  }
+}
+
+/// Signed one-decimal percent with Persian digits and the ٫
+/// decimal separator: «+۱۲٫۴٪», «−۳٫۱٪».
+String _formatSignedPercent(double percent) {
+  final sign = percent > 0
+      ? '+'
+      : percent < 0
+          ? '−'
+          : '';
+  final digits =
+      toFaDigits(percent.abs().toStringAsFixed(1)).replaceAll('.', '٫');
+  return '$sign$digits٪';
+}
+
+/// The hero's cumulative monthly cash-flow chart: smooth income
+/// and expense lines with faded fills on an LTR time axis,
+/// drag-to-scrub daily values, and legend taps that isolate one
+/// series. While [hidden], the chart blurs and shows no values.
+class _CashFlowChart extends StatefulWidget {
+  const _CashFlowChart({
+    required this.monthName,
+    required this.days,
+    required this.hidden,
+  });
+
+  final String monthName;
+  final List<_FlowDay> days;
+  final bool hidden;
+
+  @override
+  State<_CashFlowChart> createState() => _CashFlowChartState();
+}
+
+class _CashFlowChartState extends State<_CashFlowChart> {
+  /// 'income' | 'expense' | null (both shown).
+  String? _isolated;
+
+  /// Index into [days] while scrubbing.
+  int? _scrubIndex;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.paradisePalette;
+    final days = widget.days;
+    final empty = days.every((d) => d.incomeRial == 0 && d.expenseRial == 0);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                'جریان نقدی ${widget.monthName}',
+                style: ParadiseTypography.body(palette).copyWith(
+                  color: const Color(0xFFE8F2EC),
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
             ),
-            ParadiseButton(
-              label: 'ذخیره',
-              onPressed: () => Navigator.of(dialogContext).pop(true),
+            _legendButton(
+              palette,
+              series: 'income',
+              label: 'درآمد',
+              color: ParadiseColors.chartIncome,
+            ),
+            _legendButton(
+              palette,
+              series: 'expense',
+              label: 'هزینه',
+              color: ParadiseColors.chartExpense,
             ),
           ],
         ),
+        const SizedBox(height: 5),
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final width = constraints.maxWidth;
+            void scrubAt(double dx) {
+              if (widget.hidden || days.isEmpty) return;
+              const padX = 2.0;
+              final ratio = ((dx - padX) / math.max(1, width - padX * 2))
+                  .clamp(0.0, 1.0)
+                  .toDouble();
+              final index =
+                  days.length == 1 ? 0 : (ratio * (days.length - 1)).round();
+              if (index != _scrubIndex) {
+                setState(() => _scrubIndex = index);
+              }
+            }
+
+            final scrub = !widget.hidden &&
+                    _scrubIndex != null &&
+                    _scrubIndex! < days.length
+                ? _scrubIndex
+                : null;
+            Widget chart = SizedBox(
+              height: 112,
+              child: Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  Positioned.fill(
+                    child: GestureDetector(
+                      key: const ValueKey('dashboard-cashflow-chart'),
+                      behavior: HitTestBehavior.opaque,
+                      onTapDown: (details) => scrubAt(details.localPosition.dx),
+                      onHorizontalDragStart: (details) =>
+                          scrubAt(details.localPosition.dx),
+                      onHorizontalDragUpdate: (details) =>
+                          scrubAt(details.localPosition.dx),
+                      child: CustomPaint(
+                        painter: _CashFlowPainter(
+                          days: days,
+                          isolated: _isolated,
+                          scrubIndex: scrub,
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (empty)
+                    Center(
+                      child: Text(
+                        'در این ماه جریان نقدی ثبت نشده است.',
+                        style: ParadiseTypography.caption(palette).copyWith(
+                          color: ParadiseColors.mutedOnDark3,
+                        ),
+                      ),
+                    ),
+                  if (scrub != null)
+                    Positioned(
+                      top: 2,
+                      left: (days.length == 1
+                              ? width / 2
+                              : width * scrub / (days.length - 1))
+                          .clamp(72.0, math.max(72.0, width - 72))
+                          .toDouble(),
+                      child: FractionalTranslation(
+                        translation: const Offset(-0.5, 0),
+                        child: _tooltip(palette, days[scrub]),
+                      ),
+                    ),
+                ],
+              ),
+            );
+            if (widget.hidden) {
+              chart = IgnorePointer(
+                child: Opacity(
+                  opacity: 0.35,
+                  child: ImageFiltered(
+                    imageFilter: ui.ImageFilter.blur(sigmaX: 7, sigmaY: 7),
+                    child: chart,
+                  ),
+                ),
+              );
+            }
+            return chart;
+          },
+        ),
+        const SizedBox(height: ParadiseSpacing.hairline),
+        _axisLabels(days),
+      ],
+    );
+  }
+
+  Widget _legendButton(
+    ParadisePalette palette, {
+    required String series,
+    required String label,
+    required Color color,
+  }) {
+    final isolated = _isolated == series;
+    final dimmed = _isolated != null && !isolated;
+    return Semantics(
+      button: true,
+      selected: isolated,
+      label: label,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          key: ValueKey('flow-legend-$series'),
+          onTap: () => setState(() {
+            _isolated = isolated ? null : series;
+          }),
+          borderRadius: const BorderRadius.all(
+            Radius.circular(ParadiseRadii.full),
+          ),
+          child: AnimatedOpacity(
+            duration: ParadiseMotion.fast,
+            curve: ParadiseMotion.easeOut,
+            opacity: dimmed ? 0.4 : 1,
+            child: Container(
+              constraints: const BoxConstraints(minHeight: 44),
+              padding: const EdgeInsets.symmetric(horizontal: 9),
+              alignment: Alignment.center,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 7,
+                    height: 7,
+                    decoration:
+                        BoxDecoration(color: color, shape: BoxShape.circle),
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    label,
+                    style: ParadiseTypography.secondary(palette).copyWith(
+                      color: const Color(0xFFA9C4B5),
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
       ),
     );
-    if (saved == true && titleController.text.trim().isNotEmpty) {
-      await widget.store.upsertReminder(
-        Reminder(
-          id: newPhase5Id('rem'),
-          title: titleController.text.trim(),
-          dueDateMillis: due.millisecondsSinceEpoch,
-          createdAtMillis: DateTime.now().millisecondsSinceEpoch,
+  }
+
+  Widget _tooltip(ParadisePalette palette, _FlowDay day) {
+    Widget row(String label, Color color, int amountRial, String series) {
+      final dimmed = _isolated != null && _isolated != series;
+      return Opacity(
+        opacity: dimmed ? 0.4 : 1,
+        child: Row(
+          children: [
+            Container(
+              width: 7,
+              height: 7,
+              decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+            ),
+            const SizedBox(width: 7),
+            Text(
+              label,
+              style: ParadiseTypography.secondary(palette).copyWith(
+                color: const Color(0xFFCFE2D6),
+                fontSize: 12,
+              ),
+            ),
+            const SizedBox(width: ParadiseSpacing.md),
+            Text(
+              formatCompactToman(amountRial),
+              style: ParadiseTypography.secondary(palette).copyWith(
+                color: Colors.white,
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ],
         ),
       );
-      await _load();
+    }
+
+    return Container(
+      key: const ValueKey('dashboard-cashflow-tooltip'),
+      constraints: const BoxConstraints(minWidth: 138),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+      decoration: BoxDecoration(
+        color: const Color(0xEB07140F),
+        borderRadius: const BorderRadius.all(Radius.circular(13)),
+        border: Border.fromBorderSide(
+          BorderSide(color: Colors.white.withValues(alpha: 0.13)),
+        ),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            '${toFaDigits('${day.day}')} ${widget.monthName} · تجمعی',
+            style: ParadiseTypography.caption(palette).copyWith(
+              color: ParadiseColors.mutedOnDark,
+              fontWeight: FontWeight.w700,
+              fontSize: 11,
+            ),
+          ),
+          const SizedBox(height: 6),
+          row('درآمد', ParadiseColors.chartIncome, day.incomeRial, 'income'),
+          row(
+            'هزینه',
+            ParadiseColors.chartExpense,
+            day.expenseRial,
+            'expense',
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _axisLabels(List<_FlowDay> days) {
+    if (days.isEmpty) return const SizedBox.shrink();
+    final today = days.last.day;
+    final labelDays = <int>{
+      1,
+      if (today >= 7) 7,
+      if (today >= 14) 14,
+      today,
+    }.toList()
+      ..sort();
+    // LTR time axis: day 1 at the left, today at the right.
+    return Directionality(
+      textDirection: TextDirection.ltr,
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          for (final day in labelDays)
+            Text(
+              '${toFaDigits('$day')} ${widget.monthName}',
+              style: const TextStyle(
+                fontFamily: ParadiseTypography.fontFamily,
+                fontSize: 11,
+                color: Color(0xFF71887B),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Cumulative income/expense lines with faded fills, faint
+/// grid, end-point halos and an optional scrub guide.
+class _CashFlowPainter extends CustomPainter {
+  _CashFlowPainter({
+    required this.days,
+    required this.isolated,
+    required this.scrubIndex,
+  });
+
+  final List<_FlowDay> days;
+  final String? isolated;
+  final int? scrubIndex;
+
+  static const double _padX = 2;
+  static const double _top = 12;
+  static const double _bottomPad = 14;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (days.isEmpty || size.width <= 0 || size.height <= 0) return;
+    final base = size.height - _bottomPad;
+    final maxValue = days.fold<int>(
+      0,
+      (m, d) => math.max(m, math.max(d.incomeRial, d.expenseRial)),
+    );
+    final scale = maxValue == 0 ? 1.0 : maxValue * 1.12;
+    double x(int i) => days.length == 1
+        ? size.width / 2
+        : _padX + i / (days.length - 1) * (size.width - _padX * 2);
+    double y(int value) => base - value / scale * (base - _top);
+
+    final gridPaint = Paint()
+      ..color = Colors.white.withValues(alpha: 0.06)
+      ..strokeWidth = 1;
+    for (final fraction in [0.25, 0.5, 0.75]) {
+      final gy = base - fraction * (base - _top);
+      canvas.drawLine(
+        Offset(_padX, gy),
+        Offset(size.width - _padX, gy),
+        gridPaint,
+      );
+    }
+    canvas.drawLine(
+      Offset(_padX, base),
+      Offset(size.width - _padX, base),
+      Paint()
+        ..color = Colors.white.withValues(alpha: 0.13)
+        ..strokeWidth = 1,
+    );
+
+    void series(
+      String name,
+      int Function(_FlowDay day) valueOf,
+      Color color,
+      double fillAlpha,
+    ) {
+      final opacity = isolated == null || isolated == name ? 1.0 : 0.12;
+      final points = [
+        for (var i = 0; i < days.length; i++) Offset(x(i), y(valueOf(days[i]))),
+      ];
+      final line = _smoothPath(points);
+      final area = Path.from(line)
+        ..lineTo(points.last.dx, base)
+        ..lineTo(points.first.dx, base)
+        ..close();
+      canvas.drawPath(
+        area,
+        Paint()
+          ..shader = LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [
+              color.withValues(alpha: fillAlpha * opacity),
+              color.withValues(alpha: 0),
+            ],
+          ).createShader(Rect.fromLTWH(0, _top, size.width, base - _top)),
+      );
+      canvas.drawPath(
+        line,
+        Paint()
+          ..color = color.withValues(alpha: opacity)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2.4
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round,
+      );
+      final last = points.last;
+      canvas.drawCircle(
+        last,
+        9,
+        Paint()..color = color.withValues(alpha: 0.16 * opacity),
+      );
+      canvas.drawCircle(
+        last,
+        4,
+        Paint()..color = color.withValues(alpha: opacity),
+      );
+      canvas.drawCircle(
+        last,
+        4,
+        Paint()
+          ..color = ParadiseColors.rateDollarMid.withValues(alpha: opacity)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2,
+      );
+    }
+
+    series(
+      'expense',
+      (d) => d.expenseRial,
+      ParadiseColors.chartExpense,
+      0.24,
+    );
+    series(
+      'income',
+      (d) => d.incomeRial,
+      ParadiseColors.chartIncome,
+      0.30,
+    );
+
+    final scrub = scrubIndex;
+    if (scrub != null && scrub >= 0 && scrub < days.length) {
+      final day = days[scrub];
+      final guideX = x(scrub);
+      final guide = Paint()
+        ..color = Colors.white.withValues(alpha: 0.35)
+        ..strokeWidth = 1;
+      const dash = 4.0;
+      var gy = _top;
+      while (gy < base) {
+        canvas.drawLine(
+          Offset(guideX, gy),
+          Offset(guideX, math.min(gy + dash, base)),
+          guide,
+        );
+        gy += dash * 2;
+      }
+      void dot(int value, Color color, String name) {
+        final opacity = isolated == null || isolated == name ? 1.0 : 0.12;
+        final point = Offset(guideX, y(value));
+        canvas.drawCircle(
+          point,
+          4.5,
+          Paint()..color = color.withValues(alpha: opacity),
+        );
+        canvas.drawCircle(
+          point,
+          4.5,
+          Paint()
+            ..color = ParadiseColors.rateDollarMid.withValues(alpha: opacity)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 2,
+        );
+      }
+
+      dot(day.incomeRial, ParadiseColors.chartIncome, 'income');
+      dot(day.expenseRial, ParadiseColors.chartExpense, 'expense');
     }
   }
+
+  Path _smoothPath(List<Offset> points) {
+    final path = Path()..moveTo(points.first.dx, points.first.dy);
+    if (points.length == 1) {
+      path.lineTo(points.first.dx + 1, points.first.dy);
+      return path;
+    }
+    for (var i = 0; i < points.length - 1; i++) {
+      final p0 = points[math.max(0, i - 1)];
+      final p1 = points[i];
+      final p2 = points[i + 1];
+      final p3 = points[math.min(points.length - 1, i + 2)];
+      final loY = math.min(p1.dy, p2.dy);
+      final hiY = math.max(p1.dy, p2.dy);
+      path.cubicTo(
+        p1.dx + (p2.dx - p0.dx) / 6,
+        (p1.dy + (p2.dy - p0.dy) / 6).clamp(loY, hiY).toDouble(),
+        p2.dx - (p3.dx - p1.dx) / 6,
+        (p2.dy - (p3.dy - p1.dy) / 6).clamp(loY, hiY).toDouble(),
+        p2.dx,
+        p2.dy,
+      );
+    }
+    return path;
+  }
+
+  @override
+  bool shouldRepaint(_CashFlowPainter oldDelegate) {
+    return oldDelegate.days != days ||
+        oldDelegate.isolated != isolated ||
+        oldDelegate.scrubIndex != scrubIndex;
+  }
+}
+
+/// Dark-theme check for palette-driven surfaces.
+extension on ParadisePalette {
+  bool get brightnessIsDark => background.computeLuminance() < 0.5;
 }
