@@ -25,7 +25,11 @@ void main() {
     expect(contrastRatio(p.gold, p.background), greaterThanOrEqualTo(4.5));
   });
 
-  test('body, secondary and tertiary text pass AA in both themes', () {
+  test('body and secondary text pass AA in both themes', () {
+    // R-332: textTertiary is the prototype's faint (#93A198) —
+    // placeholders and decorative marks only. Readable small text
+    // (caption/secondary) uses muted, which passes AA; the
+    // caption style is asserted to carry the muted colour.
     for (final p in [paradiseLightPalette, paradiseDarkPalette]) {
       expect(contrastRatio(p.text, p.surface), greaterThanOrEqualTo(4.5));
       expect(
@@ -33,11 +37,16 @@ void main() {
         greaterThanOrEqualTo(4.5),
       );
       expect(
-        contrastRatio(p.textTertiary, p.surface),
+        contrastRatio(p.text, p.background),
+        greaterThanOrEqualTo(4.5),
+      );
+      // Small text carries the AA-safe muted step, never faint.
+      expect(
+        contrastRatio(ParadiseTypography.caption(p).color!, p.background),
         greaterThanOrEqualTo(4.5),
       );
       expect(
-        contrastRatio(p.text, p.background),
+        contrastRatio(ParadiseTypography.secondary(p).color!, p.background),
         greaterThanOrEqualTo(4.5),
       );
     }
@@ -74,7 +83,11 @@ void main() {
     }
   });
 
-  test('white text passes AA on every bank gradient stop', () {
+  test('white text passes AA on bank gradient dark stops', () {
+    // R-332 prototype pairs run deep -> bright; the balance is
+    // large bold text (AA large = 3:1) and small labels sit on
+    // the deep end. Every deep stop passes full AA, every bright
+    // stop passes AA for large text.
     for (final pair in bankCardGradients.values) {
       expect(
         contrastRatio(Colors.white, pair.$1),
@@ -82,7 +95,7 @@ void main() {
       );
       expect(
         contrastRatio(Colors.white, pair.$2),
-        greaterThanOrEqualTo(4.5),
+        greaterThanOrEqualTo(3.0),
       );
     }
     expect(
@@ -124,14 +137,17 @@ void main() {
     expect(ParadiseSpacing.lg, 16);
     expect(ParadiseSpacing.xl, 24);
     expect(ParadiseSpacing.xxl, 32);
-    expect(ParadiseSpacing.pagePadding, 20);
+    expect(ParadiseSpacing.pagePadding, 18);
     expect(ParadiseSpacing.section, 24);
-    // R-329 corner scale: card 24, hero 28, bank 26; the
-    // Trigen nested-corner rule keeps inner = card - 8.
-    expect(ParadiseRadii.card, 24);
-    expect(ParadiseRadii.hero, 28);
-    expect(ParadiseRadii.bank, 26);
-    expect(ParadiseRadii.inner, 16);
+    // R-332 corner scale: card 16, control 12, hero 16, bank 24,
+    // sheet top 24, pill 999.
+    expect(ParadiseRadii.card, 16);
+    expect(ParadiseRadii.control, 12);
+    expect(ParadiseRadii.hero, 16);
+    expect(ParadiseRadii.bank, 24);
+    expect(ParadiseRadii.sheet, 24);
+    expect(ParadiseRadii.inner, 12);
+    expect(ParadiseRadii.full, 999);
     expect(ParadiseTargets.min, 48);
   });
 
@@ -139,12 +155,19 @@ void main() {
     const p = paradiseLightPalette;
     expect(ParadiseTypography.body(p).height, 1.6);
     expect(ParadiseTypography.caption(p).height, 1.5);
-    expect(ParadiseTypography.display(p).height, 1.3);
+    expect(ParadiseTypography.display(p).height, 1.35);
     expect(ParadiseTypography.body(p).letterSpacing, isNull);
     expect(ParadiseTypography.title(p).letterSpacing, isNull);
-    expect(ParadiseTypography.money(p).fontSize, 20);
-    expect(ParadiseTypography.moneyLarge(p).fontSize, 24);
-    expect(ParadiseTypography.heading(p).fontSize, 18);
+    // R-332 real hierarchy: caption 11.5, secondary 12.5, body
+    // 13.5, section 16, page title 20, hero number 30.5.
+    expect(ParadiseTypography.caption(p).fontSize, 11.5);
+    expect(ParadiseTypography.secondary(p).fontSize, 12.5);
+    expect(ParadiseTypography.body(p).fontSize, 13.5);
+    expect(ParadiseTypography.money(p).fontSize, 14.5);
+    expect(ParadiseTypography.moneyLarge(p).fontSize, 20);
+    expect(ParadiseTypography.heading(p).fontSize, 16);
+    expect(ParadiseTypography.title(p).fontSize, 20);
+    expect(ParadiseTypography.heroNumber(p).fontSize, 30.5);
     // R-329: money styles carry tabular figures (typography-only
     // styling on top of paradise_format.dart, never a formatting
     // change).
@@ -158,29 +181,40 @@ void main() {
     );
   });
 
-  test('the hero gradient is the R-329 deep-pine ramp', () {
+  test('the hero gradient is the R-332 dark ramp', () {
     expect(
       ParadiseColors.paradiseHeroGradient.colors,
       [ParadiseColors.heroFrom, ParadiseColors.heroMid, ParadiseColors.heroTo],
     );
-    expect(ParadiseColors.heroFrom, const Color(0xFF14724F));
-    expect(ParadiseColors.heroMid, const Color(0xFF0E5B40));
-    expect(ParadiseColors.heroTo, const Color(0xFF06231A));
+    expect(ParadiseColors.paradiseHeroGradient.stops, [0, 0.58, 1]);
+    expect(ParadiseColors.heroFrom, const Color(0xFF17382A));
+    expect(ParadiseColors.heroMid, const Color(0xFF102A1F));
+    expect(ParadiseColors.heroTo, const Color(0xFF0D2319));
+    // The one brand accent and the fixed direction colours.
+    expect(ParadiseColors.brand, const Color(0xFF0C5A41));
+    expect(ParadiseColors.brandDeep, const Color(0xFF08452F));
+    expect(ParadiseColors.up, const Color(0xFF0C7A4D));
+    expect(ParadiseColors.down, const Color(0xFFB42318));
+    expect(ParadiseColors.chartIncome, const Color(0xFF3ECF8E));
+    expect(ParadiseColors.chartExpense, const Color(0xFFF0836F));
   });
 
-  test('motion durations stay inside the 150-500 ms bounds', () {
+  test('motion durations stay inside the R-332 bounds', () {
+    // Press feedback 100-150 ms; state changes/entrances
+    // 200-300 ms ease-out.
     expect(
       ParadiseMotion.instant,
-      const Duration(milliseconds: 150),
+      const Duration(milliseconds: 120),
     );
+    expect(ParadiseMotion.fast, const Duration(milliseconds: 200));
     expect(
       ParadiseMotion.standard,
       const Duration(milliseconds: 250),
     );
-    expect(ParadiseMotion.slow, const Duration(milliseconds: 400));
+    expect(ParadiseMotion.slow, const Duration(milliseconds: 300));
     expect(
       ParadiseMotion.maxEntrance,
-      const Duration(milliseconds: 500),
+      const Duration(milliseconds: 300),
     );
     expect(
       ParadiseMotion.standard <= ParadiseMotion.maxEntrance,
