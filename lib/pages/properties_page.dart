@@ -2,10 +2,13 @@
 // R-086, R-089, R-091, R-095, R-096, R-120, R-131, R-136, R-162,
 // R-176, R-205).
 //
-// List: همه/فروش/اجاره tabs directly under the header (old R-096,
-// with the همه segment restored by old R-176), search at the top
-// (old R-081), sort, endless list with no numbered pagination
-// (old R-089). Form: fields vary by property type, all optional
+// List (R-332 stage 5, owner-approved prototype 04-files):
+// title + live file count header (no trash icon — the trash
+// lives in the filter sheet), search at the top (old R-081)
+// beside the filter button, exactly three deal chips
+// همه/فروش/اجاره (old R-096/R-176) with type/status/sort in the
+// filter sheet, large photo cards, a centred «+ فایل جدید» pill
+// FAB, endless list with no numbered pagination (old R-089). Form: fields vary by property type, all optional
 // (old R-039, R-082); province defaults to Ardabil, city to Sarein,
 // one address field (old R-085); price two-way per-metre or total
 // (old R-083); a random 6-digit code is generated automatically
@@ -113,17 +116,6 @@ const Map<String, String> _apartmentScopeLabels = {
         color: palette.textSecondary,
         softBg: palette.surface2,
       ),
-  };
-}
-
-/// Status tag role per property status. The tag carries the label
-/// as text, never colour alone.
-ParadiseTagRole _statusRole(String status) {
-  return switch (status) {
-    'available' => ParadiseTagRole.success,
-    'sold' => ParadiseTagRole.gold,
-    'rented' => ParadiseTagRole.info,
-    _ => ParadiseTagRole.primary,
   };
 }
 
@@ -251,147 +243,283 @@ class _PropertiesPageState extends State<PropertiesPage> {
     if (changed == true) await _load();
   }
 
+  /// How many sheet filters are narrowing the list right now
+  /// (type, status, a non-default sort): the count badge on the
+  /// filter button (prototype .filter-btn .cnt).
+  int get _activeFilterCount =>
+      (_typeFilter != 'all' ? 1 : 0) +
+      (_statusFilter != 'all' ? 1 : 0) +
+      (_sort != 'newest' ? 1 : 0);
+
+  /// The filter sheet (R-332 stage 5, prototype «فیلتر فایل‌ها»):
+  /// every filter that is not one of the three deal chips lives
+  /// here — property type, status and sort — plus the deleted
+  /// files entry, which used to sit on the old sort strip. The
+  /// header itself carries no trash icon. Choices apply live;
+  /// «نمایش نتایج» just closes the sheet, «حذف فیلترها» clears
+  /// the sheet filters and closes (the prototype behaviour).
+  Future<void> _openFilterSheet() async {
+    await showParadiseSheet<void>(
+      context: context,
+      title: 'فیلتر فایل‌ها',
+      child: StatefulBuilder(
+        builder: (sheetContext, setSheetState) {
+          final palette = sheetContext.paradisePalette;
+          void apply(VoidCallback change) {
+            setState(change);
+            setSheetState(() {});
+          }
+
+          Widget label(String text) => Padding(
+                padding: const EdgeInsetsDirectional.only(
+                  top: ParadiseSpacing.lg,
+                  bottom: ParadiseSpacing.sm,
+                ),
+                child: Text(
+                  text,
+                  style: ParadiseTypography.label(palette).copyWith(
+                    color: palette.textHeading,
+                    fontSize: 13.5,
+                  ),
+                ),
+              );
+
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'نوع ملک و وضعیت را انتخاب کنید.',
+                style: ParadiseTypography.secondary(palette),
+              ),
+              label('نوع ملک'),
+              ParadiseChipRow(
+                children: [
+                  ParadiseChip(
+                    label: 'همهٔ نوع‌ها',
+                    selected: _typeFilter == 'all',
+                    onSelected: (_) => apply(() => _typeFilter = 'all'),
+                  ),
+                  for (final entry in _typeLabels.entries)
+                    ParadiseChip(
+                      label: entry.value,
+                      selected: _typeFilter == entry.key,
+                      onSelected: (_) => apply(() => _typeFilter = entry.key),
+                    ),
+                ],
+              ),
+              label('وضعیت'),
+              ParadiseChipRow(
+                children: [
+                  for (final status in const [
+                    ('all', 'همهٔ وضعیت‌ها'),
+                    ('available', 'فعال'),
+                    ('sold', 'فروخته‌شده'),
+                    ('rented', 'اجاره‌داده‌شده'),
+                    ('archived', 'بایگانی'),
+                  ])
+                    ParadiseChip(
+                      label: status.$2,
+                      selected: _statusFilter == status.$1,
+                      onSelected: (_) => apply(() => _statusFilter = status.$1),
+                    ),
+                ],
+              ),
+              label('مرتب‌سازی'),
+              ParadiseChipRow(
+                children: [
+                  for (final sort in const [
+                    ('newest', 'جدیدترین'),
+                    ('priceAsc', 'ارزان‌ترین'),
+                    ('priceDesc', 'گران‌ترین'),
+                    ('areaDesc', 'بزرگ‌ترین'),
+                  ])
+                    ParadiseChip(
+                      label: sort.$2,
+                      selected: _sort == sort.$1,
+                      onSelected: (_) => apply(() => _sort = sort.$1),
+                    ),
+                ],
+              ),
+              const SizedBox(height: ParadiseSpacing.lg),
+              const Divider(height: 1),
+              // Deleted files (R-212e): the way into the trash,
+              // kept reachable from here — never in the header.
+              Semantics(
+                button: true,
+                label: 'فایل‌های حذف‌شده',
+                child: InkWell(
+                  onTap: () {
+                    Navigator.of(sheetContext).pop();
+                    Navigator.of(context).push(
+                      paradisePageRoute(
+                        (_) => TrashPage(store: widget.store),
+                      ),
+                    );
+                  },
+                  borderRadius: const BorderRadius.all(
+                    Radius.circular(ParadiseRadii.control),
+                  ),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(
+                      minHeight: ParadiseTargets.min,
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.delete_outline,
+                          size: ParadiseIconSizes.md,
+                          color: palette.textSecondary,
+                        ),
+                        const SizedBox(width: ParadiseSpacing.md),
+                        Expanded(
+                          child: Text(
+                            'فایل‌های حذف‌شده',
+                            style: ParadiseTypography.body(palette),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              const Divider(height: 1),
+              const SizedBox(height: ParadiseSpacing.lg),
+              Row(
+                children: [
+                  Expanded(
+                    child: ParadiseButton(
+                      label: 'حذف فیلترها',
+                      variant: ParadiseButtonVariant.outline,
+                      fullWidth: true,
+                      onPressed: () {
+                        setState(() {
+                          _typeFilter = 'all';
+                          _statusFilter = 'all';
+                          _sort = 'newest';
+                        });
+                        Navigator.of(sheetContext).pop();
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: ParadiseSpacing.md),
+                  Expanded(
+                    child: ParadiseButton(
+                      label: 'نمایش نتایج',
+                      fullWidth: true,
+                      onPressed: () => Navigator.of(sheetContext).pop(),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final palette = context.paradisePalette;
     final visible = _visible;
-    // R-331 (owner phone screenshot): with NO files at all the
-    // page showed a search field, three filter groups, a sort row
-    // AND two «فایل جدید» buttons (empty-state CTA + bottom bar).
-    // A genuinely empty page now shows ONLY the clean empty state
-    // (icon + copy + one CTA — the R-329 brief); search, filters,
-    // sort and the bottom bar all return once files exist. A
-    // search/filter that narrows a non-empty list to zero is a
-    // different state and keeps everything (no-results copy).
+    // R-331: with NO files at all the page shows only the header
+    // and the clean empty state (icon + copy + one CTA); search,
+    // chips and the FAB all return once files exist. A search or
+    // filter that narrows a non-empty list to zero is a different
+    // state and keeps everything (no-results copy).
     final bool genuinelyEmpty = !_loading && _files.isEmpty;
     final bool filteredEmpty =
         !_loading && _files.isNotEmpty && visible.isEmpty;
+    // Wide windows keep the prototype column centred (the Assets
+    // stage-4 pattern) instead of stretching photo cards edge to
+    // edge.
+    final double sidePadding = () {
+      final width = MediaQuery.sizeOf(context).width;
+      final extra = (width - 820) / 2;
+      return extra > ParadiseSpacing.pagePadding
+          ? extra
+          : ParadiseSpacing.pagePadding;
+    }();
     return Scaffold(
-      appBar: const ParadiseAppBar(title: 'فایل‌های ملکی'),
       body: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (!genuinelyEmpty) ...[
-            Padding(
-              padding: const EdgeInsetsDirectional.fromSTEB(
-                ParadiseSpacing.pagePadding,
-                ParadiseSpacing.sm,
-                ParadiseSpacing.pagePadding,
-                0,
-              ),
-              child: ParadiseSearchField(
-                controller: _searchController,
-                hint: 'جستجو: عنوان، کد، شهر…',
-                semanticLabel: 'جستجو در فایل‌های ملکی',
-                onChanged: (value) => setState(() => _query = value),
-              ),
+          Padding(
+            padding: EdgeInsetsDirectional.fromSTEB(
+              sidePadding,
+              ParadiseSpacing.pagePadding + MediaQuery.paddingOf(context).top,
+              sidePadding,
+              0,
             ),
-            // R-329: ONE horizontal scrolling filter bar — the
-            // all/sale/rent tabs, the type chips and the status
-            // chips in a single row with thin dividers between the
-            // groups (a peeking chip is the scroll affordance),
-            // replacing three stacked wrapping rows that ate half
-            // the screen. Hidden while the page is genuinely empty
-            // (R-331): no files means nothing to filter.
-            Padding(
-              padding: const EdgeInsetsDirectional.symmetric(
-                horizontal: ParadiseSpacing.pagePadding,
-                vertical: ParadiseSpacing.sm,
-              ),
-              child: ParadiseFilterBar(
-                groups: [
-                  [
-                    for (final tab in ['all', 'sale', 'rent'])
-                      ParadiseChip(
-                        label: tab == 'all'
-                            ? 'همه'
-                            : tab == 'sale'
-                                ? 'فروش'
-                                : 'اجاره',
-                        selected: _tab == tab,
-                        onSelected: (_) => setState(() => _tab = tab),
-                      ),
-                  ],
-                  [
-                    ParadiseChip(
-                      label: 'همه نوع‌ها',
-                      selected: _typeFilter == 'all',
-                      onSelected: (_) => setState(() => _typeFilter = 'all'),
-                    ),
-                    for (final entry in _typeLabels.entries)
-                      ParadiseChip(
-                        label: entry.value,
-                        selected: _typeFilter == entry.key,
-                        onSelected: (_) =>
-                            setState(() => _typeFilter = entry.key),
-                      ),
-                  ],
-                  [
-                    for (final status in [
-                      ('all', 'همه وضعیت‌ها'),
-                      ('available', 'فعال'),
-                      ('sold', 'فروخته‌شده'),
-                      ('rented', 'اجاره‌داده‌شده'),
-                      ('archived', 'بایگانی'),
-                    ])
-                      ParadiseChip(
-                        label: status.$2,
-                        selected: _statusFilter == status.$1,
-                        onSelected: (_) =>
-                            setState(() => _statusFilter = status.$1),
-                      ),
-                  ],
-                ],
-              ),
-            ),
-            // Sort + trash (R-212e): a compact trailing row — the
-            // sort dropdown and the deleted-files entry, aligned to
-            // the end.
-            Padding(
-              padding: const EdgeInsetsDirectional.symmetric(
-                horizontal: ParadiseSpacing.pagePadding,
-              ),
-              child: Row(
-                children: [
-                  const Spacer(),
-                  DropdownButton<String>(
-                    value: _sort,
-                    underline: const SizedBox.shrink(),
-                    items: const [
-                      DropdownMenuItem(
-                          value: 'newest', child: Text('جدیدترین')),
-                      DropdownMenuItem(
-                          value: 'priceAsc', child: Text('ارزان‌ترین')),
-                      DropdownMenuItem(
-                          value: 'priceDesc', child: Text('گران‌ترین')),
-                      DropdownMenuItem(
-                          value: 'areaDesc', child: Text('بزرگ‌ترین')),
-                    ],
-                    onChanged: (value) {
-                      if (value != null) setState(() => _sort = value);
-                    },
-                  ),
-                  // Deleted files (R-212e): a standalone entry. The
-                  // trash itself already exists (TrashPage); this is
-                  // just the way in.
-                  ParadiseIconButton(
-                    icon: Icons.delete_outline,
-                    tooltip: 'فایل‌های حذف‌شده',
-                    onPressed: () {
-                      Navigator.of(context).push(
-                        paradisePageRoute(
-                          (_) => TrashPage(store: widget.store),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // Page head (prototype .page-head): the title with
+                // the live file count under it. No trash icon here
+                // — the trash lives in the filter sheet.
+                Text(
+                  'فایل‌های ملکی',
+                  style: ParadiseTypography.title(palette),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  '${toFaDigits('${visible.length}')} فایل',
+                  style: ParadiseTypography.secondary(palette),
+                ),
+                if (!genuinelyEmpty) ...[
+                  const SizedBox(height: ParadiseSpacing.md),
+                  // Search + filter button (prototype .search-row):
+                  // the button opens the filter sheet and carries
+                  // the active-filter count badge.
+                  Row(
+                    children: [
+                      Expanded(
+                        child: ParadiseSearchField(
+                          controller: _searchController,
+                          hint: 'جست‌وجو: عنوان، کد، شهر…',
+                          semanticLabel: 'جست‌وجو در فایل‌های ملکی',
+                          onChanged: (value) => setState(() => _query = value),
                         ),
-                      );
-                    },
+                      ),
+                      const SizedBox(width: 10),
+                      _FilterButton(
+                        activeCount: _activeFilterCount,
+                        onPressed: _openFilterSheet,
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: ParadiseSpacing.md),
+                  // Exactly three deal chips (prototype
+                  // #dealChips): همه / فروش / اجاره. Every other
+                  // filter lives in the sheet — no chip wall.
+                  ParadiseChipRow(
+                    children: [
+                      for (final tab in const [
+                        ('all', 'همه'),
+                        ('sale', 'فروش'),
+                        ('rent', 'اجاره'),
+                      ])
+                        ParadiseChip(
+                          label: tab.$2,
+                          selected: _tab == tab.$1,
+                          onSelected: (_) => setState(() => _tab = tab.$1),
+                        ),
+                    ],
                   ),
                 ],
-              ),
+              ],
             ),
-          ],
+          ),
           Expanded(
             child: _loading
-                ? const Padding(
-                    padding: EdgeInsets.all(ParadiseSpacing.pagePadding),
-                    child: ParadiseSkeletonList(itemCount: 6),
+                ? Padding(
+                    padding: EdgeInsetsDirectional.fromSTEB(
+                      sidePadding,
+                      ParadiseSpacing.lg,
+                      sidePadding,
+                      0,
+                    ),
+                    child: const ParadiseSkeletonList(itemCount: 4),
                   )
                 : visible.isEmpty
                     ? LayoutBuilder(
@@ -406,31 +534,43 @@ class _PropertiesPageState extends State<PropertiesPage> {
                                 minHeight: constraints.maxHeight,
                               ),
                               child: Center(
-                                child: filteredEmpty
-                                    ? ParadiseEmptyState(
-                                        icon: Icons.search_off_outlined,
-                                        title: 'نتیجه‌ای نیست',
-                                        message:
-                                            'فایلی با این جست‌وجو یا فیلتر پیدا نشد.',
-                                        actionLabel: 'برداشتن فیلترها',
-                                        onAction: () {
-                                          _searchController.clear();
-                                          setState(() {
-                                            _query = '';
-                                            _tab = 'all';
-                                            _typeFilter = 'all';
-                                            _statusFilter = 'all';
-                                          });
-                                        },
-                                      )
-                                    : ParadiseEmptyState(
-                                        icon: Icons.home_outlined,
-                                        title: 'فایلی نیست',
-                                        message:
-                                            'اولین فایل ملکی خود را بسازید.',
-                                        actionLabel: 'فایل جدید',
-                                        onAction: () => _openForm(),
-                                      ),
+                                child: Padding(
+                                  padding: EdgeInsetsDirectional.fromSTEB(
+                                    sidePadding,
+                                    ParadiseSpacing.lg,
+                                    sidePadding,
+                                    ParadiseSpacing.lg,
+                                  ),
+                                  child: SizedBox(
+                                    width: double.infinity,
+                                    child: filteredEmpty
+                                        ? ParadiseEmptyState(
+                                            icon: Icons.folder_outlined,
+                                            title: 'فایلی پیدا نشد',
+                                            message:
+                                                'جست‌وجو یا فیلترها را تغییر دهید، یا فایل تازه‌ای بسازید.',
+                                            actionLabel: 'برداشتن فیلترها',
+                                            onAction: () {
+                                              _searchController.clear();
+                                              setState(() {
+                                                _query = '';
+                                                _tab = 'all';
+                                                _typeFilter = 'all';
+                                                _statusFilter = 'all';
+                                                _sort = 'newest';
+                                              });
+                                            },
+                                          )
+                                        : ParadiseEmptyState(
+                                            icon: Icons.home_outlined,
+                                            title: 'فایلی نیست',
+                                            message:
+                                                'اولین فایل ملکی خود را بسازید.',
+                                            actionLabel: 'فایل جدید',
+                                            onAction: () => _openForm(),
+                                          ),
+                                  ),
+                                ),
                               ),
                             ),
                           );
@@ -439,200 +579,31 @@ class _PropertiesPageState extends State<PropertiesPage> {
                     : RefreshIndicator(
                         onRefresh: _load,
                         // Endless list (old R-089): every file is
-                        // shown, no numbered pages.
+                        // shown, no numbered pages. Large photo
+                        // cards (prototype .file-card).
                         child: ListView.builder(
                           controller: _scroll,
-                          padding: ParadiseSafeZone.pageInsets(context),
+                          padding: EdgeInsetsDirectional.fromSTEB(
+                            sidePadding,
+                            ParadiseSpacing.lg,
+                            sidePadding,
+                            ParadiseSpacing.pagePadding +
+                                ParadiseSpacing.fabClearance +
+                                MediaQuery.paddingOf(context).bottom,
+                          ),
                           itemCount: visible.length,
                           itemBuilder: (context, index) {
                             final file = visible[index];
-                            final photo = file.photoPaths.isNotEmpty
-                                ? file.photoPaths.first
-                                : file.photoUrls.isNotEmpty
-                                    ? file.photoUrls.first
-                                    : null;
-                            // Land kind / apartment scope on the
-                            // subtitle (old R-091).
-                            final refinement = file.type == 'land'
-                                ? _landKindLabels[file.landKind]
-                                : file.type == 'apartment'
-                                    ? _apartmentScopeLabels[file.apartmentScope]
-                                    : null;
-                            final kindIcon = _kindIcon(
-                              file.type,
-                              context.paradisePalette,
-                            );
                             return ParadiseStaggeredEntrance(
                               index: index,
                               child: Padding(
                                 padding: const EdgeInsets.only(
-                                  bottom: ParadiseSpacing.cardGap,
+                                  bottom: ParadiseSpacing.lg,
                                 ),
-                                child: ParadiseCard(
+                                child: _PropertyFileCard(
+                                  file: file,
+                                  shared: _sharedIds.contains(file.id),
                                   onTap: () => _openDetail(file),
-                                  child: Row(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      if (photo != null)
-                                        ClipRRect(
-                                          borderRadius: const BorderRadius.all(
-                                            Radius.circular(
-                                              ParadiseRadii.small,
-                                            ),
-                                          ),
-                                          child: SizedBox(
-                                            width: 72,
-                                            height: 72,
-                                            child: PropertyPhotoImage(
-                                              source: photo,
-                                              fit: BoxFit.cover,
-                                            ),
-                                          ),
-                                        )
-                                      else
-                                        // No-photo fallback: the SAME
-                                        // 72×72 rounded square as the
-                                        // photo, in the kind's soft
-                                        // colour — one silhouette per
-                                        // card (Trigen consistency),
-                                        // never a circle.
-                                        ClipRRect(
-                                          borderRadius: const BorderRadius.all(
-                                            Radius.circular(
-                                              ParadiseRadii.small,
-                                            ),
-                                          ),
-                                          child: SizedBox(
-                                            width: 72,
-                                            height: 72,
-                                            child: ColoredBox(
-                                              color: kindIcon.softBg,
-                                              child: Center(
-                                                child: Icon(
-                                                  kindIcon.icon,
-                                                  color: kindIcon.color,
-                                                  size: 30,
-                                                ),
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                      const SizedBox(
-                                        width: ParadiseSpacing.md,
-                                      ),
-                                      Expanded(
-                                        child: Column(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          children: [
-                                            Row(
-                                              crossAxisAlignment:
-                                                  CrossAxisAlignment.start,
-                                              children: [
-                                                Expanded(
-                                                  child: Text(
-                                                    file.title.isEmpty
-                                                        ? _typeLabels[
-                                                            file.type]!
-                                                        : file.title,
-                                                    style: ParadiseTypography
-                                                        .cardTitle(
-                                                      context.paradisePalette,
-                                                    ),
-                                                  ),
-                                                ),
-                                                const SizedBox(
-                                                  width: ParadiseSpacing.sm,
-                                                ),
-                                                // Shared-link tag (old
-                                                // R-176): shown only
-                                                // when an active link
-                                                // exists, nothing when
-                                                // not.
-                                                if (_sharedIds.contains(
-                                                  file.id,
-                                                )) ...[
-                                                  const ParadiseTag(
-                                                    label: 'اشتراک‌گذاری‌شده',
-                                                    role: ParadiseTagRole.info,
-                                                  ),
-                                                  const SizedBox(
-                                                    width: ParadiseSpacing.sm,
-                                                  ),
-                                                ],
-                                                ParadiseTag(
-                                                  label: _statusLabel(
-                                                    file.status,
-                                                  ),
-                                                  role: _statusRole(
-                                                    file.status,
-                                                  ),
-                                                ),
-                                              ],
-                                            ),
-                                            const SizedBox(
-                                              height: ParadiseSpacing.xs,
-                                            ),
-                                            Text(
-                                              [
-                                                file.city,
-                                                _typeLabels[file.type]!,
-                                                if (refinement != null)
-                                                  refinement,
-                                                toFaDigits(file.code),
-                                              ].join(' • '),
-                                              style: ParadiseTypography.caption(
-                                                context.paradisePalette,
-                                              ),
-                                            ),
-                                            if (file.totalPriceRial !=
-                                                null) ...[
-                                              const SizedBox(
-                                                height: ParadiseSpacing.xs,
-                                              ),
-                                              ParadiseBalanceText(
-                                                amountRial:
-                                                    file.totalPriceRial!,
-                                              ),
-                                            ],
-                                            if (file.purpose == 'rent' &&
-                                                file.monthlyRentRial !=
-                                                    null) ...[
-                                              const SizedBox(
-                                                height: ParadiseSpacing.xs,
-                                              ),
-                                              // Wrap, not Row: a large
-                                              // monthly rent does not fit
-                                              // beside its label on a narrow
-                                              // phone — same overflow class
-                                              // as the deal rows (see
-                                              // docs/SCREENSHOT_REVIEW.md).
-                                              Wrap(
-                                                children: [
-                                                  Text(
-                                                    'اجاره ماهانه: ',
-                                                    style: ParadiseTypography
-                                                        .caption(
-                                                      context.paradisePalette,
-                                                    ),
-                                                  ),
-                                                  ParadiseBalanceText(
-                                                    amountRial:
-                                                        file.monthlyRentRial!,
-                                                    style:
-                                                        ParadiseTypography.body(
-                                                      context.paradisePalette,
-                                                    ),
-                                                  ),
-                                                ],
-                                              ),
-                                            ],
-                                          ],
-                                        ),
-                                      ),
-                                    ],
-                                  ),
                                 ),
                               ),
                             );
@@ -642,20 +613,673 @@ class _PropertiesPageState extends State<PropertiesPage> {
           ),
         ],
       ),
-      // Thumb-reachable primary action pinned to the bottom.
-      // Hidden while genuinely empty (R-331): the empty state
-      // already carries the one «فایل جدید» CTA — two identical
-      // buttons on one screen read as a mistake.
-      bottomNavigationBar: genuinelyEmpty
+      // The prototype FAB: a centred dark-green pill
+      // «+ فایل جدید» floating over the list. Hidden while
+      // genuinely empty (R-331): the empty state already carries
+      // the one «فایل جدید» CTA.
+      floatingActionButton: genuinelyEmpty || _loading
           ? null
-          : ParadiseSafeBottomBar(
-              child: ParadiseButton(
-                label: 'فایل جدید',
-                icon: Icons.add,
-                onPressed: () => _openForm(),
-                fullWidth: true,
+          : _NewFileFab(onPressed: () => _openForm()),
+      floatingActionButtonLocation: FloatingActionButtonLocation.centerFloat,
+    );
+  }
+}
+
+/// The filter button beside the search field (prototype
+/// .filter-btn): a 48 dp surface square with the filter glyph
+/// and, while sheet filters are active, a small brand count
+/// badge on its top-end corner.
+class _FilterButton extends StatelessWidget {
+  const _FilterButton({required this.activeCount, required this.onPressed});
+
+  final int activeCount;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.paradisePalette;
+    return Semantics(
+      button: true,
+      label: 'فیلترها',
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Material(
+            color: palette.surface,
+            borderRadius: const BorderRadius.all(
+              Radius.circular(ParadiseRadii.control),
+            ),
+            child: InkWell(
+              onTap: onPressed,
+              borderRadius: const BorderRadius.all(
+                Radius.circular(ParadiseRadii.control),
+              ),
+              child: Container(
+                width: 48,
+                height: 48,
+                decoration: BoxDecoration(
+                  borderRadius: const BorderRadius.all(
+                    Radius.circular(ParadiseRadii.control),
+                  ),
+                  border: Border.fromBorderSide(
+                    BorderSide(color: palette.border),
+                  ),
+                ),
+                child: Icon(
+                  Icons.tune_outlined,
+                  size: ParadiseIconSizes.lg,
+                  color: palette.textSecondary,
+                ),
               ),
             ),
+          ),
+          if (activeCount > 0)
+            PositionedDirectional(
+              top: -6,
+              end: -6,
+              child: Container(
+                width: 20,
+                height: 20,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: palette.primary,
+                  shape: BoxShape.circle,
+                ),
+                child: Text(
+                  toFaDigits('$activeCount'),
+                  style: TextStyle(
+                    fontFamily: ParadiseTypography.fontFamily,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    height: 1,
+                    color: palette.onPrimary,
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The «+ فایل جدید» pill (prototype .fab): the FAB gradient,
+/// 54 dp tall, white bold label, soft deep-green shadow. Press
+/// feedback is a 120 ms scale, like the prototype's :active.
+class _NewFileFab extends StatefulWidget {
+  const _NewFileFab({required this.onPressed});
+
+  final VoidCallback onPressed;
+
+  @override
+  State<_NewFileFab> createState() => _NewFileFabState();
+}
+
+class _NewFileFabState extends State<_NewFileFab> {
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final animate = paradiseAnimationsEnabled(context);
+    return Semantics(
+      button: true,
+      label: 'فایل جدید',
+      child: GestureDetector(
+        onTapDown: (_) => setState(() => _pressed = true),
+        onTapUp: (_) => setState(() => _pressed = false),
+        onTapCancel: () => setState(() => _pressed = false),
+        onTap: widget.onPressed,
+        child: AnimatedScale(
+          scale: _pressed ? 0.97 : 1,
+          duration: animate ? ParadiseMotion.instant : Duration.zero,
+          curve: ParadiseMotion.press,
+          child: Container(
+            height: 54,
+            padding: const EdgeInsetsDirectional.symmetric(
+              horizontal: 30,
+            ),
+            decoration: const BoxDecoration(
+              gradient: ParadiseColors.fabGradient,
+              borderRadius: const BorderRadius.all(
+                Radius.circular(ParadiseRadii.full),
+              ),
+              boxShadow: const [
+                BoxShadow(
+                  color: Color(0x8C08452F),
+                  blurRadius: 32,
+                  spreadRadius: -10,
+                  offset: Offset(0, 16),
+                ),
+              ],
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(
+                  Icons.add,
+                  size: 21,
+                  color: Colors.white,
+                ),
+                const SizedBox(width: 9),
+                Text(
+                  'فایل جدید',
+                  style: TextStyle(
+                    fontFamily: ParadiseTypography.fontFamily,
+                    fontSize: 15.5,
+                    fontWeight: FontWeight.w800,
+                    height: 1.4,
+                    color: Colors.white,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// One property file as the prototype's large photo card
+/// (.file-card): full-width photo with the status badge on the
+/// start side, the deal badge on the end side, title and
+/// city/district + code on the dark gradient at the photo
+/// bottom; under the photo, specs on the start side and the
+/// compact price on the end side.
+class _PropertyFileCard extends StatelessWidget {
+  const _PropertyFileCard({
+    required this.file,
+    required this.shared,
+    required this.onTap,
+  });
+
+  final PropertyFile file;
+
+  /// An active share link exists for this file (old R-176).
+  final bool shared;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.paradisePalette;
+    final photo = file.photoPaths.isNotEmpty
+        ? file.photoPaths.first
+        : file.photoUrls.isNotEmpty
+            ? file.photoUrls.first
+            : null;
+    final title =
+        file.title.isEmpty ? (_typeLabels[file.type] ?? file.type) : file.title;
+    // Land kind / apartment scope ride on the type spec (old
+    // R-091): «زمین کشاورزی», «آپارتمان اداری».
+    final refinement = file.type == 'land'
+        ? _landKindLabels[file.landKind]
+        : file.type == 'apartment'
+            ? _apartmentScopeLabels[file.apartmentScope]
+            : null;
+    final typeLabel = [
+      _typeLabels[file.type] ?? file.type,
+      if (refinement != null) refinement,
+    ].join(' ');
+    final location = [
+      if (file.city.isNotEmpty) file.city,
+      if (file.address.isNotEmpty) file.address,
+    ].join('، ');
+    return Semantics(
+      button: true,
+      label: title,
+      child: Container(
+        decoration: BoxDecoration(
+          color: palette.surface,
+          borderRadius: const BorderRadius.all(
+            Radius.circular(ParadiseRadii.fileCard),
+          ),
+          border: Border.fromBorderSide(
+            BorderSide(color: palette.border),
+          ),
+          boxShadow: ParadiseElevation.raised,
+        ),
+        child: ClipRRect(
+          borderRadius: const BorderRadius.all(
+            Radius.circular(ParadiseRadii.fileCard),
+          ),
+          child: Material(
+            color: Colors.transparent,
+            child: InkWell(
+              onTap: onTap,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SizedBox(
+                    height: 186,
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        if (photo != null)
+                          PropertyPhotoImage(
+                            source: photo,
+                            fit: BoxFit.cover,
+                          )
+                        else
+                          _PhotoPlaceholder(type: file.type),
+                        // Dark gradient at the photo bottom
+                        // (prototype .fc-photo::after).
+                        const DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.bottomCenter,
+                              end: Alignment.topCenter,
+                              colors: [
+                                Color(0xD108120D),
+                                Color(0x6108120D),
+                                Color(0x0008120D),
+                              ],
+                              stops: [0, 0.38, 0.62],
+                            ),
+                          ),
+                        ),
+                        PositionedDirectional(
+                          top: 12,
+                          start: 12,
+                          child: _PhotoBadge(
+                            label: _statusLabel(file.status),
+                            background: _statusBadgeColor(file.status),
+                            foreground: _statusBadgeForeground(
+                              file.status,
+                            ),
+                          ),
+                        ),
+                        PositionedDirectional(
+                          top: 12,
+                          end: 12,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              _PhotoBadge(
+                                label:
+                                    file.purpose == 'rent' ? 'اجاره' : 'فروش',
+                                background: const Color(0xF0FFFFFF),
+                                foreground: ParadiseColors.ink,
+                              ),
+                              // Shared-link tag (old R-176): shown
+                              // only while an active link exists.
+                              if (shared) ...[
+                                const SizedBox(height: ParadiseSpacing.sm),
+                                const _PhotoBadge(
+                                  label: 'اشتراک‌گذاری‌شده',
+                                  background: Color(0xE008120D),
+                                  foreground: Colors.white,
+                                  icon: Icons.link_outlined,
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                        PositionedDirectional(
+                          start: 16,
+                          end: 16,
+                          bottom: 13,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontFamily: ParadiseTypography.fontFamily,
+                                  fontSize: 16.5,
+                                  fontWeight: FontWeight.w800,
+                                  height: 1.65,
+                                  color: Colors.white,
+                                  shadows: [
+                                    Shadow(
+                                      color: Color(0x73000000),
+                                      blurRadius: 6,
+                                      offset: Offset(0, 1),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(height: 3),
+                              Row(
+                                children: [
+                                  const Icon(
+                                    Icons.place_outlined,
+                                    size: 14,
+                                    color: Color(0xE0FFFFFF),
+                                  ),
+                                  const SizedBox(width: 5),
+                                  Flexible(
+                                    child: Text(
+                                      location.isEmpty
+                                          ? 'کد ${toFaDigits(file.code)}'
+                                          : '$location · کد ${toFaDigits(file.code)}',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontFamily:
+                                            ParadiseTypography.fontFamily,
+                                        fontSize: 12.5,
+                                        height: 1.55,
+                                        color: Color(0xE0FFFFFF),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsetsDirectional.fromSTEB(
+                      16,
+                      13,
+                      16,
+                      14,
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        Expanded(
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: AlignmentDirectional.centerStart,
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (file.areaSqm != null)
+                                  _SpecItem(
+                                    icon: Icons.straighten_outlined,
+                                    bold: formatAreaSqm(file.areaSqm!),
+                                    rest: ' متر',
+                                  ),
+                                if (file.rooms != null)
+                                  _SpecItem(
+                                    icon: Icons.bed_outlined,
+                                    bold: toFaDigits('${file.rooms}'),
+                                    rest: ' خواب',
+                                  ),
+                                _SpecItem(
+                                  icon: _kindIcon(file.type, palette).icon,
+                                  bold: '',
+                                  rest: typeLabel,
+                                ),
+                              ]
+                                  .expand(
+                                    (item) => [
+                                      item,
+                                      const SizedBox(
+                                        width: ParadiseSpacing.sm,
+                                      ),
+                                    ],
+                                  )
+                                  .toList()
+                                ..removeLast(),
+                            ),
+                          ),
+                        ),
+                        _PriceBlock(file: file),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Status badge colours on the photo (prototype .fc-badge):
+/// فعال up-green, اجاره‌داده‌شده amber, فروخته‌شده dark,
+/// بایگانی pale. Semantic colours, theme-independent like the
+/// photo itself.
+Color _statusBadgeColor(String status) {
+  return switch (status) {
+    'available' => ParadiseColors.up,
+    'sold' => const Color(0xE0232B27),
+    'archived' => const Color(0xD9FFFFFF),
+    _ => const Color(0xFFB97A06),
+  };
+}
+
+Color _statusBadgeForeground(String status) {
+  return status == 'archived' ? const Color(0xFF55645C) : Colors.white;
+}
+
+/// A pill badge on the card photo (prototype .fc-badge).
+class _PhotoBadge extends StatelessWidget {
+  const _PhotoBadge({
+    required this.label,
+    required this.background,
+    required this.foreground,
+    this.icon,
+  });
+
+  final String label;
+  final Color background;
+  final Color foreground;
+  final IconData? icon;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsetsDirectional.symmetric(
+        horizontal: 14,
+        vertical: 5,
+      ),
+      decoration: BoxDecoration(
+        color: background,
+        borderRadius: const BorderRadius.all(
+          Radius.circular(ParadiseRadii.full),
+        ),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x38000000),
+            blurRadius: 12,
+            offset: Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (icon != null) ...[
+            Icon(icon, size: 13, color: foreground),
+            const SizedBox(width: ParadiseSpacing.xs),
+          ],
+          Text(
+            label,
+            style: TextStyle(
+              fontFamily: ParadiseTypography.fontFamily,
+              fontSize: 12,
+              fontWeight: FontWeight.w800,
+              height: 1.7,
+              color: foreground,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The no-photo card top: an elegant placeholder in the same
+/// design language — a soft brand gradient with the kind icon —
+/// never a broken image. The caption gradient and badges sit on
+/// top exactly as they do on a real photo.
+class _PhotoPlaceholder extends StatelessWidget {
+  const _PhotoPlaceholder({required this.type});
+
+  final String type;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.paradisePalette;
+    final kind = _kindIcon(type, palette);
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: AlignmentDirectional.topStart,
+          end: AlignmentDirectional.bottomEnd,
+          colors: dark
+              ? const [Color(0xFF1E3A2E), Color(0xFF12291F)]
+              : const [Color(0xFFDCE9E0), Color(0xFFB9D2C2)],
+        ),
+      ),
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.only(bottom: 44),
+          child: Icon(
+            kind.icon,
+            size: 56,
+            color: dark
+                ? const Color(0x59FFFFFF)
+                : ParadiseColors.brand.withValues(alpha: 0.35),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// One spec on the card foot (prototype .fc-specs): a small brand
+/// icon, the value bold in ink, the unit muted. Only specs that
+/// exist on the file are built — never invented values.
+class _SpecItem extends StatelessWidget {
+  const _SpecItem({
+    required this.icon,
+    required this.bold,
+    required this.rest,
+  });
+
+  final IconData icon;
+  final String bold;
+  final String rest;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.paradisePalette;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon, size: 15, color: palette.primary),
+        const SizedBox(width: 4),
+        Text.rich(
+          TextSpan(
+            children: [
+              if (bold.isNotEmpty)
+                TextSpan(
+                  text: bold,
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    color: palette.textHeading,
+                  ),
+                ),
+              TextSpan(text: rest),
+            ],
+          ),
+          style: TextStyle(
+            fontFamily: ParadiseTypography.fontFamily,
+            fontSize: 11.5,
+            height: 1.55,
+            color: palette.textSecondary,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// The card price (prototype .fc-price-wrap), end-aligned: the
+/// compact price in brand-deep, and under it the per-metre price
+/// for a sale or the deposit for a rent, in small muted text.
+/// Money stays Rial; every display truncates toward zero —
+/// including a per-metre value derived from total and area.
+class _PriceBlock extends StatelessWidget {
+  const _PriceBlock({required this.file});
+
+  final PropertyFile file;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.paradisePalette;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final priceColor = dark ? palette.primary : ParadiseColors.brandDeep;
+    String? main;
+    String? suffix;
+    String? under;
+    if (file.purpose == 'rent') {
+      if (file.monthlyRentRial != null) {
+        main = formatCompactToman(file.monthlyRentRial!);
+        suffix = ' / ماه';
+        if (file.rentDepositRial != null) {
+          under = 'ودیعه ${formatCompactToman(file.rentDepositRial!)}';
+        }
+      } else if (file.rentDepositRial != null) {
+        main = 'ودیعه ${formatCompactToman(file.rentDepositRial!)}';
+      }
+    } else if (file.totalPriceRial != null) {
+      main = formatCompactToman(file.totalPriceRial!);
+      final perMetre = file.pricePerMetreRial ??
+          (file.areaSqm != null && file.areaSqm! > 0
+              ? (file.totalPriceRial! / file.areaSqm!).truncate()
+              : null);
+      if (perMetre != null) {
+        under = 'متری ${formatCompactToman(perMetre)}';
+      }
+    } else if (file.pricePerMetreRial != null) {
+      main = 'متری ${formatCompactToman(file.pricePerMetreRial!)}';
+    }
+    if (main == null) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsetsDirectional.only(start: 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          Text.rich(
+            TextSpan(
+              children: [
+                TextSpan(text: main),
+                if (suffix != null)
+                  TextSpan(
+                    text: suffix,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      color: palette.textSecondary,
+                    ),
+                  ),
+              ],
+            ),
+            maxLines: 1,
+            style: TextStyle(
+              fontFamily: ParadiseTypography.fontFamily,
+              fontSize: 15,
+              fontWeight: FontWeight.w800,
+              height: 1.6,
+              color: priceColor,
+            ),
+          ),
+          if (under != null)
+            Text(
+              under,
+              maxLines: 1,
+              style: TextStyle(
+                fontFamily: ParadiseTypography.fontFamily,
+                fontSize: 11,
+                height: 1.55,
+                color: palette.textSecondary,
+              ),
+            ),
+        ],
+      ),
     );
   }
 }
