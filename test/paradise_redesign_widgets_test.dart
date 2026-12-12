@@ -111,7 +111,7 @@ void main() {
     expect(decoration.color, paradiseLightPalette.primary);
   });
 
-  testWidgets('section header shows the action with its chevron', (
+  testWidgets('section header shows the plain brand action, no chevron', (
     tester,
   ) async {
     var fired = false;
@@ -123,7 +123,8 @@ void main() {
     expect(find.text('فعالیت‌های اخیر'), findsOneWidget);
     await tester.tap(find.text('همه'));
     expect(fired, isTrue);
-    expect(find.byIcon(Icons.chevron_left_rounded), findsOneWidget);
+    // R-332 prototype .sec-head: plain text action, no chevron.
+    expect(find.byIcon(Icons.chevron_left_rounded), findsNothing);
   });
 
   testWidgets('empty state shows icon, title and primary action', (
@@ -164,9 +165,10 @@ void main() {
         ]),
       ],
     )));
-    // The row content renders inside the group, and the diagonal
-    // outgoing arrow shows.
-    expect(find.byIcon(Icons.north_east_rounded), findsOneWidget);
+    // The row content renders inside the group, and the R-332
+    // straight up arrow (money out) plus pending badge show.
+    expect(find.byIcon(Icons.arrow_upward_rounded), findsOneWidget);
+    expect(find.text('در انتظار دلیل'), findsOneWidget);
     expect(find.text('تومان'), findsOneWidget);
   });
 
@@ -188,6 +190,6 @@ void main() {
         locale: 'fa_IR',
       ),
     )));
-    expect(find.byIcon(Icons.south_west_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.arrow_downward_rounded), findsOneWidget);
   });
 }
