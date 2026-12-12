@@ -6,7 +6,7 @@
 // the balance on each card is the ledger sum for that account (R-032);
 // bank cards on top as an RTL swipe pager; the unified transaction list
 // underneath, newest first, only kind == 'transaction' documents
-// (R-149); pull-to-refresh re-scans the inbox; on Android with SMS
+// (R-149); on Android with SMS
 // permission the inbox is re-scanned when the page opens
 // (`_rescanAndListen`) so SMS received while the app was closed are
 // picked up, live listening is started best-effort, and
@@ -69,8 +69,8 @@
 //   details-edit path on this page; tapping a card opens its history.
 //   LedgerStore.updateAccount is therefore not called from here.
 // - SyncController / SyncReloadWatcher: no sync layer in this bundle,
-//   so the page does not auto-reload on sync changes; pull-to-refresh
-//   and the SMS listener are the reload paths. Call [reload] (via a
+//   so the page does not auto-reload on sync changes; opening the
+//   page and the SMS listener are the reload paths. Call [reload] (via a
 //   GlobalKey) after an external data change if one is ever wired in.
 // - Notification service (notifyTransaction, R-128/R-113): built in
 //   Phase 3 (R-020, D-020) as lib/notifications/
@@ -171,6 +171,12 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
   /// counted here — they live on the review page under
   /// "discovered, not added".
   int _pendingCandidates = 0;
+
+  /// Skipped candidates (R-246): remembered, never re-offered as
+  /// pending, but still reachable from here — since stage 8 there
+  /// is no scan button, so this count drives the quiet entry into
+  /// the review page's "discovered, not added" section.
+  int _skippedCandidates = 0;
   int _pageIndex = 0;
   // The controller lets the dots jump to a page; it is created once
   // here and disposed with the page. M-5/P-1 (screenshot review
@@ -200,7 +206,7 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
   /// All transaction documents across all accounts, newest first
   /// (R-149): the unified list under the card pager. Only kind ==
   /// 'transaction' documents appear — no opening or adjustment rows.
-  /// Reloads with the page, on pull-to-refresh, when an SMS lands,
+  /// Reloads with the page, when an SMS lands,
   /// and after a reason is saved.
   List<LedgerDocument> _transactions = [];
 
@@ -325,6 +331,8 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
       setState(() {
         _pendingCandidates =
             candidates.where((c) => c.status == DiscoveryStatus.pending).length;
+        _skippedCandidates =
+            candidates.where((c) => c.status == DiscoveryStatus.skipped).length;
       });
     } catch (_) {
       // No banner; the review page still shows the candidates.
@@ -357,8 +365,8 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
       // Timeout (R-028, D-015): the SMS re-scan calls the native
       // channel, which can hang; without a timeout a hung re-scan
       // would leave _loading true forever. On timeout the stored
-      // accounts are shown as-is and the re-scan is retried on the
-      // next pull-to-refresh.
+      // accounts are shown as-is and the re-scan is retried on
+      // the next page open.
       try {
         await _rescanAndListen().timeout(const Duration(seconds: 8));
       } on TimeoutException {
@@ -386,7 +394,11 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
     }
   }
 
-  /// Pull-to-refresh: re-scans the inbox and reloads the accounts.
+  /// Automatic re-scan + reload: after the SMS permission is
+  /// granted. There is deliberately NO manual scan/refresh
+  /// button or pull gesture (R-332 stage 8, owner rule) —
+  /// discovery is automatic (page open, background engine, SMS
+  /// arrival) and the live pill says so.
   Future<void> _refresh() async {
     if (_scanning) {
       return;
@@ -416,7 +428,7 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
       if (mounted) {
         showParadiseSnackBar(
           context,
-          'بررسی پیامک‌ها ناموفق بود',
+          'به‌روزرسانی حساب‌ها ناموفق بود',
           isError: true,
         );
       }
@@ -721,17 +733,6 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
     await _load();
   }
 
-  /// Scans the inbox, then opens the discovery review flow
-  /// (R-246): the "بررسی پیامک" button's job is to find
-  /// candidates AND show them to the owner for confirmation.
-  Future<void> _scanThenOpenReview() async {
-    await _refresh();
-    if (!mounted) {
-      return;
-    }
-    await _openDiscoveryReview();
-  }
-
   /// Opens the permission flow for the SMS-permission banner.
   /// There is no detected-senders page any more (R-029, D-016):
   /// senders are discovered automatically, so this only grants the
@@ -854,6 +855,9 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
       child: Scaffold(
         appBar: ParadiseAppBar(
           title: 'حساب‌های بانکی',
+          subtitle: _accounts.isEmpty
+              ? null
+              : '${toFaDigits('${_accounts.length}')} حساب',
           actions: [
             // Bank SMS review queue (old R-166): the dedicated
             // review page, reached from here and from Assets.
@@ -892,6 +896,34 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
     );
   }
 
+  /// Discovery banners (R-246, stage 8): pending candidates ask
+  /// for a decision; skipped ones stay quietly reachable. Both
+  /// open the review page — discovery itself is automatic, there
+  /// is no scan button anywhere.
+  List<Widget> _discoveryBanners() {
+    return [
+      if (_pendingCandidates > 0) ...[
+        const SizedBox(height: ParadiseSpacing.md),
+        ParadiseBanner(
+          message:
+              '${toFaDigits('$_pendingCandidates')} حساب بانکی جدید پیدا شد؛ برای اضافه کردن، بررسی کنید.',
+          actionLabel: 'مشاهده',
+          onAction: _openDiscoveryReview,
+        ),
+      ],
+      if (_skippedCandidates > 0) ...[
+        const SizedBox(height: ParadiseSpacing.md),
+        ParadiseBanner(
+          message:
+              '${toFaDigits('$_skippedCandidates')} حساب کشف‌شده اضافه نشده است؛ هر وقت خواستید می‌توانید اضافه‌اش کنید.',
+          actionLabel: 'مشاهده',
+          onAction: _openDiscoveryReview,
+          isWarning: false,
+        ),
+      ],
+    ];
+  }
+
   Widget _buildBody() {
     if (_loading) {
       // Skeleton mirroring the real layout (bank-card hero +
@@ -906,68 +938,44 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
       );
     }
     if (_accounts.isEmpty) {
-      return RefreshIndicator(
-        onRefresh: _refresh,
-        child: ListView(
-          physics: const AlwaysScrollableScrollPhysics(),
-          children: [
-            if (_loadError != null) ...[
-              const SizedBox(height: ParadiseSpacing.md),
-              Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: ParadiseSpacing.pagePadding,
-                ),
-                child: ParadiseBanner(message: _loadError!),
-              ),
-            ],
-            const SizedBox(height: ParadiseSpacing.xxl),
-            ParadiseEmptyState(
-              icon: Icons.account_balance,
-              title: 'حساب بانکی ثبت نشده است',
-              // Accounts are found only in bank SMS (R-246, D-046):
-              // the action below scans the inbox and shows the
-              // discovered accounts for the owner to confirm —
-              // nothing is added without his confirmation.
-              message: _sms.supportsSms
-                  ? 'حساب‌ها فقط از راه پیامک بانکی شناسایی می‌شوند؛ دکمه «بررسی پیامک» زیر را بزنید تا پیامک‌های گوشی بررسی شوند و حساب‌های پیدا شده را خودتان انتخاب کنید.'
-                  : 'خواندن پیامک در این دستگاه در دسترس نیست.',
-              actionLabel: _sms.supportsSms ? 'بررسی پیامک' : null,
-              onAction: _sms.supportsSms
-                  ? () {
-                      _scanThenOpenReview();
-                    }
-                  : null,
+      return ListView(
+        padding: ParadiseSafeZone.pageInsets(context),
+        children: [
+          if (_sms.supportsSms) ...[
+            const Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: ParadiseLivePill(),
             ),
-            if (_pendingCandidates > 0) ...[
-              const SizedBox(height: ParadiseSpacing.lg),
-              Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: ParadiseSpacing.pagePadding,
-                ),
-                child: ParadiseBanner(
-                  message:
-                      '${toFaDigits('$_pendingCandidates')} حساب بانکی جدید پیدا شد؛ برای اضافه کردن، بررسی کنید.',
-                  actionLabel: 'مشاهده',
-                  onAction: _openDiscoveryReview,
-                ),
-              ),
-            ],
-            if (_sms.supportsSms && !_permissionGranted) ...[
-              const SizedBox(height: ParadiseSpacing.lg),
-              Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: ParadiseSpacing.pagePadding,
-                ),
-                child: ParadiseBanner(
-                  message:
-                      'برای خواندن پیامک‌های بانکی، دسترسی پیامک لازم است.',
-                  actionLabel: 'اعطای دسترسی',
-                  onAction: _openDetectedSenders,
-                ),
-              ),
-            ],
+            const SizedBox(height: ParadiseSpacing.md),
           ],
-        ),
+          if (_loadError != null) ...[
+            ParadiseBanner(message: _loadError!),
+            const SizedBox(height: ParadiseSpacing.md),
+          ],
+          const SizedBox(height: ParadiseSpacing.xl),
+          ParadiseEmptyState(
+            icon: Icons.account_balance,
+            title: 'حساب بانکی ثبت نشده است',
+            // Accounts are found only in bank SMS (R-246, D-046)
+            // and discovery is AUTOMATIC (stage 8): opening the
+            // app sweeps the inbox, new candidates surface in the
+            // banner below for the owner to confirm — nothing is
+            // added without his confirmation, and there is no
+            // scan button to press.
+            message: _sms.supportsSms
+                ? 'حساب‌ها فقط از راه پیامک بانکی شناسایی می‌شوند و این کار خودکار انجام می‌شود؛ هر حساب جدیدی پیدا شود همین‌جا برای تایید شما نمایش داده می‌شود.'
+                : 'خواندن پیامک در این دستگاه در دسترس نیست.',
+          ),
+          ..._discoveryBanners(),
+          if (_sms.supportsSms && !_permissionGranted) ...[
+            const SizedBox(height: ParadiseSpacing.md),
+            ParadiseBanner(
+              message: 'برای خواندن پیامک‌های بانکی، دسترسی پیامک لازم است.',
+              actionLabel: 'اعطای دسترسی',
+              onAction: _openDetectedSenders,
+            ),
+          ],
+        ],
       );
     }
     // The pager is exactly as tall as its tallest card, measured
@@ -994,32 +1002,18 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
         const SizedBox(height: ParadiseSpacing.md),
         ParadiseBanner(message: _loadError!),
       ],
-      // The scan button (R-246): re-scans the inbox on demand and
-      // opens the discovery review flow, where the owner confirms
-      // which discovered accounts to add. Pull-to-refresh only
-      // re-scans; the button is the visible affordance, and its
-      // loading spinner is the feedback while a scan runs.
+      // Stage 8: NO manual scan/refresh button (owner rule).
+      // Discovery and balances update automatically — page open,
+      // background engine, SMS arrival — and the live pill is
+      // the only affordance, exactly like Assets (stage 4).
       if (_sms.supportsSms) ...[
         const SizedBox(height: ParadiseSpacing.md),
-        ParadiseButton(
-          label: 'بررسی پیامک',
-          icon: Icons.sms_outlined,
-          loading: _scanning,
-          fullWidth: true,
-          onPressed: () {
-            _scanThenOpenReview();
-          },
+        const Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: ParadiseLivePill(),
         ),
       ],
-      if (_pendingCandidates > 0) ...[
-        const SizedBox(height: ParadiseSpacing.md),
-        ParadiseBanner(
-          message:
-              '${toFaDigits('$_pendingCandidates')} حساب بانکی جدید پیدا شد؛ برای اضافه کردن، بررسی کنید.',
-          actionLabel: 'مشاهده',
-          onAction: _openDiscoveryReview,
-        ),
-      ],
+      ..._discoveryBanners(),
       if (_sms.supportsSms && !_permissionGranted) ...[
         const SizedBox(height: ParadiseSpacing.md),
         ParadiseBanner(
@@ -1118,12 +1112,6 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
     ];
     final footer = <Widget>[
       const SizedBox(height: ParadiseSpacing.md),
-      Text(
-        'با کشیدن به پایین، پیامک‌ها دوباره بررسی می‌شوند.',
-        style: ParadiseTypography.caption(context.paradisePalette),
-        textAlign: TextAlign.center,
-      ),
-      const SizedBox(height: ParadiseSpacing.xs),
       // Accounts arrive ONLY through bank SMS, discovered from
       // the message body and added only after the owner confirms
       // them on the review page (R-246, D-046). The populated page
@@ -1138,48 +1126,45 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
     // One empty-state item when there is no transaction yet, so the
     // list section never reads as a missing list.
     final rowCount = _transactions.isEmpty ? 1 : _transactions.length;
-    return RefreshIndicator(
-      onRefresh: _refresh,
-      child: ListView.builder(
-        physics: const AlwaysScrollableScrollPhysics(),
-        padding: ParadiseSafeZone.pageInsets(context),
-        itemCount: header.length + rowCount + footer.length,
-        itemBuilder: (context, index) {
-          if (index < header.length) {
-            return header[index];
-          }
-          final rowIndex = index - header.length;
-          if (rowIndex < rowCount) {
-            if (_transactions.isEmpty) {
-              return const Padding(
-                padding: EdgeInsets.symmetric(vertical: ParadiseSpacing.lg),
-                child: ParadiseEmptyState(
-                  icon: Icons.receipt_long,
-                  title: 'هنوز تراکنشی ثبت نشده است',
-                ),
-              );
-            }
-            final doc = _transactions[rowIndex];
-            // ParadiseTransactionRow shows the direction icon,
-            // description title, Jalali date, bank + account and
-            // reason / waiting-for-reason detail lines, and the
-            // signed Toman amount (via ParadiseMoneyText). Tapping
-            // the row opens the reason sheet.
-            return ParadiseStaggeredEntrance(
-              // Capped so a long list never waits seconds for a
-              // row scrolled into view to appear.
-              index: rowIndex % 8,
-              child: ParadiseTransactionRow(
-                doc: doc,
-                accountLabel: _accountLabel(accountsById[doc.accountId]),
-                locale: widget.locale,
-                onTap: () => _openReasonSheet(doc),
+    return ListView.builder(
+      physics: const AlwaysScrollableScrollPhysics(),
+      padding: ParadiseSafeZone.pageInsets(context),
+      itemCount: header.length + rowCount + footer.length,
+      itemBuilder: (context, index) {
+        if (index < header.length) {
+          return header[index];
+        }
+        final rowIndex = index - header.length;
+        if (rowIndex < rowCount) {
+          if (_transactions.isEmpty) {
+            return const Padding(
+              padding: EdgeInsets.symmetric(vertical: ParadiseSpacing.lg),
+              child: ParadiseEmptyState(
+                icon: Icons.receipt_long,
+                title: 'هنوز تراکنشی ثبت نشده است',
               ),
             );
           }
-          return footer[index - header.length - rowCount];
-        },
-      ),
+          final doc = _transactions[rowIndex];
+          // ParadiseTransactionRow shows the direction icon,
+          // description title, Jalali date, bank + account and
+          // reason / waiting-for-reason detail lines, and the
+          // signed Toman amount (via ParadiseMoneyText). Tapping
+          // the row opens the reason sheet.
+          return ParadiseStaggeredEntrance(
+            // Capped so a long list never waits seconds for a
+            // row scrolled into view to appear.
+            index: rowIndex % 8,
+            child: ParadiseTransactionRow(
+              doc: doc,
+              accountLabel: _accountLabel(accountsById[doc.accountId]),
+              locale: widget.locale,
+              onTap: () => _openReasonSheet(doc),
+            ),
+          );
+        }
+        return footer[index - header.length - rowCount];
+      },
     );
   }
 }
