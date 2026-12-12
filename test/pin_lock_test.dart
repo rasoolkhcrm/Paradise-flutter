@@ -55,6 +55,28 @@ void main() {
   /// The app behind the lock: visible only after an unlock.
   const unlockedChild = Text('bank accounts page');
 
+  /// Taps PIN digits on the on-screen keypad (Persian digits;
+  /// there is no text field on the login screen anymore).
+  Future<void> tapPin(WidgetTester tester, String digits) async {
+    const fa = ['۰', '۱', '۲', '۳', '۴', '۵', '۶', '۷', '۸', '۹'];
+    for (var i = 0; i < digits.length; i++) {
+      await tester.tap(find.text(fa[int.parse(digits[i])]));
+      await tester.pump();
+    }
+  }
+
+  /// Setup flow: first entry, «ادامه», confirmation (auto-submits).
+  Future<void> setupPin(
+    WidgetTester tester,
+    String first,
+    String confirm,
+  ) async {
+    await tapPin(tester, first);
+    await tester.tap(find.text('ادامه'));
+    await tester.pump();
+    await tapPin(tester, confirm);
+  }
+
   group('PinLock setup', () {
     testWidgets('first launch shows the PIN setup screen, not the app',
         (tester) async {
@@ -86,9 +108,8 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      final fields = find.byType(TextField);
-      await tester.enterText(fields.at(0), '1234');
-      await tester.enterText(fields.at(1), '4321');
+      expect(find.byType(TextField), findsNothing);
+      await setupPin(tester, '1234', '4321');
       // Auto-submit: the full confirmation submits by itself.
       await tester.pumpAndSettle();
       expect(find.text('دو رمز واردشده یکی نیست؛ دوباره وارد کنید.'),
@@ -111,17 +132,13 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      final fields = find.byType(TextField);
       // Auto-submit: the full confirmation submits by itself.
       // setPin hashes on a worker isolate (P-09), so the submit
       // must run inside runAsync and wait for the record to
       // land — pumpAndSettle alone never waits for an isolate.
       await runIsolateInteraction(
         tester,
-        () async {
-          await tester.enterText(fields.at(0), '1234');
-          await tester.enterText(fields.at(1), '1234');
-        },
+        () => setupPin(tester, '1234', '1234'),
         () => store.record != null,
       );
       expect(find.text('bank accounts page'), findsOneWidget);
@@ -144,7 +161,8 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('ورود با رمز عبور'), findsOneWidget);
+      expect(find.text('ورود به پارادایس'), findsOneWidget);
+      expect(find.text('رمز چهاررقمی خود را وارد کنید'), findsOneWidget);
       expect(find.text('bank accounts page'), findsNothing);
     });
 
@@ -168,7 +186,7 @@ void main() {
       await runIsolateInteraction(
         tester,
         () async {
-          await tester.enterText(find.byType(TextField), '0000');
+          await tapPin(tester, '0000');
         },
         () => store.record != before,
       );
@@ -195,7 +213,7 @@ void main() {
       await runIsolateInteraction(
         tester,
         () async {
-          await tester.enterText(find.byType(TextField), '1234');
+          await tapPin(tester, '1234');
         },
         () => unlocked,
       );
@@ -226,7 +244,7 @@ void main() {
       await runIsolateInteraction(
         tester,
         () async {
-          await tester.enterText(find.byType(TextField), '1234');
+          await tapPin(tester, '1234');
         },
         () => unlocked,
       );
@@ -241,7 +259,8 @@ void main() {
         AppLifecycleState.resumed,
       );
       await tester.pumpAndSettle();
-      expect(find.text('ورود با رمز عبور'), findsOneWidget);
+      expect(find.text('ورود به پارادایس'), findsOneWidget);
+      expect(find.text('رمز چهاررقمی خود را وارد کنید'), findsOneWidget);
       expect(find.text('bank accounts page'), findsNothing);
     });
 
@@ -264,7 +283,7 @@ void main() {
       await runIsolateInteraction(
         tester,
         () async {
-          await tester.enterText(find.byType(TextField), '1234');
+          await tapPin(tester, '1234');
         },
         () => unlocked,
       );
