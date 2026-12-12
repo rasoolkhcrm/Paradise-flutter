@@ -499,3 +499,85 @@ Future<SmsApplyResult> applyOrDiscover({
   }
   return const SmsApplyResult(outcome: SmsApplyOutcome.discovered);
 }
+
+/// Confirms one discovered candidate (R-246): creates the
+/// account and applies its stored messages, oldest first, then
+/// removes the candidate. The ONE confirm path — the discovery
+/// review page and the Assets page's inline candidate section
+/// both call this, so confirming behaves identically wherever
+/// the owner taps it. Nothing here runs without that tap.
+///
+/// The account is created from the OLDEST stored message's
+/// balance: the ledger skips any message older than the newest
+/// already-applied SMS, so creating from the newest message
+/// would silently drop every older transaction. Applied oldest
+/// first, each message's stated balance corrects the running
+/// balance through the ledger's bank-wins rule, and the newest
+/// message's stated balance is the final one. Historical
+/// messages (dated before the install moment, R-248) still book
+/// their transactions — they only skip the reason banner, which
+/// the ledger itself enforces.
+Future<BankAccount> confirmDiscoveredAccount({
+  required LedgerStore ledger,
+  required AccountDiscoveryStore discovery,
+  required DiscoveredAccount candidate,
+}) async {
+  final messages = List.of(candidate.messages)
+    ..sort((a, b) => a.dateMillis.compareTo(b.dateMillis));
+  // Opening balance: the balance stated by the oldest
+  // balance-stating message, else 0 — the apply pass then
+  // corrects it from each later message.
+  var openingBalance = 0;
+  for (final message in messages) {
+    final balance = parseBalance(message.body);
+    if (balance != null) {
+      openingBalance = balance;
+      break;
+    }
+  }
+  final account = await ledger.createAccountFromSender(
+    sender: candidate.sender,
+    bankName: candidate.bankName,
+    clue: candidate.clue.isEmpty ? null : candidate.clue,
+    cardNumber: candidate.cardNumber.isEmpty ? null : candidate.cardNumber,
+    accountNumber:
+        candidate.accountNumber.isEmpty ? null : candidate.accountNumber,
+    openingBalance: openingBalance,
+    smsDateMillis: messages.isEmpty
+        ? candidate.lastSmsDateMillis
+        : messages.first.dateMillis,
+  );
+  for (final message in messages) {
+    try {
+      final transaction = parseTransaction(message.body);
+      final balance = parseBalance(message.body);
+      await ledger.applyBankSms(
+        account: account,
+        sender: message.sender,
+        body: message.body,
+        smsDateMillis: message.dateMillis,
+        parsedAmount: transaction?.amount,
+        statedBalance: balance,
+      );
+    } catch (_) {
+      // One message that cannot be applied must not abort the
+      // rest of this candidate's history.
+      continue;
+    }
+  }
+  // Records a sender whose messages detected a bank, so the
+  // monitored-senders list reflects what the app discovered.
+  // Best-effort: a failed write only loses the cache entry.
+  if (candidate.sender.isNotEmpty) {
+    try {
+      final monitored = await ledger.loadMonitoredSenders();
+      if (!monitored.contains(candidate.sender)) {
+        await ledger.saveMonitoredSenders([...monitored, candidate.sender]);
+      }
+    } catch (_) {
+      // The cache write failed; discovery already happened.
+    }
+  }
+  await discovery.remove(candidate.key);
+  return account;
+}
