@@ -1,16 +1,16 @@
 import 'package:flutter/material.dart';
 
+import 'package:paradise/ui/paradise_format.dart';
 import 'package:paradise/ui/paradise_motion.dart';
 import 'package:paradise/ui/paradise_theme.dart';
 import 'package:paradise/ui/paradise_tokens.dart';
 
-// Paradise bottom navigation: five tabs, each a 48 dp target.
-// R-329: the bar is a translucent cream surface with a top
-// hairline; the selected tab sits in a SOLID pine pill with a
-// white icon, unselected is tertiary text + outlined icon (never
-// colour alone — the pill shape carries the state too). Labels
-// are always shown (old R-212: the active tab's label is
-// highlighted as well as its icon). Every tab carries a semantic
+// Paradise bottom navigation: five tabs (R-332 prototype
+// .bottom-nav): a near-white bar with a top line border; the
+// selected tab's icon sits in a brand-soft rounded square with
+// a brand icon and label, unselected tabs are muted (never
+// colour alone — the soft square carries the state too). Labels
+// are always shown (old R-212). Every tab carries a semantic
 // label.
 //
 // Motion follows the UI-UX-Trigen rules: icon and glyph crossfade
@@ -60,7 +60,7 @@ class ParadiseBottomNav extends StatelessWidget {
         // R-329: translucent cream bar over the paper canvas —
         // the reference's cream/90 — with a hairline on top and
         // no shadow.
-        color: palette.surface.withValues(alpha: 0.92),
+        color: palette.surface.withValues(alpha: 0.96),
         border: Border(
           top: BorderSide(color: palette.border),
         ),
@@ -68,7 +68,7 @@ class ParadiseBottomNav extends StatelessWidget {
       child: SafeArea(
         top: false,
         child: SizedBox(
-          height: 64,
+          height: 56,
           child: Row(
             children: [
               for (var i = 0; i < items.length; i++)
@@ -102,7 +102,7 @@ class _TabButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = context.paradisePalette;
     final selectedColor = palette.primary;
-    final unselectedColor = palette.textTertiary;
+    final unselectedColor = palette.textSecondary;
     final animated = paradiseAnimationsEnabled(context);
     final duration = animated ? ParadiseMotion.fast : Duration.zero;
     return Semantics(
@@ -112,7 +112,7 @@ class _TabButton extends StatelessWidget {
       child: InkWell(
         onTap: onTap,
         child: SizedBox(
-          height: ParadiseTargets.min,
+          height: 52,
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             mainAxisSize: MainAxisSize.min,
@@ -121,10 +121,10 @@ class _TabButton extends StatelessWidget {
                 clipBehavior: Clip.none,
                 alignment: Alignment.center,
                 children: [
-                  // The R-329 active indicator: a SOLID pine pill
-                  // with a white icon — the reference's filled
-                  // capsule; the shape carries the selected state,
-                  // never colour alone.
+                  // The R-332 active indicator: a brand-soft
+                  // rounded square behind the brand icon; the
+                  // shape carries the selected state, never
+                  // colour alone.
                   AnimatedScale(
                     scale: selected ? 1.0 : 0.4,
                     duration: duration,
@@ -134,12 +134,12 @@ class _TabButton extends StatelessWidget {
                       duration: duration,
                       curve: Curves.easeOut,
                       child: Container(
-                        width: 48,
+                        width: 34,
                         height: 30,
                         decoration: BoxDecoration(
-                          color: selectedColor,
+                          color: palette.primarySoft,
                           borderRadius: const BorderRadius.all(
-                            Radius.circular(ParadiseRadii.full),
+                            Radius.circular(10),
                           ),
                         ),
                       ),
@@ -148,7 +148,7 @@ class _TabButton extends StatelessWidget {
                   // Crossfade between the outlined and the filled
                   // glyph (Trigen crossfade rule): a hard swap
                   // reads as a NEW object, not a state change. The
-                  // selected glyph is WHITE on the pine pill.
+                  // selected glyph is brand on the soft square.
                   AnimatedSwitcher(
                     duration: duration,
                     switchInCurve: Curves.easeOut,
@@ -166,8 +166,8 @@ class _TabButton extends StatelessWidget {
                     child: Icon(
                       selected ? item.activeIcon : item.icon,
                       key: ValueKey<bool>(selected),
-                      size: ParadiseIconSizes.lg,
-                      color: selected ? palette.onPrimary : unselectedColor,
+                      size: 23,
+                      color: selected ? selectedColor : unselectedColor,
                     ),
                   ),
                   if (item.badgeCount > 0)
@@ -191,7 +191,9 @@ class _TabButton extends StatelessWidget {
                           ),
                           alignment: Alignment.center,
                           child: Text(
-                            item.badgeCount > 99 ? '۹۹+' : '${item.badgeCount}',
+                            item.badgeCount > 99
+                                ? '۹۹+'
+                                : toFaDigits('${item.badgeCount}'),
                             style: ParadiseTypography.caption(palette).copyWith(
                               color: palette.onDanger,
                               fontSize: 10,
@@ -203,13 +205,14 @@ class _TabButton extends StatelessWidget {
                     ),
                 ],
               ),
-              const SizedBox(height: 2),
+              const SizedBox(height: 3),
               AnimatedDefaultTextStyle(
                 duration: duration,
                 style: ParadiseTypography.caption(palette).copyWith(
                   color: selected ? selectedColor : unselectedColor,
-                  fontWeight: selected ? FontWeight.w700 : FontWeight.w400,
-                  fontSize: 10,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+                  fontSize: 11.5,
+                  height: 1.35,
                 ),
                 child: Text(
                   item.label,
