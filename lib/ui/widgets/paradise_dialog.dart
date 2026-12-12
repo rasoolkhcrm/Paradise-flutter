@@ -4,15 +4,15 @@ import 'package:paradise/ui/paradise_theme.dart';
 import 'package:paradise/ui/paradise_tokens.dart';
 import 'package:paradise/ui/widgets/paradise_button.dart';
 
-// Paradise dialogs: one dialog style for the whole app — 14 px
-// radius (the card radius), Vazirmatn title, body text, and actions
+// Paradise dialogs: one dialog style for the whole app — 16 px
+// card radius, Vazirmatn title, body text, and actions
 // as [ParadiseButton]s. Use [showParadiseDialog] /
 // [showParadiseConfirmDialog] instead of calling `showDialog`
 // directly so every dialog matches.
 
 /// Shows a Paradise dialog and returns its result.
 ///
-/// Motion (R-264): the route fades over Material's 150 ms dialog
+/// Motion (R-264): the route fades over a 200 ms dialog
 /// budget and renders instantly when the user disables animations —
 /// Material's `showDialog` never reads
 /// `MediaQuery.disableAnimations`, so the route is built here with
@@ -35,8 +35,8 @@ Future<T?> showParadiseDialog<T>({
       animationStyle: disabled
           ? AnimationStyle.noAnimation
           : const AnimationStyle(
-              duration: Duration(milliseconds: 150),
-              reverseDuration: Duration(milliseconds: 150),
+              duration: Duration(milliseconds: 200),
+              reverseDuration: Duration(milliseconds: 200),
             ),
     ),
   );
@@ -126,7 +126,7 @@ class ParadiseDialog extends StatelessWidget {
           Expanded(
             child: Text(
               title,
-              style: ParadiseTypography.title(palette),
+              style: ParadiseTypography.title(palette).copyWith(fontSize: 17),
               textAlign: TextAlign.start,
             ),
           ),
