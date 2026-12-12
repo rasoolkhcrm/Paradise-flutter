@@ -39,8 +39,8 @@ Deal _deal(
 void main() {
   group('money display (binding rule)', () {
     test('Toman truncates toward zero, never rounds', () {
-      expect(formatToman(21775398), '۲,۱۷۷,۵۳۹');
-      expect(formatToman(21775399), '۲,۱۷۷,۵۳۹');
+      expect(formatToman(21775398), '۲٬۱۷۷٬۵۳۹');
+      expect(formatToman(21775399), '۲٬۱۷۷٬۵۳۹');
       expect(formatToman(-5), '۰');
       expect(formatToman(-25), '\u200e−۲');
       expect(formatToman(0), '۰');
