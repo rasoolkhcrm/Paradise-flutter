@@ -547,9 +547,9 @@ void main() {
       // 540,000,000 Rial = 54,000,000 Toman; 50,000,000 Rial =
       // 5,000,000 Toman. Last month's income and the transfer
       // must not leak in.
-      expect(find.text('۵۴,۰۰۰,۰۰۰'), findsOneWidget);
-      expect(find.text('۵,۰۰۰,۰۰۰'), findsOneWidget);
-      expect(find.text('۹۹,۹۰۰,۰۰۰'), findsNothing);
+      expect(find.text('۵۴٬۰۰۰٬۰۰۰'), findsOneWidget);
+      expect(find.text('۵٬۰۰۰٬۰۰۰'), findsOneWidget);
+      expect(find.text('۹۹٬۹۰۰٬۰۰۰'), findsNothing);
       expect(find.text('بانک‌ها'), findsNothing);
       expect(find.text('دارایی‌های شخصی'), findsNothing);
     });
@@ -606,7 +606,7 @@ void main() {
       // 'طلای ۱۸ عیار' is both the rate-card tile and the seeded
       // asset's name.
       expect(find.text('طلای ۱۸ عیار'), findsWidgets);
-      expect(find.text('۱,۰۰۰,۰۰۰ تومان'), findsOneWidget);
+      expect(find.text('۱٬۰۰۰٬۰۰۰ تومان'), findsOneWidget);
     });
   });
 
@@ -799,12 +799,12 @@ void main() {
       // 1,000,000,000 bank + 800,000,000 gold + 1,900,000,000 coin
       // + 3,000,000,000 available file = 6,700,000,000 Rial
       // = 670,000,000 Toman (the sold file's 5,000,000,000 is out).
-      expect(find.text('۶۷۰,۰۰۰,۰۰۰ تومان'), findsOneWidget);
+      expect(find.text('۶۷۰٬۰۰۰٬۰۰۰ تومان'), findsOneWidget);
       // Scroll the summary into view (the ListView builds lazily).
       // R-329 made the page rhythm taller, so a fixed drag no
       // longer lands on the summary — scroll until it shows.
       await tester.scrollUntilVisible(
-        find.text('۸۰,۰۰۰,۰۰۰ تومان'),
+        find.text('۸۰٬۰۰۰٬۰۰۰ تومان'),
         300,
         scrollable: find.byType(Scrollable).first,
       );
@@ -812,11 +812,11 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
       // Per-kind lines replace the single 'طلا و سکه و ارز' line.
       expect(find.text('طلا و سکه و ارز'), findsNothing);
-      expect(find.text('۸۰,۰۰۰,۰۰۰ تومان'), findsOneWidget);
-      expect(find.text('۱۹۰,۰۰۰,۰۰۰ تومان'), findsOneWidget);
-      expect(find.textContaining('۳۰۰,۰۰۰,۰۰۰ تومان'), findsOneWidget);
+      expect(find.text('۸۰٬۰۰۰٬۰۰۰ تومان'), findsOneWidget);
+      expect(find.text('۱۹۰٬۰۰۰٬۰۰۰ تومان'), findsOneWidget);
+      expect(find.textContaining('۳۰۰٬۰۰۰٬۰۰۰ تومان'), findsOneWidget);
       // The sold file's value must not appear anywhere.
-      expect(find.textContaining('۵۰۰,۰۰۰,۰۰۰ تومان'), findsNothing);
+      expect(find.textContaining('۵۰۰٬۰۰۰٬۰۰۰ تومان'), findsNothing);
     });
   });
 }
