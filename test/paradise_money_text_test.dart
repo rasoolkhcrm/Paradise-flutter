@@ -23,7 +23,7 @@ void main() {
       tester,
       const ParadiseMoneyText(amountRial: 21775398),
     );
-    expect(find.text('+۲,۱۷۷,۵۳۹'), findsOneWidget);
+    expect(find.text('+۲٬۱۷۷٬۵۳۹'), findsOneWidget);
   });
 
   testWidgets('negative amount shows the minus sign', (tester) async {
@@ -31,7 +31,7 @@ void main() {
       tester,
       const ParadiseMoneyText(amountRial: -100000),
     );
-    expect(find.text('−۱۰,۰۰۰'), findsOneWidget);
+    expect(find.text('−۱۰٬۰۰۰'), findsOneWidget);
   });
 
   testWidgets('sub-Toman negative shows plain zero, never minus zero',
@@ -51,7 +51,7 @@ void main() {
       tester,
       const ParadiseMoneyText(amountRial: 100000, withUnit: true),
     );
-    expect(find.text('+۱۰,۰۰۰ تومان'), findsOneWidget);
+    expect(find.text('+۱۰٬۰۰۰ تومان'), findsOneWidget);
   });
 
   testWidgets('balance text shows the unsigned Toman with unit',
@@ -60,6 +60,6 @@ void main() {
       tester,
       const ParadiseBalanceText(amountRial: 21775398),
     );
-    expect(find.text('۲,۱۷۷,۵۳۹ تومان'), findsOneWidget);
+    expect(find.text('۲٬۱۷۷٬۵۳۹ تومان'), findsOneWidget);
   });
 }
