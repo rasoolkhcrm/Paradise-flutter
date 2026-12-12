@@ -1,8 +1,10 @@
-// Obligations redesign tests (R-273): the page rebuilt from
-// scratch — premium segmented tabs on top, the summary hero with
-// the nearest due at a glance, one-tap filter chips, the sort
-// sheet, per-tab empty states, and the same cards with the same
-// settlement flows underneath.
+// Obligations redesign tests (R-332 stage 6): the page rebuilt
+// to the owner-approved prototype — pill search with live
+// filtering, segmented tabs, the two-half due-summary bar, row
+// cards with the circular settle tick, due badges, the dark pill
+// FAB per tab, filters/sort in a sheet, and the same settlement
+// flows underneath (partial settlement and history in the row
+// sheet).
 //
 // Seeded data (amounts in Rial; 1 Toman = 10 Rial):
 // - 'چک امروز': cheque due today, 500,000,000 (open)
@@ -11,22 +13,17 @@
 // - 'قسط وام': installment due in 10 days, 800,000,000 with
 //   400,000,000 paid (open, remaining 400,000,000)
 // - 'بدهی به سارا': debt due in 30 days, 3,000,000,000 (open)
-// Open remaining total: 3,950,000,000 Rial. Needs-attention
-// (bell) count: 2 — the overdue cheque and today's cheque;
-// the installment and the debt are more than 7 days out.
+// Cheques tab summary: overdue 50,000,000 Rial (۱ مورد), due
+// this week 500,000,000 Rial — today's cheque (۱ مورد).
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:paradise/phase5/phase5_models.dart';
 import 'package:paradise/phase5/phase5_store.dart';
 import 'package:paradise/accounting/shared_preferences_store.dart';
 import 'package:paradise/pages/obligations_page.dart';
-import 'package:paradise/ui/paradise_format.dart';
-import 'package:paradise/ui/paradise_motion.dart';
 import 'package:paradise/ui/paradise_theme.dart';
-import 'package:paradise/ui/widgets/paradise_button.dart';
 import 'package:paradise/ui/widgets/paradise_card.dart';
 import 'package:paradise/ui/widgets/paradise_chip.dart';
-import 'package:paradise/ui/widgets/paradise_stat_chip.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 const _day = 24 * 60 * 60 * 1000;
@@ -107,178 +104,241 @@ Future<void> _pump(WidgetTester tester, Phase5Store store) async {
   await tester.pumpAndSettle();
 }
 
-/// The value of one summary stat chip, by its label.
-String _statValue(WidgetTester tester, String label) {
-  final chip = tester.widget<ParadiseStatChip>(
-    find.widgetWithText(ParadiseStatChip, label),
-  );
-  return chip.value;
-}
-
-/// One obligation card's title. Scoped to ParadiseCard: the hero
-/// also shows the nearest due's title, so an unscoped text finder
-/// would count it twice.
-Finder _cardTitle(String title) => find.descendant(
+/// One obligation row's title, scoped to its card.
+Finder _rowTitle(String title) => find.descendant(
       of: find.byType(ParadiseCard),
       matching: find.text(title),
     );
 
+/// Opens the filter sheet from the button beside the search.
+Future<void> _openFilters(WidgetTester tester) async {
+  await tester.tap(find.bySemanticsLabel('فیلترها'));
+  await tester.pumpAndSettle();
+  expect(find.text('فیلتر تعهدات'), findsOneWidget);
+}
+
 void main() {
-  group('Obligations redesign (R-273)', () {
-    testWidgets('tabs switch content', (tester) async {
-      final store = await _seedFull();
-      await _pump(tester, store);
-
-      // The cheques tab shows first: all three cheques.
-      expect(_cardTitle('چک امروز'), findsOneWidget);
-      expect(_cardTitle('چک عقب‌افتاده'), findsOneWidget);
-      expect(_cardTitle('چک تسویه‌شده'), findsOneWidget);
-      expect(_cardTitle('قسط وام'), findsNothing);
-
-      await tester.tap(find.text('اقساط'));
-      await tester.pumpAndSettle();
-      expect(_cardTitle('قسط وام'), findsOneWidget);
-      expect(_cardTitle('چک امروز'), findsNothing);
-
-      await tester.tap(find.text('بدهی‌ها'));
-      await tester.pumpAndSettle();
-      expect(_cardTitle('بدهی به سارا'), findsOneWidget);
-      expect(_cardTitle('قسط وام'), findsNothing);
-    });
-
-    testWidgets('summary shows the right totals and the nearest due',
+  group('Obligations redesign (R-332 stage 6)', () {
+    testWidgets('tabs switch content and the FAB label follows',
         (tester) async {
       final store = await _seedFull();
       await _pump(tester, store);
 
-      expect(find.text('ماندهٔ کل سررسیدها'), findsOneWidget);
-      // Total open remaining: 3,950,000,000 Rial.
-      final countUp = tester.widget<ParadiseCountUpMoney>(
-        find.byType(ParadiseCountUpMoney),
-      );
-      expect(countUp.amountRial, 3950000000);
-      // The nearest due is the overdue cheque: what, how much,
-      // when — in the hero, with its relative day text.
-      final hero = find.byType(ParadiseHeroCard);
+      // The cheques tab shows first: all three cheques, and the
+      // pill FAB offers a new cheque.
+      expect(_rowTitle('چک امروز'), findsOneWidget);
+      expect(_rowTitle('چک عقب‌افتاده'), findsOneWidget);
+      expect(_rowTitle('چک تسویه‌شده'), findsOneWidget);
+      expect(_rowTitle('قسط وام'), findsNothing);
+      expect(find.text('چک جدید'), findsOneWidget);
+
+      await tester.tap(find.text('اقساط'));
+      await tester.pumpAndSettle();
+      expect(_rowTitle('قسط وام'), findsOneWidget);
+      expect(_rowTitle('چک امروز'), findsNothing);
+      expect(find.text('قسط جدید'), findsOneWidget);
+
+      await tester.tap(find.text('بدهی‌ها'));
+      await tester.pumpAndSettle();
+      expect(_rowTitle('بدهی به سارا'), findsOneWidget);
+      expect(_rowTitle('قسط وام'), findsNothing);
+      expect(find.text('بدهی جدید'), findsOneWidget);
+    });
+
+    testWidgets('summary bar shows the tab totals and counts', (tester) async {
+      final store = await _seedFull();
+      await _pump(tester, store);
+
+      // Overdue half: the 50,000,000-Rial cheque, one unsettled.
+      expect(find.text('سررسیدگذشته'), findsOneWidget);
       expect(
-        find.descendant(
-          of: hero,
-          matching: find.text('چک عقب‌افتاده'),
-        ),
+        find.text('۵٬۰۰۰٬۰۰۰ تومان', findRichText: true),
         findsOneWidget,
       );
+      expect(find.text('۱ مورد تسویه‌نشده'), findsOneWidget);
+      // This-week half: today's 500,000,000-Rial cheque.
+      expect(find.text('سررسید این هفته'), findsOneWidget);
       expect(
-        find.descendant(
-          of: hero,
-          matching: find.textContaining('۳ روز گذشته'),
-        ),
+        find.text('۵۰٬۰۰۰٬۰۰۰ تومان', findRichText: true),
         findsOneWidget,
       );
-      // The bell count: only the two cheques need attention.
-      expect(_statValue(tester, 'نیازمند توجه'), '۲');
-      expect(_statValue(tester, 'امروز'), '۱');
-      expect(_statValue(tester, 'سررسیدگذشته'), '۱');
-      expect(_statValue(tester, 'در راه'), '۴');
-      expect(_statValue(tester, 'تسویه‌شده'), '۱');
-      // Monthly total comes from the same helper the model tests
-      // cover; the hero must show exactly that value.
-      final now = DateTime.now().millisecondsSinceEpoch;
-      final obligations = await store.loadObligations();
-      expect(
-        _statValue(tester, 'ماندهٔ این ماه'),
-        formatTomanWithUnit(
-          monthlyObligationsRemaining(obligations, now),
-        ),
+      expect(find.text('۱ مورد تا ۷ روز آینده'), findsOneWidget);
+
+      // The installments tab has nothing overdue or due this
+      // week: honest zeros, never invented numbers.
+      await tester.tap(find.text('اقساط'));
+      await tester.pumpAndSettle();
+      expect(find.text('۰ مورد تسویه‌نشده'), findsOneWidget);
+      expect(find.text('۰ مورد تا ۷ روز آینده'), findsOneWidget);
+    });
+
+    testWidgets('due badges name the day distance', (tester) async {
+      final store = await _seedFull();
+      await _pump(tester, store);
+
+      expect(find.text('۳ روز سررسید گذشته'), findsOneWidget);
+      expect(find.text('امروز'), findsOneWidget);
+      expect(find.text('تسویه‌شده'), findsOneWidget);
+
+      await tester.tap(find.text('اقساط'));
+      await tester.pumpAndSettle();
+      expect(find.text('۱۰ روز دیگر'), findsOneWidget);
+
+      await tester.tap(find.text('بدهی‌ها'));
+      await tester.pumpAndSettle();
+      expect(find.text('۳۰ روز دیگر'), findsOneWidget);
+    });
+
+    testWidgets('settled row is dimmed, struck through and badged',
+        (tester) async {
+      final store = await _seedFull();
+      await _pump(tester, store);
+
+      final title = tester.widget<Text>(_rowTitle('چک تسویه‌شده'));
+      expect(title.style?.decoration, TextDecoration.lineThrough);
+      final opacity = tester.widget<AnimatedOpacity>(
+        find
+            .ancestor(
+              of: _rowTitle('چک تسویه‌شده'),
+              matching: find.byType(AnimatedOpacity),
+            )
+            .first,
       );
+      expect(opacity.opacity, 0.55);
+      // The settled amount is the full amount, not a zero balance:
+      // 50,000,000 Rial = ۵٬۰۰۰٬۰۰۰ تومان on the row.
+      expect(find.text('۵٬۰۰۰٬۰۰۰'), findsNWidgets(2));
+      expect(find.text('تسویه‌شده'), findsOneWidget);
     });
 
-    testWidgets('due-range chips filter the list', (tester) async {
+    testWidgets('tick tap settles in place and reopens exactly',
+        (tester) async {
       final store = await _seedFull();
       await _pump(tester, store);
 
-      await tester.tap(find.widgetWithText(ParadiseChip, 'امروز'));
+      // Settle the overdue cheque with one tick tap.
+      await tester.tap(find.bySemanticsLabel('تسویهٔ چک عقب‌افتاده'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('چک عقب‌افتاده تسویه شد'), findsOneWidget);
+      expect(find.text('تسویه‌شده'), findsNWidgets(2));
+      expect(find.text('۳ روز سررسید گذشته'), findsNothing);
+      var obligations = await store.loadObligations();
+      var cheque = obligations.firstWhere((o) => o.id == 'obl-overdue');
+      expect(cheque.isSettled, isTrue);
+      expect(cheque.settlements, hasLength(1));
+      // The summary bar follows: nothing overdue any more.
+      expect(find.text('۰ مورد تسویه‌نشده'), findsOneWidget);
+
+      // Let the snackbar leave, then reopen with the same tick:
+      // the settlement record is undone, the balance restored.
+      await tester.pump(const Duration(seconds: 5));
       await tester.pumpAndSettle();
-      expect(_cardTitle('چک امروز'), findsOneWidget);
-      expect(_cardTitle('چک عقب‌افتاده'), findsNothing);
-      expect(_cardTitle('چک تسویه‌شده'), findsNothing);
+      await tester.tap(find.bySemanticsLabel('بازگرداندن چک عقب‌افتاده'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('چک عقب‌افتاده به حالت باز برگشت'), findsOneWidget);
+      expect(find.text('۳ روز سررسید گذشته'), findsOneWidget);
+      obligations = await store.loadObligations();
+      cheque = obligations.firstWhere((o) => o.id == 'obl-overdue');
+      expect(cheque.isSettled, isFalse);
+      expect(cheque.remainingRial, 50000000);
+      expect(cheque.settlements, isEmpty);
+      expect(find.text('۱ مورد تسویه‌نشده'), findsOneWidget);
     });
 
-    testWidgets('status chips filter the list', (tester) async {
+    testWidgets('live search filters and the search-empty state clears',
+        (tester) async {
       final store = await _seedFull();
       await _pump(tester, store);
 
-      // The filter bar scrolls horizontally (R-332 chips are
-      // wider); bring the chip on screen before tapping it.
-      await tester.ensureVisible(
-        find.widgetWithText(ParadiseChip, 'تسویه‌شده'),
-      );
+      // Live: typing the counterparty narrows to her cheque.
+      await tester.enterText(find.byType(TextField), 'سارا');
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(ParadiseChip, 'تسویه‌شده'));
-      await tester.pumpAndSettle();
-      expect(_cardTitle('چک تسویه‌شده'), findsOneWidget);
-      expect(_cardTitle('چک امروز'), findsNothing);
-    });
-
-    testWidgets(
-        'search filters and the filtered empty state '
-        'clears the filters', (tester) async {
-      final store = await _seedFull();
-      await _pump(tester, store);
+      expect(_rowTitle('چک عقب‌افتاده'), findsOneWidget);
+      expect(_rowTitle('چک امروز'), findsNothing);
 
       await tester.enterText(find.byType(TextField), 'ناموجود');
       await tester.pumpAndSettle();
-      expect(find.text('با این فیلترها موردی نیست'), findsOneWidget);
-      expect(find.text('پاک کردن فیلترها'), findsOneWidget);
+      expect(find.text('تعهدی پیدا نشد'), findsOneWidget);
+      expect(find.text('پاک کردن جستجو'), findsOneWidget);
 
-      await tester.tap(find.text('پاک کردن فیلترها'));
+      await tester.tap(find.text('پاک کردن جستجو'));
       await tester.pumpAndSettle();
-      expect(find.text('چک امروز'), findsOneWidget);
-      expect(find.text('با این فیلترها موردی نیست'), findsNothing);
+      expect(_rowTitle('چک امروز'), findsOneWidget);
+      expect(find.text('تعهدی پیدا نشد'), findsNothing);
+    });
+
+    testWidgets('due-range filter in the sheet narrows the list',
+        (tester) async {
+      final store = await _seedFull();
+      await _pump(tester, store);
+
+      await _openFilters(tester);
+      await tester.tap(find.widgetWithText(ParadiseChip, 'امروز'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('نمایش نتایج'));
+      await tester.pumpAndSettle();
+      expect(_rowTitle('چک امروز'), findsOneWidget);
+      expect(_rowTitle('چک عقب‌افتاده'), findsNothing);
+      expect(_rowTitle('چک تسویه‌شده'), findsNothing);
+    });
+
+    testWidgets('status filter in the sheet narrows the list', (tester) async {
+      final store = await _seedFull();
+      await _pump(tester, store);
+
+      await _openFilters(tester);
+      await tester.tap(find.widgetWithText(ParadiseChip, 'تسویه‌شده'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('نمایش نتایج'));
+      await tester.pumpAndSettle();
+      expect(_rowTitle('چک تسویه‌شده'), findsOneWidget);
+      expect(_rowTitle('چک امروز'), findsNothing);
     });
 
     testWidgets('custom range shows the from/to pickers', (tester) async {
       final store = await _seedFull();
       await _pump(tester, store);
 
+      await _openFilters(tester);
       await tester.tap(find.widgetWithText(ParadiseChip, 'بازهٔ دلخواه'));
       await tester.pumpAndSettle();
       expect(find.text('از'), findsOneWidget);
       expect(find.text('تا'), findsOneWidget);
     });
 
-    testWidgets('sort sheet changes the order', (tester) async {
+    testWidgets('sort in the sheet changes the order', (tester) async {
       final store = await _seedFull();
       await _pump(tester, store);
 
       // Nearest due first: the overdue cheque (50M) above
       // today's cheque (500M).
-      final overdueY = tester.getCenter(_cardTitle('چک عقب‌افتاده')).dy;
-      final todayY = tester.getCenter(_cardTitle('چک امروز')).dy;
+      final overdueY = tester.getCenter(_rowTitle('چک عقب‌افتاده')).dy;
+      final todayY = tester.getCenter(_rowTitle('چک امروز')).dy;
       expect(overdueY, lessThan(todayY));
 
-      await tester.tap(find.byIcon(Icons.sort));
+      await _openFilters(tester);
+      await tester.tap(find.widgetWithText(ParadiseChip, 'مانده بیشتر'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('مانده بیشتر'));
+      await tester.tap(find.text('نمایش نتایج'));
       await tester.pumpAndSettle();
 
-      // Largest remaining first now: today's cheque above the
-      // overdue one, and the sort button names the new order.
-      final overdueY2 = tester.getCenter(_cardTitle('چک عقب‌افتاده')).dy;
-      final todayY2 = tester.getCenter(_cardTitle('چک امروز')).dy;
+      // Largest remaining first now.
+      final overdueY2 = tester.getCenter(_rowTitle('چک عقب‌افتاده')).dy;
+      final todayY2 = tester.getCenter(_rowTitle('چک امروز')).dy;
       expect(todayY2, lessThan(overdueY2));
-      expect(find.text('مانده بیشتر'), findsOneWidget);
     });
 
-    testWidgets(
-        'settlement entry point is present on open cards '
-        'only', (tester) async {
+    testWidgets('partial settlement stays reachable from the row sheet',
+        (tester) async {
       final store = await _seedFull();
       await _pump(tester, store);
 
-      // Two open cheques carry a settle button; the settled one
-      // does not. The first tap opens the settle dialog.
-      expect(find.widgetWithText(ParadiseButton, 'تسویه'), findsNWidgets(2));
-      await tester.tap(find.widgetWithText(ParadiseButton, 'تسویه').first);
+      await tester.tap(_rowTitle('چک امروز'));
+      await tester.pumpAndSettle();
+      expect(find.text('ثبت تسویهٔ جزئی'), findsOneWidget);
+      await tester.tap(find.text('ثبت تسویهٔ جزئی'));
       await tester.pumpAndSettle();
       expect(find.text('مبلغ تسویه (تومان)'), findsOneWidget);
       await tester.tap(find.text('انصراف'));
@@ -290,9 +350,24 @@ void main() {
       await _pump(tester, store);
 
       expect(find.text('برگشت خورده'), findsNothing);
-      await tester.tap(find.text('برگشت خورد').first);
+      await tester.tap(_rowTitle('چک امروز'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('برگشت خورد'));
       await tester.pumpAndSettle();
       expect(find.text('برگشت خورده'), findsOneWidget);
+    });
+
+    testWidgets('header plus opens the new-obligation flow for the tab',
+        (tester) async {
+      final store = await _seedFull();
+      await _pump(tester, store);
+
+      await tester.tap(find.byIcon(Icons.add).first);
+      await tester.pumpAndSettle();
+      expect(find.text('عنوان'), findsOneWidget);
+      expect(find.text('شمارهٔ چک'), findsOneWidget);
+      await tester.tap(find.text('انصراف'));
+      await tester.pumpAndSettle();
     });
 
     testWidgets('empty state per tab guides to the right action',
@@ -312,10 +387,11 @@ void main() {
       ]);
       await _pump(tester, store);
 
-      // No cheques at all: the cheques empty state, with its own
-      // action.
+      // No cheques at all: the cheques empty state with its own
+      // action, and no summary bar or FAB duplicating it.
       expect(find.text('چکی ثبت نشده است'), findsOneWidget);
       expect(find.text('چک جدید'), findsOneWidget);
+      expect(find.text('سررسیدگذشته'), findsNothing);
 
       await tester.tap(find.text('بدهی‌ها'));
       await tester.pumpAndSettle();
@@ -324,8 +400,9 @@ void main() {
 
       await tester.tap(find.text('اقساط'));
       await tester.pumpAndSettle();
-      expect(_cardTitle('قسط وام'), findsOneWidget);
+      expect(_rowTitle('قسط وام'), findsOneWidget);
       expect(find.text('قسطی ثبت نشده است'), findsNothing);
+      expect(find.text('قسط جدید'), findsOneWidget);
     });
   });
 }
