@@ -207,6 +207,12 @@ void main() {
       final store = await _seedFull();
       await _pump(tester, store);
 
+      // The filter bar scrolls horizontally (R-332 chips are
+      // wider); bring the chip on screen before tapping it.
+      await tester.ensureVisible(
+        find.widgetWithText(ParadiseChip, 'تسویه‌شده'),
+      );
+      await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(ParadiseChip, 'تسویه‌شده'));
       await tester.pumpAndSettle();
       expect(_cardTitle('چک تسویه‌شده'), findsOneWidget);
