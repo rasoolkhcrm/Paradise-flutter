@@ -44,7 +44,7 @@ class ParadiseListGroup extends StatelessWidget {
               Divider(
                 height: 1,
                 thickness: ParadiseBorders.hairline,
-                color: palette.border,
+                color: palette.borderSoft,
               ),
             children[i],
           ],
