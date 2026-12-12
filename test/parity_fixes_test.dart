@@ -12,6 +12,7 @@ import 'package:paradise/phase5/phase5_models.dart';
 import 'package:paradise/phase5/phase5_store.dart';
 import 'package:paradise/accounting/storage.dart';
 import 'package:paradise/ui/widgets/paradise_card.dart';
+import 'package:paradise/ui/widgets/paradise_chip.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 PropertyFile _file({
@@ -219,23 +220,20 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      // Both visible before filtering; the summary shows the
-      // settled chip (R-178) and the monthly total chip (R-165).
-      // Scoped to the hero: since R-273 the status filter is a
-      // visible chip row, so 'تسویه‌شده' also appears there.
-      expect(
-        find.descendant(
-          of: find.byType(ParadiseHeroCard),
-          matching: find.text('تسویه‌شده'),
-        ),
-        findsOneWidget,
-      );
-      expect(find.text('ماندهٔ این ماه'), findsOneWidget);
-      await tester.tap(find.text('امروز').last);
+      // Both visible before filtering; the due-summary bar tops
+      // the list (R-332 stage 6) and the settled row carries its
+      // «تسویه‌شده» badge.
+      expect(find.text('سررسیدگذشته'), findsOneWidget);
+      expect(find.text('سررسید این هفته'), findsOneWidget);
+      expect(find.text('تسویه‌شده'), findsOneWidget);
+      // The due-range filter lives in the filter sheet now.
+      await tester.tap(find.bySemanticsLabel('فیلترها'));
       await tester.pumpAndSettle();
-      // Only today's obligation is left in the list. Scoped to
-      // the card: since R-273 the hero also names the nearest due,
-      // so the title appears there too.
+      await tester.tap(find.widgetWithText(ParadiseChip, 'امروز'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('نمایش نتایج'));
+      await tester.pumpAndSettle();
+      // Only today's obligation is left in the list.
       expect(
         find.descendant(
           of: find.byType(ParadiseCard),
