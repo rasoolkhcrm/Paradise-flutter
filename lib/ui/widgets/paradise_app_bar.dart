@@ -40,6 +40,8 @@ class ParadiseAppBar extends StatelessWidget implements PreferredSizeWidget {
       backgroundColor: palette.background,
       foregroundColor: palette.textHeading,
       elevation: 0,
+      scrolledUnderElevation: 0,
+      surfaceTintColor: Colors.transparent,
       bottom: bottom,
     );
   }
