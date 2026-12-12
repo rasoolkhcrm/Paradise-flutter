@@ -102,7 +102,7 @@ void main() {
         ),
       ],
     );
-    expect(find.text('3'), findsOneWidget);
+    expect(find.text('۳'), findsOneWidget);
   });
 
   testWidgets('sheet shows its title and child', (tester) async {
