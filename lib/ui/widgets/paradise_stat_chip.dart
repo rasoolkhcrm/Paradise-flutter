@@ -68,7 +68,7 @@ class ParadiseStatChip extends StatelessWidget {
             style: (isMoney
                     ? ParadiseTypography.money(palette)
                     : ParadiseTypography.cardTitle(palette))
-                .copyWith(color: color, fontSize: 14),
+                .copyWith(color: color, fontSize: 14.5),
             maxLines: 1,
           ),
         ],
