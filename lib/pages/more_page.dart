@@ -107,94 +107,111 @@ class _MorePageState extends State<MorePage> {
     ];
     return Scaffold(
       appBar: const ParadiseAppBar(title: 'بیشتر'),
-      body: ListView.builder(
+      body: ListView(
         controller: _scroll,
         padding: ParadiseSafeZone.pageInsets(context),
-        // One extra row after the normal menu: the danger zone,
-        // clearly separated from the everyday rows.
-        itemCount: entries.length + 1,
-        itemBuilder: (context, index) {
-          if (index == entries.length) {
-            return _dangerZone(context);
-          }
-          final entry = entries[index];
-          return ParadiseStaggeredEntrance(
-            index: index > 8 ? 8 : index,
-            child: Padding(
-              padding: const EdgeInsetsDirectional.only(
-                bottom: ParadiseSpacing.cardGap,
-              ),
-              child: _menuRow(
-                context,
-                entry.$1,
-                entry.$2,
-                entry.$3,
-                () => Navigator.of(context).push(
-                  paradisePageRoute((_) => entry.$4()),
-                ),
-              ),
+        children: [
+          const SizedBox(height: ParadiseSpacing.sm),
+          // R-329: the menu is ONE grouped surface — the rows sit
+          // in a single ListGroup with hairline dividers, not a
+          // stack of cards (the end of card-soup on this page).
+          ParadiseStaggeredEntrance(
+            index: 0,
+            child: ParadiseListGroup(
+              children: [
+                for (final entry in entries)
+                  _menuRow(
+                    context,
+                    entry.$1,
+                    entry.$2,
+                    entry.$3,
+                    () => Navigator.of(context).push(
+                      paradisePageRoute((_) => entry.$4()),
+                    ),
+                  ),
+              ],
             ),
-          );
-        },
+          ),
+          // One extra row after the normal menu: the danger zone,
+          // clearly separated from the everyday rows.
+          const SizedBox(height: ParadiseSpacing.section),
+          _dangerZone(context),
+        ],
       ),
     );
   }
 
-  /// The danger zone: one red card, separated from the normal
-  /// menu rows, opening the wipe-all-data confirmation flow. The
-  /// wipe itself never starts from here — the page it opens asks
-  /// for the warning, the explicit confirmation and the PIN first.
+  /// The danger zone (R-329): a soft clay-tinted card with a red
+  /// ring, separated from the everyday rows, opening the
+  /// wipe-all-data confirmation flow. The wipe itself never starts
+  /// from here — the page it opens asks for the warning, the
+  /// explicit confirmation and the PIN first.
   Widget _dangerZone(BuildContext context) {
     final palette = context.paradisePalette;
-    return ParadiseStaggeredEntrance(
-      index: 5,
-      child: Padding(
-        padding: const EdgeInsetsDirectional.only(
-          top: ParadiseSpacing.lg,
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'منطقهٔ خطر',
-              style: ParadiseTypography.caption(
-                palette,
-              ).copyWith(color: palette.danger),
-            ),
-            const SizedBox(height: ParadiseSpacing.sm),
-            ParadiseCard(
+    return Padding(
+      padding: const EdgeInsetsDirectional.only(top: ParadiseSpacing.sm),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'منطقهٔ خطر',
+            style: ParadiseTypography.caption(
+              palette,
+            ).copyWith(color: palette.danger, fontWeight: FontWeight.w800),
+          ),
+          const SizedBox(height: ParadiseSpacing.sm),
+          Material(
+            color: Colors.transparent,
+            child: InkWell(
               onTap: () => Navigator.of(context).push(
                 paradisePageRoute((_) => const DataWipePage()),
               ),
-              child: Row(
-                children: [
-                  const ParadiseIconTile(
-                    icon: Icons.warning_amber_outlined,
-                    tone: ParadiseTileTone.danger,
+              borderRadius: const BorderRadius.all(
+                Radius.circular(ParadiseRadii.card),
+              ),
+              child: Container(
+                padding: const EdgeInsets.all(ParadiseSpacing.lg),
+                decoration: BoxDecoration(
+                  color: palette.dangerSoft.withValues(alpha: 0.6),
+                  borderRadius: const BorderRadius.all(
+                    Radius.circular(ParadiseRadii.card),
                   ),
-                  const SizedBox(width: ParadiseSpacing.md),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'پاک کردن همهٔ اطلاعات',
-                          style: ParadiseTypography.cardTitle(
-                            palette,
-                          ).copyWith(color: palette.danger),
-                        ),
-                        Text(
-                          'حذف همهٔ اطلاعات از دستگاه و سوپابیس — غیرقابل بازگشت',
-                          style: ParadiseTypography.caption(palette),
-                        ),
-                      ],
+                  border: Border.fromBorderSide(
+                    BorderSide(
+                      color: palette.danger.withValues(alpha: 0.2),
                     ),
                   ),
-                ],
+                ),
+                child: Row(
+                  children: [
+                    const ParadiseIconTile(
+                      icon: Icons.warning_amber_outlined,
+                      tone: ParadiseTileTone.danger,
+                    ),
+                    const SizedBox(width: ParadiseSpacing.md),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'پاک کردن همهٔ اطلاعات',
+                            style: ParadiseTypography.cardTitle(
+                              palette,
+                            ).copyWith(color: palette.danger),
+                          ),
+                          Text(
+                            'حذف همهٔ اطلاعات از دستگاه و سوپابیس — غیرقابل بازگشت',
+                            style: ParadiseTypography.caption(palette),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
@@ -207,32 +224,43 @@ class _MorePageState extends State<MorePage> {
     VoidCallback onTap,
   ) {
     final palette = context.paradisePalette;
-    return ParadiseCard(
-      onTap: onTap,
-      child: Row(
-        children: [
-          // The shared tile motif (Trigen visual structure): a
-          // soft-tinted square so the eye scans rows by colour and
-          // shape. The whole card is the tap target; no chevron
-          // follows (R-249).
-          ParadiseIconTile(icon: icon),
-          const SizedBox(width: ParadiseSpacing.md),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: ParadiseTypography.cardTitle(palette),
-                ),
-                Text(
-                  subtitle,
-                  style: ParadiseTypography.caption(palette),
-                ),
-              ],
-            ),
+    // R-329: a flat row inside the menu's ParadiseListGroup — the
+    // GROUP is the surface, its hairlines separate the rows. The
+    // shared tile motif stays (Trigen); the whole row is the tap
+    // target; no chevron follows (R-249).
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsetsDirectional.fromSTEB(
+            ParadiseSpacing.md,
+            ParadiseSpacing.sm,
+            ParadiseSpacing.md,
+            ParadiseSpacing.sm,
           ),
-        ],
+          child: Row(
+            children: [
+              ParadiseIconTile(icon: icon),
+              const SizedBox(width: ParadiseSpacing.md),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: ParadiseTypography.cardTitle(palette),
+                    ),
+                    Text(
+                      subtitle,
+                      style: ParadiseTypography.caption(palette),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

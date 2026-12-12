@@ -1059,14 +1059,26 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
                           width: ParadiseSpacing.xxl * 2,
                           height: ParadiseSpacing.xxl * 2,
                           decoration: const BoxDecoration(
-                            color: ParadiseColors.brandGold,
-                            shape: BoxShape.circle,
+                            // R-329: the pine gradient tile with the
+                            // gold lock — the reference lock-screen
+                            // brand mark (visual only, no logic).
+                            gradient: LinearGradient(
+                              begin: Alignment.topRight,
+                              end: Alignment.bottomLeft,
+                              colors: [
+                                ParadiseColors.heroFrom,
+                                ParadiseColors.heroTo,
+                              ],
+                            ),
+                            borderRadius: BorderRadius.all(
+                              Radius.circular(ParadiseRadii.hero),
+                            ),
                           ),
                           alignment: Alignment.center,
                           child: const Icon(
                             Icons.lock_outline,
                             size: ParadiseIconSizes.xl,
-                            color: ParadiseColors.brandDeep,
+                            color: ParadiseColors.gold400,
                           ),
                         ),
                       ),
@@ -1092,9 +1104,14 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
                     const SizedBox(height: ParadiseSpacing.xl),
                     ParadiseStaggeredEntrance(
                       index: 3,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: fields,
+                      child: _ErrorShake(
+                        // R-329: the fields shake once when a wrong
+                        // PIN shows its error (visual only).
+                        trigger: _error,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: fields,
+                        ),
                       ),
                     ),
                     if (lockedOut) ...[
@@ -1144,9 +1161,16 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
           child: Container(
             width: ParadiseKeypad.keySize,
             height: ParadiseKeypad.keySize,
-            decoration: const BoxDecoration(
-              color: ParadiseColors.brandGold,
+            decoration: BoxDecoration(
+              // R-329: the gold-100 disc with the gold icon and a
+              // soft gold ring — the reference's biometric button.
+              color: palette.goldSoft,
               shape: BoxShape.circle,
+              border: Border.fromBorderSide(
+                BorderSide(
+                  color: ParadiseColors.gold500.withValues(alpha: 0.4),
+                ),
+              ),
             ),
             alignment: Alignment.center,
             child: _biometricBusy
@@ -1155,7 +1179,7 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
                     height: ParadiseIconSizes.lg,
                     child: CircularProgressIndicator(
                       strokeWidth: 2,
-                      color: ParadiseColors.brandDeep,
+                      color: ParadiseColors.gold600,
                     ),
                   )
                 : Semantics(
@@ -1164,7 +1188,7 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
                     child: const Icon(
                       Icons.fingerprint,
                       size: ParadiseIconSizes.xl,
-                      color: ParadiseColors.brandDeep,
+                      color: ParadiseColors.gold600,
                     ),
                   ),
           ),
@@ -1193,16 +1217,22 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
   /// shown as Persian digits.
   Widget _keypad() {
     final palette = context.paradisePalette;
+    BoxDecoration keyDecoration() => BoxDecoration(
+          // R-329: cream key with a hairline ring — the reference
+          // keypad — instead of the flat surface2 disc.
+          color: palette.surface,
+          shape: BoxShape.circle,
+          border: Border.fromBorderSide(
+            BorderSide(color: palette.border),
+          ),
+        );
     Widget key(String digit) {
       return ParadisePressScale(
         onTap: () => _appendKeypadDigit(digit),
         child: Container(
           width: ParadiseKeypad.keySize,
           height: ParadiseKeypad.keySize,
-          decoration: BoxDecoration(
-            color: palette.surface2,
-            shape: BoxShape.circle,
-          ),
+          decoration: keyDecoration(),
           alignment: Alignment.center,
           child: Text(
             toFaDigits(digit),
@@ -1219,10 +1249,7 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
         child: Container(
           width: ParadiseKeypad.keySize,
           height: ParadiseKeypad.keySize,
-          decoration: BoxDecoration(
-            color: palette.surface2,
-            shape: BoxShape.circle,
-          ),
+          decoration: keyDecoration(),
           alignment: Alignment.center,
           child: Semantics(
             button: true,
@@ -1270,6 +1297,73 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
           row([spacerKey(), key('0'), backspaceKey()]),
         ],
       ),
+    );
+  }
+}
+
+/// R-329 (visual only): a one-shot horizontal shake of its child
+/// whenever [trigger] changes to a non-empty string — the wrong-PIN
+/// feedback of the reference lock screen. Presentation only: it
+/// owns no logic, reads no PIN state beyond the error text, and
+/// renders its child unshaken while animations are disabled.
+class _ErrorShake extends StatefulWidget {
+  const _ErrorShake({required this.trigger, required this.child});
+
+  final String? trigger;
+  final Widget child;
+
+  @override
+  State<_ErrorShake> createState() => _ErrorShakeState();
+}
+
+class _ErrorShakeState extends State<_ErrorShake>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 450),
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    if ((widget.trigger ?? '').isNotEmpty) {
+      _controller.forward(from: 0);
+    }
+  }
+
+  @override
+  void didUpdateWidget(_ErrorShake oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final now = (widget.trigger ?? '').isNotEmpty;
+    final before = (oldWidget.trigger ?? '').isNotEmpty;
+    if (now && !before) {
+      _controller.forward(from: 0);
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  static const List<double> _offsets = [0, -7, 7, -5, 5, 0];
+
+  @override
+  Widget build(BuildContext context) {
+    if (!paradiseAnimationsEnabled(context)) {
+      return widget.child;
+    }
+    return AnimatedBuilder(
+      animation: _controller,
+      builder: (context, child) {
+        final t = _controller.value * (_offsets.length - 1);
+        final index = t.floor().clamp(0, _offsets.length - 2);
+        final frac = t - index;
+        final dx = _offsets[index] * (1 - frac) + _offsets[index + 1] * frac;
+        return Transform.translate(offset: Offset(dx, 0), child: child);
+      },
+      child: widget.child,
     );
   }
 }
