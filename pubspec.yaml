@@ -14,7 +14,7 @@ publish_to: none
 # release (R-027): the release workflow fails the build if it does not.
 # Never lower the build number — Android refuses to install an update
 # with a versionCode equal to or lower than the installed one.
-version: 1.7.0+16
+version: 1.8.0+17
 
 environment:
   sdk: ^3.4.0
