@@ -71,9 +71,20 @@ const Map<String, String> _propertyKindLabels = {
 };
 
 class AssetsPage extends StatefulWidget {
-  const AssetsPage({super.key, required this.store, this.scrollToTopSignal});
+  const AssetsPage({
+    super.key,
+    required this.store,
+    this.scrollToTopSignal,
+    this.initialTab = 0,
+  });
 
   final Phase5Store store;
+
+  /// Section shown first (R-332: the dashboard rate card's
+  /// «جزئیات» link lands on the personal tab): 0 = bank
+  /// accounts, 1 = personal assets. Changing it after mount
+  /// switches the visible section.
+  final int initialTab;
 
   /// Bumped by the home shell whenever its tab is tapped (R-212f):
   /// the page scrolls its list to the top.
@@ -86,7 +97,7 @@ class AssetsPage extends StatefulWidget {
 class _AssetsPageState extends State<AssetsPage> {
   /// Which section is showing (R-252): 0 = bank accounts,
   /// 1 = personal assets. One section at a time — never stacked.
-  int _tabIndex = 0;
+  late int _tabIndex = widget.initialTab;
 
   /// Bank card carousel (R-253): the index of the card showing,
   /// and the pager controller. M-5/P-1 (screenshot review V2):
@@ -134,6 +145,14 @@ class _AssetsPageState extends State<AssetsPage> {
     super.initState();
     widget.scrollToTopSignal?.addListener(_scrollToTop);
     _load();
+  }
+
+  @override
+  void didUpdateWidget(AssetsPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.initialTab != oldWidget.initialTab) {
+      _tabIndex = widget.initialTab;
+    }
   }
 
   @override
