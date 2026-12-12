@@ -78,12 +78,19 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      // Subtitle carries the land kind (R-091): once in the title
-      // ('زمین کشاورزی') and once in the subtitle.
+      // The card carries the land kind (R-091) on its type
+      // spec: once in the title ('زمین کشاورزی') and once in
+      // the spec ('زمین کشاورزی' again).
       expect(find.textContaining('کشاورزی'), findsNWidgets(2));
       expect(find.textContaining('اداری'), findsOneWidget);
-      // Type filter (R-176): only the land file stays.
+      // Type filter (R-176): only the land file stays. R-332
+      // stage 5: the type chips live in the filter sheet now —
+      // open it, pick زمین, show the results.
+      await tester.tap(find.byIcon(Icons.tune_outlined));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('زمین'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('نمایش نتایج'));
       await tester.pumpAndSettle();
       expect(find.textContaining('کشاورزی'), findsNWidgets(2));
       expect(find.textContaining('اداری'), findsNothing);
