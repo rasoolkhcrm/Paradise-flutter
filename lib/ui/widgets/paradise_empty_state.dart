@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 
 import 'package:paradise/ui/paradise_theme.dart';
-import 'package:paradise/ui/paradise_tokens.dart';
 import 'package:paradise/ui/widgets/paradise_button.dart';
 
 // Paradise empty and error states. Both are the same shape
