@@ -346,8 +346,8 @@ void main() {
     });
 
     testWidgets(
-        'obligations hero hides the zero today-chip on the '
-        'pinned day and shows it when a due lands today', (tester) async {
+        'obligations due badge follows the pinned day and '
+        'reads «امروز» when a due lands today', (tester) async {
       final store = await _seedObligationsAndReminders();
       Future<void> pump(DateTime day) async {
         await tester.pumpWidget(
@@ -361,14 +361,14 @@ void main() {
       }
 
       await pump(_today);
-      // 'امروز' appears once: the due-range filter chip only —
-      // the hero's zero today-chip is hidden (P-3/P-10).
-      expect(find.text('امروز'), findsOneWidget);
+      // No due lands today on the pinned day, so no row badge
+      // reads 'امروز' (the filter chip lives in the sheet).
+      expect(find.text('امروز'), findsNothing);
 
-      // 2026-12-12 is obl-1's due day.
+      // 2026-12-12 is obl-1's due day: its badge flips to
+      // 'امروز' under the pinned clock, not the real one.
       await pump(DateTime(2026, 12, 12, 12, 0));
-      // Now twice: the filter chip plus the hero's today-chip.
-      expect(find.text('امروز'), findsNWidgets(2));
+      expect(find.text('امروز'), findsOneWidget);
     });
   });
 
@@ -416,47 +416,11 @@ void main() {
       expect(rect.right, lessThanOrEqualTo(360), reason: label);
     }
 
-    /// R-329: the filter rows are ONE horizontal scrolling bar — a
-    /// chip peeking at the row's end is the scroll affordance. The
-    /// M-1 intent survives: every chip can be scrolled FULLY into
-    /// view and its label is never ellipsized mid-word.
-    Future<void> expectScrollableWhole(
-      WidgetTester tester,
-      String label,
-    ) async {
-      final horizontal = find.byWidgetPredicate(
-        (widget) => widget is Scrollable && widget.axis == Axis.horizontal,
-      );
-      // The filter bar is the horizontal scrollable that CAN
-      // scroll (maxScrollExtent > 0); other horizontal
-      // scrollables (an app-bar row) do not move.
-      final bars = tester.stateList<ScrollableState>(horizontal).where(
-            (state) => state.position.maxScrollExtent > 0,
-          );
-      final bar = bars.isEmpty ? null : bars.first;
-      // RTL: the later chips sit to the LEFT; dragging the finger
-      // LEFT scrolls forward and brings them into the viewport. A
-      // lazily built chip appears once its slot nears the
-      // viewport, so keep dragging until it is FULLY inside.
-      for (var i = 0; i < 12; i++) {
-        final found = find.text(label).evaluate();
-        if (found.isNotEmpty) {
-          final rect = tester.getRect(find.text(label));
-          if (rect.left >= 0 && rect.right <= 360) break;
-        }
-        await tester.drag(
-          find.byWidgetPredicate((widget) => widget == bar?.widget),
-          const Offset(-180, 0),
-        );
-        await tester.pump();
-      }
-      expect(find.text(label), findsOneWidget, reason: label);
-      final rect = tester.getRect(find.text(label));
-      expect(rect.left, greaterThanOrEqualTo(0), reason: label);
-      expect(rect.right, lessThanOrEqualTo(360), reason: label);
-    }
-
-    testWidgets('obligations chips scroll whole into view', (tester) async {
+    testWidgets('obligations filter chips are whole in the sheet',
+        (tester) async {
+      // R-332 stage 6: the chips moved into the filter sheet,
+      // where they wrap — the M-1 intent survives: every label
+      // is fully on screen at 360 px, never cut mid-word.
       await pumpAt360(
         tester,
         ObligationsPage(
@@ -464,8 +428,10 @@ void main() {
           now: () => _today,
         ),
       );
-      await expectScrollableWhole(tester, 'این ماه');
-      await expectScrollableWhole(tester, 'سررسیدگذشته');
+      await tester.tap(find.bySemanticsLabel('فیلترها'));
+      await tester.pumpAndSettle();
+      expectWholeOnScreen(tester, 'این ماه');
+      expectWholeOnScreen(tester, 'سررسیدگذشته');
     });
 
     testWidgets('properties chips are whole, sheet chips too', (tester) async {
