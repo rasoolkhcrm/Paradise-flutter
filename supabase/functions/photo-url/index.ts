@@ -18,7 +18,7 @@
 // - Any invalid request is rejected with 400.
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.120.0";
-import { verifyDeviceAuth } from "../_shared/device_auth.ts";
+import { PHOTO_URL_PATH, verifyDeviceAuth } from "../_shared/device_auth.ts";
 
 const BUCKET = "property-photos";
 const EXPIRES_IN_SECONDS = 3600;
@@ -67,7 +67,12 @@ Deno.serve(async (req: Request) => {
   // Device authentication (D-033): the proof is computed over the
   // exact raw body bytes, so the body is read as text first.
   const rawBody = await req.text();
-  const deviceCheck = await verifyDeviceAuth(req, supabase, rawBody);
+  const deviceCheck = await verifyDeviceAuth(
+    req,
+    supabase,
+    rawBody,
+    PHOTO_URL_PATH,
+  );
   if (!deviceCheck.ok) {
     return jsonResponse(401, {
       errors: [deviceCheck.error ?? "device authentication failed"],

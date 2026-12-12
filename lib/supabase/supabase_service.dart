@@ -651,11 +651,26 @@ class SupabaseService {
           },
       ],
     });
-    final response = await client.functions.invoke(
-      'sync-ingest',
-      body: signed.bodyJson,
-      headers: signed.headers,
-    );
+    late final FunctionResponse response;
+    try {
+      response = await client.functions.invoke(
+        'sync-ingest',
+        body: signed.bodyJson,
+        headers: signed.headers,
+      );
+    } on FunctionException catch (e) {
+      // functions_client 2.7+ throws on every non-2xx status
+      // instead of returning it (D-109): the status arrives here,
+      // on the exception, and keeps SyncIngestException's contract
+      // (a 400 isolates a bad entry, a 401/500 stops the run) —
+      // exactly as before the client library changed its mind.
+      // FunctionsFetchException (no response at all) carries
+      // status 0 and is reported with a null status.
+      throw SyncIngestException(
+        'sync-ingest rejected the batch (status ${e.status})',
+        status: e.status == 0 ? null : e.status,
+      );
+    }
     if (response.status != 200) {
       throw SyncIngestException(
         'sync-ingest did not confirm the batch '

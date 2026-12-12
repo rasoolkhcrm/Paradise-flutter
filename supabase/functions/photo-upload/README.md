@@ -39,3 +39,12 @@ entrypoint path — the server stores files by filename, so a part named
 `index.ts` with filename `file` fails with "Entrypoint path does not exist".
 Redeploy after every change to `index.ts` — the live function does not follow
 the repo automatically.
+
+## 2026-12-13 (D-107)
+
+This function now passes its own endpoint path constant to
+`verifyDeviceAuth` (see `_shared/device_auth.ts`): the Supabase
+gateway strips the `/functions/v1` prefix from `req.url`, so the
+old `new URL(req.url).pathname` check never matched the app's
+signature in production. REDEPLOY REQUIRED for this fix to reach
+the live project.

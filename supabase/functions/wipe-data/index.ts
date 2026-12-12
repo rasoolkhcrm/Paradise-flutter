@@ -80,6 +80,7 @@ import {
   sha256Hex,
   verifyDeviceAuth,
   verifyWipeConfirm,
+  WIPE_DATA_PATH,
 } from "../_shared/device_auth.ts";
 
 const BUCKET = "property-photos";
@@ -240,7 +241,12 @@ Deno.serve(async (req: Request) => {
   } else {
     // Fresh wipe: the device proof AND the wipe confirmation
     // must both verify, before anything is deleted.
-    const deviceCheck = await verifyDeviceAuth(req, supabase, rawBody);
+    const deviceCheck = await verifyDeviceAuth(
+      req,
+      supabase,
+      rawBody,
+      WIPE_DATA_PATH,
+    );
     if (!deviceCheck.ok) {
       return jsonResponse(401, {
         errors: [deviceCheck.error ?? "device authentication failed"],

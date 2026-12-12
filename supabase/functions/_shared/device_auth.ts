@@ -50,7 +50,8 @@
 // Usage in a function handler (after the Authorization check,
 // before reading the JSON body):
 //   const rawBody = await req.text();
-//   const check = await verifyDeviceAuth(req, supabase, rawBody);
+//   const check = await verifyDeviceAuth(req, supabase, rawBody,
+//     WIPE_DATA_PATH); // this function's own path constant
 //   if (!check.ok) return jsonResponse(401, { errors: [check.error] });
 //   const body = JSON.parse(rawBody);
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.120.0";
@@ -77,6 +78,31 @@ export const SYNC_INGEST_PATH = "/functions/v1/sync-ingest";
 
 /** The pin-register endpoint path, for rotation proofs. */
 export const PIN_REGISTER_PATH = "/functions/v1/pin-register";
+
+// Endpoint paths, as the APP signs them (D-107). The Supabase
+// gateway strips the `/functions/v1` prefix from req.url before
+// a function sees it, so a proof verified against
+// new URL(req.url).pathname ("/wipe-data") never matches the
+// app's signature ("/functions/v1/wipe-data") — the wipe was dead
+// in production while every unit test passed, because the tests
+// build requests with the full URL. Each function passes ITS OWN
+// constant to verifyDeviceAuth, so the proof binds to the path
+// the caller actually signs, gateway or no gateway.
+
+/** The sync-pull endpoint path, as the app signs it. */
+export const SYNC_PULL_PATH = "/functions/v1/sync-pull";
+
+/** The wipe-data endpoint path, as the app signs it. */
+export const WIPE_DATA_PATH = "/functions/v1/wipe-data";
+
+/** The photo-upload endpoint path, as the app signs it. */
+export const PHOTO_UPLOAD_PATH = "/functions/v1/photo-upload";
+
+/** The photo-url endpoint path, as the app signs it. */
+export const PHOTO_URL_PATH = "/functions/v1/photo-url";
+
+/** The share-links endpoint path, as the app signs it. */
+export const SHARE_LINKS_PATH = "/functions/v1/share-links";
 
 /// A service_role client for reading the device_auth table. The
 /// caller passes its own client when it already has one.
@@ -335,7 +361,10 @@ async function loadDevice(
 }
 
 /// Verifies the device headers of a protected call against its
-/// raw request body. Returns { ok: true, deviceId } or
+/// raw request body. [endpointPath] is the path the CLIENT signs
+/// — one of the exported *_PATH constants of this module, never
+/// new URL(req.url).pathname (the gateway strips the /functions/v1
+/// prefix, D-107). Returns { ok: true, deviceId } or
 /// { ok: false, error }. The deviceId is the caller's device id
 /// (for the handler's own use, e.g. wipe-data records it).
 export async function verifyDeviceAuth(
@@ -343,6 +372,7 @@ export async function verifyDeviceAuth(
   // deno-lint-ignore no-explicit-any
   supabase: any,
   rawBody: string,
+  endpointPath: string,
 ): Promise<{ ok: boolean; error?: string; deviceId?: string }> {
   const deviceId = req.headers.get("X-Sync-Device");
   const timestamp = req.headers.get("X-Sync-Timestamp");
@@ -399,7 +429,11 @@ export async function verifyDeviceAuth(
   }
 
   const bodyHash = await sha256Hex(rawBody);
-  const path = new URL(req.url).pathname;
+  // D-107: the endpoint path comes from the call site's constant,
+  // exactly as the client signs it. new URL(req.url).pathname is
+  // WRONG here in production: the Supabase gateway strips the
+  // /functions/v1 prefix, so the app's proof never matched.
+  const path = endpointPath;
   const ts = timestamp as string;
   const nc = nonce as string;
 

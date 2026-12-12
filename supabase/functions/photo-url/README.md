@@ -28,3 +28,12 @@ with the source file and a metadata part
 ACTIVE version 1. The file part is named `file` and its filename is the
 entrypoint path (see photo-upload/README.md). Redeploy after every change to
 `index.ts`.
+
+## 2026-12-13 (D-107)
+
+This function now passes its own endpoint path constant to
+`verifyDeviceAuth` (see `_shared/device_auth.ts`): the Supabase
+gateway strips the `/functions/v1` prefix from `req.url`, so the
+old `new URL(req.url).pathname` check never matched the app's
+signature in production. REDEPLOY REQUIRED for this fix to reach
+the live project.

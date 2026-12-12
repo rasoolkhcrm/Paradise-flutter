@@ -18,6 +18,15 @@ library;
 import 'package:paradise/supabase/device_auth.dart';
 import 'package:paradise/supabase/supabase_service.dart';
 
+// FunctionException (and its FunctionsHttpException /
+// FunctionsRelayException / FunctionsFetchException subclasses)
+// come from functions_client via the supabase_flutter re-export:
+// since functions_client 2.7 the client THROWS on every non-2xx
+// status instead of returning it, so this is the only place the
+// HTTP status of a failed Edge Function call can still be read.
+import 'package:supabase_flutter/supabase_flutter.dart'
+    show FunctionException, FunctionResponse;
+
 /// Calls an Edge Function with a JSON body and returns its JSON
 /// object response. Injectable so tests can fake the server.
 typedef EdgeFunctionInvoker = Future<Map<String, dynamic>> Function(
@@ -66,11 +75,26 @@ Future<Map<String, dynamic>> invokeEdgeFunction(
     functionName: name,
     includeWipeConfirm: name == 'wipe-data',
   );
-  final response = await SupabaseService.instance.client.functions.invoke(
-    name,
-    body: signed.bodyJson,
-    headers: signed.headers,
-  );
+  late final FunctionResponse response;
+  try {
+    response = await SupabaseService.instance.client.functions.invoke(
+      name,
+      body: signed.bodyJson,
+      headers: signed.headers,
+    );
+  } on FunctionException catch (e) {
+    // functions_client 2.7+ throws on every non-2xx status instead
+    // of returning it (D-109): the HTTP status and the parsed error
+    // body arrive here, on the exception. FunctionsFetchException
+    // (no response at all) carries status 0 and is reported with a
+    // null status, exactly like a plain network failure before.
+    final details = e.details;
+    throw EdgeFunctionException(
+      'Edge Function $name returned status ${e.status}',
+      status: e.status == 0 ? null : e.status,
+      body: details is Map<String, dynamic> ? details : null,
+    );
+  }
   final data = response.data;
   if (response.status != 200) {
     throw EdgeFunctionException(

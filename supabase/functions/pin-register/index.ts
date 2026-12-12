@@ -187,7 +187,9 @@ Deno.serve(async (req: Request) => {
     rawBody,
     nonce,
     req.method,
-    new URL(req.url).pathname || PIN_REGISTER_PATH,
+    // D-107: the path the CLIENT signs, never new URL(req.url)
+    // .pathname — the gateway strips the /functions/v1 prefix.
+    PIN_REGISTER_PATH,
     source,
     deviceId,
   );

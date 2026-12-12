@@ -40,7 +40,7 @@
 // transactions are deduplicated by sms_hash.
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.120.0";
-import { verifyDeviceAuth } from "../_shared/device_auth.ts";
+import { SYNC_PULL_PATH, verifyDeviceAuth } from "../_shared/device_auth.ts";
 
 const TABLES = [
   "bank_accounts",
@@ -99,7 +99,12 @@ Deno.serve(async (req: Request) => {
   // computed over the exact raw body bytes, so the body is read
   // as text first and the proof is verified BEFORE it is parsed.
   const rawBody = await req.text();
-  const deviceCheck = await verifyDeviceAuth(req, supabase, rawBody);
+  const deviceCheck = await verifyDeviceAuth(
+    req,
+    supabase,
+    rawBody,
+    SYNC_PULL_PATH,
+  );
   if (!deviceCheck.ok) {
     return jsonResponse(401, {
       errors: [deviceCheck.error ?? "device authentication failed"],

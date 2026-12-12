@@ -105,6 +105,32 @@ supabase functions deploy wipe-data --project-ref rswkfachflzbpzzhhesg
   release he approves. All tables were verified empty (0 rows) after the 401
   tests, so the tests deleted nothing.
 
+## Verification update (2026-12-13, R-335)
+
+The live-proof gap above was closed with a sandbox device registered
+through the real open registration (D-106), calling the deployed
+function with correctly computed proofs:
+
+- The device gate VERIFIES live when the proof is signed over the
+  path the deployed function actually sees. The Supabase gateway
+  strips the `/functions/v1` prefix from `req.url`, so the deployed
+  function saw `/wipe-data` while the app signs
+  `/functions/v1/wipe-data` — every path-bound proof from the app
+  failed with 401 "proof does not match". That gateway rewrite is
+  the root cause of the owner's wipe failure (D-107): the function
+  now verifies against the `WIPE_DATA_PATH` constant, exactly the
+  path the app signs, and must be REDEPLOYED for the fix to reach
+  the live project.
+- With a verified device proof, the wipe then failed at the RPC with
+  `failed to delete tables: DELETE requires a WHERE clause` — the
+  live database rejects a WHERE-less DELETE (a guard no repo
+  migration ever enabled; see migration 20261213000001, D-108). The
+  single transaction rolled back and NOTHING was deleted; the
+  failed attempt is recorded in `wipe_operations` (state `failed`).
+- After the path fix + migration are deployed, a correctly proved
+  wipe-data call is expected to complete; the owner's retry from
+  the app then wipes the server AND the local data in one flow.
+
 ## Security notes
 
 - RLS is enabled on every table with deliberately NO permissive policies, so the

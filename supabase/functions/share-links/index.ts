@@ -32,7 +32,7 @@
 //   returns the JSON it renders.
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.120.0";
-import { verifyDeviceAuth } from "../_shared/device_auth.ts";
+import { SHARE_LINKS_PATH, verifyDeviceAuth } from "../_shared/device_auth.ts";
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -114,7 +114,12 @@ Deno.serve(async (req: Request) => {
   // Device authentication (D-033): the proof is computed over the
   // exact raw body bytes, so the body is read as text first.
   const rawBody = await req.text();
-  const deviceCheck = await verifyDeviceAuth(req, supabase, rawBody);
+  const deviceCheck = await verifyDeviceAuth(
+    req,
+    supabase,
+    rawBody,
+    SHARE_LINKS_PATH,
+  );
   if (!deviceCheck.ok) {
     return jsonResponse(401, {
       ok: false,

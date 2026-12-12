@@ -7,9 +7,27 @@
 // supabase-js import of device_auth.ts on the first run.
 import {
   clientSourceKey,
+  SYNC_INGEST_PATH,
+  SYNC_PULL_PATH,
   verifyDeviceAuth,
   verifyRotationProof,
+  WIPE_DATA_PATH,
 } from "./device_auth.ts";
+
+// The path constants must stay exactly the paths the app signs
+// (lib/supabase/device_auth.dart: "POST\n/functions/v1/<name>\n...")
+// — D-107. The gateway strips the prefix, so if these ever drift
+// from the app's signing shape, production breaks while these
+// tests still pass; this assertion pins them together.
+Deno.test("the endpoint path constants are the /functions/v1 paths the app signs", () => {
+  assertEquals(
+    SYNC_INGEST_PATH,
+    "/functions/v1/sync-ingest",
+    "sync-ingest constant",
+  );
+  assertEquals(SYNC_PULL_PATH, "/functions/v1/sync-pull", "sync-pull constant");
+  assertEquals(WIPE_DATA_PATH, "/functions/v1/wipe-data", "wipe-data constant");
+});
 
 // --- tiny assertions (no external test dependency) -------------
 
@@ -299,19 +317,21 @@ const tick = () => new Promise((resolve) => setTimeout(resolve, 10));
 
 Deno.test("v2 proof verifies, then the same nonce is rejected as a replay", async () => {
   const db = new FakeDb(DEVICE_ID, KEY_HEX);
-  const headers = await v2Headers("/functions/v1/sync-pull", BODY);
+  const headers = await v2Headers(SYNC_PULL_PATH, BODY);
   const first = await verifyDeviceAuth(
-    requestFor("/functions/v1/sync-pull", headers),
+    requestFor(SYNC_PULL_PATH, headers),
     // deno-lint-ignore no-explicit-any
     db as any,
     BODY,
+    SYNC_PULL_PATH,
   );
   assertEquals(first.ok, true, "first use of the nonce verifies");
   const replay = await verifyDeviceAuth(
-    requestFor("/functions/v1/sync-pull", headers),
+    requestFor(SYNC_PULL_PATH, headers),
     // deno-lint-ignore no-explicit-any
     db as any,
     BODY,
+    SYNC_PULL_PATH,
   );
   assertEquals(replay.ok, false, "replayed nonce is rejected");
   assertIncludes(
@@ -325,17 +345,19 @@ Deno.test("a pathless sync-ingest proof replayed elsewhere is a cross-endpoint r
   const db = new FakeDb(DEVICE_ID, KEY_HEX);
   const headers = await pathlessHeaders(BODY);
   const atIngest = await verifyDeviceAuth(
-    requestFor("/functions/v1/sync-ingest", headers),
+    requestFor(SYNC_INGEST_PATH, headers),
     // deno-lint-ignore no-explicit-any
     db as any,
     BODY,
+    SYNC_INGEST_PATH,
   );
   assertEquals(atIngest.ok, true, "pathless proof verifies at sync-ingest");
   const atPull = await verifyDeviceAuth(
-    requestFor("/functions/v1/sync-pull", headers),
+    requestFor(SYNC_PULL_PATH, headers),
     // deno-lint-ignore no-explicit-any
     db as any,
     BODY,
+    SYNC_PULL_PATH,
   );
   assertEquals(atPull.ok, false, "same proof at sync-pull is rejected");
   assertIncludes(
@@ -347,12 +369,13 @@ Deno.test("a pathless sync-ingest proof replayed elsewhere is a cross-endpoint r
 
 Deno.test("a path-bound sync-pull proof does not verify at wipe-data", async () => {
   const db = new FakeDb(DEVICE_ID, KEY_HEX);
-  const headers = await v2Headers("/functions/v1/sync-pull", BODY);
+  const headers = await v2Headers(SYNC_PULL_PATH, BODY);
   const result = await verifyDeviceAuth(
-    requestFor("/functions/v1/wipe-data", headers),
+    requestFor(WIPE_DATA_PATH, headers),
     // deno-lint-ignore no-explicit-any
     db as any,
     BODY,
+    WIPE_DATA_PATH,
   );
   assertEquals(result.ok, false, "sync-pull proof is rejected at wipe-data");
   assertEquals(
@@ -364,14 +387,15 @@ Deno.test("a path-bound sync-pull proof does not verify at wipe-data", async () 
 
 Deno.test("a timestamp outside the 300-second window is rejected", async () => {
   const db = new FakeDb(DEVICE_ID, KEY_HEX);
-  const headers = await v2Headers("/functions/v1/sync-pull", BODY, {
+  const headers = await v2Headers(SYNC_PULL_PATH, BODY, {
     timestamp: `${nowSeconds() - 301}`,
   });
   const result = await verifyDeviceAuth(
-    requestFor("/functions/v1/sync-pull", headers),
+    requestFor(SYNC_PULL_PATH, headers),
     // deno-lint-ignore no-explicit-any
     db as any,
     BODY,
+    SYNC_PULL_PATH,
   );
   assertEquals(result.ok, false, "stale proof is rejected");
   assertIncludes(
@@ -389,12 +413,13 @@ Deno.test("a successful proof prunes stale proof_failures rows", async () => {
     locked_until: null,
     updated_at: new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString(),
   });
-  const headers = await v2Headers("/functions/v1/sync-pull", BODY);
+  const headers = await v2Headers(SYNC_PULL_PATH, BODY);
   const result = await verifyDeviceAuth(
-    requestFor("/functions/v1/sync-pull", headers),
+    requestFor(SYNC_PULL_PATH, headers),
     // deno-lint-ignore no-explicit-any
     db as any,
     BODY,
+    SYNC_PULL_PATH,
   );
   assertEquals(result.ok, true, "proof verifies");
   // The prune is fire-and-forget: wait a tick, then check.
