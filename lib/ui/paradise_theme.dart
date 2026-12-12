@@ -655,7 +655,160 @@ ThemeData _paradiseTheme(ParadisePalette p, Brightness brightness) {
       backgroundColor: p.background,
       foregroundColor: p.textHeading,
       elevation: 0,
-      centerTitle: true,
+      // Stage 8: titles sit at the reading start, like the tab
+      // page heads — never centred.
+      centerTitle: false,
+    ),
+    // Stage 8: every raw Material surface a page might still
+    // reach for (dialog, sheet, list tile, radio/checkbox/switch,
+    // dropdown menu, date/time picker, progress) carries the
+    // same tokens, so no screen can fall back to the old look.
+    dialogTheme: DialogThemeData(
+      backgroundColor: p.surface,
+      surfaceTintColor: Colors.transparent,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.all(
+          Radius.circular(ParadiseRadii.card),
+        ),
+      ),
+      titleTextStyle: ParadiseTypography.title(p).copyWith(fontSize: 17),
+      contentTextStyle: ParadiseTypography.body(p),
+    ),
+    bottomSheetTheme: BottomSheetThemeData(
+      backgroundColor: p.surface,
+      surfaceTintColor: Colors.transparent,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(
+          top: Radius.circular(ParadiseRadii.sheet),
+        ),
+      ),
+    ),
+    listTileTheme: ListTileThemeData(
+      iconColor: p.textSecondary,
+      textColor: p.text,
+      titleTextStyle: ParadiseTypography.cardTitle(p),
+      subtitleTextStyle: ParadiseTypography.caption(p),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.all(
+          Radius.circular(ParadiseRadii.control),
+        ),
+      ),
+      minTileHeight: 56,
+    ),
+    radioTheme: RadioThemeData(
+      fillColor: WidgetStateProperty.resolveWith(
+        (states) =>
+            states.contains(WidgetState.selected) ? p.primary : p.textTertiary,
+      ),
+    ),
+    checkboxTheme: CheckboxThemeData(
+      fillColor: WidgetStateProperty.resolveWith(
+        (states) => states.contains(WidgetState.selected)
+            ? p.primary
+            : Colors.transparent,
+      ),
+      checkColor: WidgetStateProperty.all(p.onPrimary),
+      side: BorderSide(color: p.borderStrong, width: 1.5),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.all(Radius.circular(6)),
+      ),
+    ),
+    switchTheme: SwitchThemeData(
+      thumbColor: WidgetStateProperty.resolveWith(
+        (states) =>
+            states.contains(WidgetState.selected) ? p.onPrimary : p.surface,
+      ),
+      trackColor: WidgetStateProperty.resolveWith(
+        (states) =>
+            states.contains(WidgetState.selected) ? p.primary : p.surface3,
+      ),
+      trackOutlineColor: WidgetStateProperty.all(Colors.transparent),
+    ),
+    dropdownMenuTheme: DropdownMenuThemeData(
+      menuStyle: MenuStyle(
+        backgroundColor: WidgetStateProperty.all(p.surface),
+        surfaceTintColor: WidgetStateProperty.all(Colors.transparent),
+        shape: WidgetStateProperty.all(
+          const RoundedRectangleBorder(
+            borderRadius: BorderRadius.all(
+              Radius.circular(ParadiseRadii.control),
+            ),
+          ),
+        ),
+      ),
+      textStyle: ParadiseTypography.body(p),
+    ),
+    popupMenuTheme: PopupMenuThemeData(
+      color: p.surface,
+      surfaceTintColor: Colors.transparent,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.all(
+          Radius.circular(ParadiseRadii.control),
+        ),
+      ),
+      textStyle: ParadiseTypography.body(p),
+    ),
+    datePickerTheme: DatePickerThemeData(
+      backgroundColor: p.surface,
+      surfaceTintColor: Colors.transparent,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.all(
+          Radius.circular(ParadiseRadii.card),
+        ),
+      ),
+      headerBackgroundColor: p.primarySoft,
+      headerForegroundColor: p.textHeading,
+      dayForegroundColor: WidgetStateProperty.resolveWith(
+        (states) =>
+            states.contains(WidgetState.selected) ? p.onPrimary : p.text,
+      ),
+      dayBackgroundColor: WidgetStateProperty.resolveWith(
+        (states) => states.contains(WidgetState.selected)
+            ? p.primary
+            : Colors.transparent,
+      ),
+      todayForegroundColor: WidgetStateProperty.all(p.primary),
+      todayBorder: BorderSide(color: p.primary),
+    ),
+    timePickerTheme: TimePickerThemeData(
+      backgroundColor: p.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.all(
+          Radius.circular(ParadiseRadii.card),
+        ),
+      ),
+      hourMinuteColor: p.primarySoft,
+      hourMinuteTextColor: p.textHeading,
+      dialHandColor: p.primary,
+      dialBackgroundColor: p.surface2,
+      entryModeIconColor: p.textSecondary,
+    ),
+    progressIndicatorTheme: ProgressIndicatorThemeData(
+      color: p.primary,
+      linearTrackColor: p.surface2,
+      circularTrackColor: p.surface2,
+    ),
+    textButtonTheme: TextButtonThemeData(
+      style: TextButton.styleFrom(
+        foregroundColor: p.primary,
+        textStyle: const TextStyle(
+          fontFamily: ParadiseTypography.fontFamily,
+          fontSize: 13.5,
+          fontWeight: FontWeight.w700,
+        ),
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.all(
+            Radius.circular(ParadiseRadii.control),
+          ),
+        ),
+        minimumSize: const Size(44, 44),
+      ),
+    ),
+    iconButtonTheme: IconButtonThemeData(
+      style: IconButton.styleFrom(
+        foregroundColor: p.textSecondary,
+        minimumSize: const Size(48, 48),
+      ),
     ),
     cardTheme: CardThemeData(
       color: p.surface,
