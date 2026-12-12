@@ -212,19 +212,19 @@ void main() {
       final store = await _seedBankData();
       await _pumpAssets(tester, store);
 
-      // Both rows carry the bank name plus the masked card digits
-      // (the row's detail text also carries the reason line, so
-      // match by containment, not exact text). Scoped to the
-      // rows: the transactions header subtitle now also names
-      // the shown account (R-253), so an unscoped text finder
-      // would count it too.
+      // R-332 stage 4: both rows carry the short Persian bank
+      // label only («بانک تجارت») — the masked digits live on
+      // the card above, so the date always fits beside the
+      // label. Scoped to the rows: the card and the
+      // transactions header name the bank too.
       expect(
         find.descendant(
           of: find.byType(ParadiseTransactionRow),
-          matching: find.textContaining('بانک تجارت • •••• ۲۲۳۳'),
+          matching: find.textContaining('بانک تجارت ·'),
         ),
         findsNWidgets(2),
       );
+      expect(find.textContaining('•••• ۲۲۳۳'), findsOneWidget);
     });
 
     testWidgets('withdrawal and deposit show signed amounts', (tester) async {
@@ -235,10 +235,11 @@ void main() {
       // withdrawal carries a minus, the deposit a plus.
       expect(find.text('−۵٬۰۰۰٬۰۰۰'), findsOneWidget);
       expect(find.text('+۱۰٬۰۰۰٬۰۰۰'), findsOneWidget);
-      // The direction marks are still there (R-329 diagonal arrows):
-      // north-east for money out, south-west for money in.
-      expect(find.byIcon(Icons.arrow_upward_rounded), findsOneWidget);
-      expect(find.byIcon(Icons.arrow_downward_rounded), findsOneWidget);
+      // The direction marks are still there: up for money out,
+      // down for money in — once in the rows, once in the
+      // monthly summary bar below them (R-332 stage 4).
+      expect(find.byIcon(Icons.arrow_upward_rounded), findsNWidgets(2));
+      expect(find.byIcon(Icons.arrow_downward_rounded), findsNWidgets(2));
     });
 
     testWidgets('tapping a transaction opens the reason sheet', (tester) async {
@@ -267,29 +268,37 @@ void main() {
   });
 
   group('Assets bank carousel (R-253)', () {
-    testWidgets('one card at a time, with a counter and the first account',
+    testWidgets('one card at a time, with dots and the first account',
         (tester) async {
       final store = await _seedTwoBankAccounts();
       await _pumpAssets(tester, store);
 
-      // The counter reads "۱ از ۲" and only the first account's
-      // transactions show below the carousel.
-      expect(find.text('۱ از ۲'), findsOneWidget);
+      // R-332 stage 4: dots only, no counter — and only the
+      // first account's transactions show below the deck.
+      expect(find.text('۱ از ۲'), findsNothing);
+      expect(
+          find.byKey(const ValueKey('assets-carousel-dot-0')), findsOneWidget);
+      expect(
+          find.byKey(const ValueKey('assets-carousel-dot-1')), findsOneWidget);
+      expect(find.text('تراکنش‌های بانک تجارت'), findsOneWidget);
       expect(find.byType(ParadiseTransactionRow), findsNWidgets(2));
       expect(find.text('خرید'), findsOneWidget);
       expect(find.text('واریز حقوق'), findsOneWidget);
       expect(find.text('واریز بلو'), findsNothing);
     });
 
-    testWidgets('the first card is the one showing', (tester) async {
+    testWidgets('the first card is the one showing, Persian names only',
+        (tester) async {
       final store = await _seedTwoBankAccounts();
       await _pumpAssets(tester, store);
 
-      // M-5/P-1 (screenshot review V2): one full card, no peek —
-      // the second card is not built until the owner swipes to it.
-      expect(find.text('Tejarat'), findsOneWidget);
+      // R-332 stage 4: the deck peeks the next card at the edge,
+      // and every card carries its Persian bank name only —
+      // never the Latin stored name.
+      expect(find.text('بانک تجارت'), findsWidgets);
+      expect(find.text('بانک بلو'), findsOneWidget);
+      expect(find.text('Tejarat'), findsNothing);
       expect(find.text('Blu'), findsNothing);
-      expect(find.text('۱ از ۲'), findsOneWidget);
     });
 
     testWidgets('swiping switches the account and its transactions',
@@ -307,13 +316,14 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('۲ از ۲'), findsOneWidget);
       // Only the Blu transaction shows now.
       expect(find.byType(ParadiseTransactionRow), findsNWidgets(1));
       expect(find.text('واریز بلو'), findsOneWidget);
       expect(find.text('خرید'), findsNothing);
-      // The transactions header names the shown account.
-      expect(find.textContaining('Blu'), findsWidgets);
+      // The transactions header names the shown account, in
+      // Persian.
+      expect(find.text('تراکنش‌های بانک بلو'), findsOneWidget);
+      expect(find.textContaining('Blu'), findsNothing);
     });
 
     testWidgets('tapping a dot jumps to its page', (tester) async {
@@ -322,7 +332,7 @@ void main() {
 
       await tester.tap(find.byKey(const ValueKey('assets-carousel-dot-1')));
       await tester.pumpAndSettle();
-      expect(find.text('۲ از ۲'), findsOneWidget);
+      expect(find.text('تراکنش‌های بانک بلو'), findsOneWidget);
       expect(find.text('واریز بلو'), findsOneWidget);
     });
   });
