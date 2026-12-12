@@ -181,6 +181,9 @@ class _AccountingPageState extends State<AccountingPage>
   void initState() {
     super.initState();
     _tabs = TabController(length: 2, vsync: this);
+    _tabs.addListener(() {
+      if (mounted) setState(() {});
+    });
     final now = jalaliFromMillis(_nowMillis);
     _reportJy = now.jy;
     _reportJm = now.jm;
@@ -240,18 +243,25 @@ class _AccountingPageState extends State<AccountingPage>
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                DropdownButtonFormField<String>(
-                  value: kind,
-                  decoration: const InputDecoration(labelText: 'نوع'),
-                  items: const [
-                    DropdownMenuItem(value: 'income', child: Text('درآمد')),
-                    DropdownMenuItem(value: 'expense', child: Text('هزینه')),
-                    DropdownMenuItem(
-                      value: 'transfer',
-                      child: Text('انتقال بین حساب‌های خودم'),
-                    ),
+                Text(
+                  'نوع',
+                  style: ParadiseTypography.label(context.paradisePalette),
+                ),
+                const SizedBox(height: ParadiseSpacing.sm),
+                ParadiseChipRow(
+                  children: [
+                    for (final option in const [
+                      ('income', 'درآمد'),
+                      ('expense', 'هزینه'),
+                      ('transfer', 'انتقال بین حساب‌های خودم'),
+                    ])
+                      ParadiseChip(
+                        label: option.$2,
+                        selected: kind == option.$1,
+                        onSelected: (_) =>
+                            setDialogState(() => kind = option.$1),
+                      ),
                   ],
-                  onChanged: (v) => setDialogState(() => kind = v ?? 'income'),
                 ),
                 const SizedBox(height: ParadiseSpacing.md),
                 ParadiseTextField(
@@ -364,35 +374,57 @@ class _AccountingPageState extends State<AccountingPage>
     return Scaffold(
       appBar: ParadiseAppBar(
         title: 'حسابداری',
-        bottom: TabBar(
-          controller: _tabs,
-          tabs: const [
-            Tab(text: 'تراکنش‌ها'),
-            Tab(text: 'گزارش‌ها'),
-          ],
-        ),
+        subtitle: _loading || _entries.isEmpty
+            ? null
+            : '${toFaDigits('${_entries.length}')} تراکنش',
       ),
       body: _loading
           ? const Padding(
               padding: EdgeInsets.all(ParadiseSpacing.pagePadding),
               child: ParadiseSkeletonList(itemCount: 6),
             )
-          : TabBarView(
-              controller: _tabs,
+          : Column(
               children: [
-                _journalList(),
-                _reports(),
+                Padding(
+                  padding: const EdgeInsetsDirectional.fromSTEB(
+                    ParadiseSpacing.pagePadding,
+                    ParadiseSpacing.sm,
+                    ParadiseSpacing.pagePadding,
+                    ParadiseSpacing.md,
+                  ),
+                  child: ParadiseSegmentedTabs(
+                    tabs: const [
+                      ParadiseSegmentedTab(
+                        label: 'تراکنش‌ها',
+                        icon: Icons.receipt_long_outlined,
+                      ),
+                      ParadiseSegmentedTab(
+                        label: 'گزارش‌ها',
+                        icon: Icons.bar_chart_outlined,
+                      ),
+                    ],
+                    selectedIndex: _tabs.index,
+                    onChanged: (index) => _tabs.animateTo(index),
+                  ),
+                ),
+                Expanded(
+                  child: TabBarView(
+                    controller: _tabs,
+                    children: [
+                      _journalList(),
+                      _reports(),
+                    ],
+                  ),
+                ),
               ],
             ),
-      // Thumb-reachable primary action pinned to the bottom.
-      bottomNavigationBar: ParadiseSafeBottomBar(
-        child: ParadiseButton(
-          label: 'تراکنش جدید',
-          icon: Icons.add,
-          onPressed: _addEntry,
-          fullWidth: true,
-        ),
-      ),
+      // The centred gradient pill FAB, like files/obligations.
+      // Hidden only on the genuinely-empty journal tab, where
+      // the empty state carries the one CTA; reports keep it.
+      floatingActionButton: _loading || (_entries.isEmpty && _tabs.index == 0)
+          ? null
+          : ParadisePillFab(label: 'تراکنش جدید', onPressed: _addEntry),
+      floatingActionButtonLocation: FloatingActionButtonLocation.centerFloat,
     );
   }
 
@@ -409,7 +441,12 @@ class _AccountingPageState extends State<AccountingPage>
       );
     }
     return ListView.builder(
-      padding: const EdgeInsets.all(ParadiseSpacing.pagePadding),
+      padding: const EdgeInsetsDirectional.fromSTEB(
+        ParadiseSpacing.pagePadding,
+        0,
+        ParadiseSpacing.pagePadding,
+        ParadiseSpacing.fabClearance,
+      ),
       itemCount: _entries.length,
       itemBuilder: (context, index) {
         final entry = _entries[index];
@@ -519,38 +556,41 @@ class _AccountingPageState extends State<AccountingPage>
     final now = _nowMillis;
     final dues = upcomingDues(_obligations, now);
     return ListView(
-      padding: const EdgeInsets.all(ParadiseSpacing.pagePadding),
+      padding: const EdgeInsetsDirectional.fromSTEB(
+        ParadiseSpacing.pagePadding,
+        0,
+        ParadiseSpacing.pagePadding,
+        ParadiseSpacing.fabClearance,
+      ),
       children: [
         // One shared changeable period (old R-180): this month /
-        // last month / fiscal year / a custom month.
+        // last month / fiscal year / a custom month. Stage 8:
+        // labelled chips in the period card, not a dropdown.
         ParadiseCard(
           child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              DropdownButtonFormField<String>(
-                value: _periodKind,
-                decoration: const InputDecoration(labelText: 'دورهٔ گزارش'),
-                items: const [
-                  DropdownMenuItem(value: 'month', child: Text('ماه جاری')),
-                  DropdownMenuItem(
-                    value: 'lastMonth',
-                    child: Text('ماه گذشته'),
-                  ),
-                  DropdownMenuItem(
-                    value: 'fiscalYear',
-                    child: Text('سال مالی جاری'),
-                  ),
-                  DropdownMenuItem(
-                    value: 'custom',
-                    child: Text('ماه دلخواه'),
-                  ),
-                  DropdownMenuItem(
-                    value: 'customRange',
-                    child: Text('بازهٔ دلخواه'),
-                  ),
+              Text(
+                'دورهٔ گزارش',
+                style: ParadiseTypography.label(palette),
+              ),
+              const SizedBox(height: ParadiseSpacing.sm),
+              ParadiseChipRow(
+                children: [
+                  for (final period in const [
+                    ('month', 'ماه جاری'),
+                    ('lastMonth', 'ماه گذشته'),
+                    ('fiscalYear', 'سال مالی جاری'),
+                    ('custom', 'ماه دلخواه'),
+                    ('customRange', 'بازهٔ دلخواه'),
+                  ])
+                    ParadiseChip(
+                      label: period.$2,
+                      selected: _periodKind == period.$1,
+                      onSelected: (_) =>
+                          setState(() => _periodKind = period.$1),
+                    ),
                 ],
-                onChanged: (v) {
-                  if (v != null) setState(() => _periodKind = v);
-                },
               ),
               if (_periodKind == 'customRange') ...[
                 const SizedBox(height: ParadiseSpacing.sm),
