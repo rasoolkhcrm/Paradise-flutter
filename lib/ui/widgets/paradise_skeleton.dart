@@ -18,7 +18,7 @@ class ParadiseSkeletonBox extends StatelessWidget {
     super.key,
     this.width,
     this.height = 16,
-    this.borderRadius = ParadiseRadii.card,
+    this.borderRadius = ParadiseRadii.inner,
   });
 
   final double? width;
@@ -68,11 +68,13 @@ class ParadiseSkeletonList extends StatelessWidget {
                 children: [
                   ParadiseShimmer(
                     child: Container(
-                      width: 40,
-                      height: 40,
+                      width: 38,
+                      height: 38,
                       decoration: BoxDecoration(
                         color: context.paradisePalette.surface2,
-                        shape: BoxShape.circle,
+                        borderRadius: const BorderRadius.all(
+                          Radius.circular(ParadiseRadii.control),
+                        ),
                       ),
                     ),
                   ),
