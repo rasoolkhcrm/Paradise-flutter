@@ -75,6 +75,8 @@ class ParadiseTextField extends StatelessWidget {
     this.inputFormatters,
     this.semanticLabel,
     this.enabled = true,
+    this.radius,
+    this.filled = false,
   });
 
   final TextEditingController? controller;
@@ -99,6 +101,15 @@ class ParadiseTextField extends StatelessWidget {
   final String? semanticLabel;
   final bool enabled;
 
+  /// Corner radius override (R-332 stage 6): the obligations
+  /// search is the prototype's full pill (999). Null keeps the
+  /// standard 12 px control radius everywhere else.
+  final double? radius;
+
+  /// Fill with the surface colour (the pill search sits white on
+  /// the canvas, like a card). Off keeps the transparent field.
+  final bool filled;
+
   @override
   Widget build(BuildContext context) {
     final palette = context.paradisePalette;
@@ -120,6 +131,10 @@ class ParadiseTextField extends StatelessWidget {
       textAlign: TextAlign.start,
       style: ParadiseTypography.body(palette).copyWith(fontSize: 14),
       decoration: InputDecoration(
+        // Null (not false) when unfilled, so the theme's own
+        // input fill still applies everywhere else.
+        filled: filled ? true : null,
+        fillColor: filled ? palette.surface : null,
         labelText: label,
         hintText: hint,
         errorText: errorText,
@@ -141,26 +156,26 @@ class ParadiseTextField extends StatelessWidget {
           vertical: ParadiseSpacing.md,
         ),
         border: OutlineInputBorder(
-          borderRadius: const BorderRadius.all(
-            Radius.circular(ParadiseRadii.control),
+          borderRadius: BorderRadius.all(
+            Radius.circular(radius ?? ParadiseRadii.control),
           ),
           borderSide: BorderSide(color: palette.border),
         ),
         enabledBorder: OutlineInputBorder(
-          borderRadius: const BorderRadius.all(
-            Radius.circular(ParadiseRadii.control),
+          borderRadius: BorderRadius.all(
+            Radius.circular(radius ?? ParadiseRadii.control),
           ),
           borderSide: BorderSide(color: palette.border),
         ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: const BorderRadius.all(
-            Radius.circular(ParadiseRadii.control),
+          borderRadius: BorderRadius.all(
+            Radius.circular(radius ?? ParadiseRadii.control),
           ),
           borderSide: BorderSide(color: palette.primary, width: 1.5),
         ),
         errorBorder: OutlineInputBorder(
-          borderRadius: const BorderRadius.all(
-            Radius.circular(ParadiseRadii.control),
+          borderRadius: BorderRadius.all(
+            Radius.circular(radius ?? ParadiseRadii.control),
           ),
           borderSide: BorderSide(color: palette.danger, width: 1.5),
         ),
