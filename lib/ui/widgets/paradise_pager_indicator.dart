@@ -31,19 +31,21 @@ import 'package:paradise/ui/paradise_motion.dart';
 import 'package:paradise/ui/paradise_theme.dart';
 import 'package:paradise/ui/paradise_tokens.dart';
 
-/// A carousel page indicator: counter + windowed dots.
+/// A carousel page indicator: optional counter + windowed dots.
 ///
 /// [total] is the page count, [currentIndex] the shown page
 /// (0-based). [counterLabel] is the already-formatted counter text
 /// (Persian digits, e.g. "۱ از ۴"); the widget never formats
-/// numbers itself. [dotKeyPrefix] prefixes the per-dot keys
+/// numbers itself. Null hides the counter — the R-332 Assets
+/// carousel shows dots only, exactly like the prototype.
+/// [dotKeyPrefix] prefixes the per-dot keys
 /// ("$dotKeyPrefix-$index") so existing tests keep finding them.
 class ParadisePagerIndicator extends StatelessWidget {
   const ParadisePagerIndicator({
     super.key,
     required this.total,
     required this.currentIndex,
-    required this.counterLabel,
+    this.counterLabel,
     required this.dotKeyPrefix,
     this.onDotTap,
     this.onCounterTap,
@@ -52,7 +54,7 @@ class ParadisePagerIndicator extends StatelessWidget {
 
   final int total;
   final int currentIndex;
-  final String counterLabel;
+  final String? counterLabel;
   final String dotKeyPrefix;
   final ValueChanged<int>? onDotTap;
   final VoidCallback? onCounterTap;
@@ -61,12 +63,17 @@ class ParadisePagerIndicator extends StatelessWidget {
   /// count when the window hides some.
   static const int maxVisibleDots = 7;
 
-  /// One fixed slot per dot: the dot pitch never changes, so the
-  /// row never shifts when the active pill animates.
-  static const double _slotWidth = ParadiseSpacing.lg;
+  /// One fixed slot per dot (prototype .bank-dots button: 26 px):
+  /// the dot pitch never changes, so the row never shifts when
+  /// the active pill animates.
+  static const double _slotWidth = 26;
 
-  /// Inactive dot diameter; the active pill fills the whole slot.
-  static const double _dotSize = ParadiseSpacing.sm;
+  /// Inactive dot diameter (prototype: 7 px).
+  static const double _dotSize = 7;
+
+  /// Active pill width (prototype: 22 px elongated dark-green
+  /// pill inside its 26 px slot).
+  static const double _activeWidth = 22;
 
   @override
   Widget build(BuildContext context) {
@@ -80,10 +87,12 @@ class ParadisePagerIndicator extends StatelessWidget {
     if (start + visibleCount > total) {
       start = total - visibleCount;
     }
-    final counter = Text(
-      counterLabel,
-      style: ParadiseTypography.label(palette),
-    );
+    final counter = counterLabel == null
+        ? null
+        : Text(
+            counterLabel!,
+            style: ParadiseTypography.label(palette),
+          );
     return Row(
       mainAxisAlignment: MainAxisAlignment.center,
       crossAxisAlignment: CrossAxisAlignment.center,
@@ -91,14 +100,16 @@ class ParadisePagerIndicator extends StatelessWidget {
         // The counter first in reading order, beside the dots:
         // in RTL it sits at the right end, next to the active
         // pill on page 1, and the whole group stays centred.
-        if (onCounterTap != null)
-          GestureDetector(
-            onTap: onCounterTap,
-            child: counter,
-          )
-        else
-          counter,
-        const SizedBox(width: ParadiseSpacing.md),
+        if (counter != null) ...[
+          if (onCounterTap != null)
+            GestureDetector(
+              onTap: onCounterTap,
+              child: counter,
+            )
+          else
+            counter,
+          const SizedBox(width: ParadiseSpacing.md),
+        ],
         ...List.generate(visibleCount, (offset) {
           final index = start + offset;
           final active = index == currentIndex;
@@ -112,7 +123,7 @@ class ParadisePagerIndicator extends StatelessWidget {
                 child: AnimatedContainer(
                   duration: animated ? ParadiseMotion.fast : Duration.zero,
                   curve: ParadiseMotion.easeInOut,
-                  width: active ? _slotWidth : _dotSize,
+                  width: active ? _activeWidth : _dotSize,
                   height: _dotSize,
                   decoration: BoxDecoration(
                     borderRadius: BorderRadius.circular(ParadiseRadii.full),
