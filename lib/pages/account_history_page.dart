@@ -315,6 +315,9 @@ class _AccountHistoryPageState extends State<AccountHistoryPage> {
       child: Scaffold(
         appBar: ParadiseAppBar(
           title: 'سابقه حساب',
+          subtitle: _account.bankName.isEmpty
+              ? null
+              : bankDisplayName(_account.bankName, locale),
           actions: [
             // Edit the account details (old R-068).
             ParadiseIconButton(
@@ -353,40 +356,273 @@ class _AccountHistoryPageState extends State<AccountHistoryPage> {
                           ),
                         ),
                       )
-                    : _documents.isEmpty
-                        ? const SingleChildScrollView(
-                            child: ParadiseEmptyState(
-                              icon: Icons.receipt_long,
-                              title: 'هنوز سابقه‌ای برای این حساب ثبت نشده است',
-                            ),
-                          )
-                        : ListView.builder(
-                            padding: const EdgeInsets.all(
-                                ParadiseSpacing.pagePadding),
-                            itemCount: _documents.length + 2,
-                            itemBuilder: (context, index) {
-                              if (index == 0) {
-                                // Account identity header: which account this
-                                // history belongs to, and its current balance.
-                                // A flat Paradise card with an accent icon
-                                // tile, and a heavy 24 px balance. The
-                                // balance is stored in Rial and displayed in
-                                // Toman via formatTomanWithUnit.
-                                return ParadiseStaggeredEntrance(
-                                  index: 0,
-                                  child: Padding(
-                                    padding: const EdgeInsets.only(
-                                      bottom: ParadiseSpacing.cardGap,
+                    : ListView.builder(
+                        padding:
+                            const EdgeInsets.all(ParadiseSpacing.pagePadding),
+                        itemCount: _documents.length + 3,
+                        itemBuilder: (context, index) {
+                          if (index == 0) {
+                            // Account identity header: which account this
+                            // history belongs to, and its current balance.
+                            // A flat Paradise card with an accent icon
+                            // tile, and a heavy 24 px balance. The
+                            // balance is stored in Rial and displayed in
+                            // Toman via formatTomanWithUnit.
+                            return ParadiseStaggeredEntrance(
+                              index: 0,
+                              child: Padding(
+                                padding: const EdgeInsets.only(
+                                  bottom: ParadiseSpacing.cardGap,
+                                ),
+                                child: ParadiseCard(
+                                  child: Row(
+                                    children: [
+                                      // The shared tile motif
+                                      // (rounded square, not a
+                                      // circle) opens the header.
+                                      const ParadiseIconTile(
+                                        icon: Icons.account_balance,
+                                        size: 44,
+                                      ),
+                                      const SizedBox(width: ParadiseSpacing.md),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              _account.bankName.isEmpty
+                                                  ? '··· ثبت نشده'
+                                                  : bankDisplayName(
+                                                      _account.bankName,
+                                                      locale,
+                                                    ),
+                                              style:
+                                                  ParadiseTypography.cardTitle(
+                                                      context.paradisePalette),
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                            const SizedBox(
+                                              height: ParadiseSpacing.hairline,
+                                            ),
+                                            Text(
+                                              _account.cardNumber.isEmpty
+                                                  ? '··· ثبت نشده'
+                                                  : maskNumber(
+                                                      _account.cardNumber,
+                                                      locale,
+                                                    ),
+                                              style: ParadiseTypography.caption(
+                                                  context.paradisePalette),
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      // Flexible + FittedBox: a large
+                                      // balance scales down instead of
+                                      // squeezing the account identity out
+                                      // of the row.
+                                      Flexible(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.end,
+                                          children: [
+                                            Text(
+                                              'موجودی فعلی',
+                                              style: ParadiseTypography.caption(
+                                                  context.paradisePalette),
+                                            ),
+                                            const SizedBox(
+                                              height: ParadiseSpacing.hairline,
+                                            ),
+                                            FittedBox(
+                                              fit: BoxFit.scaleDown,
+                                              alignment: AlignmentDirectional
+                                                  .centerEnd,
+                                              child: ParadiseBalanceText(
+                                                amountRial:
+                                                    _account.balanceRial,
+                                                style: ParadiseTypography
+                                                    .balanceLarge(
+                                                  context.paradisePalette,
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            );
+                          }
+                          if (index == 1) {
+                            // Account details (old R-071, R-072, R-074):
+                            // holder name, card, account and Sheba,
+                            // grouped in fours at one size, each with a
+                            // copy button. The balance is never shown
+                            // here as editable — it lives in the header.
+                            return ParadiseStaggeredEntrance(
+                              index: 1,
+                              child: Padding(
+                                padding: const EdgeInsets.only(
+                                  bottom: ParadiseSpacing.cardGap,
+                                ),
+                                child: ParadiseCard(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        'مشخصات حساب',
+                                        style: ParadiseTypography.cardTitle(
+                                          context.paradisePalette,
+                                        ),
+                                      ),
+                                      const SizedBox(
+                                          height: ParadiseSpacing.sm),
+                                      _detailRow(
+                                        'نام صاحب حساب',
+                                        _account.holderName,
+                                        isNumber: false,
+                                      ),
+                                      const Divider(height: 1),
+                                      _detailRow(
+                                        'شماره کارت',
+                                        _account.cardNumber,
+                                      ),
+                                      const Divider(height: 1),
+                                      _detailRow(
+                                        'شماره حساب',
+                                        _account.accountNumber,
+                                      ),
+                                      const Divider(height: 1),
+                                      _detailRow('شبا', _account.iban),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            );
+                          }
+                          if (index == 2) {
+                            return _documents.isEmpty
+                                ? const Padding(
+                                    padding: EdgeInsets.symmetric(
+                                      vertical: ParadiseSpacing.lg,
                                     ),
-                                    child: ParadiseCard(
+                                    child: ParadiseEmptyState(
+                                      icon: Icons.receipt_long,
+                                      title:
+                                          'هنوز سابقه‌ای برای این حساب ثبت نشده است',
+                                      message:
+                                          'با رسیدن پیامک بانکی، تراکنش‌ها همین‌جا نمایش داده می‌شوند.',
+                                    ),
+                                  )
+                                : const Padding(
+                                    padding: EdgeInsets.only(
+                                      bottom: ParadiseSpacing.sm,
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        Expanded(
+                                          child: ParadiseSectionHeader(
+                                            title: 'تراکنش‌ها',
+                                          ),
+                                        ),
+                                        ParadiseLivePill(),
+                                      ],
+                                    ),
+                                  );
+                          }
+                          final doc = _documents[index - 3];
+                          // One document row: a Paradise card with a
+                          // neutral icon tile. Opening, transaction and
+                          // adjustment documents are told apart by icon,
+                          // label and the signed amount — never by a
+                          // coloured avatar, so the kind never depends
+                          // on colour. The row title is the
+                          // transaction's own description when one
+                          // exists; the date keeps the subtitle line,
+                          // and the kind label moves to the detail
+                          // lines when they would otherwise be empty.
+                          // R-270: the stored description may be
+                          // a legacy English key; it is mapped to
+                          // Persian at display time, never rewritten
+                          // in storage. The kind label is the
+                          // fallback when there is no description.
+                          final kind = _kindLabel(doc.kind);
+                          final title = displayTransactionTitle(
+                            doc.description,
+                            kind: doc.kind,
+                          );
+                          final subtitle = _formatDate(doc.createdAtMillis);
+                          // R-088: the stated balance and the reason
+                          // share the detail lines (two lines at most):
+                          // the reason is stored exactly as typed, so
+                          // it is shown verbatim, never reformatted.
+                          // The stated balance is stored in Rial and
+                          // displayed in Toman via formatTomanWithUnit.
+                          final detailLines = <String>[];
+                          if (doc.statedBalanceRial != null) {
+                            detailLines.add(
+                              // P-6: a non-breaking space glues
+                              // "تومان" to its number, so the
+                              // unit never strands alone on the
+                              // next line.
+                              'موجودی اعلامی بانک: '
+                              '${formatToman(doc.statedBalanceRial!)} تومان',
+                            );
+                          }
+                          if (doc.reason.isNotEmpty) {
+                            detailLines.add('دلیل: ${doc.reason}');
+                          }
+                          if (doc.description.trim().isNotEmpty &&
+                              detailLines.isEmpty) {
+                            detailLines.add(kind);
+                          }
+                          final subtitleDetail = detailLines.isEmpty
+                              ? null
+                              : detailLines.join('\n');
+                          return ParadiseStaggeredEntrance(
+                            // Capped so a long list never waits
+                            // seconds for a row scrolled into
+                            // view to appear.
+                            index: index % 8,
+                            child: LayoutBuilder(
+                              builder: (context, constraints) {
+                                // At 320 px the 110 px amount slot left
+                                // only 82 px for the text column, so the
+                                // title ellipsized and the date wrapped
+                                // to two lines. On a narrow card the slot
+                                // drops to 92 px (the amount scales down
+                                // inside it through its FittedBox and
+                                // stays fully visible).
+                                final amountMaxWidth =
+                                    constraints.maxWidth < 340 ? 92.0 : 110.0;
+                                return Padding(
+                                  padding: const EdgeInsets.only(
+                                    bottom: ParadiseSpacing.cardGap,
+                                  ),
+                                  child: ParadiseCard(
+                                    padding: EdgeInsets.zero,
+                                    child: Padding(
+                                      padding: const EdgeInsets.all(
+                                        ParadiseSpacing.md,
+                                      ),
                                       child: Row(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
                                         children: [
-                                          // The shared tile motif
-                                          // (rounded square, not a
-                                          // circle) opens the header.
-                                          const ParadiseIconTile(
-                                            icon: Icons.account_balance,
-                                            size: 44,
+                                          // Kind tile: rounded square
+                                          // in the kind's tone — same
+                                          // motif as every list row.
+                                          ParadiseIconTile(
+                                            icon: _kindIcon(doc.kind).$1,
+                                            tone: _kindIcon(doc.kind).$2,
                                           ),
                                           const SizedBox(
                                               width: ParadiseSpacing.md),
@@ -396,73 +632,85 @@ class _AccountHistoryPageState extends State<AccountHistoryPage> {
                                                   CrossAxisAlignment.start,
                                               children: [
                                                 Text(
-                                                  _account.bankName.isEmpty
-                                                      ? '··· ثبت نشده'
-                                                      : bankDisplayName(
-                                                          _account.bankName,
-                                                          locale,
-                                                        ),
+                                                  title,
                                                   style: ParadiseTypography
                                                       .cardTitle(context
                                                           .paradisePalette),
                                                   maxLines: 1,
                                                   overflow:
                                                       TextOverflow.ellipsis,
+                                                  textDirection:
+                                                      TextDirection.rtl,
                                                 ),
                                                 const SizedBox(
                                                   height:
                                                       ParadiseSpacing.hairline,
                                                 ),
                                                 Text(
-                                                  _account.cardNumber.isEmpty
-                                                      ? '··· ثبت نشده'
-                                                      : maskNumber(
-                                                          _account.cardNumber,
-                                                          locale,
-                                                        ),
+                                                  subtitle,
                                                   style: ParadiseTypography
                                                       .caption(context
                                                           .paradisePalette),
-                                                  maxLines: 1,
-                                                  overflow:
-                                                      TextOverflow.ellipsis,
                                                 ),
+                                                if (subtitleDetail != null) ...[
+                                                  const SizedBox(
+                                                    height: ParadiseSpacing
+                                                        .hairline,
+                                                  ),
+                                                  Text(
+                                                    subtitleDetail,
+                                                    style: ParadiseTypography
+                                                        .caption(context
+                                                            .paradisePalette),
+                                                  ),
+                                                ],
                                               ],
                                             ),
                                           ),
-                                          // Flexible + FittedBox: a large
-                                          // balance scales down instead of
-                                          // squeezing the account identity out
-                                          // of the row.
-                                          Flexible(
+                                          const SizedBox(
+                                              width: ParadiseSpacing.sm),
+                                          ConstrainedBox(
+                                            constraints: BoxConstraints(
+                                              maxWidth: amountMaxWidth,
+                                            ),
                                             child: Column(
+                                              mainAxisSize: MainAxisSize.min,
                                               crossAxisAlignment:
                                                   CrossAxisAlignment.end,
                                               children: [
-                                                Text(
-                                                  'موجودی فعلی',
-                                                  style: ParadiseTypography
-                                                      .caption(context
-                                                          .paradisePalette),
-                                                ),
-                                                const SizedBox(
-                                                  height:
-                                                      ParadiseSpacing.hairline,
-                                                ),
                                                 FittedBox(
                                                   fit: BoxFit.scaleDown,
                                                   alignment:
                                                       AlignmentDirectional
                                                           .centerEnd,
-                                                  child: ParadiseBalanceText(
-                                                    amountRial:
-                                                        _account.balanceRial,
-                                                    style: ParadiseTypography
-                                                        .balanceLarge(
-                                                      context.paradisePalette,
-                                                    ),
+                                                  // Signed Toman amount
+                                                  // (ParadiseMoneyText
+                                                  // converts Rial to
+                                                  // Toman internally):
+                                                  // explicit +/- sign, so
+                                                  // direction never depends
+                                                  // on colour alone; green
+                                                  // for money in, red for
+                                                  // money out.
+                                                  child: ParadiseMoneyText(
+                                                    amountRial: doc.amountRial,
                                                   ),
                                                 ),
+                                                if (doc.source == 'manual') ...[
+                                                  const SizedBox(
+                                                    height: ParadiseSpacing
+                                                        .hairline,
+                                                  ),
+                                                  Text(
+                                                    'دستی',
+                                                    style: ParadiseTypography
+                                                        .caption(context
+                                                            .paradisePalette),
+                                                    maxLines: 1,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                  ),
+                                                ],
                                               ],
                                             ),
                                           ),
@@ -471,244 +719,11 @@ class _AccountHistoryPageState extends State<AccountHistoryPage> {
                                     ),
                                   ),
                                 );
-                              }
-                              if (index == 1) {
-                                // Account details (old R-071, R-072, R-074):
-                                // holder name, card, account and Sheba,
-                                // grouped in fours at one size, each with a
-                                // copy button. The balance is never shown
-                                // here as editable — it lives in the header.
-                                return ParadiseStaggeredEntrance(
-                                  index: 1,
-                                  child: Padding(
-                                    padding: const EdgeInsets.only(
-                                      bottom: ParadiseSpacing.cardGap,
-                                    ),
-                                    child: ParadiseCard(
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            'مشخصات حساب',
-                                            style: ParadiseTypography.cardTitle(
-                                              context.paradisePalette,
-                                            ),
-                                          ),
-                                          const SizedBox(
-                                              height: ParadiseSpacing.sm),
-                                          _detailRow(
-                                            'نام صاحب حساب',
-                                            _account.holderName,
-                                            isNumber: false,
-                                          ),
-                                          _detailRow(
-                                            'شماره کارت',
-                                            _account.cardNumber,
-                                          ),
-                                          _detailRow(
-                                            'شماره حساب',
-                                            _account.accountNumber,
-                                          ),
-                                          _detailRow('شبا', _account.iban),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                );
-                              }
-                              final doc = _documents[index - 2];
-                              // One document row: a Paradise card with a
-                              // neutral icon tile. Opening, transaction and
-                              // adjustment documents are told apart by icon,
-                              // label and the signed amount — never by a
-                              // coloured avatar, so the kind never depends
-                              // on colour. The row title is the
-                              // transaction's own description when one
-                              // exists; the date keeps the subtitle line,
-                              // and the kind label moves to the detail
-                              // lines when they would otherwise be empty.
-                              // R-270: the stored description may be
-                              // a legacy English key; it is mapped to
-                              // Persian at display time, never rewritten
-                              // in storage. The kind label is the
-                              // fallback when there is no description.
-                              final kind = _kindLabel(doc.kind);
-                              final title = displayTransactionTitle(
-                                doc.description,
-                                kind: doc.kind,
-                              );
-                              final subtitle = _formatDate(doc.createdAtMillis);
-                              // R-088: the stated balance and the reason
-                              // share the detail lines (two lines at most):
-                              // the reason is stored exactly as typed, so
-                              // it is shown verbatim, never reformatted.
-                              // The stated balance is stored in Rial and
-                              // displayed in Toman via formatTomanWithUnit.
-                              final detailLines = <String>[];
-                              if (doc.statedBalanceRial != null) {
-                                detailLines.add(
-                                  // P-6: a non-breaking space glues
-                                  // "تومان" to its number, so the
-                                  // unit never strands alone on the
-                                  // next line.
-                                  'موجودی اعلامی بانک: '
-                                  '${formatToman(doc.statedBalanceRial!)} تومان',
-                                );
-                              }
-                              if (doc.reason.isNotEmpty) {
-                                detailLines.add('دلیل: ${doc.reason}');
-                              }
-                              if (doc.description.trim().isNotEmpty &&
-                                  detailLines.isEmpty) {
-                                detailLines.add(kind);
-                              }
-                              final subtitleDetail = detailLines.isEmpty
-                                  ? null
-                                  : detailLines.join('\n');
-                              return ParadiseStaggeredEntrance(
-                                // Capped so a long list never waits
-                                // seconds for a row scrolled into
-                                // view to appear.
-                                index: index % 8,
-                                child: LayoutBuilder(
-                                  builder: (context, constraints) {
-                                    // At 320 px the 110 px amount slot left
-                                    // only 82 px for the text column, so the
-                                    // title ellipsized and the date wrapped
-                                    // to two lines. On a narrow card the slot
-                                    // drops to 92 px (the amount scales down
-                                    // inside it through its FittedBox and
-                                    // stays fully visible).
-                                    final amountMaxWidth =
-                                        constraints.maxWidth < 340
-                                            ? 92.0
-                                            : 110.0;
-                                    return Padding(
-                                      padding: const EdgeInsets.only(
-                                        bottom: ParadiseSpacing.cardGap,
-                                      ),
-                                      child: ParadiseCard(
-                                        padding: EdgeInsets.zero,
-                                        child: Padding(
-                                          padding: const EdgeInsets.all(
-                                            ParadiseSpacing.md,
-                                          ),
-                                          child: Row(
-                                            crossAxisAlignment:
-                                                CrossAxisAlignment.start,
-                                            children: [
-                                              // Kind tile: rounded square
-                                              // in the kind's tone — same
-                                              // motif as every list row.
-                                              ParadiseIconTile(
-                                                icon: _kindIcon(doc.kind).$1,
-                                                tone: _kindIcon(doc.kind).$2,
-                                              ),
-                                              const SizedBox(
-                                                  width: ParadiseSpacing.md),
-                                              Expanded(
-                                                child: Column(
-                                                  crossAxisAlignment:
-                                                      CrossAxisAlignment.start,
-                                                  children: [
-                                                    Text(
-                                                      title,
-                                                      style: ParadiseTypography
-                                                          .cardTitle(context
-                                                              .paradisePalette),
-                                                      maxLines: 1,
-                                                      overflow:
-                                                          TextOverflow.ellipsis,
-                                                      textDirection:
-                                                          TextDirection.rtl,
-                                                    ),
-                                                    const SizedBox(
-                                                      height: ParadiseSpacing
-                                                          .hairline,
-                                                    ),
-                                                    Text(
-                                                      subtitle,
-                                                      style: ParadiseTypography
-                                                          .caption(context
-                                                              .paradisePalette),
-                                                    ),
-                                                    if (subtitleDetail !=
-                                                        null) ...[
-                                                      const SizedBox(
-                                                        height: ParadiseSpacing
-                                                            .hairline,
-                                                      ),
-                                                      Text(
-                                                        subtitleDetail,
-                                                        style: ParadiseTypography
-                                                            .caption(context
-                                                                .paradisePalette),
-                                                      ),
-                                                    ],
-                                                  ],
-                                                ),
-                                              ),
-                                              const SizedBox(
-                                                  width: ParadiseSpacing.sm),
-                                              ConstrainedBox(
-                                                constraints: BoxConstraints(
-                                                  maxWidth: amountMaxWidth,
-                                                ),
-                                                child: Column(
-                                                  mainAxisSize:
-                                                      MainAxisSize.min,
-                                                  crossAxisAlignment:
-                                                      CrossAxisAlignment.end,
-                                                  children: [
-                                                    FittedBox(
-                                                      fit: BoxFit.scaleDown,
-                                                      alignment:
-                                                          AlignmentDirectional
-                                                              .centerEnd,
-                                                      // Signed Toman amount
-                                                      // (ParadiseMoneyText
-                                                      // converts Rial to
-                                                      // Toman internally):
-                                                      // explicit +/- sign, so
-                                                      // direction never depends
-                                                      // on colour alone; green
-                                                      // for money in, red for
-                                                      // money out.
-                                                      child: ParadiseMoneyText(
-                                                        amountRial:
-                                                            doc.amountRial,
-                                                      ),
-                                                    ),
-                                                    if (doc.source ==
-                                                        'manual') ...[
-                                                      const SizedBox(
-                                                        height: ParadiseSpacing
-                                                            .hairline,
-                                                      ),
-                                                      Text(
-                                                        'دستی',
-                                                        style: ParadiseTypography
-                                                            .caption(context
-                                                                .paradisePalette),
-                                                        maxLines: 1,
-                                                        overflow: TextOverflow
-                                                            .ellipsis,
-                                                      ),
-                                                    ],
-                                                  ],
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                      ),
-                                    );
-                                  },
-                                ),
-                              );
-                            },
-                          ),
+                              },
+                            ),
+                          );
+                        },
+                      ),
           ),
         ),
       ),
