@@ -161,7 +161,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('خطا در خواندن رمز عبور'), findsOneWidget);
       expect(find.text('تعیین رمز عبور'), findsNothing);
-      expect(find.text('ورود با رمز عبور'), findsNothing);
+      expect(find.text('ورود به پارادایس'), findsNothing);
       expect(find.text('bank accounts page'), findsNothing);
       expect(
         find.text('بازنشانی رمز و پاک‌کردن داده‌های محلی'),
