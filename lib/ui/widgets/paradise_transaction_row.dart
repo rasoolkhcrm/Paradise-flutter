@@ -33,6 +33,7 @@ class ParadiseTransactionRow extends StatelessWidget {
     this.bankGradient,
     this.isNew = false,
     this.framed = true,
+    this.shortDate = false,
   });
 
   final LedgerDocument doc;
@@ -55,6 +56,12 @@ class ParadiseTransactionRow extends StatelessWidget {
   /// true. Pass false inside a [ParadiseListGroup]: the group is
   /// the surface and its hairlines separate the rows.
   final bool framed;
+
+  /// Short secondary date (R-332 Assets): «۱۹ آذر، ۲۰:۵۸» — day,
+  /// month and time, no year, so a long bank label can never
+  /// push the date off the row. Default keeps the full Jalali
+  /// date with year.
+  final bool shortDate;
 
   @override
   Widget build(BuildContext context) {
@@ -97,10 +104,10 @@ class ParadiseTransactionRow extends StatelessWidget {
     }
     // Secondary line: bank + Jalali date/time (prototype
     // "بانک بلو · ۱۹ آذر، ۲۰:۵۸").
-    final dateTime = formatDateTimeMillis(
-      doc.smsDateMillis ?? doc.createdAtMillis,
-      locale,
-    );
+    final millis = doc.smsDateMillis ?? doc.createdAtMillis;
+    final dateTime = shortDate
+        ? _shortDateTime(millis, locale)
+        : formatDateTimeMillis(millis, locale);
     final secondary =
         accountLabel.isEmpty ? dateTime : '$accountLabel · $dateTime';
     return LayoutBuilder(
@@ -256,4 +263,15 @@ class ParadiseTransactionRow extends StatelessWidget {
       },
     );
   }
+}
+
+/// «۱۹ آذر، ۲۰:۵۸»: Jalali day + month + local time, Persian
+/// digits in fa mode — the prototype row's secondary date.
+String _shortDateTime(int millis, String locale) {
+  final j = jalaliFromMillis(millis);
+  final d = DateTime.fromMillisecondsSinceEpoch(millis);
+  final hh = d.hour.toString().padLeft(2, '0');
+  final mm = d.minute.toString().padLeft(2, '0');
+  final text = '${j.jd} ${jalaliMonthNamesFa[j.jm - 1]}، $hh:$mm';
+  return isFaLocale(locale) ? toFaDigits(text) : text;
 }
