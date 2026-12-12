@@ -237,14 +237,9 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
       // The sheet shows the stored purchase date, not today.
-      expect(
-        find.textContaining('تاریخ خرید:'),
-        findsOneWidget,
-      );
-      expect(
-        find.text('تاریخ خرید: ${phase5Date(bought)}'),
-        findsOneWidget,
-      );
+      // Stage 8 date card: label and value are separate texts.
+      expect(find.text('تاریخ خرید'), findsOneWidget);
+      expect(find.text(phase5Date(bought)), findsOneWidget);
       // The date picker opens from the sheet.
       await tester.tap(find.text('تغییر'));
       await tester.pump();
@@ -355,20 +350,14 @@ void main() {
       await tester.tap(find.byTooltip('ویرایش'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
-      // The property-kind dropdown is the second dropdown on the
-      // sheet (after the asset-kind dropdown). It sits low in the
-      // sheet, so scroll it into view before tapping.
-      final propertyDropdown =
-          find.byType(DropdownButtonFormField<String>).last;
-      await tester.ensureVisible(propertyDropdown);
+      // The property kind is a chip row low in the sheet
+      // (stage 8: chips instead of dropdowns), so scroll the
+      // chip into view before tapping it.
+      await tester.ensureVisible(find.text('آپارتمان').last);
       await tester.pump();
-      await tester.tap(propertyDropdown);
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
       await tester.tap(find.text('آپارتمان').last);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
-      // The dropdown now shows the picked kind.
       expect(find.text('آپارتمان'), findsWidgets);
       // The sheet is taller than the 600 px test viewport with the
       // extra property-kind row, so scroll the save button into
