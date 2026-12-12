@@ -986,7 +986,12 @@ void main() {
           await runIsolateInteraction(
             tester,
             () async {
-              await tester.enterText(find.byType(TextField), '0000');
+              // No text field on the login screen: tap ۰ four
+              // times on the keypad (auto-submits).
+              for (var tap = 0; tap < 4; tap++) {
+                await tester.tap(find.text('۰'));
+                await tester.pump();
+              }
             },
             () => store.record != before,
           );
