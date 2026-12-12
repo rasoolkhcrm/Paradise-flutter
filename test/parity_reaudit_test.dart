@@ -118,6 +118,12 @@ void main() {
         (tester) async {
       await _pumpDashboard(tester);
       expect(find.textContaining('در انتظار ثبت دلیل'), findsOneWidget);
+      // The taller hero pushes the banner below the 600 px test
+      // fold — bring it into view before tapping.
+      await tester.ensureVisible(
+        find.textContaining('در انتظار ثبت دلیل'),
+      );
+      await tester.pumpAndSettle();
       await tester.tap(find.textContaining('در انتظار ثبت دلیل'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
@@ -453,44 +459,48 @@ void main() {
     });
   });
 
-  group('R-331 «ثبت چک جدید» replaces the SMS-scan quick action', () {
-    testWidgets(
-        'tapping it opens the obligations page with the add '
-        'dialog', (tester) async {
+  group('R-331/R-332 «چک جدید» replaces the SMS-scan quick action', () {
+    testWidgets('bank picker sheet then the obligations add dialog',
+        (tester) async {
       await _pumpDashboard(tester);
       // The old tile is gone; the new one is on the dashboard.
       expect(find.text('اسکن پیامک'), findsNothing);
-      expect(find.text('ثبت چک جدید'), findsOneWidget);
+      expect(find.text('چک جدید'), findsOneWidget);
       // The tile can sit below the fold of the 600 px test
       // viewport — bring it into view before tapping.
-      await tester.ensureVisible(find.text('ثبت چک جدید'));
+      await tester.ensureVisible(find.text('چک جدید'));
       await tester.pumpAndSettle();
-      // ensureVisible can park the tile a few px ABOVE the fold;
-      // a short downward drag pulls it back inside the viewport.
       await tester.dragFrom(const Offset(200, 300), const Offset(0, 60));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('ثبت چک جدید'));
+      await tester.tap(find.text('چک جدید'));
+      await tester.pumpAndSettle();
+      // R-332: a bank-picker sheet first — the owner's own
+      // account bank (Tejarat) leads the list.
+      expect(
+          find.textContaining('بانک صادرکننده را انتخاب کنید'), findsOneWidget);
+      expect(find.text('بانک تجارت'), findsOneWidget);
+      await tester.tap(find.text('ادامه'));
       await tester.pump();
       await tester.pumpAndSettle(const Duration(milliseconds: 300));
-      // The pushed page is the obligations page, and its add '
-      // dialog opened by itself — the cheque tab is the default,
-      // so the title says «چک جدید». The empty obligations list
-      // ALSO shows its «چک جدید» empty-state CTA — hence two.
+      // The pushed page is the obligations page, and its add
+      // dialog opened by itself with the picked bank filled in.
+      // The empty obligations list ALSO shows its «چک جدید»
+      // empty-state CTA — hence two titles.
       expect(find.text('تعهدات'), findsOneWidget);
       expect(find.text('چک جدید'), findsNWidgets(2));
+      expect(find.text('بانک تجارت'), findsOneWidget);
     });
   });
 
   group('R-174 needs-action comes before quick actions', () {
     testWidgets('needs-action banner sits above quick actions', (tester) async {
       await _pumpDashboard(tester);
-      // R-329: the needs-action block is now slim gold banners (no
-      // section header); the pending-reason banner carries the
-      // ثبت دلیل CTA. Its position must still outrank the quick
-      // action tiles.
+      // R-332: soft needs-action banners (no section header);
+      // the pending-reason banner carries the بررسی CTA. Its
+      // position must still outrank the quick action tiles.
       final needsTop =
           tester.getTopLeft(find.textContaining('در انتظار ثبت دلیل')).dy;
-      final quickTop = tester.getTopLeft(find.text('معامله جدید')).dy;
+      final quickTop = tester.getTopLeft(find.text('معاملهٔ جدید')).dy;
       expect(needsTop, lessThan(quickTop));
     });
   });
@@ -548,7 +558,7 @@ void main() {
       // 5,000,000 Toman. Last month's income and the transfer
       // must not leak in.
       expect(find.text('۵۴٬۰۰۰٬۰۰۰'), findsOneWidget);
-      expect(find.text('۵٬۰۰۰٬۰۰۰'), findsOneWidget);
+      expect(find.text('۵٬۰۰۰٬۰۰۰'), findsWidgets);
       expect(find.text('۹۹٬۹۰۰٬۰۰۰'), findsNothing);
       expect(find.text('بانک‌ها'), findsNothing);
       expect(find.text('دارایی‌های شخصی'), findsNothing);
@@ -598,15 +608,27 @@ void main() {
         find.byType(ParadiseRateCard),
         300,
       );
-      // The rate card is on the page: its title, both tiles and
-      // the offline tag (the live fetch fails in tests, so the
-      // seeded history shows as last known).
+      // The rate card is on the page: the section title, the
+      // dollar market and the offline tag (the live fetch fails
+      // in tests, so the seeded history shows as last known).
       expect(find.text('نرخ روز'), findsWidgets);
       expect(find.text('دلار'), findsOneWidget);
-      // 'طلای ۱۸ عیار' is both the rate-card tile and the seeded
-      // asset's name.
-      expect(find.text('طلای ۱۸ عیار'), findsWidgets);
-      expect(find.text('۱٬۰۰۰٬۰۰۰ تومان'), findsOneWidget);
+      expect(find.text('دلار آمریکا · هر دلار'), findsOneWidget);
+      expect(find.text('۱٬۰۰۰٬۰۰۰'), findsWidgets);
+      expect(find.text('آفلاین'), findsOneWidget);
+      // Switching to gold shows the gold market in place.
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('rate-card-gold-toggle')),
+      );
+      await tester.pumpAndSettle();
+      // ensureVisible parks it under the page header; pull the
+      // list back down so the toggle is tappable.
+      await tester.dragFrom(const Offset(400, 300), const Offset(0, 120));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('rate-card-gold-toggle')));
+      await tester.pumpAndSettle();
+      expect(find.text('طلای ۱۸ عیار · هر گرم'), findsOneWidget);
+      expect(find.text('۵٬۰۰۰٬۰۰۰'), findsWidgets);
     });
   });
 
@@ -799,7 +821,7 @@ void main() {
       // 1,000,000,000 bank + 800,000,000 gold + 1,900,000,000 coin
       // + 3,000,000,000 available file = 6,700,000,000 Rial
       // = 670,000,000 Toman (the sold file's 5,000,000,000 is out).
-      expect(find.text('۶۷۰٬۰۰۰٬۰۰۰ تومان'), findsOneWidget);
+      expect(find.text('۶۷۰٬۰۰۰٬۰۰۰'), findsOneWidget);
       // Scroll the summary into view (the ListView builds lazily).
       // R-329 made the page rhythm taller, so a fixed drag no
       // longer lands on the summary — scroll until it shows.
