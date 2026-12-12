@@ -27,6 +27,7 @@ export 'package:paradise/ui/widgets/paradise_glass_icon_button.dart';
 export 'package:paradise/ui/widgets/paradise_icon_tile.dart';
 export 'package:paradise/ui/widgets/paradise_list_group.dart';
 export 'package:paradise/ui/widgets/paradise_money_text.dart';
+export 'package:paradise/ui/widgets/paradise_page_chrome.dart';
 export 'package:paradise/ui/widgets/paradise_pager_indicator.dart';
 export 'package:paradise/ui/widgets/paradise_rate_card.dart';
 export 'package:paradise/ui/widgets/paradise_search_field.dart';
