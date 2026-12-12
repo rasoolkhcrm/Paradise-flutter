@@ -483,6 +483,9 @@ class ParadiseRadii {
   /// A bank brand card in the Assets carousel.
   static const double bank = 24;
 
+  /// The large property-file photo card (prototype .file-card).
+  static const double fileCard = 20;
+
   /// Bottom-sheet top corners.
   static const double sheet = 24;
 
