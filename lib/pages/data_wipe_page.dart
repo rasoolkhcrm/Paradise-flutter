@@ -238,7 +238,7 @@ class _DataWipePageState extends State<DataWipePage> {
                   ),
                   const SizedBox(height: ParadiseSpacing.sm),
                   Text(
-                    'همهٔ اطلاعات هم از این دستگاه و هم از سوپابیس پاک شد.',
+                    'همهٔ اطلاعات هم از این دستگاه و هم از فضای ابری پاک شد.',
                     style: ParadiseTypography.body(palette),
                   ),
                   if (_serverDeleted != null && _serverDeleted!.total > 0)
@@ -363,7 +363,7 @@ class _DataWipePageState extends State<DataWipePage> {
               ),
               const SizedBox(height: ParadiseSpacing.sm),
               Text(
-                'همهٔ اطلاعات زیر هم از این دستگاه و هم از سوپابیس پاک می‌شود و دیگر قابل بازیابی نیست.',
+                'همهٔ اطلاعات زیر هم از این دستگاه و هم از فضای ابری پاک می‌شود و دیگر قابل بازیابی نیست.',
                 style: ParadiseTypography.body(palette),
               ),
             ],
@@ -373,32 +373,33 @@ class _DataWipePageState extends State<DataWipePage> {
         if (_countsLoading)
           const ParadiseSkeletonList()
         else if (counts != null)
-          ParadiseCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'مواردی که پاک می‌شود',
-                  style: ParadiseTypography.cardTitle(palette),
-                ),
-                const SizedBox(height: ParadiseSpacing.md),
-                for (final row in _countRows(counts))
-                  if (row.$2 > 0) ...[
-                    _countRow(palette, row.$1, row.$2),
-                    const SizedBox(height: ParadiseSpacing.sm),
-                  ],
-                if (counts.isEmpty)
-                  Text(
-                    'در حال حاضر هیچ اطلاعات کاری روی این دستگاه نیست.',
-                    style: ParadiseTypography.body(palette),
-                  ),
-                const SizedBox(height: ParadiseSpacing.sm),
-                Text(
-                  'همچنین عکس‌های فایل‌های ملکی، صف همگام‌سازی، رمز دستگاه و خود رمز (PIN) پاک می‌شود. تنظیمات شما — حالت نمایش، تأیید شروع خودکار و مدت نگهداری عکس‌ها — باقی می‌ماند.',
-                  style: ParadiseTypography.caption(palette),
-                ),
-              ],
-            ),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              ParadiseSectionHeader(title: 'مواردی که پاک می‌شود'),
+              const SizedBox(height: ParadiseSpacing.sm),
+              ParadiseListGroup(
+                children: [
+                  for (final row in _countRows(counts))
+                    if (row.$2 > 0) _countRow(palette, row.$1, row.$2),
+                  if (counts.isEmpty)
+                    Padding(
+                      padding: const EdgeInsetsDirectional.all(
+                        ParadiseSpacing.lg,
+                      ),
+                      child: Text(
+                        'در حال حاضر هیچ اطلاعات کاری روی این دستگاه نیست.',
+                        style: ParadiseTypography.body(palette),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: ParadiseSpacing.sm),
+              Text(
+                'همچنین عکس‌های فایل‌های ملکی، صف همگام‌سازی، رمز دستگاه و خود رمز (PIN) پاک می‌شود. تنظیمات شما — حالت نمایش، تأیید شروع خودکار و مدت نگهداری عکس‌ها — باقی می‌ماند.',
+                style: ParadiseTypography.caption(palette),
+              ),
+            ],
           ),
         const SizedBox(height: ParadiseSpacing.lg),
         ParadiseButton(
@@ -443,18 +444,24 @@ class _DataWipePageState extends State<DataWipePage> {
   }
 
   Widget _countRow(ParadisePalette palette, String label, int count) {
-    return Row(
-      children: [
-        Expanded(
-          child: Text(label, style: ParadiseTypography.body(palette)),
-        ),
-        Text(
-          toFaDigits('$count'),
-          style: ParadiseTypography.label(
-            palette,
-          ).copyWith(color: palette.danger),
-        ),
-      ],
+    return Padding(
+      padding: const EdgeInsetsDirectional.symmetric(
+        horizontal: ParadiseSpacing.lg,
+        vertical: ParadiseSpacing.md,
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(label, style: ParadiseTypography.body(palette)),
+          ),
+          Text(
+            toFaDigits('$count'),
+            style: ParadiseTypography.label(
+              palette,
+            ).copyWith(color: palette.danger),
+          ),
+        ],
+      ),
     );
   }
 
@@ -472,29 +479,32 @@ class _DataWipePageState extends State<DataWipePage> {
               ),
               const SizedBox(height: ParadiseSpacing.sm),
               Text(
-                'با ادامه، همهٔ اطلاعات از دستگاه و سوپابیس پاک می‌شود و این کار قابل بازگشت نیست.',
+                'با ادامه، همهٔ اطلاعات از دستگاه و فضای ابری پاک می‌شود و این کار قابل بازگشت نیست.',
                 style: ParadiseTypography.body(palette),
               ),
               const SizedBox(height: ParadiseSpacing.md),
               InkWell(
                 onTap: () => setState(() => _confirmed = !_confirmed),
-                child: Row(
-                  children: [
-                    Checkbox(
-                      value: _confirmed,
-                      activeColor: palette.danger,
-                      onChanged: (value) => setState(
-                        () => _confirmed = value ?? false,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 44),
+                  child: Row(
+                    children: [
+                      Checkbox(
+                        value: _confirmed,
+                        activeColor: palette.danger,
+                        onChanged: (value) => setState(
+                          () => _confirmed = value ?? false,
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: ParadiseSpacing.sm),
-                    Expanded(
-                      child: Text(
-                        'می‌دانم همهٔ اطلاعات پاک می‌شود',
-                        style: ParadiseTypography.body(palette),
+                      const SizedBox(width: ParadiseSpacing.sm),
+                      Expanded(
+                        child: Text(
+                          'می‌دانم همهٔ اطلاعات پاک می‌شود',
+                          style: ParadiseTypography.body(palette),
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ],
