@@ -26,14 +26,18 @@
 // The setup screen auto-submits the same way, when the
 // confirmation matches the first entry in length.
 //
-// Keypad (R-252): the on-screen keypad is a telephone dialer and
-// is NEVER mirrored: its rows always read 1-2-3, 4-5-6, 7-8-9,
-// 0 left-to-right, like the phone's own lock screen, even though
-// the rest of the app is RTL. The keys are 76 dp with 28 dp
-// digits. The digits are still shown as Persian digits.
+// Keypad (R-252, R-332 stage 2): the on-screen keypad is a
+// telephone dialer and is NEVER mirrored: its rows always read
+// 1-2-3, 4-5-6, 7-8-9, 0 left-to-right, like the phone's own
+// lock screen, even though the rest of the app is RTL. The keys
+// are borderless 68 dp circles with 24 dp Persian digits and a
+// soft brand tint on press; entry shows as outline PIN dots that
+// fill, never as a text field (a hardware keyboard still types).
 //
-// Fingerprint (R-252): when the device has biometrics enrolled,
-// a fingerprint button sits under the keypad. A successful
+// Fingerprint (R-252, R-332 stage 2): when the device has
+// biometrics enrolled, a fingerprint button in a soft brand
+// circle sits at the bottom-left of the keypad, backspace at the
+// bottom-right, with no repeated text label under the keypad. A successful
 // biometric unlock opens the app exactly like a correct PIN —
 // including starting the background service — but only when a
 // device sync key is already stored from an earlier PIN unlock,
@@ -181,16 +185,26 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
   BiometricAuth get _biometrics =>
       widget.biometrics ?? LocalAuthBiometricAuth();
 
-  /// Which field the on-screen keypad types into during setup:
-  /// the last field the owner edited. The lock screen has one
-  /// field, so the keypad always targets it there.
-  bool _keypadTargetsConfirm = false;
+  /// Setup is two steps on the same dots + keypad: first the new
+  /// PIN, then its confirmation (which auto-submits when it
+  /// reaches the first entry's length). False = first entry.
+  bool _setupConfirm = false;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    // The dots render the entered length, so entry changes
+    // rebuild the screen (there is no text field anymore).
+    _pinController.addListener(_onEntryChanged);
+    _confirmController.addListener(_onEntryChanged);
     _init();
+  }
+
+  void _onEntryChanged() {
+    if (mounted) {
+      setState(() {});
+    }
   }
 
   Future<void> _init() async {
@@ -272,6 +286,8 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     _lockoutTimer?.cancel();
     _autoSubmitTimer?.cancel();
+    _pinController.removeListener(_onEntryChanged);
+    _confirmController.removeListener(_onEntryChanged);
     _pinController.dispose();
     _confirmController.dispose();
     super.dispose();
@@ -299,6 +315,7 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
     _autoSubmitTimer?.cancel();
     _pinController.clear();
     _confirmController.clear();
+    _setupConfirm = false;
     int retryAfter = 0;
     try {
       retryAfter = await _auth.remainingLockoutSeconds();
@@ -447,11 +464,12 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
           _error = 'رمز باید ۴ تا ۸ رقم باشد.';
         });
       case PinSetupResult.mismatch:
-        // A fresh attempt: clear both fields so the owner starts
-        // clean instead of editing a wrong confirmation.
+        // A fresh attempt: clear both entries and go back to the
+        // first step so the owner starts clean.
         _pinController.clear();
         _confirmController.clear();
         setState(() {
+          _setupConfirm = false;
           _error = 'دو رمز واردشده یکی نیست؛ دوباره وارد کنید.';
         });
       case PinSetupResult.alreadySet:
@@ -582,7 +600,7 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
       );
       return;
     }
-    if (_phase == _PinPhase.setup) {
+    if (_phase == _PinPhase.setup && _setupConfirm) {
       if (_pinController.text.length >= pinMinLength &&
           _confirmController.text.length == _pinController.text.length) {
         _submitSetup();
@@ -636,12 +654,36 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
     await _unlock();
   }
 
-  /// The on-screen keypad types into the field the owner last
-  /// edited (setup has two fields; the lock screen has one).
+  /// The on-screen keypad types into the current entry: the
+  /// confirmation on setup step two, the PIN everywhere else.
   TextEditingController get _keypadController =>
-      _phase == _PinPhase.setup && _keypadTargetsConfirm
+      _phase == _PinPhase.setup && _setupConfirm
           ? _confirmController
           : _pinController;
+
+  /// Setup step one -> step two. The first entry must already be
+  /// a valid length; the confirmation then auto-submits.
+  void _continueSetup() {
+    if (_busy || _pinController.text.length < pinMinLength) {
+      return;
+    }
+    setState(() {
+      _setupConfirm = true;
+      _error = null;
+    });
+  }
+
+  /// Setup step two -> step one, clearing only the confirmation.
+  void _backToSetupFirst() {
+    if (_busy) {
+      return;
+    }
+    _confirmController.clear();
+    setState(() {
+      _setupConfirm = false;
+      _error = null;
+    });
+  }
 
   void _appendKeypadDigit(String digit) {
     if (_busy || _retryAfterSeconds > 0) {
@@ -683,83 +725,502 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     switch (_phase) {
       case _PinPhase.checking:
-        // Skeleton mirroring the PIN layout (brand mark, title
-        // line, two field lines, keypad) instead of a bare
-        // spinner on a blank screen.
-        return Scaffold(
-          body: ParadiseSafePage(
-            child: SingleChildScrollView(
-              child: Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 560),
-                  child: const Padding(
-                    padding: EdgeInsets.all(ParadiseSpacing.pagePadding),
-                    child: Column(
-                      children: [
-                        SizedBox(height: ParadiseSpacing.xxl),
-                        ParadiseSkeletonBox(
-                          width: ParadiseSpacing.xxl * 2,
-                          height: ParadiseSpacing.xxl * 2,
-                          borderRadius: ParadiseRadii.full,
-                        ),
-                        SizedBox(height: ParadiseSpacing.lg),
-                        ParadiseSkeletonBox(width: 160, height: 20),
-                        SizedBox(height: ParadiseSpacing.lg),
-                        ParadiseSkeletonBox(width: 260, height: 14),
-                        SizedBox(height: ParadiseSpacing.xxl),
-                        ParadiseSkeletonCard(),
-                        SizedBox(height: ParadiseSpacing.cardGap),
-                        ParadiseSkeletonCard(),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
+        // The login mark on the login background while the stored
+        // record is read — no bare spinner on a blank screen.
+        return _loginBackground(
+          context,
+          child: Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _logoMark(),
+              ],
             ),
           ),
         );
       case _PinPhase.setup:
-        return _buildPinScaffold(
-          title: 'تعیین رمز عبور',
-          intro:
-              'برای باز شدن پارادایس یک رمز ۴ تا ۸ رقمی تعیین کنید. این رمز فقط روی همین گوشی ذخیره می‌شود؛ آن را فراموش نکنید، چون راهی برای بازیابی آن نیست.',
-          fields: [
-            _pinField(
-              controller: _pinController,
-              label: 'رمز عبور',
-              isConfirm: false,
-              onSubmitted: (_) => _submitSetup(),
-            ),
-            const SizedBox(height: ParadiseSpacing.md),
-            _pinField(
-              controller: _confirmController,
-              label: 'تکرار رمز عبور',
-              isConfirm: true,
-              errorText: _error,
-              onSubmitted: (_) => _submitSetup(),
-            ),
-          ],
-        );
+        return _buildSetupScaffold();
       case _PinPhase.locked:
-        return _buildPinScaffold(
-          title: 'ورود با رمز عبور',
-          intro: 'برای باز شدن پارادایس، رمز عبور را وارد کنید.',
-          fields: [
-            _pinField(
-              controller: _pinController,
-              label: 'رمز عبور',
-              isConfirm: false,
-              enabled: _retryAfterSeconds <= 0,
-              errorText: _error,
-              onSubmitted: (_) => _submitUnlock(),
-            ),
-          ],
-        );
+        return _buildLockedScaffold();
       case _PinPhase.corrupt:
         return _buildCorruptScaffold();
       case _PinPhase.unlocked:
         return widget.child;
     }
+  }
+
+  /// The locked screen (R-332 stage 2, the approved prototype):
+  /// leaf logo, «ورود به پارادایس», a truthful digit-count
+  /// subtitle, outline dots that fill, and the borderless keypad
+  /// with fingerprint bottom-left and backspace bottom-right.
+  Widget _buildLockedScaffold() {
+    final expected = _expectedPinLength;
+    const words = {
+      4: 'چهار',
+      5: 'پنج',
+      6: 'شش',
+      7: 'هفت',
+      8: 'هشت',
+    };
+    final subtitle = expected == 4
+        ? 'رمز چهاررقمی خود را وارد کنید'
+        : expected != null && words.containsKey(expected)
+            ? 'رمز ${words[expected]}‌رقمی خود را وارد کنید'
+            : 'رمز خود را وارد کنید';
+    final entered = _pinController.text.length;
+    final dotCount =
+        expected ?? (entered > pinMinLength ? entered : pinMinLength);
+    return _buildPinScaffold(
+      title: 'ورود به پارادایس',
+      subtitle: subtitle,
+      dotCount: dotCount,
+      filledDots: entered,
+      showFingerprint: _biometricsAvailable == true,
+    );
+  }
+
+  /// First-run setup in the same design: step one chooses the
+  /// PIN (dots grow past four up to eight), «ادامه» moves to the
+  /// confirmation, which auto-submits at the first entry's
+  /// length. No fingerprint here — there is no PIN yet.
+  Widget _buildSetupScaffold() {
+    final firstLength = _pinController.text.length;
+    final confirmLength = _confirmController.text.length;
+    return _buildPinScaffold(
+      title: 'تعیین رمز عبور',
+      subtitle: _setupConfirm
+          ? 'رمز را دوباره وارد کنید'
+          : 'رمز ۴ تا ۸ رقمی تعیین کنید؛ فقط روی همین گوشی '
+              'ذخیره می‌شود و راهی برای بازیابی آن نیست.',
+      dotCount: _setupConfirm
+          ? firstLength
+          : (firstLength > pinMinLength ? firstLength : pinMinLength),
+      filledDots: _setupConfirm ? confirmLength : firstLength,
+      showFingerprint: false,
+      footer: _setupConfirm
+          ? ParadiseTextButton(
+              label: 'بازگشت',
+              onPressed: _busy ? null : _backToSetupFirst,
+            )
+          : ParadiseButton(
+              label: 'ادامه',
+              onPressed: (!_busy && firstLength >= pinMinLength)
+                  ? _continueSetup
+                  : null,
+            ),
+    );
+  }
+
+  /// Shared login layout (prototype .pin): soft gradient
+  /// background, 30 dp side padding, the column centred
+  /// vertically so the keypad fills the lower half evenly with
+  /// no large gap under the dots. Scrolls only when the screen
+  /// is too short to hold it.
+  Widget _buildPinScaffold({
+    required String title,
+    required String subtitle,
+    required int dotCount,
+    required int filledDots,
+    required bool showFingerprint,
+    Widget? footer,
+  }) {
+    final palette = context.paradisePalette;
+    final lockedOut = _phase == _PinPhase.locked && _retryAfterSeconds > 0;
+    final message = lockedOut
+        ? 'ورود قفل است؛ ${toFaDigits('$_retryAfterSeconds')} ثانیه '
+            'دیگر دوباره تلاش کنید.'
+        : _error;
+    return _loginBackground(
+      context,
+      child: Focus(
+        autofocus: true,
+        onKeyEvent: _onHardwareKey,
+        child: SafeArea(
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              return SingleChildScrollView(
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(minHeight: constraints.maxHeight),
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 430),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 30,
+                          vertical: 22,
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            ParadiseStaggeredEntrance(
+                              index: 0,
+                              child: _logoMark(),
+                            ),
+                            const SizedBox(height: 20),
+                            ParadiseStaggeredEntrance(
+                              index: 1,
+                              child: Text(
+                                title,
+                                style: TextStyle(
+                                  fontFamily: ParadiseTypography.fontFamily,
+                                  fontSize: 21,
+                                  height: 1.4,
+                                  fontWeight: FontWeight.w800,
+                                  color: palette.textHeading,
+                                ),
+                                textAlign: TextAlign.center,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            ParadiseStaggeredEntrance(
+                              index: 2,
+                              child: Text(
+                                subtitle,
+                                style: TextStyle(
+                                  fontFamily: ParadiseTypography.fontFamily,
+                                  fontSize: 13.5,
+                                  height: 1.8,
+                                  fontWeight: FontWeight.w400,
+                                  color: palette.textSecondary,
+                                ),
+                                textAlign: TextAlign.center,
+                              ),
+                            ),
+                            const SizedBox(height: 26),
+                            ParadiseStaggeredEntrance(
+                              index: 3,
+                              child: _ErrorShake(
+                                trigger: message,
+                                child: _pinDots(
+                                  count: dotCount,
+                                  filled: filledDots,
+                                  error: message != null,
+                                ),
+                              ),
+                            ),
+                            // Reserved message line: an error or the
+                            // lockout countdown appears here without
+                            // pushing the keypad down.
+                            SizedBox(
+                              height: 30,
+                              child: Center(
+                                child: _busy
+                                    ? Text(
+                                        'در حال بررسی…',
+                                        style: TextStyle(
+                                          fontFamily:
+                                              ParadiseTypography.fontFamily,
+                                          fontSize: 12.5,
+                                          height: 1.5,
+                                          fontWeight: FontWeight.w600,
+                                          color: palette.textSecondary,
+                                        ),
+                                        textAlign: TextAlign.center,
+                                      )
+                                    : message == null
+                                        ? const SizedBox.shrink()
+                                        : Text(
+                                            message,
+                                            style: TextStyle(
+                                              fontFamily:
+                                                  ParadiseTypography.fontFamily,
+                                              fontSize: 12.5,
+                                              height: 1.5,
+                                              fontWeight: FontWeight.w600,
+                                              color: palette.danger,
+                                            ),
+                                            textAlign: TextAlign.center,
+                                          ),
+                              ),
+                            ),
+                            ParadiseStaggeredEntrance(
+                              index: 4,
+                              child: Opacity(
+                                opacity: lockedOut ? 0.45 : 1,
+                                child: _keypad(
+                                  showFingerprint:
+                                      showFingerprint && !lockedOut,
+                                  enabled: !lockedOut && !_busy,
+                                ),
+                              ),
+                            ),
+                            if (footer != null) ...[
+                              const SizedBox(height: 14),
+                              footer,
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Hardware keyboard (Windows): digits and backspace type into
+  /// the same entry as the on-screen keypad, Enter continues the
+  /// setup. There is no visible text field.
+  KeyEventResult _onHardwareKey(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.backspace ||
+        key == LogicalKeyboardKey.delete) {
+      _backspaceKeypad();
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.enter ||
+        key == LogicalKeyboardKey.numpadEnter) {
+      if (_phase == _PinPhase.setup && !_setupConfirm) {
+        _continueSetup();
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
+    }
+    const faDigits = '۰۱۲۳۴۵۶۷۸۹';
+    final character = event.character ?? '';
+    if (character.length == 1) {
+      if ('0123456789'.contains(character)) {
+        _appendKeypadDigit(character);
+        return KeyEventResult.handled;
+      }
+      final faIndex = faDigits.indexOf(character);
+      if (faIndex >= 0) {
+        _appendKeypadDigit('$faIndex');
+        return KeyEventResult.handled;
+      }
+    }
+    return KeyEventResult.ignored;
+  }
+
+  /// The login background (prototype .pin): the soft vertical
+  /// gradient plus two faint brand glows, top-centre and
+  /// bottom-right. Dark is the same family derived.
+  Widget _loginBackground(BuildContext context, {required Widget child}) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return Scaffold(
+      body: DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: dark
+              ? const LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    Color(0xFF102019),
+                    ParadiseColors.darkBackground,
+                  ],
+                )
+              : ParadiseColors.loginBackgroundGradient,
+        ),
+        child: Stack(
+          children: [
+            Positioned(
+              top: -180,
+              left: 0,
+              right: 0,
+              child: Center(
+                child: _glow(
+                  size: 520,
+                  color: ParadiseColors.brand
+                      .withValues(alpha: dark ? 0.20 : 0.13),
+                ),
+              ),
+            ),
+            Positioned(
+              bottom: -160,
+              right: -120,
+              child: _glow(
+                size: 420,
+                color: ParadiseColors.chartIncome
+                    .withValues(alpha: dark ? 0.08 : 0.07),
+              ),
+            ),
+            Positioned.fill(child: child),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _glow({required double size, required Color color}) {
+    return IgnorePointer(
+      child: Container(
+        width: size,
+        height: size,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          gradient: RadialGradient(
+            colors: [color, color.withValues(alpha: 0)],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// The login mark (prototype .pin .logo-mark): a 58 dp
+  /// dark-green rounded square (radius 18) with the white leaf,
+  /// soft deep shadow.
+  Widget _logoMark() {
+    return Container(
+      width: 58,
+      height: 58,
+      decoration: const BoxDecoration(
+        gradient: ParadiseColors.loginLogoGradient,
+        borderRadius: BorderRadius.all(Radius.circular(18)),
+        boxShadow: [
+          BoxShadow(
+            color: Color(0x8008452F),
+            blurRadius: 28,
+            spreadRadius: -12,
+            offset: Offset(0, 14),
+          ),
+        ],
+      ),
+      alignment: Alignment.center,
+      child: const CustomPaint(
+        size: Size(30, 30),
+        painter: _LeafPainter(),
+      ),
+    );
+  }
+
+  /// Outline PIN dots (prototype .pin-dots): 13 dp circles,
+  /// 14 dp apart, filling with the brand colour (and scaling a
+  /// touch) as digits are entered; danger while an error or the
+  /// lockout message shows.
+  Widget _pinDots({
+    required int count,
+    required int filled,
+    required bool error,
+  }) {
+    final palette = context.paradisePalette;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final outline = error
+        ? palette.danger
+        : dark
+            ? palette.borderStrong
+            : const Color(0xFFB9C6BE);
+    return Semantics(
+      label: 'رمز: ${toFaDigits('$filled')} رقم وارد شده است',
+      child: Directionality(
+        textDirection: TextDirection.ltr,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (var i = 0; i < count; i++) ...[
+              if (i > 0) const SizedBox(width: 14),
+              AnimatedScale(
+                scale: i < filled ? 1.12 : 1,
+                duration: const Duration(milliseconds: 180),
+                curve: ParadiseMotion.easeOut,
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 180),
+                  curve: ParadiseMotion.easeOut,
+                  width: 13,
+                  height: 13,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: i < filled
+                        ? (error ? palette.danger : palette.primary)
+                        : Colors.transparent,
+                    border: Border.all(
+                      color: i < filled
+                          ? (error ? palette.danger : palette.primary)
+                          : outline,
+                      width: 1.6,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// On-screen numeric keypad (prototype .keypad): borderless
+  /// Persian digits in a three-column grid, dialer order, never
+  /// mirrored. Bottom row: fingerprint (soft brand circle,
+  /// bottom-left) or an empty slot, 0, backspace bottom-right.
+  Widget _keypad({required bool showFingerprint, required bool enabled}) {
+    Widget digitKey(String digit) {
+      return _PinKey(
+        enabled: enabled,
+        semanticLabel: toFaDigits(digit),
+        onTap: () => _appendKeypadDigit(digit),
+        child: Text(
+          toFaDigits(digit),
+          style: TextStyle(
+            fontFamily: ParadiseTypography.fontFamily,
+            fontSize: 24,
+            height: 1.2,
+            fontWeight: FontWeight.w600,
+            color: context.paradisePalette.text,
+          ),
+          textAlign: TextAlign.center,
+        ),
+      );
+    }
+
+    Widget row(List<Widget> keys) {
+      return Row(
+        children: [
+          for (final key in keys) Expanded(child: Center(child: key)),
+        ],
+      );
+    }
+
+    final palette = context.paradisePalette;
+    return Directionality(
+      textDirection: TextDirection.ltr,
+      child: Column(
+        children: [
+          row([digitKey('1'), digitKey('2'), digitKey('3')]),
+          const SizedBox(height: ParadiseKeypad.keyGap),
+          row([digitKey('4'), digitKey('5'), digitKey('6')]),
+          const SizedBox(height: ParadiseKeypad.keyGap),
+          row([digitKey('7'), digitKey('8'), digitKey('9')]),
+          const SizedBox(height: ParadiseKeypad.keyGap),
+          row([
+            if (showFingerprint)
+              _PinKey(
+                enabled: enabled && !_biometricBusy,
+                semanticLabel: 'ورود با اثر انگشت',
+                filled: true,
+                onTap: _tryBiometric,
+                child: Icon(
+                  Icons.fingerprint,
+                  size: 31,
+                  color: palette.primary,
+                ),
+              )
+            else
+              const SizedBox(
+                width: ParadiseKeypad.keySize,
+                height: ParadiseKeypad.keySize,
+              ),
+            digitKey('0'),
+            _PinKey(
+              enabled: enabled,
+              semanticLabel: 'حذف رقم',
+              onTap: _backspaceKeypad,
+              child: Icon(
+                Icons.backspace_outlined,
+                size: 26,
+                color: palette.primary,
+              ),
+            ),
+          ]),
+        ],
+      ),
+    );
   }
 
   /// The corrupt-PIN recovery screen (F-02): the stored PIN
@@ -769,48 +1230,47 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
   /// (see [_confirmCorruptReset]). Nothing here can open the app.
   Widget _buildCorruptScaffold() {
     final palette = context.paradisePalette;
-    return Scaffold(
-      body: ParadiseSafePage(
+    return _loginBackground(
+      context,
+      child: SafeArea(
         child: SingleChildScrollView(
           child: Center(
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 560),
+              constraints: const BoxConstraints(maxWidth: 430),
               child: Padding(
-                padding: const EdgeInsets.all(
-                  ParadiseSpacing.pagePadding,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 30,
+                  vertical: 22,
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    const SizedBox(height: ParadiseSpacing.lg),
-                    Center(
-                      child: Container(
-                        width: ParadiseSpacing.xxl * 2,
-                        height: ParadiseSpacing.xxl * 2,
-                        decoration: const BoxDecoration(
-                          color: ParadiseColors.brandGold,
-                          shape: BoxShape.circle,
-                        ),
-                        alignment: Alignment.center,
-                        child: const Icon(
-                          Icons.lock_outline,
-                          size: ParadiseIconSizes.xl,
-                          color: ParadiseColors.brandDeep,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: ParadiseSpacing.lg),
+                    const SizedBox(height: ParadiseSpacing.xxl),
+                    Center(child: _logoMark()),
+                    const SizedBox(height: 20),
                     Text(
                       'خطا در خواندن رمز عبور',
-                      style: ParadiseTypography.title(palette),
+                      style: TextStyle(
+                        fontFamily: ParadiseTypography.fontFamily,
+                        fontSize: 21,
+                        height: 1.4,
+                        fontWeight: FontWeight.w800,
+                        color: palette.textHeading,
+                      ),
                       textAlign: TextAlign.center,
                     ),
-                    const SizedBox(height: ParadiseSpacing.sm),
+                    const SizedBox(height: 6),
                     Text(
                       'رکورد رمز عبور روی این گوشی خراب شده و خوانده نمی‌شود. '
                       'برای امنیت، داده‌های محلی قفل می‌مانند و برنامه باز نمی‌شود. '
                       'رمز قبلی قابل بازیابی نیست.',
-                      style: ParadiseTypography.body(palette),
+                      style: TextStyle(
+                        fontFamily: ParadiseTypography.fontFamily,
+                        fontSize: 13.5,
+                        height: 1.8,
+                        fontWeight: FontWeight.w400,
+                        color: palette.textSecondary,
+                      ),
                       textAlign: TextAlign.center,
                     ),
                     const SizedBox(height: ParadiseSpacing.xl),
@@ -832,9 +1292,13 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
                       const SizedBox(height: ParadiseSpacing.lg),
                       Text(
                         _error!,
-                        style: ParadiseTypography.body(
-                          palette,
-                        ).copyWith(color: palette.danger),
+                        style: TextStyle(
+                          fontFamily: ParadiseTypography.fontFamily,
+                          fontSize: 12.5,
+                          height: 1.5,
+                          fontWeight: FontWeight.w600,
+                          color: palette.danger,
+                        ),
                         textAlign: TextAlign.center,
                       ),
                     ],
@@ -963,6 +1427,7 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
     _confirmController.clear();
     setState(() {
       _phase = _PinPhase.setup;
+      _setupConfirm = false;
       _error = null;
     });
   }
@@ -987,318 +1452,151 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
       // Best-effort only; the reset already succeeded.
     }
   }
+}
 
-  Widget _pinField({
-    required TextEditingController controller,
-    required String label,
-    required bool isConfirm,
-    required void Function(String) onSubmitted,
-    bool enabled = true,
-    String? errorText,
-  }) {
-    return ParadiseTextField(
-      controller: controller,
-      label: label,
-      hint: '۴ تا ۸ رقم',
-      errorText: errorText,
-      enabled: enabled,
-      obscureText: true,
-      keyboardType: TextInputType.number,
-      normalizeDigits: true,
-      inputFormatters: [
-        LengthLimitingTextInputFormatter(pinMaxLength),
-      ],
-      onChanged: (_) {
-        // Typing into a field makes it the keypad target, and a
-        // fresh attempt clears the previous error at once.
-        _keypadTargetsConfirm = isConfirm;
-        if (_error != null) {
-          setState(() => _error = null);
-        }
-        // A complete entry submits by itself — there is no
-        // confirm button anymore.
-        _maybeAutoSubmit();
-      },
-      onSubmitted: onSubmitted,
-      semanticLabel: label,
-    );
+/// One borderless keypad key (prototype .key): a 68 dp circle,
+/// transparent at rest, a soft brand tint and a 0.92 press scale
+/// while pressed (120 ms), a faint white wash on hover. The
+/// fingerprint key ([filled]) rests on the brand-soft disc with
+/// its soft shadow and deepens on press. Presentation only.
+class _PinKey extends StatefulWidget {
+  const _PinKey({
+    required this.child,
+    required this.onTap,
+    required this.semanticLabel,
+    this.enabled = true,
+    this.filled = false,
+  });
+
+  final Widget child;
+  final VoidCallback onTap;
+  final String semanticLabel;
+  final bool enabled;
+
+  /// The fingerprint disc: brand-soft fill at rest.
+  final bool filled;
+
+  @override
+  State<_PinKey> createState() => _PinKeyState();
+}
+
+class _PinKeyState extends State<_PinKey> {
+  bool _pressed = false;
+  bool _hovered = false;
+
+  void _setPressed(bool value) {
+    if (_pressed != value) {
+      setState(() => _pressed = value);
+    }
   }
 
-  Widget _buildPinScaffold({
-    required String title,
-    required String intro,
-    required List<Widget> fields,
-  }) {
+  @override
+  Widget build(BuildContext context) {
     final palette = context.paradisePalette;
-    // There is no confirm button anymore (R-252): a complete PIN
-    // submits by itself. The header, fields, keypad and the
-    // fingerprint button scroll together, so nothing clips on a
-    // short phone.
-    final lockedOut = _phase == _PinPhase.locked && _retryAfterSeconds > 0;
-    final showFingerprint = _phase == _PinPhase.locked &&
-        !lockedOut &&
-        _biometricsAvailable == true;
-    return Scaffold(
-      body: ParadiseSafePage(
-        child: SingleChildScrollView(
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 560),
-              child: Padding(
-                padding: const EdgeInsets.all(
-                  ParadiseSpacing.pagePadding,
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    const SizedBox(height: ParadiseSpacing.lg),
-                    ParadiseStaggeredEntrance(
-                      index: 0,
-                      child: Center(
-                        child: Container(
-                          width: ParadiseSpacing.xxl * 2,
-                          height: ParadiseSpacing.xxl * 2,
-                          decoration: const BoxDecoration(
-                            // R-329: the pine gradient tile with the
-                            // gold lock — the reference lock-screen
-                            // brand mark (visual only, no logic).
-                            gradient: LinearGradient(
-                              begin: Alignment.topRight,
-                              end: Alignment.bottomLeft,
-                              colors: [
-                                ParadiseColors.heroFrom,
-                                ParadiseColors.heroTo,
-                              ],
-                            ),
-                            borderRadius: BorderRadius.all(
-                              Radius.circular(ParadiseRadii.hero),
-                            ),
-                          ),
-                          alignment: Alignment.center,
-                          child: const Icon(
-                            Icons.lock_outline,
-                            size: ParadiseIconSizes.xl,
-                            color: ParadiseColors.gold400,
-                          ),
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final animated = paradiseAnimationsEnabled(context);
+    final Color background;
+    if (_pressed && widget.enabled) {
+      background = widget.filled
+          ? (dark ? palette.surface3 : const Color(0xFFCFE6DA))
+          : palette.primarySoft;
+    } else if (widget.filled) {
+      background = palette.primarySoft;
+    } else if (_hovered && widget.enabled) {
+      background = dark
+          ? palette.surface2.withValues(alpha: 0.65)
+          : Colors.white.withValues(alpha: 0.65);
+    } else {
+      background = Colors.transparent;
+    }
+    return Semantics(
+      button: true,
+      enabled: widget.enabled,
+      label: widget.semanticLabel,
+      child: MouseRegion(
+        cursor: widget.enabled
+            ? SystemMouseCursors.click
+            : SystemMouseCursors.basic,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTapDown: widget.enabled
+              ? (_) {
+                  _setPressed(true);
+                  HapticFeedback.selectionClick();
+                }
+              : null,
+          onTapUp: widget.enabled ? (_) => _setPressed(false) : null,
+          onTapCancel: widget.enabled ? () => _setPressed(false) : null,
+          onTap: widget.enabled ? widget.onTap : null,
+          child: AnimatedScale(
+            scale: animated && _pressed && widget.enabled ? 0.92 : 1,
+            duration: ParadiseMotion.instant,
+            curve: ParadiseMotion.press,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 150),
+              curve: ParadiseMotion.easeOut,
+              width: ParadiseKeypad.keySize,
+              height: ParadiseKeypad.keySize,
+              decoration: BoxDecoration(
+                color: background,
+                shape: BoxShape.circle,
+                boxShadow: widget.filled
+                    ? const [
+                        BoxShadow(
+                          color: Color(0x7308452F),
+                          blurRadius: 18,
+                          spreadRadius: -10,
+                          offset: Offset(0, 8),
                         ),
-                      ),
-                    ),
-                    const SizedBox(height: ParadiseSpacing.lg),
-                    ParadiseStaggeredEntrance(
-                      index: 1,
-                      child: Text(
-                        title,
-                        style: ParadiseTypography.title(palette),
-                        textAlign: TextAlign.center,
-                      ),
-                    ),
-                    const SizedBox(height: ParadiseSpacing.sm),
-                    ParadiseStaggeredEntrance(
-                      index: 2,
-                      child: Text(
-                        intro,
-                        style: ParadiseTypography.body(palette),
-                        textAlign: TextAlign.center,
-                      ),
-                    ),
-                    const SizedBox(height: ParadiseSpacing.xl),
-                    ParadiseStaggeredEntrance(
-                      index: 3,
-                      child: _ErrorShake(
-                        // R-329: the fields shake once when a wrong
-                        // PIN shows its error (visual only).
-                        trigger: _error,
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: fields,
-                        ),
-                      ),
-                    ),
-                    if (lockedOut) ...[
-                      const SizedBox(height: ParadiseSpacing.lg),
-                      Center(
-                        child: ParadiseTag(
-                          label:
-                              'قفل تا ${toFaDigits('$_retryAfterSeconds')} ثانیه دیگر',
-                          role: ParadiseTagRole.warning,
-                          icon: Icons.lock_clock_outlined,
-                        ),
-                      ),
-                    ] else ...[
-                      const SizedBox(height: ParadiseSpacing.lg),
-                      ParadiseStaggeredEntrance(
-                        index: 4,
-                        child: _keypad(),
-                      ),
-                      if (showFingerprint) ...[
-                        const SizedBox(height: ParadiseSpacing.xl),
-                        ParadiseStaggeredEntrance(
-                          index: 5,
-                          child: _fingerprintButton(),
-                        ),
-                      ],
-                    ],
-                    const SizedBox(height: ParadiseSpacing.lg),
-                  ],
-                ),
+                      ]
+                    : null,
               ),
+              alignment: Alignment.center,
+              child: widget.child,
             ),
           ),
         ),
       ),
     );
   }
+}
 
-  /// Fingerprint unlock button, shown under the keypad when the
-  /// device has biometrics enrolled. A failed attempt just shows
-  /// an error; the PIN keypad stays usable.
-  Widget _fingerprintButton() {
-    final palette = context.paradisePalette;
-    return Column(
-      children: [
-        ParadisePressScale(
-          onTap: _biometricBusy ? null : _tryBiometric,
-          child: Container(
-            width: ParadiseKeypad.keySize,
-            height: ParadiseKeypad.keySize,
-            decoration: BoxDecoration(
-              // R-329: the gold-100 disc with the gold icon and a
-              // soft gold ring — the reference's biometric button.
-              color: palette.goldSoft,
-              shape: BoxShape.circle,
-              border: Border.fromBorderSide(
-                BorderSide(
-                  color: ParadiseColors.gold500.withValues(alpha: 0.4),
-                ),
-              ),
-            ),
-            alignment: Alignment.center,
-            child: _biometricBusy
-                ? const SizedBox(
-                    width: ParadiseIconSizes.lg,
-                    height: ParadiseIconSizes.lg,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: ParadiseColors.gold600,
-                    ),
-                  )
-                : Semantics(
-                    button: true,
-                    label: 'ورود با اثر انگشت',
-                    child: const Icon(
-                      Icons.fingerprint,
-                      size: ParadiseIconSizes.xl,
-                      color: ParadiseColors.gold600,
-                    ),
-                  ),
-          ),
-        ),
-        const SizedBox(height: ParadiseSpacing.sm),
-        Text(
-          'ورود با اثر انگشت',
-          style: ParadiseTypography.label(palette),
-          textAlign: TextAlign.center,
-        ),
-      ],
-    );
+/// The white leaf mark of the login logo (prototype leaf icon,
+/// 24-unit viewBox): the leaf outline and its stem, stroked.
+class _LeafPainter extends CustomPainter {
+  const _LeafPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final scale = size.width / 24;
+    canvas.scale(scale);
+    final paint = Paint()
+      ..color = Colors.white
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.9
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    final leaf = Path()
+      ..moveTo(11, 20)
+      ..arcToPoint(
+        const Offset(4, 13),
+        radius: const Radius.circular(7),
+        clockwise: false,
+      )
+      ..cubicTo(4, 8, 8, 4, 20, 4)
+      ..cubicTo(20, 16, 16, 20, 11, 20)
+      ..close();
+    canvas.drawPath(leaf, paint);
+    final stem = Path()
+      ..moveTo(4, 21)
+      ..cubicTo(8, 15, 12, 11, 16, 9);
+    canvas.drawPath(stem, paint);
   }
 
-  /// On-screen numeric keypad: large thumb-sized keys with press
-  /// feedback, so the PIN can be entered without the system
-  /// keyboard. It types into the same controllers as the fields,
-  /// so typing and tapping stay in sync.
-  ///
-  /// The rows are wrapped in a left-to-right [Directionality]:
-  /// a telephone dialer is never mirrored. In the RTL app a plain
-  /// [Row] would lay the keys out right-to-left (3-2-1 on the top
-  /// row, which is exactly what the owner reported as reversed);
-  /// the dialer always reads 1-2-3, 4-5-6, 7-8-9, 0, like the
-  /// phone's own lock screen. The digits themselves are still
-  /// shown as Persian digits.
-  Widget _keypad() {
-    final palette = context.paradisePalette;
-    BoxDecoration keyDecoration() => BoxDecoration(
-          // R-329: cream key with a hairline ring — the reference
-          // keypad — instead of the flat surface2 disc.
-          color: palette.surface,
-          shape: BoxShape.circle,
-          border: Border.fromBorderSide(
-            BorderSide(color: palette.border),
-          ),
-        );
-    Widget key(String digit) {
-      return ParadisePressScale(
-        onTap: () => _appendKeypadDigit(digit),
-        child: Container(
-          width: ParadiseKeypad.keySize,
-          height: ParadiseKeypad.keySize,
-          decoration: keyDecoration(),
-          alignment: Alignment.center,
-          child: Text(
-            toFaDigits(digit),
-            style: ParadiseTypography.display(palette),
-            textAlign: TextAlign.center,
-          ),
-        ),
-      );
-    }
-
-    Widget backspaceKey() {
-      return ParadisePressScale(
-        onTap: _backspaceKeypad,
-        child: Container(
-          width: ParadiseKeypad.keySize,
-          height: ParadiseKeypad.keySize,
-          decoration: keyDecoration(),
-          alignment: Alignment.center,
-          child: Semantics(
-            button: true,
-            label: 'حذف رقم',
-            child: Icon(
-              Icons.backspace_outlined,
-              size: ParadiseIconSizes.lg,
-              color: palette.textSecondary,
-            ),
-          ),
-        ),
-      );
-    }
-
-    Widget spacerKey() {
-      return const SizedBox(
-        width: ParadiseKeypad.keySize,
-        height: ParadiseKeypad.keySize,
-      );
-    }
-
-    Widget row(List<Widget> keys) {
-      return Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          keys[0],
-          const SizedBox(width: ParadiseKeypad.keyGap),
-          keys[1],
-          const SizedBox(width: ParadiseKeypad.keyGap),
-          keys[2],
-        ],
-      );
-    }
-
-    return Directionality(
-      textDirection: TextDirection.ltr,
-      child: Column(
-        children: [
-          row([key('1'), key('2'), key('3')]),
-          const SizedBox(height: ParadiseKeypad.keyGap),
-          row([key('4'), key('5'), key('6')]),
-          const SizedBox(height: ParadiseKeypad.keyGap),
-          row([key('7'), key('8'), key('9')]),
-          const SizedBox(height: ParadiseKeypad.keyGap),
-          row([spacerKey(), key('0'), backspaceKey()]),
-        ],
-      ),
-    );
-  }
+  @override
+  bool shouldRepaint(_LeafPainter oldDelegate) => false;
 }
 
 /// R-329 (visual only): a one-shot horizontal shake of its child
