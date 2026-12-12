@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'package:paradise/accounting/accounting_models.dart';
+import 'package:paradise/sms/bank_detector.dart' hide isFaLocale;
 import 'package:paradise/ui/paradise_format.dart';
 import 'package:paradise/ui/paradise_motion.dart';
 import 'package:paradise/ui/paradise_theme.dart';
@@ -178,185 +179,319 @@ class ParadiseHeroCard extends StatelessWidget {
   }
 }
 
-/// One bank account card, as shown in the top pager of the Bank
-/// Accounts page and in the Assets bank tab carousel. The card
-/// takes its OWN bank's brand colour as a full-card gradient
-/// (old R-206, exact pairs from index.css); banks without a pair
-/// take the hero gradient. White text on top.
+/// One bank account card, as shown in the Assets bank-tab
+/// carousel and the Bank Accounts page pager (R-332 stage 4,
+/// approved prototype .bank-card).
+///
+/// The card takes its OWN bank's brand colour as a deep 145deg
+/// gradient with a soft glow, a diagonal sheen and faint
+/// concentric arcs in the far corner — decoration only. It is
+/// deliberately minimal, because it is not a physical card: NO
+/// chip icon, NO contactless-payment icon, NO Latin bank name
+/// (the Persian name only, «بانک بلو» — never "Blu"), NO holder
+/// name and NO refresh button (balances update on their own;
+/// the holder and the full numbers live behind «مشخصات کارت»).
+/// What remains: the Persian bank name, the «مشخصات کارت» pill
+/// (eye icon) opening the existing account-details flow, the
+/// masked number with its label, and the live balance in Toman
+/// (Rial stored, truncated toward zero — the money rule).
+///
+/// Numbers stay masked on the card (old R-070): only the last
+/// four digits show; the full grouped numbers with copy buttons
+/// are on the details page the pill opens.
 ///
 /// Contrast note (docs/UI_AUDIT.md): secondary text on the card
-/// is pure white, not white 70% — white 70% measured 3.26–3.96:1
-/// on the gradient stops (fails WCAG AA normal text), while pure
-/// white measures 4.99:1 even on the lightest stop (Saman).
-///
-/// No letter badge (R-254, owner correction 2026-12-10): the
-/// gold circle with the bank's initial is gone — the bank NAME
-/// in text is the identifier, with the gradient behind it. The
-/// eye and refresh buttons sit on a soft white disc so they read
-/// on every gradient without a hard outline.
-class ParadiseBankCard extends StatefulWidget {
+/// is white at 72–80% only for the small labels the prototype
+/// specifies; the bank name, number and balance are pure white,
+/// which measures 4.99:1 even on the lightest gradient stop
+/// (Saman).
+class ParadiseBankCard extends StatelessWidget {
   const ParadiseBankCard({
     super.key,
     required this.account,
     required this.locale,
     this.onTap,
-    this.onRefresh,
+    this.onDetails,
+    this.selected = true,
   });
 
   final BankAccount account;
   final String locale;
+
+  /// Tapping the card body. On Assets this SELECTS the account
+  /// (its transactions show below); on the Bank Accounts page it
+  /// opens the account history.
   final VoidCallback? onTap;
 
-  /// Re-scans the inbox (old R-070: the card's refresh action).
-  final VoidCallback? onRefresh;
+  /// The «مشخصات کارت» pill: the existing card-details/account
+  /// flow. Falls back to [onTap] when null.
+  final VoidCallback? onDetails;
 
-  @override
-  State<ParadiseBankCard> createState() => _ParadiseBankCardState();
-}
-
-class _ParadiseBankCardState extends State<ParadiseBankCard> {
-  /// Numbers are masked by default (old R-070); the eye toggle
-  /// reveals them grouped in fours (old R-071, R-074).
-  bool _showNumbers = false;
-
-  /// Last update for the card (old R-175): the newer of the newest
-  /// applied SMS date and the last account edit; 0 when neither
-  /// exists.
-  int get _lastUpdateMillis {
-    final sms = widget.account.lastSmsDateMillis ?? 0;
-    final edited = widget.account.updatedAtMillis;
-    return sms > edited ? sms : edited;
-  }
+  /// The carousel's selected card is fully opaque; a peeking
+  /// neighbour sits at the prototype's 55% so the selected card
+  /// reads first (R-332). Single-card pages leave this true.
+  final bool selected;
 
   @override
   Widget build(BuildContext context) {
-    final account = widget.account;
-    final locale = widget.locale;
-    final name = account.bankName.isEmpty ? '··· ثبت نشده' : account.bankName;
-    final number = account.cardNumber.isNotEmpty
-        ? account.cardNumber
-        : account.accountNumber;
-    // The bank's own brand gradient (old R-206); digital brands
-    // resolve to their parent bank (old R-076: Blu takes Saman's
-    // blue while still showing the Blu name).
+    final palette = context.paradisePalette;
+    // Persian name only (R-332): the stored English name maps
+    // through the detector registry («Blu» -> «بانک بلو»); a
+    // hand-edited name with no registry entry shows unchanged.
+    final name = account.bankName.trim().isEmpty
+        ? 'بانک ثبت نشده'
+        : bankDisplayName(account.bankName, locale);
+    final isCard = account.cardNumber.isNotEmpty;
+    final number = isCard ? account.cardNumber : account.accountNumber;
     final gradient = bankCardGradient(account.bankName);
-    return ParadiseGradientCard(
-      colors: gradient,
-      radius: ParadiseRadii.bank,
-      onTap: widget.onTap,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Row(
+    final animated = paradiseAnimationsEnabled(context);
+    return AnimatedOpacity(
+      duration: animated ? ParadiseMotion.standard : Duration.zero,
+      curve: ParadiseMotion.easeOut,
+      opacity: selected ? 1 : 0.55,
+      child: ParadiseGradientCard(
+        colors: gradient,
+        radius: ParadiseRadii.bank,
+        padding: EdgeInsets.zero,
+        onTap: onTap,
+        child: ConstrainedBox(
+          // Prototype .bank-card min-height: the deck cards keep
+          // one height whatever the balance length.
+          constraints: const BoxConstraints(minHeight: 206),
+          child: Stack(
             children: [
-              Expanded(
+              // Soft glow at the reading-start corner and the
+              // diagonal sheen (prototype layered backgrounds).
+              Positioned.fill(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: RadialGradient(
+                      center: const AlignmentDirectional(-1.1, -1.2),
+                      radius: 1.15,
+                      colors: [
+                        Colors.white.withValues(alpha: 0.16),
+                        Colors.white.withValues(alpha: 0),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              const Positioned.fill(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topRight,
+                      end: Alignment.bottomLeft,
+                      colors: [
+                        Color(0x24FFFFFF),
+                        Color(0x00FFFFFF),
+                        Color(0x24000000),
+                      ],
+                      stops: [0, 0.34, 1],
+                    ),
+                  ),
+                ),
+              ),
+              // Faint concentric arcs in the far corner —
+              // decoration only, no card hardware.
+              PositionedDirectional(
+                end: -118,
+                bottom: -168,
+                child: _arc(270, 0.15),
+              ),
+              PositionedDirectional(
+                end: -72,
+                bottom: -122,
+                child: _arc(196, 0.10),
+              ),
+              Padding(
+                padding: const EdgeInsetsDirectional.fromSTEB(24, 22, 24, 24),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    // The bank NAME is the identifier — no letter
-                    // badge (R-254). It is the largest text on
-                    // the card so it reads first.
-                    Text(
-                      name,
-                      style: ParadiseTypography.title(
-                        context.paradisePalette,
-                      ).copyWith(color: Colors.white, fontSize: 17.5),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: Text(
+                            name,
+                            style: ParadiseTypography.title(palette).copyWith(
+                              color: Colors.white,
+                              fontSize: 17.5,
+                              fontWeight: FontWeight.w800,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        const SizedBox(width: ParadiseSpacing.md),
+                        _detailsPill(context),
+                      ],
                     ),
-                    if (account.holderName.isNotEmpty)
-                      Text(
-                        account.holderName,
-                        style: ParadiseTypography.caption(
-                          context.paradisePalette,
-                        ).copyWith(color: Colors.white),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                    const SizedBox(height: ParadiseSpacing.md),
+                    Container(
+                      padding: const EdgeInsets.only(top: 14),
+                      decoration: BoxDecoration(
+                        border: Border(
+                          top: BorderSide(
+                            color: Colors.white.withValues(alpha: 0.16),
+                          ),
+                        ),
                       ),
+                      child: Row(
+                        children: [
+                          Text(
+                            isCard ? 'شمارهٔ کارت' : 'شمارهٔ حساب',
+                            style: ParadiseTypography.caption(palette).copyWith(
+                              color: Colors.white.withValues(alpha: 0.78),
+                              fontWeight: FontWeight.w600,
+                            ),
+                            maxLines: 1,
+                          ),
+                          const SizedBox(width: ParadiseSpacing.md),
+                          Expanded(
+                            child: Text(
+                              number.isEmpty
+                                  ? 'ثبت نشده'
+                                  : maskNumber(number, locale),
+                              style: ParadiseTypography.body(palette).copyWith(
+                                color: Colors.white.withValues(alpha: 0.95),
+                                fontSize: 15.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                              maxLines: 1,
+                              textAlign: TextAlign.left,
+                              textDirection: TextDirection.ltr,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: ParadiseSpacing.md),
+                    Row(
+                      children: [
+                        Container(
+                          width: 7,
+                          height: 7,
+                          decoration: const BoxDecoration(
+                            color: Color(0xFF7DFFC4),
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Flexible(
+                          child: Text(
+                            'موجودی فعلی · به‌روزرسانی لحظه‌ای',
+                            style: ParadiseTypography.caption(palette).copyWith(
+                              color: Colors.white.withValues(alpha: 0.82),
+                              fontWeight: FontWeight.w600,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: ParadiseSpacing.xs),
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: AlignmentDirectional.centerStart,
+                      child: Text.rich(
+                        TextSpan(
+                          children: [
+                            TextSpan(
+                              text: formatToman(account.balanceRial),
+                              style: ParadiseTypography.moneyLarge(palette)
+                                  .copyWith(
+                                color: Colors.white,
+                                fontSize: 27.5,
+                              ),
+                            ),
+                            TextSpan(
+                              text: ' تومان',
+                              style: ParadiseTypography.body(palette).copyWith(
+                                color: Colors.white.withValues(alpha: 0.85),
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
+                        ),
+                        maxLines: 1,
+                      ),
+                    ),
                   ],
                 ),
               ),
-              const SizedBox(width: ParadiseSpacing.sm),
-              // Eye toggle (old R-070) and refresh (old R-070),
-              // each on a soft white disc so the white icon
-              // reads on every gradient.
-              IconButton(
-                style: IconButton.styleFrom(
-                  backgroundColor: Colors.white.withValues(alpha: 0.12),
-                ),
-                icon: Icon(
-                  _showNumbers
-                      ? Icons.visibility_off_outlined
-                      : Icons.visibility_outlined,
-                  color: Colors.white,
-                ),
-                tooltip: _showNumbers ? 'پنهان کردن' : 'نمایش شماره',
-                onPressed: () {
-                  setState(() => _showNumbers = !_showNumbers);
-                },
-              ),
-              if (widget.onRefresh != null) ...[
-                const SizedBox(width: ParadiseSpacing.xs),
-                IconButton(
-                  style: IconButton.styleFrom(
-                    backgroundColor: Colors.white.withValues(alpha: 0.12),
-                  ),
-                  icon: const Icon(
-                    Icons.refresh_outlined,
-                    color: Colors.white,
-                  ),
-                  tooltip: 'به‌روزرسانی',
-                  onPressed: widget.onRefresh,
-                ),
-              ],
             ],
           ),
-          const SizedBox(height: ParadiseSpacing.lg),
-          Text(
-            number.isEmpty
-                ? '··· ثبت نشده'
-                : _showNumbers
-                    ? groupInFours(number)
-                    : maskNumber(number, locale),
-            style: ParadiseTypography.body(
-              context.paradisePalette,
-            ).copyWith(color: Colors.white),
-            textDirection: TextDirection.ltr,
-          ),
-          const SizedBox(height: ParadiseSpacing.md),
-          const Text(
-            'موجودی فعلی',
-            style: TextStyle(
-              fontFamily: ParadiseTypography.fontFamily,
-              fontSize: 12,
-              color: Colors.white,
+        ),
+      ),
+    );
+  }
+
+  /// One faint concentric arc ring (prototype ::before/::after).
+  Widget _arc(double size, double alpha) {
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        border: Border.all(
+          color: Colors.white.withValues(alpha: alpha),
+        ),
+      ),
+    );
+  }
+
+  /// The «مشخصات کارت» pill (prototype .bc-info): translucent
+  /// white fill, hairline white border, eye icon. The touch
+  /// target is 44 dp (the binding minimum), a touch taller than
+  /// the prototype's 38 px.
+  Widget _detailsPill(BuildContext context) {
+    final palette = context.paradisePalette;
+    final action = onDetails ?? onTap;
+    return Semantics(
+      button: true,
+      label: 'مشخصات کارت',
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: action,
+          borderRadius: BorderRadius.circular(ParadiseRadii.full),
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 44),
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.14),
+              border: Border.all(
+                color: Colors.white.withValues(alpha: 0.24),
+              ),
+              borderRadius: BorderRadius.circular(ParadiseRadii.full),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(
+                  Icons.visibility_outlined,
+                  color: Colors.white,
+                  size: 15,
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  'مشخصات کارت',
+                  style: ParadiseTypography.label(palette).copyWith(
+                    color: Colors.white,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                  ),
+                  maxLines: 1,
+                ),
+              ],
             ),
           ),
-          const SizedBox(height: ParadiseSpacing.hairline),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            alignment: AlignmentDirectional.centerStart,
-            child: Text(
-              formatTomanWithUnit(account.balanceRial),
-              style: ParadiseTypography.moneyLarge(
-                context.paradisePalette,
-              ).copyWith(color: Colors.white, fontSize: 25),
-              maxLines: 1,
-            ),
-          ),
-          // Last update (old R-175): the newest applied SMS date,
-          // else the last account edit. Hidden when neither exists.
-          if (_lastUpdateMillis > 0) ...[
-            const SizedBox(height: ParadiseSpacing.sm),
-            Text(
-              'آخرین به‌روزرسانی: ${formatDateTimeMillis(_lastUpdateMillis, locale)}',
-              style: ParadiseTypography.caption(
-                context.paradisePalette,
-              ).copyWith(color: Colors.white),
-            ),
-          ],
-        ],
+        ),
       ),
     );
   }
