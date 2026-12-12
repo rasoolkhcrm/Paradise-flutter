@@ -576,7 +576,7 @@ class _ObligationsPageState extends State<ObligationsPage> {
                       ),
                     ),
                     const SizedBox(width: 10),
-                    _FilterButton(
+                    ParadiseFilterButton(
                       activeCount: _activeFilterCount,
                       onPressed: _openFilterSheet,
                     ),
@@ -662,7 +662,7 @@ class _ObligationsPageState extends State<ObligationsPage> {
       // the empty state already carries the one creation CTA.
       floatingActionButton: _loading || !tabHasItems
           ? null
-          : _NewObligationFab(
+          : ParadisePillFab(
               label: '${_kindLabels[_currentKind]} جدید',
               onPressed: _addObligation,
             ),
@@ -1537,154 +1537,3 @@ const Map<String, (IconData, String, String)> _emptyContent = {
 /// The filter button beside the search field (the stage-5
 /// pattern): a 48 dp surface square with the filter glyph and,
 /// while sheet filters are active, a small brand count badge.
-class _FilterButton extends StatelessWidget {
-  const _FilterButton({required this.activeCount, required this.onPressed});
-
-  final int activeCount;
-  final VoidCallback onPressed;
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = context.paradisePalette;
-    return Semantics(
-      button: true,
-      label: 'فیلترها',
-      child: Stack(
-        clipBehavior: Clip.none,
-        children: [
-          Material(
-            color: palette.surface,
-            borderRadius: const BorderRadius.all(
-              Radius.circular(ParadiseRadii.control),
-            ),
-            child: InkWell(
-              onTap: onPressed,
-              borderRadius: const BorderRadius.all(
-                Radius.circular(ParadiseRadii.control),
-              ),
-              child: Container(
-                width: 48,
-                height: 48,
-                decoration: BoxDecoration(
-                  borderRadius: const BorderRadius.all(
-                    Radius.circular(ParadiseRadii.control),
-                  ),
-                  border: Border.fromBorderSide(
-                    BorderSide(color: palette.border),
-                  ),
-                ),
-                child: Icon(
-                  Icons.tune_outlined,
-                  size: ParadiseIconSizes.lg,
-                  color: palette.textSecondary,
-                ),
-              ),
-            ),
-          ),
-          if (activeCount > 0)
-            PositionedDirectional(
-              top: -6,
-              end: -6,
-              child: Container(
-                width: 20,
-                height: 20,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: palette.primary,
-                  shape: BoxShape.circle,
-                ),
-                child: Text(
-                  toFaDigits('$activeCount'),
-                  style: TextStyle(
-                    fontFamily: ParadiseTypography.fontFamily,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                    height: 1,
-                    color: palette.onPrimary,
-                  ),
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-}
-
-/// The dark pill FAB (prototype .fab, the stage-5 «فایل جدید»
-/// pattern): the FAB gradient, 54 dp tall, white bold label,
-/// soft deep-green shadow, 120 ms press scale.
-class _NewObligationFab extends StatefulWidget {
-  const _NewObligationFab({required this.label, required this.onPressed});
-
-  final String label;
-  final VoidCallback onPressed;
-
-  @override
-  State<_NewObligationFab> createState() => _NewObligationFabState();
-}
-
-class _NewObligationFabState extends State<_NewObligationFab> {
-  bool _pressed = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final animate = paradiseAnimationsEnabled(context);
-    return Semantics(
-      button: true,
-      label: widget.label,
-      child: GestureDetector(
-        onTapDown: (_) => setState(() => _pressed = true),
-        onTapUp: (_) => setState(() => _pressed = false),
-        onTapCancel: () => setState(() => _pressed = false),
-        onTap: widget.onPressed,
-        child: AnimatedScale(
-          scale: _pressed ? 0.97 : 1,
-          duration: animate ? ParadiseMotion.instant : Duration.zero,
-          curve: ParadiseMotion.press,
-          child: Container(
-            height: 54,
-            padding: const EdgeInsetsDirectional.symmetric(
-              horizontal: 30,
-            ),
-            decoration: const BoxDecoration(
-              gradient: ParadiseColors.fabGradient,
-              borderRadius: BorderRadius.all(
-                Radius.circular(ParadiseRadii.full),
-              ),
-              boxShadow: [
-                BoxShadow(
-                  color: Color(0x8C08452F),
-                  blurRadius: 32,
-                  spreadRadius: -10,
-                  offset: Offset(0, 16),
-                ),
-              ],
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(
-                  Icons.add,
-                  size: 21,
-                  color: Colors.white,
-                ),
-                const SizedBox(width: 9),
-                Text(
-                  widget.label,
-                  style: TextStyle(
-                    fontFamily: ParadiseTypography.fontFamily,
-                    fontSize: 15.5,
-                    fontWeight: FontWeight.w800,
-                    height: 1.4,
-                    color: Colors.white,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
