@@ -20,6 +20,7 @@
 // render their offline/error states, which is what is captured.
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -55,6 +56,7 @@ import 'package:paradise/pages/share_page.dart';
 import 'package:paradise/permissions/permission_gate.dart';
 import 'package:paradise/phase5/phase5_models.dart';
 import 'package:paradise/phase5/phase5_store.dart';
+import 'package:paradise/phase5/price_history.dart';
 import 'package:paradise/sms/sms_models.dart';
 import 'package:paradise/sms/sms_service.dart';
 import 'package:paradise/sync/persistent_outbox.dart';
@@ -222,6 +224,7 @@ class _ScreenSpec {
     this.withData = true,
     this.phone412 = true,
     this.windows = false,
+    this.withDashboardHistory = false,
   });
 
   final String name;
@@ -229,6 +232,11 @@ class _ScreenSpec {
   final bool withData;
   final bool phone412;
   final bool windows;
+
+  /// Dashboard goldens also seed last month's journal and 21
+  /// days of TGJU history, so the hero percent lines and the
+  /// rate card render their real-data states.
+  final bool withDashboardHistory;
 }
 
 class _Seed {
@@ -243,7 +251,10 @@ class _Seed {
 /// Dates are relative to the fixed [_today] so Jalali labels are
 /// stable. Nothing here is the owner's real data: names, numbers
 /// and amounts are invented.
-Future<_Seed> _seedScreenshotData({bool withData = true}) async {
+Future<_Seed> _seedScreenshotData({
+  bool withData = true,
+  bool withDashboardHistory = false,
+}) async {
   final store = Phase5Store(JsonStore());
   final ledger = LedgerStore(backend: JsonStore());
   if (!withData) return _Seed(store: store, ledger: ledger);
@@ -547,6 +558,24 @@ Future<_Seed> _seedScreenshotData({bool withData = true}) async {
     ),
   ]);
   await store.saveJournal([
+    if (withDashboardHistory) ...[
+      // Previous Jalali month (Aban): the hero's percent lines
+      // compare against these.
+      JournalEntry.income(
+        id: 'jr-prev-in',
+        dateMillis: _now - 30 * _day,
+        description: 'دریافت کمیسیون ماه قبل',
+        amountRial: 450000000,
+        toAccount: 'بانک تجارت',
+      ),
+      JournalEntry.expense(
+        id: 'jr-prev-out',
+        dateMillis: _now - 28 * _day,
+        description: 'هزینهٔ ماه قبل',
+        amountRial: 60000000,
+        fromAccount: 'بانک ملی',
+      ),
+    ],
     JournalEntry(
       id: 'jr-1',
       dateMillis: _now - 2 * _day,
@@ -612,6 +641,25 @@ Future<_Seed> _seedScreenshotData({bool withData = true}) async {
   // "needs review" tab shows them.
   await ledger.enqueuePendingReason('doc-out-market');
   await ledger.enqueuePendingReason('doc-in-blu');
+  if (withDashboardHistory) {
+    // 21 daily TGJU points ending today (newest first), so the
+    // rate card draws its real trend/stats. Invented fixture
+    // prices, like every other amount in this seed.
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+      tgjuHistoryKey,
+      jsonEncode([
+        for (var back = 0; back < 21; back++)
+          {
+            'fetchedAtMillis': _now - back * _day,
+            'quotes': {
+              'price_dollar_rl': 12100000 - back * 30000 + (back % 3) * 20000,
+              'geram18': 124000000 - back * 400000 + (back % 4) * 150000,
+            },
+          },
+      ]),
+    );
+  }
   return _Seed(store: store, ledger: ledger);
 }
 
@@ -725,6 +773,7 @@ void main() {
         ),
       ),
       windows: true,
+      withDashboardHistory: true,
     ),
     _ScreenSpec(
       'dashboard_empty',
@@ -809,6 +858,7 @@ void main() {
       'home_shell',
       (_) => HomeShell(now: () => _today),
       windows: true,
+      withDashboardHistory: true,
     ),
     _ScreenSpec(
       'photo_cleanup',
@@ -841,7 +891,10 @@ void main() {
           testWidgets(
             '${size.width.toInt()}x${size.height.toInt()} ${mode.name}',
             (tester) async {
-              final seed = await _seedScreenshotData(withData: spec.withData);
+              final seed = await _seedScreenshotData(
+                withData: spec.withData,
+                withDashboardHistory: spec.withDashboardHistory,
+              );
               final screen = await spec.build(seed);
               await _pumpScreen(
                 tester,
@@ -856,7 +909,10 @@ void main() {
       }
       if (spec.windows) {
         testWidgets('1280x800 light', (tester) async {
-          final seed = await _seedScreenshotData(withData: spec.withData);
+          final seed = await _seedScreenshotData(
+            withData: spec.withData,
+            withDashboardHistory: spec.withDashboardHistory,
+          );
           final screen = await spec.build(seed);
           await _pumpScreen(
             tester,
@@ -1086,7 +1142,7 @@ void main() {
     for (final mode in [ThemeMode.light, ThemeMode.dark]) {
       testWidgets('rate card scrolled into view 360x800 ${mode.name}',
           (tester) async {
-        final seed = await _seedScreenshotData();
+        final seed = await _seedScreenshotData(withDashboardHistory: true);
         await _pumpScreen(
           tester,
           Scaffold(
