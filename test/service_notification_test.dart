@@ -112,7 +112,7 @@ void main() {
       expect(content.title, 'متصل به سوپابیس');
       expect(
         content.body,
-        'در حال بررسی پیامک‌ها • دلار ۲۹۱,۰۰۰ تومان • طلای ۱۸ عیار ۲۶,۳۳۹,۲۰۰ تومان',
+        'در حال بررسی پیامک‌ها • دلار ۲۹۱٬۰۰۰ تومان • طلای ۱۸ عیار ۲۶٬۳۳۹٬۲۰۰ تومان',
       );
       // Market rates only: still no account identifier.
       expect(content.body, isNot(contains('حساب')));
@@ -126,8 +126,8 @@ void main() {
         fresh: false,
       );
       expect(summary, isNotNull);
-      expect(summary, contains('دلار ۲۹۱,۰۰۰ تومان'));
-      expect(summary, contains('طلای ۱۸ عیار ۲۶,۳۳۹,۲۰۰ تومان'));
+      expect(summary, contains('دلار ۲۹۱٬۰۰۰ تومان'));
+      expect(summary, contains('طلای ۱۸ عیار ۲۶٬۳۳۹٬۲۰۰ تومان'));
       // The time is Jalali date + time, Persian digits.
       expect(summary, contains('آخرین نرخ:'));
       expect(summary, contains('۹ آذر'));
@@ -171,7 +171,7 @@ void main() {
         ),
       );
       expect(content.title, '۲ تراکنش جدید');
-      expect(content.body, contains('دلار ۲۹۱,۰۰۰ تومان'));
+      expect(content.body, contains('دلار ۲۹۱٬۰۰۰ تومان'));
     });
   });
 
@@ -216,8 +216,8 @@ void main() {
         rates: _rates(atMillis: 1796000000000),
         ratesFresh: true,
       );
-      expect(pushedBody, contains('دلار ۲۹۱,۰۰۰ تومان'));
-      expect(pushedBody, contains('طلای ۱۸ عیار ۲۶,۳۳۹,۲۰۰ تومان'));
+      expect(pushedBody, contains('دلار ۲۹۱٬۰۰۰ تومان'));
+      expect(pushedBody, contains('طلای ۱۸ عیار ۲۶٬۳۳۹٬۲۰۰ تومان'));
     });
 
     test('refresher marks cached rates with their fetch time', () async {
