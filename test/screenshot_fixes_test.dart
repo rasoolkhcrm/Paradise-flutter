@@ -324,7 +324,6 @@ void main() {
               body: DashboardPage(
                 store: store,
                 onOpenTab: (_) {},
-                onOpenBankAccounts: () {},
                 now: () => day,
               ),
             ),
@@ -470,9 +469,26 @@ void main() {
     });
 
     testWidgets('properties chips scroll whole into view', (tester) async {
+      // R-331: an empty page no longer shows the filter chips
+      // (nothing to filter), so the chips test seeds one file.
+      final store = Phase5Store(JsonStore());
+      await store.saveProperties([
+        PropertyFile(
+          id: 'prop-1',
+          code: '482913',
+          type: 'land',
+          purpose: 'sale',
+          title: 'زمین ۵۰۰ متری، سرعین',
+          address: 'جادهٔ سرعین',
+          areaSqm: 500,
+          totalPriceRial: 30000000000,
+          createdAtMillis: _now - 5 * _day,
+          updatedAtMillis: _now - 5 * _day,
+        ),
+      ]);
       await pumpAt360(
         tester,
-        PropertiesPage(store: Phase5Store(JsonStore())),
+        PropertiesPage(store: store),
       );
       await expectScrollableWhole(tester, 'زمین');
       await expectScrollableWhole(tester, 'اجاره‌داده‌شده');

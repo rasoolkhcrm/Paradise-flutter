@@ -27,6 +27,7 @@ import 'package:paradise/phase5/price_history.dart';
 import 'package:paradise/phase5/tgju_prices.dart';
 import 'package:paradise/pages/bank_sms_page.dart';
 import 'package:paradise/pages/deals_page.dart';
+import 'package:paradise/pages/obligations_page.dart';
 import 'package:paradise/pages/phase5_helpers.dart';
 import 'package:paradise/sms/bank_detector.dart' hide isFaLocale;
 import 'package:paradise/ui/paradise_ui.dart';
@@ -35,20 +36,18 @@ import 'package:paradise/ui/widgets/paradise_hero_texture.dart';
 
 /// Dashboard tab of the home shell. [onOpenTab] switches the shell's
 /// bottom-navigation tab (for example the needs-action card opens
-/// Obligations); [onOpenBankAccounts] opens the bank accounts page.
+/// Obligations, the new-file tile opens Properties).
 class DashboardPage extends StatefulWidget {
   const DashboardPage({
     super.key,
     required this.store,
     required this.onOpenTab,
-    required this.onOpenBankAccounts,
     this.scrollToTopSignal,
     this.now,
   });
 
   final Phase5Store store;
   final void Function(int tabIndex) onOpenTab;
-  final VoidCallback onOpenBankAccounts;
 
   /// Bumped by the home shell whenever its tab is tapped (R-212f):
   /// the page scrolls its list to the top.
@@ -478,9 +477,11 @@ class _DashboardPageState extends State<DashboardPage> {
           ],
           // Quick-access actions: new deal, new file, scan SMS and
           // a new reminder — four flat tinted tiles (R-329), no
-          // card chrome. New deal opens the Deals page; new file
-          // opens the Properties tab; scanning SMS opens the Bank
-          // Accounts page, which re-scans the inbox on open; the
+          // card chrome. New deal opens the Deals page; «ثبت چک
+          // جدید» (R-331, replaces the confusing «اسکن پیامک» —
+          // the owner asked for a different action here) opens
+          // the Obligations page with the new-cheque dialog already
+          // open; new file opens the Properties tab; the
           // reminder tile opens the reminder dialog.
           ParadiseStaggeredEntrance(
             index: 1,
@@ -500,10 +501,19 @@ class _DashboardPageState extends State<DashboardPage> {
                 ),
                 const SizedBox(width: ParadiseSpacing.cardGap),
                 _quickAction(
-                  icon: Icons.sms_outlined,
-                  label: 'اسکن پیامک',
+                  icon: Icons.receipt_outlined,
+                  label: 'ثبت چک جدید',
                   tone: ParadiseTileTone.gold,
-                  onPressed: widget.onOpenBankAccounts,
+                  onPressed: () {
+                    Navigator.of(context).push(
+                      paradisePageRoute(
+                        (_) => ObligationsPage(
+                          store: widget.store,
+                          autoOpenAdd: true,
+                        ),
+                      ),
+                    );
+                  },
                 ),
                 const SizedBox(width: ParadiseSpacing.cardGap),
                 _quickAction(
@@ -514,7 +524,7 @@ class _DashboardPageState extends State<DashboardPage> {
                 ),
                 const SizedBox(width: ParadiseSpacing.cardGap),
                 _quickAction(
-                  icon: Icons.notifications_outlined,
+                  icon: Icons.alarm_add_outlined,
                   label: 'یادآوری',
                   tone: ParadiseTileTone.gold,
                   onPressed: () => _addReminder(context),

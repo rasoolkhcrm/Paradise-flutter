@@ -5,7 +5,7 @@ import 'package:paradise/ui/paradise_tokens.dart';
 import 'package:paradise/ui/widgets/paradise_button.dart';
 
 // Paradise dialogs: one dialog style for the whole app — 14 px
-// radius (the card radius), Dastkhat title, body text, and actions
+// radius (the card radius), Vazirmatn title, body text, and actions
 // as [ParadiseButton]s. Use [showParadiseDialog] /
 // [showParadiseConfirmDialog] instead of calling `showDialog`
 // directly so every dialog matches.

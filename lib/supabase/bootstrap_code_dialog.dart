@@ -16,7 +16,7 @@ import 'package:flutter/services.dart';
 
 /// Shows the bootstrap-code dialog and returns the entered code
 /// (trimmed, spaces removed), or null when the owner cancels.
-/// Persian RTL, Dastkhat font via the app theme.
+/// Persian RTL, Vazirmatn font via the app theme.
 Future<String?> showBootstrapCodeDialog(BuildContext context) async {
   final controller = TextEditingController();
   try {

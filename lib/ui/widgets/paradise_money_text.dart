@@ -56,18 +56,26 @@ class ParadiseMoneyText extends StatelessWidget {
         ? formatTomanWithUnit(amountRial.abs())
         : formatToman(amountRial.abs());
     final text = showSign ? '$sign$value' : value;
-    return Directionality(
-      textDirection: TextDirection.ltr,
-      child: Text(
-        text,
-        style: (style ?? ParadiseTypography.money(palette)).copyWith(
-          color: color,
+    // Vazirmatn runs wider than the old Dastkhat, and at 360 px
+    // the 20 px money line no longer fit beside the icon tile and
+    // the delete button — the unit word ellipsized to «ت…» (R-331
+    // screenshot round). A constrained width now SHRINKS the
+    // whole line (FittedBox.scaleDown) instead of truncating it:
+    // the full amount always renders, a little smaller at worst.
+    // Alignment resolves against the AMBIENT directionality, so a
+    // money text in an RTL column keeps its right edge.
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: AlignmentDirectional.centerStart,
+      child: Directionality(
+        textDirection: TextDirection.ltr,
+        child: Text(
+          text,
+          style: (style ?? ParadiseTypography.money(palette)).copyWith(
+            color: color,
+          ),
+          maxLines: 1,
         ),
-        maxLines: 1,
-        // Money must never be cut mid-digit without a trace: a
-        // constrained width shows an ellipsis instead of a silent
-        // clip (see docs/SCREENSHOT_REVIEW.md).
-        overflow: TextOverflow.ellipsis,
       ),
     );
   }
@@ -92,17 +100,21 @@ class ParadiseBalanceText extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = context.paradisePalette;
-    return Directionality(
-      textDirection: TextDirection.ltr,
-      child: Text(
-        formatTomanWithUnit(amountRial),
-        style: (style ?? ParadiseTypography.moneyLarge(palette)).copyWith(
-          color: palette.text,
+    // Same scale-down rule as ParadiseMoneyText (R-331): a
+    // constrained width shrinks the whole line — the full amount
+    // always renders, never «ت…».
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: AlignmentDirectional.centerStart,
+      child: Directionality(
+        textDirection: TextDirection.ltr,
+        child: Text(
+          formatTomanWithUnit(amountRial),
+          style: (style ?? ParadiseTypography.moneyLarge(palette)).copyWith(
+            color: palette.text,
+          ),
+          maxLines: 1,
         ),
-        maxLines: 1,
-        // Same rule as ParadiseMoneyText: a constrained width
-        // shows an ellipsis, never a silent mid-digit clip.
-        overflow: TextOverflow.ellipsis,
       ),
     );
   }

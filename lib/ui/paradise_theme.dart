@@ -24,9 +24,10 @@ import 'package:flutter/material.dart';
 // success green, money out / owed / overdue = danger red, pending
 // = warning amber. No page may re-map them.
 //
-// Typography: the Paradise font is Dastkhat (bundled Regular +
-// Bold, v1.220, OFL — see pubspec.yaml assets; R-329 owner
-// answer 2026-12-12: Dastkhat stays).
+// Typography: the Paradise font is Vazirmatn (bundled Regular +
+// Bold, v33.003, OFL — see pubspec.yaml assets; owner order
+// 2026-12-12: change the app font to Vazirmatn, replacing
+// Dastkhat — legibility on the owner's phone came first).
 //
 // Theme use: widgets read colours through `context.paradisePalette`
 // and text styles through `ParadiseTypography.<style>(palette)`,
@@ -392,8 +393,8 @@ class ParadiseRadii {
 class ParadiseTypography {
   const ParadiseTypography._();
 
-  /// The Paradise font (Dastkhat, bundled — see pubspec.yaml).
-  static const String fontFamily = 'Dastkhat';
+  /// The Paradise font (Vazirmatn, bundled — see pubspec.yaml).
+  static const String fontFamily = 'Vazirmatn';
 
   /// Every style takes the palette so the same call renders the
   /// right colour in the light and the dark theme. Line heights

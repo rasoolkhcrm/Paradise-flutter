@@ -766,3 +766,13 @@ This file records the important technical and design decisions, with the reasons
 - Decision: Version bumped to 1.7.0+16 (versionCode 16, the required +1 over v1.6.0's 15); the release is built with the plain tag v1.7.0 on the bump commit after a green CI run on that head, through the unchanged release.yml (same package com.paradise.paradise, same signing key, install-over updates per R-027). Before the bump, the four R-329 files that CI's pinned Dart 3.14.2 formatter rewrapped are reformatted (commit e3204ba) so the CI format gate is green again — every redesign head since 725ae72 had failed that one job. v1.7.0 is the first release that ships the whole R-329 redesign.
 - Reason: Owner order 2026-12-12, chat: "نسخه جدید رو بساز" (build the new version) — the standing release rule ("no release without a new say-so") is satisfied for exactly this release.
 - Related requirements: R-330, R-329, R-027
+
+### D-101: Vazirmatn replaces Dastkhat as the app font (R-331)
+- Decision: The bundled font is now Vazirmatn v33.003 (assets/fonts/Vazirmatn-Regular.ttf + Vazirmatn-Bold.ttf, OFL.txt kept as assets/fonts/OFL-Vazirmatn.txt; the Dastkhat files are removed). The theme fontFamily const, the pubspec fonts block and the golden-test font loader all reference the family name "Vazirmatn". This supersedes D-026 (Dastkhat as the bundled font) and the R-329 plan's "keep Dastkhat" answer.
+- Reason: Owner order 2026-12-12, chat: "فونت برنامه رو به وزیرمتن تغییر بده" (change the app font to Vazirmatn). The phone screenshots also showed Dastkhat's handwriting glyphs were genuinely hard to read at phone sizes.
+- Related requirements: R-331, R-329
+
+### D-102: The perpetual-offline root cause was the empty SUPABASE_ANON_KEY release secret (R-331)
+- Decision: The GitHub Actions secret SUPABASE_ANON_KEY was set (2026-12-12, via the repo public-key sealed-box API, values never printed or committed) to the project's real anon key, and SUPABASE_URL to the project URL. No workflow file changed. The empty Files/duplicate-CTA fix and this secret fix are NOT related; both ride in v1.8.0.
+- Reason: Binary proof: the shipped v1.7.0 APK's lib/app.so contains the URL const and the key NAME but no JWT at all — the --dart-define value was empty, so SupabaseService.initialize() returned lastErrorKind 'no_key' on every attempt and the app said offline forever regardless of network. The R-328 VPN/connectivity analysis fixed a real but different bug (the wipe gate); the connect path itself never had a key. The next release build (v1.8.0) is the first that bakes the real key.
+- Related requirements: R-331, R-328, R-315

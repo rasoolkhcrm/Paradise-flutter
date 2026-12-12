@@ -117,7 +117,6 @@ void main() {
         DashboardPage(
           store: store,
           onOpenTab: (_) {},
-          onOpenBankAccounts: () {},
         ),
       );
       _expectNoChevron(tester);

@@ -10,7 +10,6 @@ import 'package:paradise/accounting/shared_preferences_store.dart';
 import 'package:paradise/notifications/due_alerts.dart';
 import 'package:paradise/phase5/phase5_store.dart';
 import 'package:paradise/pages/assets_page.dart';
-import 'package:paradise/pages/bank_accounts_page.dart';
 import 'package:paradise/pages/bank_sms_page.dart';
 import 'package:paradise/pages/dashboard_page.dart';
 import 'package:paradise/pages/more_page.dart';
@@ -146,21 +145,12 @@ class _HomeShellState extends State<HomeShell>
     _refreshDueBadge();
   }
 
-  void _openBankAccounts() {
-    Navigator.of(context).push(
-      paradisePageRoute(
-        (_) => BankAccountsPage(phase5Store: _store),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final pages = [
       DashboardPage(
         store: _store,
         onOpenTab: _setIndex,
-        onOpenBankAccounts: _openBankAccounts,
         scrollToTopSignal: _scrollToTopSignal,
         now: widget.now,
       ),

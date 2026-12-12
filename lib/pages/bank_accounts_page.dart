@@ -38,7 +38,7 @@
 //   ParadiseSectionHeader, ParadiseBanner, ParadiseEmptyState,
 //   ParadisePrimaryButton, ParadiseSkeletonList, paradiseLightTheme
 //   palette R-207). No LocketCard or any Locket design-system widget.
-//   Persian RTL, Dastkhat font via the theme, no blue anywhere;
+//   Persian RTL, Vazirmatn font via the theme, no blue anywhere;
 //   money in = green, money out = red, pending = amber.
 // - MONEY RULE (binding): the app STORES Rial and DISPLAYS Toman.
 //   Every money value shown — balances, transaction amounts — goes

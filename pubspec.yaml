@@ -89,8 +89,8 @@ hooks:
 flutter:
   uses-material-design: true
   fonts:
-    - family: Dastkhat
+    - family: Vazirmatn
       fonts:
-        - asset: assets/fonts/Dastkhat-Regular.ttf
-        - asset: assets/fonts/Dastkhat-Bold.ttf
+        - asset: assets/fonts/Vazirmatn-Regular.ttf
+        - asset: assets/fonts/Vazirmatn-Bold.ttf
           weight: 700

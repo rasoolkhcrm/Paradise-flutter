@@ -17,7 +17,7 @@
 // - UI rewrite: ONLY Paradise widgets/theme (ParadiseCard,
 //   ParadiseMoneyText, ParadiseEmptyState, ParadiseBanner,
 //   paradiseLightTheme palette R-207). No LocketCard, LocketListRow
-//   or any Locket design-system widget. Persian RTL, Dastkhat font
+//   or any Locket design-system widget. Persian RTL, Vazirmatn font
 //   via the theme, no blue anywhere; money in = green, money out =
 //   red, pending = amber.
 // - MONEY RULE (binding): the app STORES Rial and DISPLAYS Toman.

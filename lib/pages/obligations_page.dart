@@ -34,7 +34,11 @@ const List<String> _kinds = ['cheque', 'installment', 'debt'];
 
 class ObligationsPage extends StatefulWidget {
   const ObligationsPage(
-      {super.key, required this.store, this.scrollToTopSignal, this.now});
+      {super.key,
+      required this.store,
+      this.scrollToTopSignal,
+      this.now,
+      this.autoOpenAdd = false});
 
   final Phase5Store store;
 
@@ -48,6 +52,12 @@ class ObligationsPage extends StatefulWidget {
   /// never shift the goldens when the real day rolls over. Write
   /// paths (settlement timestamps) still use the real clock.
   final DateTime Function()? now;
+
+  /// Opens the «<kind> جدید» dialog for the visible tab right
+  /// after the first load (R-331: the dashboard quick action
+  /// «ثبت چک جدید» replaces «اسکن پیامک»). One-shot: a refresh or
+  /// a later tab switch never re-opens it.
+  final bool autoOpenAdd;
 
   @override
   State<ObligationsPage> createState() => _ObligationsPageState();
@@ -76,6 +86,9 @@ class _ObligationsPageState extends State<ObligationsPage> {
   String _dueRange = 'all';
   DateTime? _customFrom;
   DateTime? _customTo;
+
+  /// True once the [autoOpenAdd] dialog has fired — one-shot.
+  bool _addAutoOpened = false;
 
   @override
   void initState() {
@@ -124,6 +137,17 @@ class _ObligationsPageState extends State<ObligationsPage> {
       _obligations = obligations;
       _loading = false;
     });
+    // The dashboard «ثبت چک جدید» shortcut (R-331): once the list
+    // is on screen, open the add dialog for the visible tab.
+    // Post-frame so the dialog lands on the fully built page.
+    if (widget.autoOpenAdd && !_addAutoOpened) {
+      _addAutoOpened = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          _addObligation();
+        }
+      });
+    }
   }
 
   String get _currentKind => _kinds[_tabIndex];

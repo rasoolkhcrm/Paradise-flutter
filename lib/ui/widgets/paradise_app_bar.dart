@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'package:paradise/ui/paradise_theme.dart';
 
-// Paradise app bar: centred Dastkhat title, no elevation, palette
+// Paradise app bar: centred Vazirmatn title, no elevation, palette
 // background. The leading back button is the framework default,
 // which auto-mirrors in RTL. Actions should be [ParadiseIconButton]
 // (48 dp, labelled) — see lib/ui/widgets/paradise_button.dart.

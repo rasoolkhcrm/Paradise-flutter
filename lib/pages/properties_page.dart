@@ -254,124 +254,139 @@ class _PropertiesPageState extends State<PropertiesPage> {
   @override
   Widget build(BuildContext context) {
     final visible = _visible;
+    // R-331 (owner phone screenshot): with NO files at all the
+    // page showed a search field, three filter groups, a sort row
+    // AND two «فایل جدید» buttons (empty-state CTA + bottom bar).
+    // A genuinely empty page now shows ONLY the clean empty state
+    // (icon + copy + one CTA — the R-329 brief); search, filters,
+    // sort and the bottom bar all return once files exist. A
+    // search/filter that narrows a non-empty list to zero is a
+    // different state and keeps everything (no-results copy).
+    final bool genuinelyEmpty = !_loading && _files.isEmpty;
+    final bool filteredEmpty =
+        !_loading && _files.isNotEmpty && visible.isEmpty;
     return Scaffold(
       appBar: const ParadiseAppBar(title: 'فایل‌های ملکی'),
       body: Column(
         children: [
-          Padding(
-            padding: const EdgeInsetsDirectional.fromSTEB(
-              ParadiseSpacing.pagePadding,
-              ParadiseSpacing.sm,
-              ParadiseSpacing.pagePadding,
-              0,
+          if (!genuinelyEmpty) ...[
+            Padding(
+              padding: const EdgeInsetsDirectional.fromSTEB(
+                ParadiseSpacing.pagePadding,
+                ParadiseSpacing.sm,
+                ParadiseSpacing.pagePadding,
+                0,
+              ),
+              child: ParadiseSearchField(
+                controller: _searchController,
+                hint: 'جستجو: عنوان، کد، شهر…',
+                semanticLabel: 'جستجو در فایل‌های ملکی',
+                onChanged: (value) => setState(() => _query = value),
+              ),
             ),
-            child: ParadiseSearchField(
-              controller: _searchController,
-              hint: 'جستجو: عنوان، کد، شهر…',
-              semanticLabel: 'جستجو در فایل‌های ملکی',
-              onChanged: (value) => setState(() => _query = value),
-            ),
-          ),
-          // R-329: ONE horizontal scrolling filter bar — the
-          // all/sale/rent tabs, the type chips and the status
-          // chips in a single row with thin dividers between the
-          // groups (a peeking chip is the scroll affordance),
-          // replacing three stacked wrapping rows that ate half
-          // the screen.
-          Padding(
-            padding: const EdgeInsetsDirectional.symmetric(
-              horizontal: ParadiseSpacing.pagePadding,
-              vertical: ParadiseSpacing.sm,
-            ),
-            child: ParadiseFilterBar(
-              groups: [
-                [
-                  for (final tab in ['all', 'sale', 'rent'])
-                    ParadiseChip(
-                      label: tab == 'all'
-                          ? 'همه'
-                          : tab == 'sale'
-                              ? 'فروش'
-                              : 'اجاره',
-                      selected: _tab == tab,
-                      onSelected: (_) => setState(() => _tab = tab),
-                    ),
-                ],
-                [
-                  ParadiseChip(
-                    label: 'همه نوع‌ها',
-                    selected: _typeFilter == 'all',
-                    onSelected: (_) => setState(() => _typeFilter = 'all'),
-                  ),
-                  for (final entry in _typeLabels.entries)
-                    ParadiseChip(
-                      label: entry.value,
-                      selected: _typeFilter == entry.key,
-                      onSelected: (_) =>
-                          setState(() => _typeFilter = entry.key),
-                    ),
-                ],
-                [
-                  for (final status in [
-                    ('all', 'همه وضعیت‌ها'),
-                    ('available', 'فعال'),
-                    ('sold', 'فروخته‌شده'),
-                    ('rented', 'اجاره‌داده‌شده'),
-                    ('archived', 'بایگانی'),
-                  ])
-                    ParadiseChip(
-                      label: status.$2,
-                      selected: _statusFilter == status.$1,
-                      onSelected: (_) =>
-                          setState(() => _statusFilter = status.$1),
-                    ),
-                ],
-              ],
-            ),
-          ),
-          // Sort + trash (R-212e): a compact trailing row — the
-          // sort dropdown and the deleted-files entry, aligned to
-          // the end.
-          Padding(
-            padding: const EdgeInsetsDirectional.symmetric(
-              horizontal: ParadiseSpacing.pagePadding,
-            ),
-            child: Row(
-              children: [
-                const Spacer(),
-                DropdownButton<String>(
-                  value: _sort,
-                  underline: const SizedBox.shrink(),
-                  items: const [
-                    DropdownMenuItem(value: 'newest', child: Text('جدیدترین')),
-                    DropdownMenuItem(
-                        value: 'priceAsc', child: Text('ارزان‌ترین')),
-                    DropdownMenuItem(
-                        value: 'priceDesc', child: Text('گران‌ترین')),
-                    DropdownMenuItem(
-                        value: 'areaDesc', child: Text('بزرگ‌ترین')),
-                  ],
-                  onChanged: (value) {
-                    if (value != null) setState(() => _sort = value);
-                  },
-                ),
-                // Deleted files (R-212e): a standalone entry. The
-                // trash itself already exists (TrashPage); this is
-                // just the way in.
-                ParadiseIconButton(
-                  icon: Icons.delete_outline,
-                  tooltip: 'فایل‌های حذف‌شده',
-                  onPressed: () {
-                    Navigator.of(context).push(
-                      paradisePageRoute(
-                        (_) => TrashPage(store: widget.store),
+            // R-329: ONE horizontal scrolling filter bar — the
+            // all/sale/rent tabs, the type chips and the status
+            // chips in a single row with thin dividers between the
+            // groups (a peeking chip is the scroll affordance),
+            // replacing three stacked wrapping rows that ate half
+            // the screen. Hidden while the page is genuinely empty
+            // (R-331): no files means nothing to filter.
+            Padding(
+              padding: const EdgeInsetsDirectional.symmetric(
+                horizontal: ParadiseSpacing.pagePadding,
+                vertical: ParadiseSpacing.sm,
+              ),
+              child: ParadiseFilterBar(
+                groups: [
+                  [
+                    for (final tab in ['all', 'sale', 'rent'])
+                      ParadiseChip(
+                        label: tab == 'all'
+                            ? 'همه'
+                            : tab == 'sale'
+                                ? 'فروش'
+                                : 'اجاره',
+                        selected: _tab == tab,
+                        onSelected: (_) => setState(() => _tab = tab),
                       ),
-                    );
-                  },
-                ),
-              ],
+                  ],
+                  [
+                    ParadiseChip(
+                      label: 'همه نوع‌ها',
+                      selected: _typeFilter == 'all',
+                      onSelected: (_) => setState(() => _typeFilter = 'all'),
+                    ),
+                    for (final entry in _typeLabels.entries)
+                      ParadiseChip(
+                        label: entry.value,
+                        selected: _typeFilter == entry.key,
+                        onSelected: (_) =>
+                            setState(() => _typeFilter = entry.key),
+                      ),
+                  ],
+                  [
+                    for (final status in [
+                      ('all', 'همه وضعیت‌ها'),
+                      ('available', 'فعال'),
+                      ('sold', 'فروخته‌شده'),
+                      ('rented', 'اجاره‌داده‌شده'),
+                      ('archived', 'بایگانی'),
+                    ])
+                      ParadiseChip(
+                        label: status.$2,
+                        selected: _statusFilter == status.$1,
+                        onSelected: (_) =>
+                            setState(() => _statusFilter = status.$1),
+                      ),
+                  ],
+                ],
+              ),
             ),
-          ),
+            // Sort + trash (R-212e): a compact trailing row — the
+            // sort dropdown and the deleted-files entry, aligned to
+            // the end.
+            Padding(
+              padding: const EdgeInsetsDirectional.symmetric(
+                horizontal: ParadiseSpacing.pagePadding,
+              ),
+              child: Row(
+                children: [
+                  const Spacer(),
+                  DropdownButton<String>(
+                    value: _sort,
+                    underline: const SizedBox.shrink(),
+                    items: const [
+                      DropdownMenuItem(
+                          value: 'newest', child: Text('جدیدترین')),
+                      DropdownMenuItem(
+                          value: 'priceAsc', child: Text('ارزان‌ترین')),
+                      DropdownMenuItem(
+                          value: 'priceDesc', child: Text('گران‌ترین')),
+                      DropdownMenuItem(
+                          value: 'areaDesc', child: Text('بزرگ‌ترین')),
+                    ],
+                    onChanged: (value) {
+                      if (value != null) setState(() => _sort = value);
+                    },
+                  ),
+                  // Deleted files (R-212e): a standalone entry. The
+                  // trash itself already exists (TrashPage); this is
+                  // just the way in.
+                  ParadiseIconButton(
+                    icon: Icons.delete_outline,
+                    tooltip: 'فایل‌های حذف‌شده',
+                    onPressed: () {
+                      Navigator.of(context).push(
+                        paradisePageRoute(
+                          (_) => TrashPage(store: widget.store),
+                        ),
+                      );
+                    },
+                  ),
+                ],
+              ),
+            ),
+          ],
           Expanded(
             child: _loading
                 ? const Padding(
@@ -382,26 +397,40 @@ class _PropertiesPageState extends State<PropertiesPage> {
                     ? LayoutBuilder(
                         builder: (context, constraints) {
                           // The empty state scrolls when it does not
-                          // fit: with the wrapping filter rows the
-                          // header is taller, and on a 360 px phone
-                          // the centred empty state overflows the
-                          // remaining space by ~23 px (safe-zone
-                          // scan R-242). The minHeight keeps it
-                          // centred when there IS room.
+                          // fit; the minHeight keeps it centred
+                          // when there IS room (safe-zone scan
+                          // R-242).
                           return SingleChildScrollView(
                             child: ConstrainedBox(
                               constraints: BoxConstraints(
                                 minHeight: constraints.maxHeight,
                               ),
                               child: Center(
-                                child: ParadiseEmptyState(
-                                  icon: Icons.home_outlined,
-                                  title: 'فایلی نیست',
-                                  message:
-                                      'با دکمهٔ + یک فایل ملکی جدید بسازید.',
-                                  actionLabel: 'فایل جدید',
-                                  onAction: () => _openForm(),
-                                ),
+                                child: filteredEmpty
+                                    ? ParadiseEmptyState(
+                                        icon: Icons.search_off_outlined,
+                                        title: 'نتیجه‌ای نیست',
+                                        message:
+                                            'فایلی با این جست‌وجو یا فیلتر پیدا نشد.',
+                                        actionLabel: 'برداشتن فیلترها',
+                                        onAction: () {
+                                          _searchController.clear();
+                                          setState(() {
+                                            _query = '';
+                                            _tab = 'all';
+                                            _typeFilter = 'all';
+                                            _statusFilter = 'all';
+                                          });
+                                        },
+                                      )
+                                    : ParadiseEmptyState(
+                                        icon: Icons.home_outlined,
+                                        title: 'فایلی نیست',
+                                        message:
+                                            'اولین فایل ملکی خود را بسازید.',
+                                        actionLabel: 'فایل جدید',
+                                        onAction: () => _openForm(),
+                                      ),
                               ),
                             ),
                           );
@@ -614,14 +643,19 @@ class _PropertiesPageState extends State<PropertiesPage> {
         ],
       ),
       // Thumb-reachable primary action pinned to the bottom.
-      bottomNavigationBar: ParadiseSafeBottomBar(
-        child: ParadiseButton(
-          label: 'فایل جدید',
-          icon: Icons.add,
-          onPressed: () => _openForm(),
-          fullWidth: true,
-        ),
-      ),
+      // Hidden while genuinely empty (R-331): the empty state
+      // already carries the one «فایل جدید» CTA — two identical
+      // buttons on one screen read as a mistake.
+      bottomNavigationBar: genuinelyEmpty
+          ? null
+          : ParadiseSafeBottomBar(
+              child: ParadiseButton(
+                label: 'فایل جدید',
+                icon: Icons.add,
+                onPressed: () => _openForm(),
+                fullWidth: true,
+              ),
+            ),
     );
   }
 }

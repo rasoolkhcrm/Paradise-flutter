@@ -74,7 +74,6 @@ Future<void> _pumpDashboard(WidgetTester tester) async {
       DashboardPage(
         store: store,
         onOpenTab: (_) {},
-        onOpenBankAccounts: () {},
       ),
     ),
   );
@@ -441,7 +440,6 @@ void main() {
           DashboardPage(
             store: store,
             onOpenTab: (_) {},
-            onOpenBankAccounts: () {},
           ),
         ),
       );
@@ -452,6 +450,34 @@ void main() {
         find.byType(ParadiseBadge),
       );
       expect(badges.map((b) => b.count), contains(2));
+    });
+  });
+
+  group('R-331 «ثبت چک جدید» replaces the SMS-scan quick action', () {
+    testWidgets(
+        'tapping it opens the obligations page with the add '
+        'dialog', (tester) async {
+      await _pumpDashboard(tester);
+      // The old tile is gone; the new one is on the dashboard.
+      expect(find.text('اسکن پیامک'), findsNothing);
+      expect(find.text('ثبت چک جدید'), findsOneWidget);
+      // The tile can sit below the fold of the 600 px test
+      // viewport — bring it into view before tapping.
+      await tester.ensureVisible(find.text('ثبت چک جدید'));
+      await tester.pumpAndSettle();
+      // ensureVisible can park the tile a few px ABOVE the fold;
+      // a short downward drag pulls it back inside the viewport.
+      await tester.dragFrom(const Offset(200, 300), const Offset(0, 60));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('ثبت چک جدید'));
+      await tester.pump();
+      await tester.pumpAndSettle(const Duration(milliseconds: 300));
+      // The pushed page is the obligations page, and its add '
+      // dialog opened by itself — the cheque tab is the default,
+      // so the title says «چک جدید». The empty obligations list
+      // ALSO shows its «چک جدید» empty-state CTA — hence two.
+      expect(find.text('تعهدات'), findsOneWidget);
+      expect(find.text('چک جدید'), findsNWidgets(2));
     });
   });
 
@@ -511,7 +537,6 @@ void main() {
           DashboardPage(
             store: store,
             onOpenTab: (_) {},
-            onOpenBankAccounts: () {},
           ),
         ),
       );
@@ -683,6 +708,19 @@ void main() {
     testWidgets('trash button opens the trash page', (tester) async {
       SharedPreferences.setMockInitialValues({});
       final store = Phase5Store(JsonStore());
+      // R-331: the sort/trash strip is hidden while the page is
+      // genuinely empty, so the entry needs one file to exist.
+      await store.saveProperties([
+        PropertyFile(
+          id: 'prop-1',
+          code: '100001',
+          type: 'apartment',
+          purpose: 'sale',
+          title: 'ملک ۱',
+          totalPriceRial: 1000000000,
+          createdAtMillis: DateTime.now().millisecondsSinceEpoch,
+        ),
+      ]);
       await tester.pumpWidget(_wrap(PropertiesPage(store: store)));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
@@ -753,7 +791,6 @@ void main() {
           DashboardPage(
             store: store,
             onOpenTab: (_) {},
-            onOpenBankAccounts: () {},
           ),
         ),
       );

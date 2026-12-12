@@ -13,7 +13,7 @@ import 'package:paradise/ui/paradise_tokens.dart';
 /// red button for destructive actions.
 enum ParadiseButtonVariant { primary, secondary, danger }
 
-/// A Paradise button: filled pill, Dastkhat label, optional
+/// A Paradise button: filled pill, Vazirmatn label, optional
 /// leading icon, optional loading spinner in place of the icon.
 /// [fullWidth] stretches the button to the available width (the
 /// default for primary actions in forms).

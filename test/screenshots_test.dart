@@ -9,7 +9,7 @@
 // (first run, or after a visual change). Afterwards plain
 // `flutter test` compares against the committed goldens, so the
 // harness is a lasting visual-regression asset. The goldens were
-// generated on this VM (Flutter 3.50.2, Dastkhat bundled); a
+// generated on this VM (Flutter 3.50.2, Vazirmatn bundled); a
 // different machine may render sub-pixel differences.
 //
 // Patterns reused from the existing widget tests: SharedPreferences
@@ -721,7 +721,6 @@ void main() {
         body: DashboardPage(
           store: seed.store,
           onOpenTab: (_) {},
-          onOpenBankAccounts: () {},
           now: () => _today,
         ),
       ),
@@ -733,7 +732,6 @@ void main() {
         body: DashboardPage(
           store: seed.store,
           onOpenTab: (_) {},
-          onOpenBankAccounts: () {},
           now: () => _today,
         ),
       ),
@@ -764,6 +762,14 @@ void main() {
       'properties_list',
       (seed) => PropertiesPage(store: seed.store),
       windows: true,
+    ),
+    // R-331: the genuinely-empty files page — the state the
+    // owner's phone is in. It must show ONLY the clean empty state
+    // (no search/filter/sort strip, no duplicate bottom CTA).
+    _ScreenSpec(
+      'properties_empty',
+      (seed) => PropertiesPage(store: seed.store),
+      withData: false,
     ),
     _ScreenSpec('property_detail', propertyDetailPage),
     _ScreenSpec(
@@ -1082,7 +1088,6 @@ void main() {
             body: DashboardPage(
               store: seed.store,
               onOpenTab: (_) {},
-              onOpenBankAccounts: () {},
               now: () => _today,
             ),
           ),
