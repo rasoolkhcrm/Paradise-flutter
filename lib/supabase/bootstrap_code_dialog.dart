@@ -14,57 +14,58 @@ library;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'package:paradise/ui/paradise_ui.dart';
+
 /// Shows the bootstrap-code dialog and returns the entered code
 /// (trimmed, spaces removed), or null when the owner cancels.
 /// Persian RTL, Vazirmatn font via the app theme.
 Future<String?> showBootstrapCodeDialog(BuildContext context) async {
   final controller = TextEditingController();
   try {
-    final code = await showDialog<String>(
+    final code = await showParadiseDialog<String>(
       context: context,
-      barrierDismissible: true,
       builder: (context) {
         return Directionality(
           textDirection: TextDirection.rtl,
-          child: AlertDialog(
-            title: const Text('کد راه‌اندازی دستگاه'),
+          child: ParadiseDialog(
+            title: 'کد راه‌اندازی دستگاه',
+            icon: Icons.key_outlined,
             content: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
+                Text(
                   'برای ثبت این دستگاه در سرور، کد یک‌بارمصرفی را که در پنل فضای ابری ساخته‌اید وارد کنید. این کد فقط یک بار استفاده می‌شود.',
+                  style: ParadiseTypography.body(context.paradisePalette),
                 ),
-                const SizedBox(height: 16),
-                TextField(
-                  controller: controller,
-                  autofocus: true,
+                const SizedBox(height: ParadiseSpacing.md),
+                Directionality(
                   textDirection: TextDirection.ltr,
-                  textAlign: TextAlign.left,
-                  inputFormatters: [
-                    FilteringTextInputFormatter.deny(RegExp(r'\s')),
-                  ],
-                  decoration: const InputDecoration(
-                    labelText: 'کد راه‌اندازی',
-                    hintText: 'مثال: PARADISE-XXXX-XXXX',
-                    border: OutlineInputBorder(),
+                  child: ParadiseTextField(
+                    controller: controller,
+                    label: 'کد راه‌اندازی',
+                    hint: 'PARADISE-XXXX-XXXX',
+                    inputFormatters: [
+                      FilteringTextInputFormatter.deny(RegExp(r'\s')),
+                    ],
                   ),
                 ),
               ],
             ),
             actions: [
-              TextButton(
+              ParadiseButton(
+                label: 'انصراف',
+                variant: ParadiseButtonVariant.secondary,
                 onPressed: () => Navigator.of(context).pop(),
-                child: const Text('انصراف'),
               ),
-              FilledButton(
+              ParadiseButton(
+                label: 'ثبت کد',
                 onPressed: () {
                   final entered = controller.text.trim();
                   Navigator.of(context).pop(
                     entered.isEmpty ? null : entered,
                   );
                 },
-                child: const Text('ثبت کد'),
               ),
             ],
           ),
