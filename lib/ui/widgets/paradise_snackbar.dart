@@ -25,8 +25,20 @@ ScaffoldFeatureController<SnackBar, SnackBarClosedReason> showParadiseSnackBar(
   Duration duration = const Duration(seconds: 4),
 }) {
   final palette = context.paradisePalette;
-  final background = isError ? palette.dangerSoft : palette.textHeading;
-  final foreground = isError ? palette.danger : palette.background;
+  // R-332 prototype toast: a dark ink pill with white text and a
+  // bright-green check in light; in dark the raised surface with
+  // light text. Errors keep the danger-soft fill.
+  final isDark = Theme.of(context).brightness == Brightness.dark;
+  final background = isError
+      ? palette.dangerSoft
+      : isDark
+          ? palette.surfaceRaised
+          : const Color(0xFF1D2A24);
+  final foreground = isError
+      ? palette.danger
+      : isDark
+          ? palette.text
+          : Colors.white;
   return ScaffoldMessenger.of(context).showSnackBar(
     SnackBar(
       content: Row(
@@ -35,20 +47,17 @@ ScaffoldFeatureController<SnackBar, SnackBarClosedReason> showParadiseSnackBar(
             child: Icon(
               isError ? Icons.error_outline : Icons.check_circle_outline,
               size: 20,
-              color: isError
-                  ? palette.danger
-                  // On the inverted dark surface the soft tone of
-                  // the palette stays visible without shouting.
-                  : palette.primarySoft,
+              color: isError ? palette.danger : ParadiseColors.brightOnDark,
             ),
           ),
           const SizedBox(width: 10),
           Expanded(
             child: Text(
               message,
-              style: ParadiseTypography.body(
-                palette,
-              ).copyWith(color: foreground),
+              style: ParadiseTypography.body(palette).copyWith(
+                color: foreground,
+                fontWeight: FontWeight.w600,
+              ),
             ),
           ),
         ],
@@ -56,15 +65,13 @@ ScaffoldFeatureController<SnackBar, SnackBarClosedReason> showParadiseSnackBar(
       backgroundColor: background,
       behavior: SnackBarBehavior.floating,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.all(
-          Radius.circular(ParadiseRadii.card),
-        ),
+        borderRadius: BorderRadius.all(Radius.circular(14)),
       ),
       duration: duration,
       action: actionLabel != null && onAction != null
           ? SnackBarAction(
               label: actionLabel,
-              textColor: isError ? palette.danger : palette.primary,
+              textColor: isError ? palette.danger : ParadiseColors.brightOnDark,
               onPressed: onAction,
             )
           : null,
