@@ -8,6 +8,7 @@
 library;
 
 import 'package:flutter/material.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:paradise/phase5/phase5_models.dart';
 import 'package:paradise/phase5/phase5_store.dart';
 import 'package:paradise/pages/accounting_page.dart';
@@ -15,6 +16,8 @@ import 'package:paradise/pages/data_wipe_page.dart';
 import 'package:paradise/pages/deals_page.dart';
 import 'package:paradise/pages/phase5_helpers.dart';
 import 'package:paradise/pages/settings_page.dart';
+import 'package:paradise/supabase/device_auth.dart';
+import 'package:paradise/supabase/supabase_service.dart';
 import 'package:paradise/ui/paradise_ui.dart';
 
 const Map<String, String> _trashKindLabels = {
@@ -37,6 +40,12 @@ const Map<String, IconData> _trashKindIcons = {
   'journal': Icons.receipt_long_outlined,
 };
 
+/// The owner's display name, as approved in the R-332 prototype.
+/// The app stores no editable profile name (single-manager app),
+/// so the profile card shows the owner's name exactly as the
+/// approved design does.
+const String _ownerName = 'میلاد';
+
 class MorePage extends StatefulWidget {
   const MorePage({super.key, required this.store, this.scrollToTopSignal});
 
@@ -53,17 +62,56 @@ class MorePage extends StatefulWidget {
 class _MorePageState extends State<MorePage> {
   final _scroll = ScrollController();
 
+  /// Real app version (e.g. "1.8.1") from the package info;
+  /// empty until loaded, and the version line stays hidden
+  /// rather than showing a wrong number.
+  String _version = '';
+
+  /// Whether this device is registered on the server. The
+  /// profile subtitle is honest: it claims active sync only
+  /// when the app is really connected AND registered.
+  bool _deviceRegistered = false;
+
   @override
   void initState() {
     super.initState();
     widget.scrollToTopSignal?.addListener(_scrollToTop);
+    SupabaseService.isConnected.addListener(_onSyncChanged);
+    _loadInfo();
   }
 
   @override
   void dispose() {
     widget.scrollToTopSignal?.removeListener(_scrollToTop);
+    SupabaseService.isConnected.removeListener(_onSyncChanged);
     _scroll.dispose();
     super.dispose();
+  }
+
+  void _onSyncChanged() {
+    if (mounted) setState(() {});
+    _loadInfo();
+  }
+
+  Future<void> _loadInfo() async {
+    String version = '';
+    bool registered = false;
+    try {
+      final info = await PackageInfo.fromPlatform();
+      version = info.version;
+    } catch (_) {
+      // Best-effort: no version line beats a wrong version.
+    }
+    try {
+      registered = await DeviceAuth().isRegistered;
+    } catch (_) {
+      // Best-effort: unregistered is the honest default.
+    }
+    if (!mounted) return;
+    setState(() {
+      _version = version;
+      _deviceRegistered = registered;
+    });
   }
 
   /// Scrolls the page to the top (R-212f).
@@ -78,7 +126,17 @@ class _MorePageState extends State<MorePage> {
 
   @override
   Widget build(BuildContext context) {
+    final palette = context.paradisePalette;
     final store = widget.store;
+    // R-332 stage 7 (approved prototype, 06-more): profile card,
+    // ONE menu list card with hairline dividers and chevrons,
+    // the danger zone as its own white card, version line last.
+    // Every previous entry stays: deals, accounting, trash and
+    // settings are the four rows; photo cleanup and the sync
+    // diagnostics/bootstrap entry live inside Settings (as
+    // before); bank-SMS review stays on Home/Assets and share
+    // links on the property file (as before); the single
+    // device+cloud wipe is the danger-zone card.
     final entries = [
       (
         Icons.handshake_outlined,
@@ -87,7 +145,7 @@ class _MorePageState extends State<MorePage> {
         () => DealsPage(store: store),
       ),
       (
-        Icons.account_balance_wallet_outlined,
+        Icons.bar_chart_outlined,
         'حسابداری و گزارش‌ها',
         'تراکنش‌ها، کمیسیون، جریان نقد و سررسیدها',
         () => AccountingPage(store: store),
@@ -95,28 +153,29 @@ class _MorePageState extends State<MorePage> {
       (
         Icons.delete_outline,
         'سطل زباله',
-        'بازیابی موارد حذف‌شده؛ حذف دائمی پس از یک ماه',
+        'بازیابی موارد حذف‌شده',
         () => TrashPage(store: store),
       ),
       (
         Icons.settings_outlined,
         'تنظیمات',
-        'تغییر رمز عبور و سایر تنظیمات',
+        'رمز عبور، اثر انگشت و سایر تنظیمات',
         () => SettingsPage(store: store),
       ),
     ];
     return Scaffold(
-      appBar: const ParadiseAppBar(title: 'بیشتر'),
       body: ListView(
         controller: _scroll,
         padding: ParadiseSafeZone.pageInsets(context),
         children: [
-          const SizedBox(height: ParadiseSpacing.sm),
-          // R-329: the menu is ONE grouped surface — the rows sit
-          // in a single ListGroup with hairline dividers, not a
-          // stack of cards (the end of card-soup on this page).
+          // Page head (prototype .page-head): title at the
+          // reading start, no app bar on a tab page.
+          Text('بیشتر', style: ParadiseTypography.title(palette)),
+          const SizedBox(height: ParadiseSpacing.lg),
+          ParadiseStaggeredEntrance(index: 0, child: _profileCard(context)),
+          const SizedBox(height: ParadiseSpacing.lg),
           ParadiseStaggeredEntrance(
-            index: 0,
+            index: 1,
             child: ParadiseListGroup(
               children: [
                 for (final entry in entries)
@@ -132,133 +191,209 @@ class _MorePageState extends State<MorePage> {
               ],
             ),
           ),
-          // One extra row after the normal menu: the danger zone,
-          // clearly separated from the everyday rows.
-          const SizedBox(height: ParadiseSpacing.section),
-          _dangerZone(context),
+          const SizedBox(height: 26),
+          ParadiseStaggeredEntrance(index: 2, child: _dangerZone(context)),
+          if (_version.isNotEmpty) ...[
+            const SizedBox(height: 22),
+            Text(
+              'Paradise · نسخهٔ ${toFaDigits(_version).replaceAll('.', '٫')}',
+              textAlign: TextAlign.center,
+              style: ParadiseTypography.caption(
+                palette,
+              ).copyWith(color: palette.textTertiary),
+            ),
+          ],
         ],
       ),
     );
   }
 
-  /// The danger zone (R-329): a soft clay-tinted card with a red
-  /// ring, separated from the everyday rows, opening the
-  /// wipe-all-data confirmation flow. The wipe itself never starts
-  /// from here — the page it opens asks for the warning, the
-  /// explicit confirmation and the PIN first.
-  Widget _dangerZone(BuildContext context) {
+  /// Profile card (prototype .profile): green-gradient avatar
+  /// with the name's first letter, the owner's name, and an
+  /// honest sync subtitle with its status dot. Tapping opens
+  /// Settings (the app has no separate profile page).
+  Widget _profileCard(BuildContext context) {
     final palette = context.paradisePalette;
-    return Padding(
-      padding: const EdgeInsetsDirectional.only(top: ParadiseSpacing.sm),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+    final connected = SupabaseService.isConnected.value;
+    final (subtitle, dotColor) = switch ((connected, _deviceRegistered)) {
+      (true, true) => ('حساب شخصی · همگام‌سازی فعال', palette.success),
+      (true, false) => (
+          'حساب شخصی · دستگاه ثبت نشده است',
+          palette.warning,
+        ),
+      (false, _) => ('حساب شخصی · آفلاین', palette.danger),
+    };
+    return ParadiseCard(
+      onTap: () => Navigator.of(context).push(
+        paradisePageRoute((_) => SettingsPage(store: widget.store)),
+      ),
+      child: Row(
         children: [
-          Text(
-            'منطقهٔ خطر',
-            style: ParadiseTypography.caption(
-              palette,
-            ).copyWith(color: palette.danger, fontWeight: FontWeight.w800),
+          Container(
+            width: 52,
+            height: 52,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              gradient: ParadiseColors.loginLogoGradient,
+              border: Border.fromBorderSide(
+                BorderSide(color: palette.primarySoft, width: 3),
+              ),
+              boxShadow: ParadiseElevation.hero,
+            ),
+            child: Text(
+              _ownerName.characters.first,
+              style: const TextStyle(
+                fontFamily: ParadiseTypography.fontFamily,
+                fontSize: 20,
+                fontWeight: FontWeight.w800,
+                color: Colors.white,
+              ),
+            ),
           ),
-          const SizedBox(height: ParadiseSpacing.sm),
-          Material(
-            color: Colors.transparent,
-            child: InkWell(
-              onTap: () => Navigator.of(context).push(
-                paradisePageRoute((_) => const DataWipePage()),
-              ),
-              borderRadius: const BorderRadius.all(
-                Radius.circular(ParadiseRadii.card),
-              ),
-              child: Container(
-                padding: const EdgeInsets.all(ParadiseSpacing.lg),
-                decoration: BoxDecoration(
-                  color: palette.dangerSoft.withValues(alpha: 0.6),
-                  borderRadius: const BorderRadius.all(
-                    Radius.circular(ParadiseRadii.card),
-                  ),
-                  border: Border.fromBorderSide(
-                    BorderSide(
-                      color: palette.danger.withValues(alpha: 0.2),
-                    ),
-                  ),
+          const SizedBox(width: 13),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  _ownerName,
+                  style: ParadiseTypography.cardTitle(
+                    palette,
+                  ).copyWith(fontSize: 15.5, fontWeight: FontWeight.w800),
                 ),
-                child: Row(
+                const SizedBox(height: 2),
+                Row(
                   children: [
-                    const ParadiseIconTile(
-                      icon: Icons.warning_amber_outlined,
-                      tone: ParadiseTileTone.danger,
+                    Container(
+                      width: 7,
+                      height: 7,
+                      decoration: BoxDecoration(
+                        color: dotColor,
+                        shape: BoxShape.circle,
+                      ),
                     ),
-                    const SizedBox(width: ParadiseSpacing.md),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'پاک کردن همهٔ اطلاعات',
-                            style: ParadiseTypography.cardTitle(
-                              palette,
-                            ).copyWith(color: palette.danger),
-                          ),
-                          Text(
-                            'حذف همهٔ اطلاعات از دستگاه و سوپابیس — غیرقابل بازگشت',
-                            style: ParadiseTypography.caption(palette),
-                          ),
-                        ],
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        subtitle,
+                        style: ParadiseTypography.secondary(palette),
                       ),
                     ),
                   ],
                 ),
-              ),
+              ],
             ),
+          ),
+          Icon(
+            Icons.chevron_right,
+            size: 18,
+            color: palette.textTertiary,
           ),
         ],
       ),
     );
   }
 
+  /// The danger zone (prototype .danger-zone): red section
+  /// title, then a white menu card whose row is red with a pink
+  /// warning tile. Opens the wipe confirmation flow; the wipe
+  /// itself never starts from here.
+  Widget _dangerZone(BuildContext context) {
+    final palette = context.paradisePalette;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsetsDirectional.only(start: 2, bottom: 10),
+          child: Text(
+            'منطقهٔ خطر',
+            style: ParadiseTypography.body(palette).copyWith(
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+              color: palette.danger,
+            ),
+          ),
+        ),
+        ParadiseListGroup(
+          children: [
+            _menuRow(
+              context,
+              Icons.warning_amber_outlined,
+              'پاک کردن همهٔ اطلاعات',
+              'حذف همهٔ اطلاعات از دستگاه و فضای ابری — غیرقابل بازگشت',
+              () => Navigator.of(context).push(
+                paradisePageRoute((_) => const DataWipePage()),
+              ),
+              danger: true,
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  /// One menu row (prototype .menu-row): tinted icon square,
+  /// title + short description, chevron at the far side. The
+  /// whole row is the tap target (at least 44 dp tall).
   Widget _menuRow(
     BuildContext context,
     IconData icon,
     String title,
     String subtitle,
-    VoidCallback onTap,
-  ) {
+    VoidCallback onTap, {
+    bool danger = false,
+  }) {
     final palette = context.paradisePalette;
-    // R-329: a flat row inside the menu's ParadiseListGroup — the
-    // GROUP is the surface, its hairlines separate the rows. The
-    // shared tile motif stays (Trigen); the whole row is the tap
-    // target; no chevron follows (R-249).
     return Material(
       color: Colors.transparent,
       child: InkWell(
         onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsetsDirectional.fromSTEB(
-            ParadiseSpacing.md,
-            ParadiseSpacing.sm,
-            ParadiseSpacing.md,
-            ParadiseSpacing.sm,
-          ),
-          child: Row(
-            children: [
-              ParadiseIconTile(icon: icon),
-              const SizedBox(width: ParadiseSpacing.md),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      title,
-                      style: ParadiseTypography.cardTitle(palette),
-                    ),
-                    Text(
-                      subtitle,
-                      style: ParadiseTypography.caption(palette),
-                    ),
-                  ],
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 44),
+          child: Padding(
+            padding: const EdgeInsetsDirectional.symmetric(
+              horizontal: ParadiseSpacing.lg,
+              vertical: 13,
+            ),
+            child: Row(
+              children: [
+                ParadiseIconTile(
+                  icon: icon,
+                  tone: danger
+                      ? ParadiseTileTone.danger
+                      : ParadiseTileTone.primary,
                 ),
-              ),
-            ],
+                const SizedBox(width: 13),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        style: ParadiseTypography.cardTitle(palette).copyWith(
+                          fontSize: 14.5,
+                          color: danger ? palette.danger : null,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        subtitle,
+                        style: ParadiseTypography.caption(
+                          palette,
+                        ).copyWith(fontSize: 12, color: palette.textSecondary),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: ParadiseSpacing.sm),
+                Icon(
+                  Icons.chevron_right,
+                  size: 18,
+                  color: palette.textTertiary,
+                ),
+              ],
+            ),
           ),
         ),
       ),
