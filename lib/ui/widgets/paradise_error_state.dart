@@ -37,23 +37,33 @@ class ParadiseErrorState extends StatelessWidget {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(
-          Icons.error_outline,
-          size: ParadiseIconSizes.xl,
-          color: palette.danger,
+        Container(
+          width: 64,
+          height: 64,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: palette.dangerSoft,
+            borderRadius: const BorderRadius.all(Radius.circular(20)),
+          ),
+          child: Icon(
+            Icons.error_outline,
+            size: 30,
+            color: palette.danger,
+          ),
         ),
         const SizedBox(height: ParadiseSpacing.md),
         if (title != null) ...[
           Text(
             title!,
-            style: ParadiseTypography.cardTitle(palette),
+            style: ParadiseTypography.heading(palette),
             textAlign: TextAlign.center,
           ),
           const SizedBox(height: ParadiseSpacing.sm),
         ],
         Text(
           message,
-          style: ParadiseTypography.body(palette),
+          style: ParadiseTypography.body(palette)
+              .copyWith(color: palette.textSecondary),
           textAlign: TextAlign.center,
         ),
         if (onRetry != null) ...[
