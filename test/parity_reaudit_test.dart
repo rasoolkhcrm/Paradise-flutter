@@ -726,12 +726,14 @@ void main() {
     });
   });
 
-  group('R-212e deleted-files entry on the properties strip', () {
-    testWidgets('trash button opens the trash page', (tester) async {
+  group('R-212e deleted-files entry, in the filter sheet', () {
+    testWidgets('trash entry opens the trash page', (tester) async {
       SharedPreferences.setMockInitialValues({});
       final store = Phase5Store(JsonStore());
-      // R-331: the sort/trash strip is hidden while the page is
-      // genuinely empty, so the entry needs one file to exist.
+      // R-331: the search/filter row is hidden while the page
+      // is genuinely empty, so the entry needs one file to
+      // exist. R-332 stage 5: no trash icon in the header — the
+      // deleted-files entry lives in the filter sheet.
       await store.saveProperties([
         PropertyFile(
           id: 'prop-1',
@@ -746,8 +748,12 @@ void main() {
       await tester.pumpWidget(_wrap(PropertiesPage(store: store)));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
-      expect(find.byTooltip('فایل‌های حذف‌شده'), findsOneWidget);
-      await tester.tap(find.byTooltip('فایل‌های حذف‌شده'));
+      expect(find.byIcon(Icons.delete_outline), findsNothing);
+      await tester.tap(find.byIcon(Icons.tune_outlined));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('فایل‌های حذف‌شده'), findsOneWidget);
+      await tester.tap(find.text('فایل‌های حذف‌شده'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
       expect(find.text('سطل زباله'), findsOneWidget);
