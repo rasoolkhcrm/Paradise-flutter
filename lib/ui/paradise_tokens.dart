@@ -2,11 +2,11 @@ import 'package:flutter/material.dart';
 
 import 'package:paradise/ui/paradise_theme.dart';
 
-// Paradise design tokens — the single source of truth for every
-// visual constant that is not a colour in paradise_theme.dart.
-// Screens must use these instead of literal numbers: a literal
-// radius, shadow, icon size or duration in a page is a bug (see
-// docs/UI_AUDIT.md).
+// Paradise design tokens (R-332) — the single source of truth
+// for every visual constant that is not a colour in
+// paradise_theme.dart. Screens must use these instead of literal
+// numbers: a literal radius, shadow, icon size or duration in a
+// page is a bug.
 //
 // Colours live in [ParadiseColors] / [ParadisePalette]
 // (lib/ui/paradise_theme.dart). Typography lives in
@@ -15,36 +15,47 @@ import 'package:paradise/ui/paradise_theme.dart';
 // adds the scales the theme did not have yet: elevation/shadows,
 // borders, icon sizes and motion.
 
-/// Elevation and shadow scale. R-329: the standard card is FLAT —
-/// surface on canvas + the hairline border is the separation, and
-/// [ParadiseCard] defaults to [none]. [soft] stays for raised
-/// elements (the segmented pill, the bottom nav), [strong] for
-/// dialogs and bottom sheets, and [hero] is the ONE lift the hero
-/// and bank gradient cards keep.
+/// Elevation and shadow scale (R-332): shadows are minimal and
+/// soft, ink-tinted (rgba(23,32,28,...)). Most cards are FLAT —
+/// white surface + the 1 px line border is the separation, and
+/// [ParadiseCard] defaults to [none]. [soft] is the prototype's
+/// card shadow, [raised] the file-card lift, [strong] dialogs and
+/// bottom sheets, [hero] the dark hero / bank gradient cards.
 class ParadiseElevation {
   const ParadiseElevation._();
 
   /// No shadow: flat surface, border only (dividers, inset rows).
   static const List<BoxShadow> none = <BoxShadow>[];
 
-  /// Default card shadow: one soft, low, emerald-tinted layer.
+  /// Prototype card shadow: 0 1px 2px rgba(23,32,28,.04).
   static const List<BoxShadow> soft = <BoxShadow>[
     BoxShadow(
-      color: Color(0x14052A1E),
-      blurRadius: 12,
-      offset: Offset(0, 4),
+      color: Color(0x0A17201C),
+      blurRadius: 2,
+      offset: Offset(0, 1),
+    ),
+  ];
+
+  /// Raised card (prototype file card): 0 10px 26px -14px
+  /// rgba(23,32,28,.28).
+  static const List<BoxShadow> raised = <BoxShadow>[
+    BoxShadow(
+      color: Color(0x4717201C),
+      blurRadius: 26,
+      spreadRadius: -14,
+      offset: Offset(0, 10),
     ),
   ];
 
   /// Raised card / pressed sheet: a second, wider layer.
   static const List<BoxShadow> medium = <BoxShadow>[
     BoxShadow(
-      color: Color(0x14052A1E),
+      color: Color(0x1417201C),
       blurRadius: 12,
       offset: Offset(0, 4),
     ),
     BoxShadow(
-      color: Color(0x0A052A1E),
+      color: Color(0x0F17201C),
       blurRadius: 28,
       offset: Offset(0, 12),
     ),
@@ -53,12 +64,12 @@ class ParadiseElevation {
   /// Dialogs and bottom sheets: the strongest lift in the app.
   static const List<BoxShadow> strong = <BoxShadow>[
     BoxShadow(
-      color: Color(0x1F052A1E),
+      color: Color(0x2617201C),
       blurRadius: 16,
       offset: Offset(0, 8),
     ),
     BoxShadow(
-      color: Color(0x14052A1E),
+      color: Color(0x1417201C),
       blurRadius: 40,
       offset: Offset(0, 20),
     ),
@@ -68,7 +79,7 @@ class ParadiseElevation {
   /// so the brand moment reads as one raised surface.
   static const List<BoxShadow> hero = <BoxShadow>[
     BoxShadow(
-      color: Color(0x26052A1E),
+      color: Color(0x3317201C),
       blurRadius: 16,
       offset: Offset(0, 6),
     ),
@@ -123,15 +134,15 @@ class ParadiseIconSizes {
   static const double xl = 48;
 }
 
-/// Motion durations and curves. Micro-interactions are 150–300 ms;
-/// entrances never exceed 500 ms. Every motion helper in
-/// lib/ui/paradise_motion.dart reads these and respects
-/// `MediaQuery.disableAnimations`.
+/// Motion durations and curves (R-332): 200–300 ms ease-out for
+/// state changes and entrances, 100–150 ms for press feedback.
+/// Every motion helper in lib/ui/paradise_motion.dart reads these
+/// and respects `MediaQuery.disableAnimations`.
 class ParadiseMotion {
   const ParadiseMotion._();
 
   /// Fastest micro-interaction: press scale, chip select, toggle.
-  static const Duration instant = Duration(milliseconds: 150);
+  static const Duration instant = Duration(milliseconds: 120);
 
   /// Standard micro-interaction: button state, fade, sheet slide.
   static const Duration fast = Duration(milliseconds: 200);
@@ -139,11 +150,11 @@ class ParadiseMotion {
   /// Page transition and staggered list entrance per item.
   static const Duration standard = Duration(milliseconds: 250);
 
-  /// Slowest allowed: money count-up, hero entrance.
-  static const Duration slow = Duration(milliseconds: 400);
+  /// Slowest allowed: money count-up, hero entrance (300 ms).
+  static const Duration slow = Duration(milliseconds: 300);
 
   /// Hard ceiling: no entrance in the app runs longer than this.
-  static const Duration maxEntrance = Duration(milliseconds: 500);
+  static const Duration maxEntrance = Duration(milliseconds: 300);
 
   /// Delay between staggered list items.
   static const Duration staggerStep = Duration(milliseconds: 40);
@@ -158,8 +169,8 @@ class ParadiseMotion {
   static const Curve press = Curves.easeOut;
 }
 
-/// Minimum touch-target size (accessibility): every tappable
-/// control is at least 48 x 48 dp. Icon-only buttons use
+/// Minimum touch-target size: at least 44 x 44 dp (R-332);
+/// Paradise keeps 48 dp for its controls. Icon-only buttons use
 /// [ParadiseIconSizes.md] inside a 48 dp hit area.
 class ParadiseTargets {
   const ParadiseTargets._();
