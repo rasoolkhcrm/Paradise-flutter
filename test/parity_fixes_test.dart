@@ -120,7 +120,9 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.textContaining('تاریخ:'), findsOneWidget);
+      // Stage 8 card: the Jalali date sits under the title
+      // (no «تاریخ:» prefix any more).
+      expect(find.textContaining('آذر ۱۴۰۵'), findsOneWidget);
     });
   });
 
@@ -165,7 +167,7 @@ void main() {
       // in the field, per the money-field rule).
       expect(find.text('500000'), findsOneWidget);
       // The deal date is settable (R-042).
-      expect(find.textContaining('تاریخ معامله:'), findsOneWidget);
+      expect(find.text('تاریخ معامله'), findsOneWidget);
       await tester.tap(find.text('تغییر'));
       await tester.pumpAndSettle();
       expect(find.byType(DatePickerDialog), findsOneWidget);
