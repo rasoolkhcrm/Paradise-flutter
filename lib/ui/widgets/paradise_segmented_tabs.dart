@@ -77,10 +77,7 @@ class ParadiseSegmentedTabs extends StatelessWidget {
       decoration: BoxDecoration(
         color: palette.surface2,
         borderRadius: const BorderRadius.all(
-          Radius.circular(ParadiseRadii.full),
-        ),
-        border: Border.fromBorderSide(
-          BorderSide(color: palette.border),
+          Radius.circular(14),
         ),
       ),
       padding: const EdgeInsets.all(trackPadding),
@@ -107,7 +104,7 @@ class ParadiseSegmentedTabs extends StatelessWidget {
               ? innerWidth - (selectedIndex + 1) * segmentWidth
               : selectedIndex * segmentWidth;
           return SizedBox(
-            height: ParadiseTargets.min,
+            height: 44,
             child: Stack(
               children: [
                 AnimatedPositioned(
@@ -119,11 +116,20 @@ class ParadiseSegmentedTabs extends StatelessWidget {
                   width: segmentWidth,
                   child: Container(
                     decoration: BoxDecoration(
-                      color: palette.primary,
+                      // R-332 prototype .seg: the selected segment
+                      // is a white pill with ink text on the
+                      // grey-green track — not a green block.
+                      color: palette.surface,
                       borderRadius: const BorderRadius.all(
-                        Radius.circular(ParadiseRadii.full),
+                        Radius.circular(11),
                       ),
-                      boxShadow: ParadiseElevation.soft,
+                      boxShadow: const [
+                        BoxShadow(
+                          color: Color(0x1A17201C),
+                          blurRadius: 4,
+                          offset: Offset(0, 1),
+                        ),
+                      ],
                     ),
                   ),
                 ),
@@ -166,12 +172,12 @@ class _Segment extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = context.paradisePalette;
-    final color = selected ? palette.onPrimary : palette.textSecondary;
-    final style = selected
-        ? ParadiseTypography.label(
-            palette,
-          ).copyWith(color: color, fontWeight: FontWeight.w700)
-        : ParadiseTypography.label(palette).copyWith(color: color);
+    final color = selected ? palette.text : palette.textSecondary;
+    final style = ParadiseTypography.label(palette).copyWith(
+      color: color,
+      fontSize: 14,
+      fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+    );
     return Semantics(
       button: true,
       selected: selected,
@@ -179,7 +185,7 @@ class _Segment extends StatelessWidget {
       child: ParadisePressScale(
         onTap: onTap,
         child: SizedBox(
-          height: ParadiseTargets.min,
+          height: 44,
           child: Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
