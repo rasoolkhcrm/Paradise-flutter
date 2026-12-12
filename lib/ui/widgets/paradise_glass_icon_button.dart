@@ -42,8 +42,11 @@ class ParadiseGlassIconButton extends StatelessWidget {
           height: _disc,
           alignment: Alignment.center,
           decoration: BoxDecoration(
-            color: Colors.white.withValues(alpha: 0.12),
+            color: Colors.white.withValues(alpha: 0.14),
             shape: BoxShape.circle,
+            border: Border.fromBorderSide(
+              BorderSide(color: Colors.white.withValues(alpha: 0.18)),
+            ),
           ),
           child: Icon(
             icon,
