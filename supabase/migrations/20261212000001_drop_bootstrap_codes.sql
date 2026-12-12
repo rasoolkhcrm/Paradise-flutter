@@ -4,9 +4,11 @@
 -- the owner's explicit order (R-334, 2026-12-12): the app must
 -- register the device on the server BY ITSELF, with nothing to
 -- create in the cloud panel and nothing to type. The owner never
--- created a code (the table held 0 rows, verified on the live
--- project before dropping, backup archived first), hit the
--- registration wall in v1.9.0, and decided the gate must not exist.
+-- used a code (the table held exactly 1 row — a code an assistant
+-- created on 2026-12-11 and never used, used_at null, hash-only,
+-- no user data; dumped and verified on the live project before
+-- dropping), hit the registration wall in v1.9.0, and decided the
+-- gate must not exist.
 --
 -- First registration is open now (pin-register inserts the
 -- device_auth row on request); nothing references bootstrap_codes:
