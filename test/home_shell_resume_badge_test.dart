@@ -31,7 +31,7 @@ void main() {
     // bell) is offstage and only the tab badge can show a count.
     await tester.tap(find.text('بیشتر').first);
     await tester.pumpAndSettle();
-    expect(find.text('2'), findsNothing);
+    expect(find.text('۲'), findsNothing);
 
     // A due becomes due while the app sits on another tab: two
     // overdue obligations, added straight to the store.
@@ -52,12 +52,12 @@ void main() {
 
     // No refresh yet: the badge still shows nothing.
     await tester.pump();
-    expect(find.text('2'), findsNothing);
+    expect(find.text('۲'), findsNothing);
 
     // The app returns to the foreground — the badge refreshes.
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await tester.pumpAndSettle();
 
-    expect(find.text('2'), findsOneWidget);
+    expect(find.text('۲'), findsOneWidget);
   });
 }
