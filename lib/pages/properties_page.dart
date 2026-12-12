@@ -482,7 +482,7 @@ class _PropertiesPageState extends State<PropertiesPage> {
                         ),
                       ),
                       const SizedBox(width: 10),
-                      _FilterButton(
+                      ParadiseFilterButton(
                         activeCount: _activeFilterCount,
                         onPressed: _openFilterSheet,
                       ),
@@ -576,39 +576,38 @@ class _PropertiesPageState extends State<PropertiesPage> {
                           );
                         },
                       )
-                    : RefreshIndicator(
-                        onRefresh: _load,
-                        // Endless list (old R-089): every file is
-                        // shown, no numbered pages. Large photo
-                        // cards (prototype .file-card).
-                        child: ListView.builder(
-                          controller: _scroll,
-                          padding: EdgeInsetsDirectional.fromSTEB(
-                            sidePadding,
-                            ParadiseSpacing.lg,
-                            sidePadding,
-                            ParadiseSpacing.pagePadding +
-                                ParadiseSpacing.fabClearance +
-                                MediaQuery.paddingOf(context).bottom,
-                          ),
-                          itemCount: visible.length,
-                          itemBuilder: (context, index) {
-                            final file = visible[index];
-                            return ParadiseStaggeredEntrance(
-                              index: index,
-                              child: Padding(
-                                padding: const EdgeInsets.only(
-                                  bottom: ParadiseSpacing.lg,
-                                ),
-                                child: _PropertyFileCard(
-                                  file: file,
-                                  shared: _sharedIds.contains(file.id),
-                                  onTap: () => _openDetail(file),
-                                ),
-                              ),
-                            );
-                          },
+                    // Endless list (old R-089): every file is
+                    // shown, no numbered pages. Large photo
+                    // cards (prototype .file-card). No
+                    // pull-to-refresh (stage 8): the list
+                    // reloads itself after every change.
+                    : ListView.builder(
+                        controller: _scroll,
+                        padding: EdgeInsetsDirectional.fromSTEB(
+                          sidePadding,
+                          ParadiseSpacing.lg,
+                          sidePadding,
+                          ParadiseSpacing.pagePadding +
+                              ParadiseSpacing.fabClearance +
+                              MediaQuery.paddingOf(context).bottom,
                         ),
+                        itemCount: visible.length,
+                        itemBuilder: (context, index) {
+                          final file = visible[index];
+                          return ParadiseStaggeredEntrance(
+                            index: index,
+                            child: Padding(
+                              padding: const EdgeInsets.only(
+                                bottom: ParadiseSpacing.lg,
+                              ),
+                              child: _PropertyFileCard(
+                                file: file,
+                                shared: _sharedIds.contains(file.id),
+                                onTap: () => _openDetail(file),
+                              ),
+                            ),
+                          );
+                        },
                       ),
           ),
         ],
@@ -619,163 +618,8 @@ class _PropertiesPageState extends State<PropertiesPage> {
       // the one «فایل جدید» CTA.
       floatingActionButton: genuinelyEmpty || _loading
           ? null
-          : _NewFileFab(onPressed: () => _openForm()),
+          : ParadisePillFab(label: 'فایل جدید', onPressed: () => _openForm()),
       floatingActionButtonLocation: FloatingActionButtonLocation.centerFloat,
-    );
-  }
-}
-
-/// The filter button beside the search field (prototype
-/// .filter-btn): a 48 dp surface square with the filter glyph
-/// and, while sheet filters are active, a small brand count
-/// badge on its top-end corner.
-class _FilterButton extends StatelessWidget {
-  const _FilterButton({required this.activeCount, required this.onPressed});
-
-  final int activeCount;
-  final VoidCallback onPressed;
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = context.paradisePalette;
-    return Semantics(
-      button: true,
-      label: 'فیلترها',
-      child: Stack(
-        clipBehavior: Clip.none,
-        children: [
-          Material(
-            color: palette.surface,
-            borderRadius: const BorderRadius.all(
-              Radius.circular(ParadiseRadii.control),
-            ),
-            child: InkWell(
-              onTap: onPressed,
-              borderRadius: const BorderRadius.all(
-                Radius.circular(ParadiseRadii.control),
-              ),
-              child: Container(
-                width: 48,
-                height: 48,
-                decoration: BoxDecoration(
-                  borderRadius: const BorderRadius.all(
-                    Radius.circular(ParadiseRadii.control),
-                  ),
-                  border: Border.fromBorderSide(
-                    BorderSide(color: palette.border),
-                  ),
-                ),
-                child: Icon(
-                  Icons.tune_outlined,
-                  size: ParadiseIconSizes.lg,
-                  color: palette.textSecondary,
-                ),
-              ),
-            ),
-          ),
-          if (activeCount > 0)
-            PositionedDirectional(
-              top: -6,
-              end: -6,
-              child: Container(
-                width: 20,
-                height: 20,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: palette.primary,
-                  shape: BoxShape.circle,
-                ),
-                child: Text(
-                  toFaDigits('$activeCount'),
-                  style: TextStyle(
-                    fontFamily: ParadiseTypography.fontFamily,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                    height: 1,
-                    color: palette.onPrimary,
-                  ),
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-}
-
-/// The «+ فایل جدید» pill (prototype .fab): the FAB gradient,
-/// 54 dp tall, white bold label, soft deep-green shadow. Press
-/// feedback is a 120 ms scale, like the prototype's :active.
-class _NewFileFab extends StatefulWidget {
-  const _NewFileFab({required this.onPressed});
-
-  final VoidCallback onPressed;
-
-  @override
-  State<_NewFileFab> createState() => _NewFileFabState();
-}
-
-class _NewFileFabState extends State<_NewFileFab> {
-  bool _pressed = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final animate = paradiseAnimationsEnabled(context);
-    return Semantics(
-      button: true,
-      label: 'فایل جدید',
-      child: GestureDetector(
-        onTapDown: (_) => setState(() => _pressed = true),
-        onTapUp: (_) => setState(() => _pressed = false),
-        onTapCancel: () => setState(() => _pressed = false),
-        onTap: widget.onPressed,
-        child: AnimatedScale(
-          scale: _pressed ? 0.97 : 1,
-          duration: animate ? ParadiseMotion.instant : Duration.zero,
-          curve: ParadiseMotion.press,
-          child: Container(
-            height: 54,
-            padding: const EdgeInsetsDirectional.symmetric(
-              horizontal: 30,
-            ),
-            decoration: const BoxDecoration(
-              gradient: ParadiseColors.fabGradient,
-              borderRadius: const BorderRadius.all(
-                Radius.circular(ParadiseRadii.full),
-              ),
-              boxShadow: const [
-                BoxShadow(
-                  color: Color(0x8C08452F),
-                  blurRadius: 32,
-                  spreadRadius: -10,
-                  offset: Offset(0, 16),
-                ),
-              ],
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(
-                  Icons.add,
-                  size: 21,
-                  color: Colors.white,
-                ),
-                const SizedBox(width: 9),
-                Text(
-                  'فایل جدید',
-                  style: TextStyle(
-                    fontFamily: ParadiseTypography.fontFamily,
-                    fontSize: 15.5,
-                    fontWeight: FontWeight.w800,
-                    height: 1.4,
-                    color: Colors.white,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
     );
   }
 }
@@ -1549,24 +1393,41 @@ class _PropertyFormPageState extends State<PropertyFormPage> {
         children: [
           const ParadiseSectionHeader(title: 'مشخصات پایه'),
           const SizedBox(height: ParadiseSpacing.sm),
-          DropdownButtonFormField<String>(
-            value: _type,
-            decoration: const InputDecoration(labelText: 'نوع ملک'),
-            items: _typeLabels.entries
-                .map(
-                    (e) => DropdownMenuItem(value: e.key, child: Text(e.value)))
-                .toList(),
-            onChanged: (v) => setState(() => _type = v ?? 'apartment'),
+          Text(
+            'نوع ملک',
+            style: ParadiseTypography.label(context.paradisePalette),
+          ),
+          const SizedBox(height: ParadiseSpacing.sm),
+          ParadiseChipRow(
+            children: [
+              for (final entry in _typeLabels.entries)
+                ParadiseChip(
+                  label: entry.value,
+                  selected: _type == entry.key,
+                  onSelected: (_) => setState(() => _type = entry.key),
+                ),
+            ],
           ),
           const SizedBox(height: ParadiseSpacing.md),
-          DropdownButtonFormField<String>(
-            value: _purpose,
-            decoration: const InputDecoration(labelText: 'فروش یا اجاره'),
-            items: const [
-              DropdownMenuItem(value: 'sale', child: Text('فروش')),
-              DropdownMenuItem(value: 'rent', child: Text('اجاره')),
+          Text(
+            'فروش یا اجاره',
+            style: ParadiseTypography.label(context.paradisePalette),
+          ),
+          const SizedBox(height: ParadiseSpacing.sm),
+          ParadiseSegmentedTabs(
+            tabs: const [
+              ParadiseSegmentedTab(
+                label: 'فروش',
+                icon: Icons.sell_outlined,
+              ),
+              ParadiseSegmentedTab(
+                label: 'اجاره',
+                icon: Icons.key_outlined,
+              ),
             ],
-            onChanged: (v) => setState(() => _purpose = v ?? 'sale'),
+            selectedIndex: _purpose == 'rent' ? 1 : 0,
+            onChanged: (index) =>
+                setState(() => _purpose = index == 1 ? 'rent' : 'sale'),
           ),
           const SizedBox(height: ParadiseSpacing.md),
           ParadiseTextField(label: 'عنوان', controller: _title),
@@ -1619,24 +1480,39 @@ class _PropertyFormPageState extends State<PropertyFormPage> {
             ParadiseTextField(label: 'وضعیت سند', controller: _deedStatus),
             const SizedBox(height: ParadiseSpacing.md),
           ],
-          if (isLand)
-            DropdownButtonFormField<String>(
-              value: _landKind.isEmpty ? null : _landKind,
-              decoration: const InputDecoration(labelText: 'نوع زمین'),
-              items: landKinds
-                  .map((k) => DropdownMenuItem(value: k, child: Text(k)))
-                  .toList(),
-              onChanged: (v) => setState(() => _landKind = v ?? ''),
+          if (isLand) ...[
+            Text(
+              'نوع زمین',
+              style: ParadiseTypography.label(context.paradisePalette),
             ),
+            const SizedBox(height: ParadiseSpacing.sm),
+            ParadiseChipRow(
+              children: [
+                for (final kind in landKinds)
+                  ParadiseChip(
+                    label: kind,
+                    selected: _landKind == kind,
+                    onSelected: (_) => setState(() => _landKind = kind),
+                  ),
+              ],
+            ),
+          ],
           if (_type == 'apartment') ...[
             const SizedBox(height: ParadiseSpacing.md),
-            DropdownButtonFormField<String>(
-              value: _apartmentScope.isEmpty ? null : _apartmentScope,
-              decoration: const InputDecoration(labelText: 'کاربری آپارتمان'),
-              items: apartmentScopes
-                  .map((k) => DropdownMenuItem(value: k, child: Text(k)))
-                  .toList(),
-              onChanged: (v) => setState(() => _apartmentScope = v ?? ''),
+            Text(
+              'کاربری آپارتمان',
+              style: ParadiseTypography.label(context.paradisePalette),
+            ),
+            const SizedBox(height: ParadiseSpacing.sm),
+            ParadiseChipRow(
+              children: [
+                for (final scope in apartmentScopes)
+                  ParadiseChip(
+                    label: scope,
+                    selected: _apartmentScope == scope,
+                    onSelected: (_) => setState(() => _apartmentScope = scope),
+                  ),
+              ],
             ),
           ],
           const SizedBox(height: ParadiseSpacing.lg),
@@ -1796,16 +1672,25 @@ class _PropertyFormPageState extends State<PropertyFormPage> {
           const SizedBox(height: ParadiseSpacing.lg),
           const ParadiseSectionHeader(title: 'داخلی'),
           const SizedBox(height: ParadiseSpacing.sm),
-          DropdownButtonFormField<String>(
-            value: _status,
-            decoration: const InputDecoration(labelText: 'وضعیت فایل'),
-            items: const [
-              DropdownMenuItem(value: 'available', child: Text('فعال')),
-              DropdownMenuItem(value: 'sold', child: Text('فروخته‌شده')),
-              DropdownMenuItem(value: 'rented', child: Text('اجاره‌داده‌شده')),
-              DropdownMenuItem(value: 'archived', child: Text('بایگانی')),
+          Text(
+            'وضعیت فایل',
+            style: ParadiseTypography.label(context.paradisePalette),
+          ),
+          const SizedBox(height: ParadiseSpacing.sm),
+          ParadiseChipRow(
+            children: [
+              for (final status in const [
+                ('available', 'فعال'),
+                ('sold', 'فروخته‌شده'),
+                ('rented', 'اجاره‌داده‌شده'),
+                ('archived', 'بایگانی'),
+              ])
+                ParadiseChip(
+                  label: status.$2,
+                  selected: _status == status.$1,
+                  onSelected: (_) => setState(() => _status = status.$1),
+                ),
             ],
-            onChanged: (v) => setState(() => _status = v ?? 'available'),
           ),
           const SizedBox(height: ParadiseSpacing.md),
           ParadiseTextField(
@@ -1917,7 +1802,7 @@ class PropertyDetailPage extends StatelessWidget {
                       ),
                       child: ClipRRect(
                         borderRadius: const BorderRadius.all(
-                          Radius.circular(ParadiseRadii.card),
+                          Radius.circular(ParadiseRadii.fileCard),
                         ),
                         child: PropertyPhotoImage(
                           source: source,
@@ -1940,6 +1825,35 @@ class PropertyDetailPage extends StatelessWidget {
                     '${preview['city']}، ${preview['province']}',
                     style: ParadiseTypography.title(context.paradisePalette),
                   ),
+                  const SizedBox(height: ParadiseSpacing.sm),
+                  Wrap(
+                    spacing: ParadiseSpacing.sm,
+                    runSpacing: ParadiseSpacing.sm,
+                    children: [
+                      ParadiseTag(
+                        label: file.purpose == 'sale' ? 'فروش' : 'اجاره',
+                        role: ParadiseTagRole.primary,
+                      ),
+                      ParadiseTag(
+                        label: switch (file.status) {
+                          'sold' => 'فروخته‌شده',
+                          'rented' => 'اجاره‌داده‌شده',
+                          'archived' => 'بایگانی',
+                          _ => 'فعال',
+                        },
+                        role: file.status == 'available'
+                            ? ParadiseTagRole.success
+                            : ParadiseTagRole.warning,
+                      ),
+                      if (photos.isNotEmpty)
+                        ParadiseTag(
+                          label: '${toFaDigits('${photos.length}')} عکس',
+                          role: ParadiseTagRole.info,
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: ParadiseSpacing.md),
+                  const Divider(height: 1),
                   const SizedBox(height: ParadiseSpacing.sm),
                   phase5InfoRow('نوع ملک', _typeLabels[file.type]!),
                   phase5InfoRow(
@@ -1988,9 +1902,10 @@ class PropertyDetailPage extends StatelessWidget {
           // P-8: the caption is user-facing copy, not an internal
           // note — it says what the customer sees, in the
           // customer's terms.
-          Text(
-            'مشتری همین نما را می‌بیند — بدون نام مالک، کد فایل، آدرس و مختصات.',
-            style: ParadiseTypography.caption(context.paradisePalette),
+          const ParadiseBanner(
+            message:
+                'مشتری همین نما را می‌بیند — بدون نام مالک، کد فایل، آدرس و مختصات.',
+            isWarning: false,
           ),
           const SizedBox(height: ParadiseSpacing.md),
           // P-8: labelled share / edit actions fill the page when
