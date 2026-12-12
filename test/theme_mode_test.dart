@@ -55,22 +55,34 @@ void main() {
       );
       await tester.pumpAndSettle();
       final scaffold = tester.widget<Scaffold>(find.byType(Scaffold));
-      // Old-app dark tokens, verbatim: bg #0c110d, text #e4eae0.
-      expect(scaffold.backgroundColor, const Color(0xFF0C110D));
-      expect(paradiseDarkPalette.text, const Color(0xFFE4EAE0));
-      expect(paradiseDarkPalette.primary, const Color(0xFF79D2AC));
-      expect(paradiseDarkPalette.surface, const Color(0xFF141A15));
-      expect(paradiseLightPalette.background, const Color(0xFFF4F2EC));
+      // R-332 tokens: light bg #F4F6F5 (prototype), dark derived
+      // from the same family (deep green-charcoal, bright brand).
+      expect(scaffold.backgroundColor, const Color(0xFF0C1713));
+      expect(paradiseDarkPalette.text, const Color(0xFFE6EEE9));
+      expect(paradiseDarkPalette.primary, const Color(0xFF6FE3AE));
+      expect(paradiseDarkPalette.surface, const Color(0xFF14211B));
+      expect(paradiseLightPalette.background, const Color(0xFFF4F6F5));
+      expect(paradiseLightPalette.surface, const Color(0xFFFFFFFF));
+      expect(paradiseLightPalette.primary, const Color(0xFF0C5A41));
     });
 
     test('bank card gradients cover the main banks', () {
+      // R-332 prototype pairs (145deg).
       expect(
         bankCardGradient('Tejarat'),
-        (const Color(0xFF0B5FA5), const Color(0xFF06355E)),
+        (const Color(0xFF16265C), const Color(0xFF2456B8)),
       );
       expect(
-        bankCardGradient('Melli'),
-        (const Color(0xFF8E2434), const Color(0xFF4E101D)),
+        bankCardGradient('Blu'),
+        (const Color(0xFF0A4D8F), const Color(0xFF0B7FD4)),
+      );
+      expect(
+        bankCardGradient('Mellat'),
+        (const Color(0xFF7F1218), const Color(0xFFC0272D)),
+      );
+      expect(
+        bankCardGradient('Saman'),
+        (const Color(0xFF065F56), const Color(0xFF0E9484)),
       );
       // Unknown banks fall back to the hero gradient, never crash.
       expect(bankCardGradient('Unknown Bank').$1, isA<Color>());
