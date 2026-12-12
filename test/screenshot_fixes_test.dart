@@ -468,9 +468,12 @@ void main() {
       await expectScrollableWhole(tester, 'سررسیدگذشته');
     });
 
-    testWidgets('properties chips scroll whole into view', (tester) async {
+    testWidgets('properties chips are whole, sheet chips too', (tester) async {
       // R-331: an empty page no longer shows the filter chips
       // (nothing to filter), so the chips test seeds one file.
+      // R-332 stage 5: exactly three deal chips on the page; the
+      // type/status chips moved into the filter sheet, where
+      // they wrap whole.
       final store = Phase5Store(JsonStore());
       await store.saveProperties([
         PropertyFile(
@@ -490,8 +493,21 @@ void main() {
         tester,
         PropertiesPage(store: store),
       );
-      await expectScrollableWhole(tester, 'زمین');
-      await expectScrollableWhole(tester, 'اجاره‌داده‌شده');
+      // The deal chips are the FIRST همه/فروش/اجاره texts (the
+      // card badges behind them repeat فروش/اجاره).
+      for (final label in ['همه', 'فروش', 'اجاره']) {
+        final rect = tester.getRect(find.text(label).first);
+        expect(rect.left, greaterThanOrEqualTo(0), reason: label);
+        expect(rect.right, lessThanOrEqualTo(360), reason: label);
+      }
+      await tester.tap(find.byIcon(Icons.tune_outlined));
+      await tester.pumpAndSettle();
+      // The sheet's زمین chip is the LAST زمین text (the card's
+      // type spec behind the sheet is the first).
+      final landChip = tester.getRect(find.text('زمین').last);
+      expect(landChip.left, greaterThanOrEqualTo(0));
+      expect(landChip.right, lessThanOrEqualTo(360));
+      expectWholeOnScreen(tester, 'اجاره‌داده‌شده');
     });
 
     testWidgets('deals chips are whole', (tester) async {
