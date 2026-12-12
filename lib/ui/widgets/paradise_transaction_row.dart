@@ -5,7 +5,6 @@ import 'package:paradise/accounting/transaction_titles.dart';
 import 'package:paradise/ui/paradise_format.dart';
 import 'package:paradise/ui/paradise_motion.dart';
 import 'package:paradise/ui/paradise_theme.dart';
-import 'package:paradise/ui/paradise_tokens.dart';
 import 'package:paradise/ui/widgets/paradise_card.dart';
 import 'package:paradise/ui/widgets/paradise_money_text.dart';
 
