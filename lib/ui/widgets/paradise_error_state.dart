@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 
 import 'package:paradise/ui/paradise_theme.dart';
-import 'package:paradise/ui/paradise_tokens.dart';
 import 'package:paradise/ui/widgets/paradise_button.dart';
 
 // Paradise error state: centred danger icon + one message line +
