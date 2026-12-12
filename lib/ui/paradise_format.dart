@@ -8,6 +8,13 @@
 // A sub-Toman negative displays as plain "۰", never "−۰". Display
 // values never feed back into calculations.
 //
+// R-332 display rules (approved prototype): Persian digits, the
+// thousands separator is ٬ (U+066C, never a Latin comma), the
+// decimal separator in compact prices is ٫ (U+066B), the currency
+// unit always follows the amount ("۲٬۴۵۹٬۰۵۹ تومان"), and a
+// negative sign sits adjacent to the number in RTL reading order
+// ("۹۹٬۰۰۰−" on screen, unit following or below it).
+//
 // JALALI RULE: the conversion is the arithmetic Persian calendar
 // (33-year-cycle break table, the same math as the public-domain
 // jalaali-js reference), exact for 1900–2100 Gregorian, pure integer
@@ -30,7 +37,7 @@ String toFaDigits(String text) {
 bool isFaLocale(String locale) => locale.toLowerCase().startsWith('fa');
 
 /// Whole Tomans for a Rial amount, truncated toward zero, with
-/// Persian digits and thousands separators. Never rounds.
+/// Persian digits and ٬ thousands separators. Never rounds.
 String formatToman(int rial) {
   final whole = rial ~/ 10;
   final abs = whole.abs().toString();
@@ -51,7 +58,43 @@ String formatRial(int rial) {
 }
 
 /// Toman amount with the unit word, for display (e.g. "۱۲٬۳۴۵ تومان").
+/// The unit always follows the amount.
 String formatTomanWithUnit(int rial) => '${formatToman(rial)} تومان';
+
+/// Compact Toman price for file cards and summaries (R-332):
+/// "۳٫۸۵ میلیارد تومان", "۱۸ میلیون تومان", "۴۵۰ هزار تومان".
+/// [perMonth] appends the rent suffix: "۱۸ میلیون تومان / ماه".
+///
+/// The Rial amount is first truncated to whole Toman (the money
+/// rule), then scaled; the fraction keeps at most two decimals,
+/// TRUNCATED toward zero — never rounded — and trailing zeros are
+/// dropped. Amounts under one thousand Toman fall back to the
+/// full [formatTomanWithUnit]. A sub-Toman negative is plain
+/// "۰ تومان", never "−۰".
+String formatCompactToman(int rial, {bool perMonth = false}) {
+  final whole = rial ~/ 10;
+  final suffix = perMonth ? ' / ماه' : '';
+  if (whole.abs() < 1000) {
+    return '${formatTomanWithUnit(rial)}$suffix';
+  }
+  final (scale, unit) = switch (whole.abs()) {
+    >= 1000000000 => (1000000000, 'میلیارد'),
+    >= 1000000 => (1000000, 'میلیون'),
+    _ => (1000, 'هزار'),
+  };
+  // Hundredths of the scaled value, truncated toward zero with
+  // integer math only: (whole / scale) kept to two decimals.
+  final hundredths = (whole.abs() * 100) ~/ scale;
+  final integerPart = hundredths ~/ 100;
+  var fraction = (hundredths % 100).toString().padLeft(2, '0');
+  fraction = fraction.replaceAll(RegExp(r'0+$'), '');
+  final number = fraction.isEmpty
+      ? toFaDigits(_groupThousands(integerPart.toString()))
+      : '${toFaDigits(_groupThousands(integerPart.toString()))}'
+          '\u066b${toFaDigits(fraction)}';
+  final sign = whole < 0 ? '\u200e−' : '';
+  return '$sign$number $unit تومان$suffix';
+}
 
 /// Area in square metres (M-2, screenshot review V2): a whole area
 /// shows with no fractional part ("۱۲۰", never "۱۲۰.۰" — the tiny
@@ -74,7 +117,7 @@ String _groupThousands(String digits) {
   final buffer = StringBuffer();
   for (var i = 0; i < digits.length; i++) {
     if (i > 0 && (digits.length - i) % 3 == 0) {
-      buffer.write(',');
+      buffer.write('\u066c');
     }
     buffer.write(digits[i]);
   }
