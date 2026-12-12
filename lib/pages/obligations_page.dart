@@ -38,7 +38,8 @@ class ObligationsPage extends StatefulWidget {
       required this.store,
       this.scrollToTopSignal,
       this.now,
-      this.autoOpenAdd = false});
+      this.autoOpenAdd = false,
+      this.initialBankName = ''});
 
   final Phase5Store store;
 
@@ -54,10 +55,15 @@ class ObligationsPage extends StatefulWidget {
   final DateTime Function()? now;
 
   /// Opens the «<kind> جدید» dialog for the visible tab right
-  /// after the first load (R-331: the dashboard quick action
-  /// «ثبت چک جدید» replaces «اسکن پیامک»). One-shot: a refresh or
-  /// a later tab switch never re-opens it.
+  /// after the first load (R-331/R-332: the dashboard quick
+  /// action «چک جدید»). One-shot: a refresh or a later tab
+  /// switch never re-opens it.
   final bool autoOpenAdd;
+
+  /// Bank pre-filled in the auto-opened new-cheque dialog (the
+  /// dashboard's bank-picker sheet choice). Empty leaves the
+  /// bank field blank, exactly as before.
+  final String initialBankName;
 
   @override
   State<ObligationsPage> createState() => _ObligationsPageState();
@@ -137,7 +143,7 @@ class _ObligationsPageState extends State<ObligationsPage> {
       _obligations = obligations;
       _loading = false;
     });
-    // The dashboard «ثبت چک جدید» shortcut (R-331): once the list
+    // The dashboard «چک جدید» shortcut (R-331/R-332): once the list
     // is on screen, open the add dialog for the visible tab.
     // Post-frame so the dialog lands on the fully built page.
     if (widget.autoOpenAdd && !_addAutoOpened) {
@@ -209,7 +215,7 @@ class _ObligationsPageState extends State<ObligationsPage> {
     // Per-kind fields (old R-152): cheque number + bank for
     // cheques, installment count for installments.
     final chequeNumberController = TextEditingController();
-    final bankController = TextEditingController();
+    final bankController = TextEditingController(text: widget.initialBankName);
     final installmentCountController = TextEditingController();
     DateTime due = DateTime.now().add(const Duration(days: 30));
     final saved = await showParadiseDialog<bool>(
