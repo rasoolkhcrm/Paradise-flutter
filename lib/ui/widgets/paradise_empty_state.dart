@@ -38,7 +38,10 @@ class ParadiseEmptyState extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = context.paradisePalette;
     return Container(
-      padding: const EdgeInsets.all(ParadiseSpacing.lg),
+      padding: const EdgeInsets.symmetric(
+        horizontal: ParadiseSpacing.xl,
+        vertical: ParadiseSpacing.xxl,
+      ),
       decoration: BoxDecoration(
         color: palette.surface,
         borderRadius: const BorderRadius.all(
@@ -50,34 +53,31 @@ class ParadiseEmptyState extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           Container(
-            width: 56,
-            height: 56,
+            width: 64,
+            height: 64,
             alignment: Alignment.center,
             decoration: BoxDecoration(
-              color: palette.primarySoft,
-              shape: BoxShape.circle,
+              color: palette.brandTint,
+              borderRadius: const BorderRadius.all(Radius.circular(20)),
             ),
             child: Icon(
               icon,
-              size: ParadiseIconSizes.lg,
+              size: 30,
               color: palette.primary,
             ),
           ),
           const SizedBox(height: ParadiseSpacing.md),
           Text(
             title,
-            style: ParadiseTypography.label(palette).copyWith(
-              fontSize: 15,
-              fontWeight: FontWeight.w800,
-              color: palette.textHeading,
-            ),
+            style: ParadiseTypography.heading(palette),
             textAlign: TextAlign.center,
           ),
           if (message != null) ...[
             const SizedBox(height: ParadiseSpacing.xs),
             Text(
               message!,
-              style: ParadiseTypography.caption(palette),
+              style: ParadiseTypography.body(palette)
+                  .copyWith(color: palette.textSecondary),
               textAlign: TextAlign.center,
             ),
           ],
