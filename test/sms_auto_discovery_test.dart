@@ -162,9 +162,10 @@ void main() {
       await tester.pumpAndSettle();
 
       // Back on the accounts page, only the confirmed account
-      // exists.
-      expect(find.text('Refah'), findsOneWidget);
-      expect(find.text('Mellat'), findsNothing);
+      // exists. R-332: its card carries the Persian name only.
+      expect(find.text('بانک رفاه'), findsOneWidget);
+      expect(find.text('Refah'), findsNothing);
+      expect(find.text('بانک ملت'), findsNothing);
     });
 
     testWidgets('skipping a candidate remembers the skip across re-scans',
@@ -246,7 +247,8 @@ void main() {
       await tester.pageBack();
       await tester.pumpAndSettle();
 
-      expect(find.text('Mellat'), findsOneWidget);
+      expect(find.text('بانک ملت'), findsOneWidget);
+      expect(find.text('Mellat'), findsNothing);
       expect(find.text('حساب بانکی ثبت نشده است'), findsNothing);
     });
 
