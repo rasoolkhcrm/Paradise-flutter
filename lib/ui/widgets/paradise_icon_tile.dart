@@ -49,7 +49,7 @@ class ParadiseIconTile extends StatelessWidget {
   (Color, Color) _colors(ParadisePalette p) {
     switch (tone) {
       case ParadiseTileTone.primary:
-        return (p.primary, p.primarySoft);
+        return (p.primary, p.brandTint);
       case ParadiseTileTone.gold:
         return (p.gold, p.goldSoft);
       case ParadiseTileTone.success:
@@ -74,12 +74,12 @@ class ParadiseIconTile extends StatelessWidget {
       height: size,
       decoration: BoxDecoration(
         color: background,
-        borderRadius: BorderRadius.circular(size / 5),
+        borderRadius: BorderRadius.circular(size * 0.3),
       ),
       child: Center(
         child: Icon(
           icon,
-          size: size * 0.55,
+          size: size * 0.5,
           color: foreground,
         ),
       ),
