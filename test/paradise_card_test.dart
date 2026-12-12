@@ -60,7 +60,7 @@ void main() {
     expect(find.text('•••• ۶۷۸۹'), findsOneWidget);
     expect(find.text('۶۰۳۷ ۹۹۱۱ ۲۳۴۵ ۶۷۸۹'), findsNothing);
     // Balance: 21,775,398 Rial -> 2,177,539 Toman, truncated.
-    expect(find.text('۲,۱۷۷,۵۳۹ تومان'), findsOneWidget);
+    expect(find.text('۲٬۱۷۷٬۵۳۹ تومان'), findsOneWidget);
   });
 
   testWidgets('bank card shows the last-update line from the SMS date',
