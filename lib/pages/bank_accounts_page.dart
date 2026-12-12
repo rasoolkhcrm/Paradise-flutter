@@ -1085,7 +1085,7 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
                       account: account,
                       locale: widget.locale,
                       onTap: () => _openHistory(account),
-                      onRefresh: _refresh,
+                      onDetails: () => _openHistory(account),
                     ),
                   ),
                 );
