@@ -58,7 +58,7 @@ class ParadiseChip extends StatelessWidget {
           Radius.circular(ParadiseRadii.full),
         ),
         child: Container(
-          height: ParadiseTargets.min,
+          height: 44,
           padding: const EdgeInsetsDirectional.symmetric(
             horizontal: ParadiseSpacing.lg,
           ),
@@ -72,7 +72,7 @@ class ParadiseChip extends StatelessWidget {
             border: Border.fromBorderSide(
               BorderSide(
                 color: selected ? palette.primary : palette.border,
-                width: ParadiseBorders.hairline,
+                width: 1.5,
               ),
             ),
           ),
@@ -83,7 +83,7 @@ class ParadiseChip extends StatelessWidget {
           // row's children vertically, so the label stays centred
           // in the pill without the chip expanding.
           child: SizedBox(
-            height: ParadiseTargets.min,
+            height: 44,
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -91,16 +91,16 @@ class ParadiseChip extends StatelessWidget {
                   Icon(
                     icon,
                     size: ParadiseIconSizes.sm,
-                    color: selected ? Colors.white : palette.textSecondary,
+                    color: selected ? palette.onPrimary : palette.textSecondary,
                   ),
                   const SizedBox(width: ParadiseSpacing.xs),
                 ],
                 Text(
                   label,
                   style: ParadiseTypography.label(palette).copyWith(
-                    color: selected ? Colors.white : palette.textSecondary,
-                    fontWeight: FontWeight.w800,
-                    fontSize: 12,
+                    color: selected ? palette.onPrimary : palette.textSecondary,
+                    fontWeight: FontWeight.w600,
+                    fontSize: 13.5,
                   ),
                 ),
               ],
@@ -144,7 +144,7 @@ class ParadiseTag extends StatelessWidget {
     return Container(
       padding: const EdgeInsetsDirectional.symmetric(
         horizontal: ParadiseSpacing.sm,
-        vertical: ParadiseSpacing.xs,
+        vertical: 2,
       ),
       decoration: BoxDecoration(
         color: background,
@@ -163,7 +163,12 @@ class ParadiseTag extends StatelessWidget {
             label,
             style: ParadiseTypography.label(
               palette,
-            ).copyWith(color: foreground, fontSize: 12),
+            ).copyWith(
+              color: foreground,
+              fontSize: 10.5,
+              fontWeight: FontWeight.w700,
+              height: 1.7,
+            ),
           ),
         ],
       ),
