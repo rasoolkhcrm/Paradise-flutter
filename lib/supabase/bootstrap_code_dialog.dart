@@ -33,7 +33,7 @@ Future<String?> showBootstrapCodeDialog(BuildContext context) async {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text(
-                  'برای ثبت این دستگاه در سرور، کد یک‌بارمصرفی را که در سوپابیس ساخته‌اید وارد کنید. این کد فقط یک بار استفاده می‌شود.',
+                  'برای ثبت این دستگاه در سرور، کد یک‌بارمصرفی را که در پنل فضای ابری ساخته‌اید وارد کنید. این کد فقط یک بار استفاده می‌شود.',
                 ),
                 const SizedBox(height: 16),
                 TextField(
