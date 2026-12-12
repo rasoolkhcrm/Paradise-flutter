@@ -166,6 +166,7 @@ class _HomeShellState extends State<HomeShell>
         store: _store,
         scrollToTopSignal: _scrollToTopSignal,
         initialTab: _assetsTab,
+        now: widget.now,
       ),
       PropertiesPage(store: _store, scrollToTopSignal: _scrollToTopSignal),
       ObligationsPage(
