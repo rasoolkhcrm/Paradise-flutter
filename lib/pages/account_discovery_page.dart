@@ -23,8 +23,7 @@ import 'package:paradise/accounting/ledger_store.dart';
 import 'package:paradise/accounting/shared_preferences_store.dart';
 import 'package:paradise/sms/account_discovery.dart';
 import 'package:paradise/sms/bank_detector.dart' hide isFaLocale;
-import 'package:paradise/sms/sms_models.dart';
-import 'package:paradise/sms/sms_parser.dart';
+import 'package:paradise/sms/sms_parser.dart' show toLatinDigits;
 import 'package:paradise/ui/paradise_ui.dart';
 
 /// Review list of discovered bank accounts. The owner confirms
@@ -106,58 +105,19 @@ class _AccountDiscoveryPageState extends State<AccountDiscoveryPage> {
       _candidates.where((c) => c.status == DiscoveryStatus.skipped).toList();
 
   /// Creates the account for one candidate and applies its stored
-  /// messages, oldest first (R-246).
-  ///
-  /// The account is created from the OLDEST stored message's
-  /// balance: the ledger skips any message older than the newest
-  /// already-applied SMS, so creating from the newest message
-  /// would silently drop every older transaction. Applied oldest
-  /// first, each message's stated balance corrects the running
-  /// balance through the ledger's bank-wins rule, and the newest
-  /// message's stated balance is the final one. Historical
-  /// messages (dated before the install moment, R-248) still book
-  /// their transactions — they only skip the reason banner, which
-  /// the ledger itself enforces.
+  /// messages, oldest first (R-246) — the shared confirm path in
+  /// account_discovery.dart, the same one the Assets page's
+  /// inline candidate section uses.
   Future<void> _confirmCandidate(DiscoveredAccount candidate) async {
     setState(() {
       _working = true;
     });
     try {
-      final messages = List.of(candidate.messages)
-        ..sort((a, b) => a.dateMillis.compareTo(b.dateMillis));
-      final openingBalance = _openingBalance(messages);
-      final account = await _ledger.createAccountFromSender(
-        sender: candidate.sender,
-        bankName: candidate.bankName,
-        clue: candidate.clue.isEmpty ? null : candidate.clue,
-        cardNumber: candidate.cardNumber.isEmpty ? null : candidate.cardNumber,
-        accountNumber:
-            candidate.accountNumber.isEmpty ? null : candidate.accountNumber,
-        openingBalance: openingBalance,
-        smsDateMillis: messages.isEmpty
-            ? candidate.lastSmsDateMillis
-            : messages.first.dateMillis,
+      await confirmDiscoveredAccount(
+        ledger: _ledger,
+        discovery: _discovery,
+        candidate: candidate,
       );
-      for (final message in messages) {
-        try {
-          final transaction = parseTransaction(message.body);
-          final balance = parseBalance(message.body);
-          await _ledger.applyBankSms(
-            account: account,
-            sender: message.sender,
-            body: message.body,
-            smsDateMillis: message.dateMillis,
-            parsedAmount: transaction?.amount,
-            statedBalance: balance,
-          );
-        } catch (_) {
-          // One message that cannot be applied must not abort the
-          // rest of this candidate's history.
-          continue;
-        }
-      }
-      await _recordDiscoveredSender(candidate.sender);
-      await _discovery.remove(candidate.key);
       if (!mounted) {
         return;
       }
@@ -185,36 +145,6 @@ class _AccountDiscoveryPageState extends State<AccountDiscoveryPage> {
           _working = false;
         });
       }
-    }
-  }
-
-  /// Opening balance for a confirm: the balance stated by the
-  /// oldest balance-stating message, else 0 — the apply pass then
-  /// corrects it from each later message.
-  int _openingBalance(List<SmsRecord> messages) {
-    for (final message in messages) {
-      final balance = parseBalance(message.body);
-      if (balance != null) {
-        return balance;
-      }
-    }
-    return 0;
-  }
-
-  /// Records a sender whose messages detected a bank, so the
-  /// monitored-senders list reflects what the app discovered.
-  /// Best-effort: a failed write only loses the cache entry.
-  Future<void> _recordDiscoveredSender(String sender) async {
-    if (sender.isEmpty) {
-      return;
-    }
-    try {
-      final monitored = await _ledger.loadMonitoredSenders();
-      if (!monitored.contains(sender)) {
-        await _ledger.saveMonitoredSenders([...monitored, sender]);
-      }
-    } catch (_) {
-      // The cache write failed; discovery already happened.
     }
   }
 
