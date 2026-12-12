@@ -642,7 +642,10 @@ void main() {
       // The 560 dp pager is centred in the 1280 px window.
       expect((cardRect.center.dx - 640).abs(), lessThan(2));
       // The next card is not even built while page 1 shows, so
-      // no cut-off neighbour text can appear.
+      // no cut-off neighbour text can appear. R-332: card names
+      // are Persian only.
+      expect(find.text('بانک ملی'), findsNothing);
+      expect(find.text('بانک بلو'), findsNothing);
       expect(find.text('Melli'), findsNothing);
       expect(find.text('Blu'), findsNothing);
     });
