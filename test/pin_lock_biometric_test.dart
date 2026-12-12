@@ -131,31 +131,34 @@ void main() {
       expect(x0, closeTo((x1 + x3) / 2, 1.0));
     });
 
-    testWidgets('keys are 76 dp with the display digit style', (tester) async {
+    testWidgets('keys are 68 dp borderless circles (prototype .key)',
+        (tester) async {
       final store = _MemoryPinStore();
       await runIsolateWork(tester, () => auth(store).setPin('1234', '1234'));
       await pumpLocked(tester, store);
-      // 10 digit keys + 1 backspace key, all 76 dp circles.
-      // Container stores width/height as tight BoxConstraints.
+      // 10 digit keys + 1 backspace key, all 68 dp circles.
+      // AnimatedContainer stores width/height as tight
+      // BoxConstraints on its inner Container.
       final keys = find.byWidgetPredicate(
         (w) =>
             w is Container &&
-            w.constraints?.maxWidth == 76 &&
-            w.constraints?.maxHeight == 76,
+            w.constraints?.maxWidth == 68 &&
+            w.constraints?.maxHeight == 68,
       );
       expect(keys, findsNWidgets(11));
-      expect(tester.getSize(keys.first), const Size(76, 76));
-      expect(ParadiseKeypad.keySize, 76);
-      // Neighbouring keys are one key plus one gap apart.
+      expect(tester.getSize(keys.first), const Size(68, 68));
+      expect(ParadiseKeypad.keySize, 68);
+      // The three columns spread across the padded content width
+      // (430 max width, 30 dp padding each side): neighbouring
+      // key centres are one column apart.
       final x5 = tester.getCenter(find.text('۵')).dx;
       final x6 = tester.getCenter(find.text('۶')).dx;
-      expect(
-        x6 - x5,
-        closeTo(
-          ParadiseKeypad.keySize + ParadiseKeypad.keyGap,
-          1.0,
-        ),
-      );
+      expect(x6 - x5, closeTo((430 - 60) / 3, 1.0));
+      // Fingerprint slot is bottom-left, backspace bottom-right:
+      // the backspace sits right of 0 on the bottom row.
+      final x0 = tester.getCenter(find.text('۰')).dx;
+      final xBack = tester.getCenter(find.byIcon(Icons.backspace_outlined)).dx;
+      expect(xBack, greaterThan(x0));
     });
   });
 
@@ -203,9 +206,10 @@ void main() {
       );
       expect(find.textContaining('رمز اشتباه است'), findsOneWidget);
       expect(find.text('bank accounts page'), findsNothing);
-      // The field is cleared, so the next attempt starts clean.
-      final field = tester.widget<TextField>(find.byType(TextField));
-      expect(field.controller?.text ?? '', isEmpty);
+      // The entry is cleared (no text field; the dots are empty),
+      // so the next attempt starts clean.
+      expect(find.byType(TextField), findsNothing);
+      expect(find.bySemanticsLabel('رمز: ۰ رقم وارد شده است'), findsOneWidget);
     });
 
     testWidgets('a legacy record without a length still auto-submits',
@@ -246,8 +250,16 @@ void main() {
         store,
         biometrics: _FakeBiometrics(available: true, result: false),
       );
-      expect(find.text('ورود با اثر انگشت'), findsOneWidget);
+      // The button itself is the entry: a soft circle in the
+      // keypad, no repeated text label under it.
+      expect(find.text('ورود با اثر انگشت'), findsNothing);
+      expect(find.bySemanticsLabel('ورود با اثر انگشت'), findsOneWidget);
       expect(find.byIcon(Icons.fingerprint), findsOneWidget);
+      // Bottom-left of the keypad: left of 0, same row.
+      final fp = tester.getCenter(find.byIcon(Icons.fingerprint));
+      final zero = tester.getCenter(find.text('۰'));
+      expect(fp.dx, lessThan(zero.dx));
+      expect(fp.dy, closeTo(zero.dy, 1.0));
     });
 
     testWidgets('no fingerprint button when biometrics are unavailable',
@@ -260,6 +272,7 @@ void main() {
         biometrics: _FakeBiometrics(available: false),
       );
       expect(find.text('ورود با اثر انگشت'), findsNothing);
+      expect(find.bySemanticsLabel('ورود با اثر انگشت'), findsNothing);
       expect(find.byIcon(Icons.fingerprint), findsNothing);
     });
 
@@ -269,8 +282,8 @@ void main() {
       await runIsolateWork(tester, () => auth(store).setPin('1234', '1234'));
       final bio = _FakeBiometrics(available: true, result: true);
       await pumpLocked(tester, store, biometrics: bio);
-      // The tap target is the gold fingerprint circle (the label
-      // below it is not tappable), so tap the icon itself.
+      // The tap target is the soft fingerprint circle in the
+      // keypad's bottom-left, so tap the icon itself.
       await tester.ensureVisible(find.byIcon(Icons.fingerprint));
       await tester.pumpAndSettle();
       await tester.tap(find.byIcon(Icons.fingerprint));
@@ -324,10 +337,10 @@ void main() {
         AppLifecycleState.resumed,
       );
       await tester.pumpAndSettle();
-      expect(find.text('ورود با رمز عبور'), findsOneWidget);
+      expect(find.text('ورود به پارادایس'), findsOneWidget);
       // Now the fingerprint opens the app.
-      // The tap target is the gold fingerprint circle (the label
-      // below it is not tappable), so tap the icon itself.
+      // The tap target is the soft fingerprint circle in the
+      // keypad's bottom-left, so tap the icon itself.
       await tester.ensureVisible(find.byIcon(Icons.fingerprint));
       await tester.pumpAndSettle();
       await tester.tap(find.byIcon(Icons.fingerprint));
@@ -348,8 +361,8 @@ void main() {
         biometrics: bio,
         onUnlocked: () => unlocked = true,
       );
-      // The tap target is the gold fingerprint circle (the label
-      // below it is not tappable), so tap the icon itself.
+      // The tap target is the soft fingerprint circle in the
+      // keypad's bottom-left, so tap the icon itself.
       await tester.ensureVisible(find.byIcon(Icons.fingerprint));
       await tester.pumpAndSettle();
       await tester.tap(find.byIcon(Icons.fingerprint));
