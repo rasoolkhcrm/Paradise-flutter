@@ -187,14 +187,34 @@ Future<bool> showTransactionReasonSheet({
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Row(
-              children: [
-                Text(
-                  'مبلغ: ',
-                  style: ParadiseTypography.body(palette),
-                ),
-                ParadiseBalanceText(amountRial: doc.amountRial),
-              ],
+            ParadiseCard(
+              padding: const EdgeInsetsDirectional.symmetric(
+                horizontal: ParadiseSpacing.md,
+                vertical: ParadiseSpacing.sm,
+              ),
+              child: Row(
+                children: [
+                  ParadiseIconTile(
+                    icon: doc.amountRial >= 0
+                        ? Icons.arrow_downward
+                        : Icons.arrow_upward,
+                    tone: doc.amountRial >= 0
+                        ? ParadiseTileTone.success
+                        : ParadiseTileTone.danger,
+                  ),
+                  const SizedBox(width: ParadiseSpacing.md),
+                  Expanded(
+                    child: Text(
+                      doc.amountRial >= 0 ? 'واریز به حساب' : 'برداشت از حساب',
+                      style: ParadiseTypography.cardTitle(palette),
+                    ),
+                  ),
+                  ParadiseMoneyText(
+                    amountRial: doc.amountRial,
+                    withUnit: true,
+                  ),
+                ],
+              ),
             ),
             const SizedBox(height: ParadiseSpacing.md),
             const ParadiseSectionHeader(title: 'دلیل'),
@@ -374,31 +394,73 @@ class _ReasonPresetRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = context.paradisePalette;
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(ParadiseRadii.card),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(
-            vertical: ParadiseSpacing.sm,
+    return Padding(
+      padding: const EdgeInsets.only(bottom: ParadiseSpacing.sm),
+      child: Material(
+        color: selected ? palette.primarySoft : palette.surface,
+        borderRadius: const BorderRadius.all(
+          Radius.circular(ParadiseRadii.control),
+        ),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: const BorderRadius.all(
+            Radius.circular(ParadiseRadii.control),
           ),
-          child: Row(
-            children: [
-              Icon(
-                selected
-                    ? Icons.radio_button_checked
-                    : Icons.radio_button_unchecked,
-                color: selected ? palette.primary : palette.textSecondary,
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 52),
+            padding: const EdgeInsetsDirectional.symmetric(
+              horizontal: ParadiseSpacing.md,
+              vertical: ParadiseSpacing.sm,
+            ),
+            decoration: BoxDecoration(
+              borderRadius: const BorderRadius.all(
+                Radius.circular(ParadiseRadii.control),
               ),
-              const SizedBox(width: ParadiseSpacing.sm),
-              Expanded(
-                child: Text(
-                  label,
-                  style: ParadiseTypography.body(palette),
+              border: Border.fromBorderSide(
+                BorderSide(
+                  color: selected ? palette.primary : palette.border,
+                  width: selected ? 1.5 : 1,
                 ),
               ),
-            ],
+            ),
+            child: Row(
+              children: [
+                Container(
+                  width: 26,
+                  height: 26,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: selected ? palette.primary : Colors.transparent,
+                    shape: BoxShape.circle,
+                    border: selected
+                        ? null
+                        : Border.fromBorderSide(
+                            BorderSide(
+                              color: palette.borderStrong,
+                              width: 1.5,
+                            ),
+                          ),
+                  ),
+                  child: selected
+                      ? Icon(
+                          Icons.check,
+                          size: 16,
+                          color: palette.onPrimary,
+                        )
+                      : null,
+                ),
+                const SizedBox(width: ParadiseSpacing.md),
+                Expanded(
+                  child: Text(
+                    label,
+                    style: ParadiseTypography.body(palette).copyWith(
+                      fontWeight: selected ? FontWeight.w700 : FontWeight.w400,
+                      color: selected ? palette.primary : palette.text,
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -431,11 +493,11 @@ Future<PropertyFile?> _pickFile(
           itemCount: files.length,
           itemBuilder: (context, index) {
             final file = files[index];
-            return ListTile(
-              title: Text(
-                '${file.title.isEmpty ? 'فایل' : file.title} • ${toFaDigits(file.code)}',
-              ),
-              subtitle: Text('${file.city} • ${file.type}'),
+            return ParadisePickerRow(
+              icon: Icons.home_work_outlined,
+              title:
+                  '${file.title.isEmpty ? 'فایل' : file.title} • ${toFaDigits(file.code)}',
+              subtitle: '${file.city} • ${file.type}',
               onTap: () => Navigator.of(context).pop(file),
             );
           },
@@ -491,11 +553,11 @@ Future<Obligation?> _pickObligation(
           itemCount: open.length,
           itemBuilder: (context, index) {
             final obligation = open[index];
-            return ListTile(
-              title: Text(obligation.title),
-              subtitle: Text(
-                '${kindLabel(obligation.kind)} • مانده ${formatTomanWithUnit(obligation.remainingRial)}',
-              ),
+            return ParadisePickerRow(
+              icon: Icons.event_note_outlined,
+              title: obligation.title,
+              subtitle:
+                  '${kindLabel(obligation.kind)} • مانده ${formatTomanWithUnit(obligation.remainingRial)}',
               onTap: () => Navigator.of(context).pop(obligation),
             );
           },
@@ -644,13 +706,12 @@ Future<Deal?> _pickDeal(BuildContext context, List<Deal> deals) {
           itemCount: open.length,
           itemBuilder: (context, index) {
             final deal = open[index];
-            return ListTile(
-              title: Text(
-                '${kindLabel(deal.kind)} — فایل ${toFaDigits(deal.propertyCode)}',
-              ),
-              subtitle: Text(
-                'دریافتی ${formatTomanWithUnit(deal.receivedCommissionRial)} از ${formatTomanWithUnit(deal.totalCommissionRial)}',
-              ),
+            return ParadisePickerRow(
+              icon: Icons.handshake_outlined,
+              title:
+                  '${kindLabel(deal.kind)} — فایل ${toFaDigits(deal.propertyCode)}',
+              subtitle:
+                  'دریافتی ${formatTomanWithUnit(deal.receivedCommissionRial)} از ${formatTomanWithUnit(deal.totalCommissionRial)}',
               onTap: () => Navigator.of(context).pop(deal),
             );
           },
