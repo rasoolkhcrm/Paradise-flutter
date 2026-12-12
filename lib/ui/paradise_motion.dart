@@ -196,7 +196,7 @@ class _ParadisePressScaleState extends State<ParadisePressScale> {
 
 /// Animated money: counts the displayed Toman value from the
 /// previous amount to [amountRial] over [ParadiseMotion.slow]
-/// (400 ms). The display rule never changes: Rial in, Toman out,
+/// (300 ms). The display rule never changes: Rial in, Toman out,
 /// truncated toward zero via [formatToman]. While [loading] is
 /// true the widget shows nothing animated — it renders the final
 /// value statically (never animate while loading) — and with
@@ -224,36 +224,33 @@ class ParadiseCountUpMoney extends StatelessWidget {
         this.style ?? ParadiseTypography.money(context.paradisePalette);
     final text =
         withUnit ? formatTomanWithUnit(amountRial) : formatToman(amountRial);
+    // R-332: ambient (RTL) direction, like ParadiseMoneyText —
+    // the sign stays adjacent to the number and the unit follows
+    // the amount.
     if (loading || !paradiseAnimationsEnabled(context)) {
-      return Directionality(
-        textDirection: TextDirection.ltr,
-        child: Text(
-          text,
-          style: style,
-          maxLines: 1,
-          // Same rule as ParadiseMoneyText: a constrained width
-          // shows an ellipsis, never a silent mid-digit clip.
-          overflow: TextOverflow.ellipsis,
-        ),
+      return Text(
+        text,
+        style: style,
+        maxLines: 1,
+        // Same rule as ParadiseMoneyText: a constrained width
+        // shows an ellipsis, never a silent mid-digit clip.
+        overflow: TextOverflow.ellipsis,
       );
     }
-    return Directionality(
-      textDirection: TextDirection.ltr,
-      child: TweenAnimationBuilder<int>(
-        tween: IntTween(begin: 0, end: amountRial),
-        duration: ParadiseMotion.slow,
-        curve: ParadiseMotion.easeOut,
-        builder: (context, value, _) {
-          final shown =
-              withUnit ? formatTomanWithUnit(value) : formatToman(value);
-          return Text(
-            shown,
-            style: style,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          );
-        },
-      ),
+    return TweenAnimationBuilder<int>(
+      tween: IntTween(begin: 0, end: amountRial),
+      duration: ParadiseMotion.slow,
+      curve: ParadiseMotion.easeOut,
+      builder: (context, value, _) {
+        final shown =
+            withUnit ? formatTomanWithUnit(value) : formatToman(value);
+        return Text(
+          shown,
+          style: style,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        );
+      },
     );
   }
 }
