@@ -64,6 +64,21 @@ const Map<PermissionStep, String> _stepLabels = {
   PermissionStep.autoStart: 'شروع خودکار',
 };
 
+/// One-line reason for each step, under its label (stage 8).
+const Map<PermissionStep, String> _stepDescriptions = {
+  PermissionStep.notifications: 'برای خبر شدن از تراکنش‌های جدید',
+  PermissionStep.sms: 'برای خواندن پیامک‌های بانکی',
+  PermissionStep.ignoreBatteryOptimizations: 'تا برنامه در پس‌زمینه بسته نشود',
+  PermissionStep.autoStart: 'تا بعد از روشن‌شدن گوشی خودکار شروع شود',
+};
+
+const Map<PermissionStep, IconData> _stepIcons = {
+  PermissionStep.notifications: Icons.notifications_outlined,
+  PermissionStep.sms: Icons.sms_outlined,
+  PermissionStep.ignoreBatteryOptimizations: Icons.battery_saver_outlined,
+  PermissionStep.autoStart: Icons.restart_alt_outlined,
+};
+
 /// Shows [child] only after all required permissions are granted.
 class PermissionGate extends StatefulWidget {
   const PermissionGate({
@@ -300,23 +315,26 @@ class _PermissionGateState extends State<PermissionGate>
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           const SizedBox(height: ParadiseSpacing.lg),
-                          // Brand mark: the gold shield on the deep
-                          // emerald circle is the first thing the owner
+                          // Brand mark: the shield in the dark-green
+                          // gradient square (the login logo language)
                           // sees, so the gate reads as Paradise asking —
                           // not the system nagging.
                           Center(
                             child: Container(
-                              width: ParadiseSpacing.xxl * 2,
-                              height: ParadiseSpacing.xxl * 2,
+                              width: 72,
+                              height: 72,
                               decoration: const BoxDecoration(
-                                color: ParadiseColors.brandGold,
-                                shape: BoxShape.circle,
+                                gradient: ParadiseColors.fabGradient,
+                                borderRadius: BorderRadius.all(
+                                  Radius.circular(ParadiseRadii.fileCard),
+                                ),
+                                boxShadow: ParadiseElevation.hero,
                               ),
                               alignment: Alignment.center,
                               child: const Icon(
                                 Icons.shield_outlined,
-                                size: ParadiseIconSizes.xl,
-                                color: ParadiseColors.brandDeep,
+                                size: 36,
+                                color: Colors.white,
                               ),
                             ),
                           ),
@@ -376,21 +394,16 @@ class _PermissionGateState extends State<PermissionGate>
                             ),
                           ),
                           const SizedBox(height: ParadiseSpacing.lg),
-                          ...PermissionStep.values.indexed.map((entry) {
-                            final index = entry.$1;
-                            final step = entry.$2;
-                            final granted = steps[step.index];
-                            final isCurrent = index == nextIndex;
-                            return ParadiseStaggeredEntrance(
-                              index: index,
-                              child: Padding(
-                                padding: const EdgeInsets.only(
-                                  bottom: ParadiseSpacing.cardGap,
+                          ParadiseListGroup(
+                            children: [
+                              for (final entry in PermissionStep.values.indexed)
+                                _stepRow(
+                                  entry.$2,
+                                  steps[entry.$2.index],
+                                  entry.$1 == nextIndex,
                                 ),
-                                child: _stepRow(step, granted, isCurrent),
-                              ),
-                            );
-                          }),
+                            ],
+                          ),
                           if (nextStep == PermissionStep.autoStart) ...[
                             const SizedBox(height: ParadiseSpacing.sm),
                             ParadiseCard(
@@ -460,70 +473,85 @@ class _PermissionGateState extends State<PermissionGate>
     );
   }
 
-  /// One permission step: granted steps get a green check, the
-  /// current step gets a numbered emerald disc on a soft emerald
-  /// card with a strong border, later steps stay muted.
+  /// One permission step row inside the list group: icon tile,
+  /// label + reason, and the state mark at the far side —
+  /// granted is a filled green tick disc, the current step a
+  /// numbered brand disc on a soft wash, later steps a muted
+  /// number. Order and gating are untouched.
   Widget _stepRow(PermissionStep step, bool granted, bool isCurrent) {
     final palette = context.paradisePalette;
-    final label = Text(
-      _stepLabels[step]!,
-      style: ParadiseTypography.cardTitle(palette).copyWith(
-        color: granted || isCurrent ? palette.text : palette.textTertiary,
+    final active = granted || isCurrent;
+    return Container(
+      color: isCurrent ? palette.brandTint : Colors.transparent,
+      padding: const EdgeInsetsDirectional.symmetric(
+        horizontal: ParadiseSpacing.lg,
+        vertical: ParadiseSpacing.md,
       ),
-    );
-    if (granted) {
-      return ParadiseCard(
-        child: Row(
-          children: [
-            Icon(
-              Icons.check_circle,
-              color: palette.success,
-              size: ParadiseIconSizes.lg,
+      child: Row(
+        children: [
+          ParadiseIconTile(
+            icon: _stepIcons[step]!,
+            tone: active ? ParadiseTileTone.primary : ParadiseTileTone.neutral,
+          ),
+          const SizedBox(width: ParadiseSpacing.md),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  _stepLabels[step]!,
+                  style: ParadiseTypography.cardTitle(palette).copyWith(
+                    color: active ? palette.text : palette.textTertiary,
+                  ),
+                ),
+                Text(
+                  _stepDescriptions[step]!,
+                  style: ParadiseTypography.caption(palette).copyWith(
+                    color:
+                        active ? palette.textSecondary : palette.textTertiary,
+                  ),
+                ),
+              ],
             ),
-            const SizedBox(width: ParadiseSpacing.md),
-            Expanded(child: label),
-          ],
-        ),
-      );
-    }
-    if (isCurrent) {
-      return ParadiseAnimatedContainer(
-        color: palette.primarySoft,
-        borderColor: palette.primary,
-        child: Row(
-          children: [
+          ),
+          const SizedBox(width: ParadiseSpacing.sm),
+          if (granted)
             Container(
-              width: ParadiseSpacing.xxl,
-              height: ParadiseSpacing.xxl,
+              width: 28,
+              height: 28,
+              alignment: Alignment.center,
               decoration: BoxDecoration(
-                color: palette.primary,
+                color: palette.success,
                 shape: BoxShape.circle,
               ),
+              child: Icon(
+                Icons.check,
+                size: 17,
+                color: palette.onPrimary,
+              ),
+            )
+          else
+            Container(
+              width: 28,
+              height: 28,
               alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: isCurrent ? palette.primary : Colors.transparent,
+                shape: BoxShape.circle,
+                border: isCurrent
+                    ? null
+                    : Border.fromBorderSide(
+                        BorderSide(color: palette.borderStrong, width: 1.5),
+                      ),
+              ),
               child: Text(
                 toFaDigits('${step.index + 1}'),
-                style: ParadiseTypography.label(
-                  palette,
-                ).copyWith(color: palette.onPrimary),
+                style: ParadiseTypography.label(palette).copyWith(
+                  color: isCurrent ? palette.onPrimary : palette.textTertiary,
+                ),
                 textAlign: TextAlign.center,
               ),
             ),
-            const SizedBox(width: ParadiseSpacing.md),
-            Expanded(child: label),
-          ],
-        ),
-      );
-    }
-    return ParadiseCard(
-      child: Row(
-        children: [
-          Icon(
-            Icons.circle_outlined,
-            color: palette.textTertiary,
-            size: ParadiseIconSizes.lg,
-          ),
-          const SizedBox(width: ParadiseSpacing.md),
-          Expanded(child: label),
         ],
       ),
     );
