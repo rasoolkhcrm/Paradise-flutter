@@ -477,7 +477,11 @@ void main() {
     });
 
     testWidgets('deals chips are whole', (tester) async {
+      // R-332 stage 8: the status chips moved into the filter
+      // sheet, where they wrap — the M-1 intent survives.
       await pumpAt360(tester, DealsPage(store: Phase5Store(JsonStore())));
+      await tester.tap(find.bySemanticsLabel('فیلترها'));
+      await tester.pumpAndSettle();
       expectWholeOnScreen(tester, 'لغوشده');
       expectWholeOnScreen(tester, 'تکمیل‌شده');
     });
@@ -522,7 +526,8 @@ void main() {
       );
       await tester.pumpAndSettle();
       // Notifications + SMS granted: two green checks.
-      expect(find.byIcon(Icons.check_circle), findsNWidgets(2));
+      // Stage 8: a filled green disc with a white check.
+      expect(find.byIcon(Icons.check), findsNWidgets(2));
       // No granted step shows a number: ۱ and ۲ must not appear.
       expect(find.text('۱'), findsNothing);
       expect(find.text('۲'), findsNothing);
