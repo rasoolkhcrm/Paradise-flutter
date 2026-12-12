@@ -42,6 +42,9 @@ void main() {
 
   testWidgets('bank card masks the number and shows the balance',
       (tester) async {
+    // R-332 stage 4: Persian bank name only, masked number with
+    // its label, live balance, «مشخصات کارت» pill — no holder
+    // name, no Latin name, no refresh button on the card.
     final account = BankAccount(
       bankName: 'Tejarat',
       cardNumber: '6037991123456789',
@@ -54,17 +57,25 @@ void main() {
       tester,
       ParadiseBankCard(account: account, locale: 'fa'),
     );
-    expect(find.text('Tejarat'), findsOneWidget);
-    expect(find.text('صاحب حساب'), findsOneWidget);
-    // Masked by default: last 4 digits only.
+    expect(find.text('بانک تجارت'), findsOneWidget);
+    expect(find.text('Tejarat'), findsNothing);
+    expect(find.text('صاحب حساب'), findsNothing);
+    expect(find.text('شمارهٔ کارت'), findsOneWidget);
+    expect(find.text('مشخصات کارت'), findsOneWidget);
+    expect(find.byIcon(Icons.refresh_outlined), findsNothing);
+    // Masked: last 4 digits only.
     expect(find.text('•••• ۶۷۸۹'), findsOneWidget);
     expect(find.text('۶۰۳۷ ۹۹۱۱ ۲۳۴۵ ۶۷۸۹'), findsNothing);
-    // Balance: 21,775,398 Rial -> 2,177,539 Toman, truncated.
-    expect(find.text('۲٬۱۷۷٬۵۳۹ تومان'), findsOneWidget);
+    // Balance: 21,775,398 Rial -> 2,177,539 Toman, truncated,
+    // unit after the amount (rich text: the unit is smaller).
+    expect(
+      find.textContaining('۲٬۱۷۷٬۵۳۹', findRichText: true),
+      findsOneWidget,
+    );
+    expect(find.textContaining('تومان', findRichText: true), findsWidgets);
   });
 
-  testWidgets('bank card shows the last-update line from the SMS date',
-      (tester) async {
+  testWidgets('bank card shows the live-balance label', (tester) async {
     final account = BankAccount(
       bankName: 'Tejarat',
       cardNumber: '6037991123456789',
@@ -78,10 +89,10 @@ void main() {
       tester,
       ParadiseBankCard(account: account, locale: 'fa'),
     );
-    expect(find.textContaining('آخرین به‌روزرسانی:'), findsOneWidget);
+    expect(find.text('موجودی فعلی · به‌روزرسانی لحظه‌ای'), findsOneWidget);
   });
 
-  testWidgets('bank card hides the last-update line when unknown',
+  testWidgets('bank card live label shows even without an SMS date',
       (tester) async {
     final account = BankAccount(
       bankName: 'Tejarat',
@@ -94,11 +105,10 @@ void main() {
       tester,
       ParadiseBankCard(account: account, locale: 'fa'),
     );
-    expect(find.textContaining('آخرین به‌روزرسانی:'), findsNothing);
+    expect(find.text('موجودی فعلی · به‌روزرسانی لحظه‌ای'), findsOneWidget);
   });
 
-  testWidgets('bank card eye toggle reveals the grouped number',
-      (tester) async {
+  testWidgets('bank card details pill fires onDetails', (tester) async {
     final account = BankAccount(
       bankName: 'Tejarat',
       cardNumber: '6037991123456789',
@@ -106,13 +116,21 @@ void main() {
       iban: '',
       balanceRial: 1000,
     );
+    var details = false;
     await pumpCard(
       tester,
-      ParadiseBankCard(account: account, locale: 'fa'),
+      ParadiseBankCard(
+        account: account,
+        locale: 'fa',
+        onDetails: () => details = true,
+      ),
     );
-    await tester.tap(find.byTooltip('نمایش شماره'));
+    await tester.tap(find.text('مشخصات کارت'));
     await tester.pump();
-    expect(find.text('6037 9911 2345 6789'), findsOneWidget);
-    expect(find.text('•••• ۶۷۸۹'), findsNothing);
+    expect(details, isTrue);
+    // The number stays masked on the card; the full grouped
+    // number lives on the details page the pill opens.
+    expect(find.text('6037 9911 2345 6789'), findsNothing);
+    expect(find.text('•••• ۶۷۸۹'), findsOneWidget);
   });
 }
