@@ -94,13 +94,15 @@ void main() {
       await _seedThreeAccounts();
       await _pumpPage(tester);
 
-      // M-5/P-1 (screenshot review V2): viewportFraction is 1.0,
-      // so the next card is not even built while page 1 shows —
-      // no peek strip, no cut-off neighbour text. The dots agree:
+      // M-5/P-1 (screenshot review V2): viewportFraction is 1.0
+      // on THIS page, so the next card is not even built while
+      // page 1 shows — no peek strip, no cut-off neighbour text.
+      // R-332: the card name is Persian only. The dots agree:
       // page 1 of 3, in Persian digits.
-      expect(find.text('Tejarat'), findsOneWidget);
-      expect(find.text('Melli'), findsNothing);
-      expect(find.text('Blu'), findsNothing);
+      expect(find.text('بانک تجارت'), findsOneWidget);
+      expect(find.text('بانک ملی'), findsNothing);
+      expect(find.text('بانک بلو'), findsNothing);
+      expect(find.text('Tejarat'), findsNothing);
       expect(find.text('۱ / ۳'), findsOneWidget);
     });
 
@@ -112,7 +114,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('۲ / ۳'), findsOneWidget);
-      expect(find.text('Melli'), findsOneWidget);
+      expect(find.text('بانک ملی'), findsOneWidget);
     });
 
     testWidgets('dragging left from the first card goes nowhere',
