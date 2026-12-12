@@ -1,0 +1,16 @@
+-- Drop the obsolete bootstrap_codes table (R-334, D-106).
+--
+-- The one-time first-registration code (F-04, D-070) was removed by
+-- the owner's explicit order (R-334, 2026-12-12): the app must
+-- register the device on the server BY ITSELF, with nothing to
+-- create in the cloud panel and nothing to type. The owner never
+-- created a code (the table held 0 rows, verified on the live
+-- project before dropping, backup archived first), hit the
+-- registration wall in v1.9.0, and decided the gate must not exist.
+--
+-- First registration is open now (pin-register inserts the
+-- device_auth row on request); nothing references bootstrap_codes:
+-- the table was only ever touched by the pin-register function,
+-- redeployed together with this migration (functions first, then
+-- the drop — the new function never reads the table).
+drop table if exists public.bootstrap_codes cascade;

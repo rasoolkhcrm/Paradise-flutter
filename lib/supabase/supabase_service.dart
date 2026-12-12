@@ -710,7 +710,7 @@ class SupabaseService {
         body: {'syncKeyHex': keyHex},
         headers: {
           'Content-Type': 'application/json',
-          ...?rotation,
+          ...rotation,
         },
       );
       final data = response.data;

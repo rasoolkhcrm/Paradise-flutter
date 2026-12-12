@@ -7,7 +7,8 @@
 // trash, no recovery: once the function returns 200 with
 // wipe_state "completed", the server holds no user data at all,
 // and the owner's device must be re-registered (the device_auth
-// row is deleted too, last) with a fresh bootstrap code.
+// row is deleted too, last) — which now happens by itself: open
+// first registration, D-106.
 //
 // Security rules (same pattern as sync-ingest, D-012 / D-033):
 // - The Supabase gateway verifies the anon-key JWT first
@@ -69,9 +70,9 @@
 //   with a wrong operation id or token returns 401. A malformed
 //   body returns 400.
 // - If the connection drops during a wipe before the response
-//   arrives, the client has no operation id or token: the owner
-//   re-registers the device with a fresh bootstrap code and
-//   wipes again — the second wipe finds empty tables and deletes
+//   arrives, the client has no operation id or token: the owner's
+//   device re-registers itself (open first registration, D-106)
+//   and wipes again — the second wipe finds empty tables and deletes
 //   whatever storage is left.
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.120.0";

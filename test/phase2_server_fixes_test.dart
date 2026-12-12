@@ -206,40 +206,27 @@ void main() {
     });
   });
 
-  group('F-04 bootstrap code', () {
-    test('stores, loads and clears the code', () async {
-      final auth = await _auth();
-      expect(await auth.loadBootstrapCode(), isNull);
-      await auth.storeBootstrapCode('  PARADISE-AAAA-1111  ');
-      expect(await auth.loadBootstrapCode(), 'PARADISE-AAAA-1111');
-      await auth.clearBootstrapCode();
-      expect(await auth.loadBootstrapCode(), isNull);
-    });
-
-    test('rotation headers carry the code on first registration', () async {
+  group('D-106 open first registration', () {
+    test('first-registration headers carry only the device id', () async {
       final auth = await _auth();
       await auth.storeDerivedKey('1234');
-      await auth.storeBootstrapCode('PARADISE-AAAA-1111');
+      // No previous key and no registration yet: the server needs
+      // no proof for the first registration (D-106) — only the
+      // device id, so it can name the new device_auth row.
       final headers = await auth.rotationHeaders();
-      expect(headers, isNotNull);
-      expect(headers!['X-Bootstrap-Code'], 'PARADISE-AAAA-1111');
       expect(headers['X-Sync-Device'], await auth.deviceId);
       expect(headers.containsKey('X-Sync-Proof'), isFalse);
+      expect(headers.containsKey('X-Sync-Timestamp'), isFalse);
+      expect(headers.containsKey('X-Bootstrap-Code'), isFalse);
     });
 
-    test('rotation headers are null with no prev key and no code', () async {
+    test('markRegistered drops the previous key', () async {
       final auth = await _auth();
-      await auth.storeDerivedKey('1234');
-      expect(await auth.rotationHeaders(), isNull);
-    });
-
-    test('markRegistered clears the bootstrap code', () async {
-      final auth = await _auth();
-      await auth.storeDerivedKey('1234');
-      await auth.storeBootstrapCode('PARADISE-AAAA-1111');
+      final legacy = await auth.storeDerivedKey('1234');
       await auth.markRegistered(true);
-      expect(await auth.loadBootstrapCode(), isNull);
       expect(await auth.isRegistered, isTrue);
+      expect(await auth.loadPrevKeyHex(), isNull);
+      expect(await auth.loadKeyHex(), legacy);
     });
 
     test('rotation headers for an old key bind the body hash', () async {
@@ -673,7 +660,6 @@ void main() {
       final store = FakeSecureKeyStore();
       final auth = DeviceAuth(prefs: prefs, secureStore: store);
       await auth.storeDerivedKey('1234');
-      await auth.storeBootstrapCode('PARADISE-AAAA-1111');
       await auth.beginKeyMigration();
       final id = await auth.deviceId;
       await auth.clearAllKeyMaterial();
@@ -783,6 +769,32 @@ void main() {
         expect(sql, contains('revoke all on function public.$rpc'));
         expect(sql, contains('to service_role'));
       }
+    });
+
+    test('the bootstrap_codes table is dropped (D-106)', () {
+      final sql = File(
+        'supabase/migrations/20261212000001_drop_bootstrap_codes.sql',
+      ).readAsStringSync();
+      expect(
+        sql,
+        contains('drop table if exists public.bootstrap_codes cascade'),
+      );
+      // The registration gate is gone from the function too.
+      final pinRegister = File(
+        'supabase/functions/pin-register/index.ts',
+      ).readAsStringSync();
+      expect(pinRegister, isNot(contains('bootstrap_codes')));
+      expect(pinRegister, isNot(contains('X-Bootstrap-Code')));
+      // And from the app.
+      final deviceAuth = File(
+        'lib/supabase/device_auth.dart',
+      ).readAsStringSync();
+      expect(deviceAuth, isNot(contains('bootstrapCode')));
+      expect(
+        File('lib/supabase/bootstrap_code_dialog.dart').existsSync(),
+        isFalse,
+        reason: 'the bootstrap-code dialog was removed (R-334)',
+      );
     });
 
     test('the grants follow-up revokes anon/authenticated and sets definer',

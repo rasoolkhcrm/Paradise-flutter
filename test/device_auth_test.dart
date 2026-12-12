@@ -135,8 +135,7 @@ void main() {
       // The rotation proof is keyed by the old key over the v2
       // rotation message (endpoint, timestamp, nonce, body hash).
       final rotation = await auth.rotationHeaders();
-      expect(rotation, isNotNull);
-      final timestamp = rotation!['X-Sync-Timestamp']!;
+      final timestamp = rotation['X-Sync-Timestamp']!;
       final nonce = rotation['X-Sync-Nonce']!;
       final bodyJson = jsonEncode({'syncKeyHex': second});
       final bodyHash = sha256.convert(utf8.encode(bodyJson)).toString();

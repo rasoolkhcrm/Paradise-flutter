@@ -134,7 +134,6 @@ void main() {
       'lib/pages/more_page.dart',
       'lib/pages/settings_page.dart',
       'lib/pages/data_wipe_page.dart',
-      'lib/supabase/bootstrap_code_dialog.dart',
     ]) {
       final source = File(path).readAsStringSync();
       // Persian UI wording must never name the service. (Code
@@ -178,8 +177,9 @@ void main() {
     await tester.pageBack();
     await tester.pumpAndSettle();
 
-    // Settings keeps photo cleanup (with retention), sync
-    // diagnostics with retry, and the bootstrap-code entry.
+    // Settings keeps photo cleanup (with retention) and the sync
+    // diagnostics with retry. The one-time bootstrap code entry
+    // is gone (R-334): registration is automatic now.
     await tester.tap(find.text('تنظیمات'));
     await tester.pumpAndSettle();
     expect(find.text('تنظیمات'), findsOneWidget);
@@ -201,7 +201,7 @@ void main() {
       scrollable: find.byType(Scrollable).first,
     );
     expect(find.text('تلاش دوباره برای اتصال'), findsOneWidget);
-    expect(find.text('وارد کردن کد راه‌اندازی'), findsOneWidget);
+    expect(find.text('وارد کردن کد راه‌اندازی'), findsNothing);
     // No service name in Settings UI wording (the server-host
     // diagnostic value is the one allowed exception).
     expect(find.textContaining('سوپابیس'), findsNothing);

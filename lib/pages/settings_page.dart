@@ -19,7 +19,6 @@ import 'package:paradise/accounting/ledger_store.dart';
 import 'package:paradise/accounting/shared_preferences_store.dart';
 import 'package:paradise/auth/pin_auth.dart';
 import 'package:paradise/auth/pin_store.dart';
-import 'package:paradise/supabase/bootstrap_code_dialog.dart';
 import 'package:paradise/supabase/device_auth.dart';
 import 'package:paradise/supabase/supabase_service.dart';
 import 'package:paradise/background/windows_autostart.dart';
@@ -188,10 +187,11 @@ class _SettingsPageState extends State<SettingsPage> {
     try {
       await SupabaseService.instance.initialize();
       if (SupabaseService.isConnected.value) {
-        // A reconnect also retries the device registration, so
-        // one tap covers both the connection and the first
-        // registration (F-04). Best-effort: a failed registration
-        // leaves the diagnostics rows to explain it.
+        // A reconnect also retries the device registration (open
+        // first registration, D-106), so one tap covers both the
+        // connection and the first registration. Best-effort: a
+        // failed registration leaves the diagnostics rows to
+        // explain it.
         await SupabaseService.instance.ensureDeviceRegistered();
       }
     } catch (_) {
@@ -201,36 +201,6 @@ class _SettingsPageState extends State<SettingsPage> {
       return;
     }
     setState(() => _retrying = false);
-    await _loadInfo();
-  }
-
-  /// Enters the one-time bootstrap code (F-04) and retries the
-  /// device registration with it. Only offered while the device
-  /// is not registered (see the sync card below). The code is
-  /// stored in secure storage and sent with the first
-  /// pin-register call; a registered device clears it. Never
-  /// throws: the result is reported with a SnackBar.
-  Future<void> _enterBootstrapCode() async {
-    final code = await showBootstrapCodeDialog(context);
-    if (code == null || !mounted) {
-      return;
-    }
-    String message;
-    try {
-      await DeviceAuth().storeBootstrapCode(code);
-      final ok = await SupabaseService.instance.ensureDeviceRegistered();
-      message = ok
-          ? 'دستگاه در سرور ثبت شد.'
-          : 'ثبت دستگاه انجام نشد؛ کد ممکن است اشتباه، مصرف‌شده یا منقضی شده باشد.';
-    } catch (_) {
-      message = 'ثبت دستگاه انجام نشد؛ دوباره تلاش کنید.';
-    }
-    if (!mounted) {
-      return;
-    }
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(message)));
     await _loadInfo();
   }
 
@@ -569,23 +539,6 @@ class _SettingsPageState extends State<SettingsPage> {
                     loading: _retrying,
                     onPressed: _retrying ? null : _retryConnection,
                   ),
-                  // First registration needs a one-time bootstrap
-                  // code (F-04), entered here once. Offered only
-                  // while the device is not registered.
-                  if (!_deviceRegistered) ...[
-                    const SizedBox(height: ParadiseSpacing.md),
-                    Text(
-                      'برای ثبت این دستگاه در سرور، کد یک‌بارمصرف راه‌اندازی لازم است؛ آن را در پنل فضای ابری می‌سازید و اینجا یک بار وارد می‌کنید.',
-                      style: ParadiseTypography.body(palette),
-                    ),
-                    const SizedBox(height: ParadiseSpacing.md),
-                    ParadiseButton(
-                      label: 'وارد کردن کد راه‌اندازی',
-                      variant: ParadiseButtonVariant.secondary,
-                      fullWidth: true,
-                      onPressed: _enterBootstrapCode,
-                    ),
-                  ],
                 ],
               ),
             ),

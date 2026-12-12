@@ -1,4 +1,5 @@
-// Device authentication (D-033, replaces D-012; F-01/F-04/F-08).
+// Device authentication (D-033, replaces D-012; F-01/F-08; the
+// F-04 first-registration gate was removed, see D-106 below).
 //
 // The owner's app proves it knows the device sync key on every
 // protected Edge Function call, with a replay-proof v2 protocol
@@ -34,10 +35,13 @@
 // (offline), the old key keeps signing — the owner is never
 // locked out by a failed migration.
 //
-// First registration (F-04) needs a one-time bootstrap code: the
-// owner creates it in the Supabase Dashboard SQL editor and
-// enters it once in the app; it is stored in secure storage until
-// pin-register confirms the device, then cleared.
+// First registration (D-106, R-334) is open: the device sends its
+// id and key to pin-register and the server accepts it — no code
+// to create, nothing to type. The one-time bootstrap code
+// (F-04/D-070) was removed by the owner's explicit order: he
+// never created one, hit the registration wall in v1.9.0 and
+// decided the gate must not exist. The accepted tradeoff is
+// recorded in D-106.
 //
 // This file holds only the pure pieces (derive, store, sign). The
 // network registration (pin-register) lives in SupabaseService,
@@ -81,9 +85,6 @@ const String secureActiveKeyKey = 'sync_key_active';
 /// Secure-storage key for the pending random sync key (hex):
 /// staged by the migration, never signed with until promoted.
 const String securePendingKeyKey = 'sync_key_pending';
-
-/// Secure-storage key for the one-time bootstrap code (F-04).
-const String bootstrapCodeKey = 'bootstrap_code';
 
 /// Fixed salt for the LEGACY sync-key derivation. Public by
 /// design: the secrecy is in the PIN, not the salt. New installs
@@ -225,29 +226,6 @@ class DeviceAuth {
     return id;
   }
 
-  /// Stores the one-time bootstrap code (F-04) in secure
-  /// storage, to be sent with the first registration.
-  Future<void> storeBootstrapCode(String code) async {
-    try {
-      await _secureStore.write(bootstrapCodeKey, code.trim());
-    } catch (_) {
-      // The code cannot be kept: the registration will fail with
-      // "bootstrap code required" and the owner can re-enter it.
-    }
-  }
-
-  /// The stored bootstrap code, or null when none was entered.
-  Future<String?> loadBootstrapCode() => _readSecure(bootstrapCodeKey);
-
-  /// Drops the bootstrap code (after a confirmed registration).
-  Future<void> clearBootstrapCode() async {
-    try {
-      await _secureStore.delete(bootstrapCodeKey);
-    } catch (_) {
-      // Already gone or unreadable: nothing to do.
-    }
-  }
-
   /// Stores the key derived from [pin]. When the stored key
   /// changes (PIN changed), the old key is kept as the previous
   /// key so the rotation can prove it, and the registered flag is
@@ -313,14 +291,12 @@ class DeviceAuth {
   }
 
   /// Marks the stored key registered (or not) and, on success,
-  /// drops the previous key (the rotation is done) and the
-  /// bootstrap code (a registered device needs no code).
+  /// drops the previous key (the rotation is done).
   Future<void> markRegistered(bool value) async {
     final prefs = await _store;
     await prefs.setBool(syncKeyRegisteredKey, value);
     if (value) {
       await prefs.remove(syncKeyHexPrevKey);
-      await clearBootstrapCode();
     }
   }
 
@@ -382,9 +358,9 @@ class DeviceAuth {
     return true;
   }
 
-  /// Deletes all key material (secure + legacy + bootstrap code)
-  /// after a wipe. The device id is KEPT: the wiped device
-  /// re-registers under the same id with a fresh bootstrap code.
+  /// Deletes all key material (secure + legacy) after a wipe.
+  /// The device id is KEPT: the wiped device re-registers under
+  /// the same id (open first registration, D-106).
   Future<void> clearAllKeyMaterial() async {
     try {
       await _secureStore.delete(secureActiveKeyKey);
@@ -392,7 +368,6 @@ class DeviceAuth {
     try {
       await _secureStore.delete(securePendingKeyKey);
     } catch (_) {}
-    await clearBootstrapCode();
     final prefs = await _store;
     await prefs.remove(syncKeyHexKey);
     await prefs.remove(syncKeyHexPrevKey);
@@ -445,25 +420,23 @@ class DeviceAuth {
     return headers;
   }
 
-  /// The proof headers for a key rotation, keyed by the PREVIOUS
-  /// key over the v2 rotation message (which includes the body
-  /// hash of the pin-register call this device is about to send).
-  /// Null when there is no previous key. When there is no
-  /// previous key but a bootstrap code is stored, returns the
-  /// first-registration headers instead: the device id and the
-  /// bootstrap code, no proof. Null when neither exists (a first
-  /// registration with no code — the server will refuse it).
-  /// [bodyJson] is the exact JSON body the caller is about to
-  /// send: the legacy fallback (no current key) binds its proof
-  /// to that body (P-02), and without it no legacy proof can be
-  /// issued at all — an unbound proof is never sent.
-  Future<Map<String, String>?> rotationHeaders({String? bodyJson}) async {
+  /// The headers for the pin-register call. A rotation (the
+  /// device already has a server row) needs the old-key proof
+  /// over the v2 rotation message, keyed by the PREVIOUS key.
+  /// A first registration (D-106) needs no proof: only the
+  /// device id travels, so the server can name the new
+  /// device_auth row. [bodyJson] is the exact JSON body the
+  /// caller is about to send: the legacy fallback (no current
+  /// key) binds its proof to that body (P-02), and without it no
+  /// legacy proof can be issued at all — an unbound proof is
+  /// never sent.
+  Future<Map<String, String>> rotationHeaders({String? bodyJson}) async {
     final prevHex = await loadPrevKeyHex();
     final id = await deviceId;
     if (prevHex == null) {
-      final code = await loadBootstrapCode();
-      if (code == null || code.isEmpty) return null;
-      return {'X-Sync-Device': id, 'X-Bootstrap-Code': code};
+      // First registration: open (D-106), the device id is all
+      // the server needs to insert the row.
+      return {'X-Sync-Device': id};
     }
     final keyHex = await loadKeyHex();
     if (keyHex == null) {
@@ -474,7 +447,9 @@ class DeviceAuth {
       // caller sends no proof and the server refuses the
       // rotation, instead of sending a proof an attacker could
       // replay with a different body.
-      if (bodyJson == null) return null;
+      if (bodyJson == null) {
+        return {'X-Sync-Device': id};
+      }
       final timestamp = '${ClockSkew.nowSeconds()}';
       return {
         'X-Sync-Device': id,

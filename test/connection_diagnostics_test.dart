@@ -421,7 +421,7 @@ void main() {
     });
   });
 
-  group('Bootstrap code button (F-04)', () {
+  group('Registration diagnostics (D-106 open first registration)', () {
     Future<void> pumpSettingsWith(
       WidgetTester tester,
       Map<String, Object> initialValues,
@@ -447,16 +447,20 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    testWidgets('offers entering the code while not registered',
+    testWidgets('shows the honest not-registered state, no code UI',
         (tester) async {
       await pumpSettingsWith(tester, <String, Object>{});
 
       expect(find.text('دستگاه در سرور ثبت شده'), findsOneWidget);
       expect(find.text('خیر'), findsOneWidget);
-      expect(find.text('وارد کردن کد راه‌اندازی'), findsOneWidget);
+      // The one-time bootstrap code is gone (R-334): nothing to
+      // enter, no dialog, no button — registration happens by
+      // itself on the next online sync.
+      expect(find.text('وارد کردن کد راه‌اندازی'), findsNothing);
+      expect(find.textContaining('کد یک‌بارمصرف'), findsNothing);
     });
 
-    testWidgets('hides the code button once registered', (tester) async {
+    testWidgets('shows the registered state once confirmed', (tester) async {
       await pumpSettingsWith(
         tester,
         <String, Object>{'sync_key_registered': true},

@@ -133,8 +133,8 @@ class _MorePageState extends State<MorePage> {
     // the danger zone as its own white card, version line last.
     // Every previous entry stays: deals, accounting, trash and
     // settings are the four rows; photo cleanup and the sync
-    // diagnostics/bootstrap entry live inside Settings (as
-    // before); bank-SMS review stays on Home/Assets and share
+    // diagnostics entry live inside Settings (as before);
+    // bank-SMS review stays on Home/Assets and share
     // links on the property file (as before); the single
     // device+cloud wipe is the danger-zone card.
     final entries = [

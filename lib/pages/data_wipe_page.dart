@@ -21,8 +21,6 @@ import 'package:flutter/services.dart';
 
 import 'package:paradise/auth/pin_auth.dart';
 import 'package:paradise/auth/pin_store.dart';
-import 'package:paradise/supabase/bootstrap_code_dialog.dart';
-import 'package:paradise/supabase/device_auth.dart';
 import 'package:paradise/supabase/edge_functions.dart';
 import 'package:paradise/sync/data_wipe.dart';
 import 'package:paradise/ui/paradise_ui.dart';
@@ -66,14 +64,6 @@ class _DataWipePageState extends State<DataWipePage> {
   /// claiming nothing was deleted.
   WipeResult? _partial;
 
-  /// True when the wipe failed as not-registered, so the page
-  /// offers the bootstrap-code dialog (F-04).
-  bool _needsBootstrap = false;
-
-  /// A short notice (not an error): e.g. the bootstrap code was
-  /// saved and the owner should re-enter the PIN to retry.
-  String? _notice;
-
   @override
   void initState() {
     super.initState();
@@ -114,9 +104,7 @@ class _DataWipePageState extends State<DataWipePage> {
     setState(() {
       _busy = true;
       _error = null;
-      _notice = null;
       _partial = null;
-      _needsBootstrap = false;
     });
     final result = await _wipe.wipeAll(pin: pin);
     if (!mounted) return;
@@ -138,7 +126,6 @@ class _DataWipePageState extends State<DataWipePage> {
     }
     setState(() {
       _busy = false;
-      _needsBootstrap = result.outcome == WipeOutcome.notRegistered;
       _error = switch (result.outcome) {
         WipeOutcome.wrongPin => result.remainingAttempts > 0
             ? 'رمز اشتباه است. ${toFaDigits('${result.remainingAttempts}')} تلاش باقی مانده است.'
@@ -148,7 +135,7 @@ class _DataWipePageState extends State<DataWipePage> {
         WipeOutcome.offline =>
           'دستگاه آفلاین است. برای پاک کردن اطلاعات باید به اینترنت وصل باشید؛ هیچ اطلاعاتی پاک نشده است.',
         WipeOutcome.notRegistered =>
-          'دستگاه در سرور ثبت نشده است؛ اول با رمز وارد شوید تا دستگاه ثبت شود، بعد دوباره تلاش کنید. هیچ اطلاعاتی پاک نشده است.',
+          'دستگاه هنوز در سرور ثبت نشده است؛ به اینترنت وصل شوید و کمی صبر کنید تا دستگاه خودش ثبت شود، بعد دوباره تلاش کنید. هیچ اطلاعاتی پاک نشده است.',
         WipeOutcome.serverFailed =>
           'پاک کردن اطلاعات از سرور ممکن نشد${result.serverStatus != null ? ' (خطای ${toFaDigits('${result.serverStatus}')})' : ''}؛ ${result.serverDeleted.total > 0 ? '${toFaDigits('${result.serverDeleted.total}')} مورد از سرور پاک شد، ولی پاک کردن کامل نشد. ' : 'هیچ اطلاعاتی پاک نشده است. '}دوباره تلاش کنید.',
         WipeOutcome.invalidPin => 'رمز باید ۴ تا ۸ رقم باشد.',
@@ -196,20 +183,6 @@ class _DataWipePageState extends State<DataWipePage> {
         _partial = null;
         _error = 'ادامهٔ پاک کردن ممکن نشد؛ دوباره تلاش کنید.';
       }
-    });
-  }
-
-  /// Asks for the one-time bootstrap code (F-04) and stores it
-  /// for the next registration attempt. The owner creates the
-  /// code in the Supabase Dashboard SQL editor first.
-  Future<void> _enterBootstrapCode() async {
-    final code = await showBootstrapCodeDialog(context);
-    if (code == null || !mounted) return;
-    await DeviceAuth().storeBootstrapCode(code);
-    setState(() {
-      _needsBootstrap = false;
-      _notice =
-          'کد ذخیره شد. حالا دوباره رمز را وارد کنید تا دستگاه ثبت شود و پاک کردن انجام شود.';
     });
   }
 
@@ -565,24 +538,6 @@ class _DataWipePageState extends State<DataWipePage> {
             ],
           ),
         ),
-        if (_notice != null) ...[
-          const SizedBox(height: ParadiseSpacing.md),
-          ParadiseCard(
-            child: Text(
-              _notice!,
-              style: ParadiseTypography.body(palette),
-            ),
-          ),
-        ],
-        if (_needsBootstrap) ...[
-          const SizedBox(height: ParadiseSpacing.md),
-          ParadiseButton(
-            label: 'وارد کردن کد راه‌اندازی دستگاه',
-            icon: Icons.key_outlined,
-            fullWidth: true,
-            onPressed: _busy ? null : _enterBootstrapCode,
-          ),
-        ],
         if (_partial != null) ...[
           const SizedBox(height: ParadiseSpacing.lg),
           ParadiseCard(
