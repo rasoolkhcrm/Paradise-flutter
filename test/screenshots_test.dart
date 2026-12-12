@@ -29,6 +29,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'isolate_test_helpers.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:paradise/accounting/accounting_models.dart';
@@ -666,6 +667,19 @@ Future<_Seed> _seedScreenshotData({
 void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues(<String, Object>{});
+    // Real current version from pubspec.yaml, so the More
+    // version line and the Settings version row show the true
+    // shipped version in goldens (never a sample number).
+    final pubspec = File('pubspec.yaml').readAsStringSync();
+    final version = RegExp(r'^version:\s*([0-9.]+)\+(\d+)', multiLine: true)
+        .firstMatch(pubspec)!;
+    PackageInfo.setMockInitialValues(
+      appName: 'Paradise',
+      packageName: 'com.paradise.paradise',
+      version: version.group(1)!,
+      buildNumber: version.group(2)!,
+      buildSignature: '',
+    );
     // The outbox is a process-wide singleton: entries enqueued by
     // an earlier test's seed would otherwise leak into later
     // tests, and the Settings diagnostics golden shows the pending
