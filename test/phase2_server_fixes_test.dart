@@ -1,8 +1,9 @@
-// Phase 2 server-side fixes (F-01, F-04, F-05, F-06, F-08, F-13).
+// Phase 2 server-side fixes (F-01, F-05, F-06, F-08, F-13; F-04's
+// bootstrap code was removed later, R-334/D-106).
 //
 // Client-side proofs of the server contract: the v2 replay-proof
-// signing, the bootstrap code, the resumable wipe, the paged
-// pull, and the random-key migration. The server side of the
+// signing, the open first registration, the resumable wipe, the
+// paged pull, and the random-key migration. The server side of the
 // protocol (HMAC verification, nonce claiming, lockout RPCs,
 // paging RPC) is verified live against the deployed functions,
 // not here. All tests use in-memory fakes and never touch the

@@ -6,6 +6,12 @@ Audit scope: main at commit `9f326b0850bd7d0a366aecc1fe66bf2e36991fce`, last rel
 (main had not moved since the audit). Fixes pushed to main 2026-12-11; no release
 built or tagged — the owner has not authorized one.
 
+Historical note (2026-12-12): F-04's one-time bootstrap code was later REMOVED by
+the owner's explicit order (R-334, D-106) — first registration is open now and the
+bootstrap_codes table is dropped. The F-04 sections below describe the state as
+built on 2026-12-11, before that removal. F-04's lockout parts (per-source and
+per-device proof-failure lockout) are still in force.
+
 Severity is judged for THIS app: single manager, single device in practice, anon key
 public by design. Nothing here is inflated.
 
