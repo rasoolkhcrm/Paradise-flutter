@@ -113,9 +113,7 @@ class ParadiseTransactionRow extends StatelessWidget {
                   // out on the clay soft fill; a bank brand gradient
                   // replaces the fill when given.
                   color: bankGradient == null
-                      ? (incoming
-                          ? palette.successSoft
-                          : palette.dangerSoft)
+                      ? (incoming ? palette.successSoft : palette.dangerSoft)
                       : null,
                   gradient: bankGradient == null
                       ? null
@@ -135,108 +133,108 @@ class ParadiseTransactionRow extends StatelessWidget {
                   size: ParadiseIconSizes.md,
                 ),
               ),
-                  const SizedBox(width: ParadiseSpacing.md),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+              const SizedBox(width: ParadiseSpacing.md),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
                       children: [
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                title,
-                                style: ParadiseTypography.cardTitle(palette),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                textDirection: TextDirection.rtl,
-                              ),
-                            ),
-                            if (isNew) ...[
-                              const SizedBox(width: ParadiseSpacing.sm),
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: ParadiseSpacing.sm,
-                                  vertical: ParadiseSpacing.xs,
-                                ),
-                                decoration: BoxDecoration(
-                                  // R-329: solid pine pill with white
-                                  // text, like the reference's new mark.
-                                  color: palette.primary,
-                                  borderRadius: BorderRadius.circular(
-                                    ParadiseRadii.full,
-                                  ),
-                                ),
-                                child: Text(
-                                  'جدید',
-                                  style: ParadiseTypography.label(
-                                    palette,
-                                  ).copyWith(
-                                    color: palette.onPrimary,
-                                    fontWeight: FontWeight.w800,
-                                    fontSize: 10,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ],
-                        ),
-                        const SizedBox(height: ParadiseSpacing.hairline),
-                        Text(
-                          formatDateTimeMillis(
-                            doc.smsDateMillis ?? doc.createdAtMillis,
-                            locale,
-                          ),
-                          style: ParadiseTypography.caption(palette),
-                        ),
-                        if (detailLines.isNotEmpty) ...[
-                          const SizedBox(height: ParadiseSpacing.hairline),
-                          Text(
-                            detailLines.join('\n'),
-                            style: ParadiseTypography.caption(palette),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: ParadiseSpacing.sm),
-                  ConstrainedBox(
-                    constraints: BoxConstraints(maxWidth: amountMaxWidth),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        FittedBox(
-                          fit: BoxFit.scaleDown,
-                          alignment: AlignmentDirectional.centerEnd,
-                          child: ParadiseMoneyText(
-                            amountRial: doc.amountRial,
-                          ),
-                        ),
-                        // P-4 (screenshot review V2): the amount
-                        // carries its unit — a bare number in a row
-                        // reads as unit-less. The unit sits under
-                        // the amount as a caption so the figure
-                        // itself keeps its full size.
-                        Text(
-                          'تومان',
-                          style: ParadiseTypography.caption(palette),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        if (doc.source == 'manual') ...[
-                          const SizedBox(height: ParadiseSpacing.hairline),
-                          Text(
-                            'دستی',
-                            style: ParadiseTypography.caption(palette),
+                        Expanded(
+                          child: Text(
+                            title,
+                            style: ParadiseTypography.cardTitle(palette),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
+                            textDirection: TextDirection.rtl,
+                          ),
+                        ),
+                        if (isNew) ...[
+                          const SizedBox(width: ParadiseSpacing.sm),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: ParadiseSpacing.sm,
+                              vertical: ParadiseSpacing.xs,
+                            ),
+                            decoration: BoxDecoration(
+                              // R-329: solid pine pill with white
+                              // text, like the reference's new mark.
+                              color: palette.primary,
+                              borderRadius: BorderRadius.circular(
+                                ParadiseRadii.full,
+                              ),
+                            ),
+                            child: Text(
+                              'جدید',
+                              style: ParadiseTypography.label(
+                                palette,
+                              ).copyWith(
+                                color: palette.onPrimary,
+                                fontWeight: FontWeight.w800,
+                                fontSize: 10,
+                              ),
+                            ),
                           ),
                         ],
                       ],
                     ),
-                  ),
-                ],
+                    const SizedBox(height: ParadiseSpacing.hairline),
+                    Text(
+                      formatDateTimeMillis(
+                        doc.smsDateMillis ?? doc.createdAtMillis,
+                        locale,
+                      ),
+                      style: ParadiseTypography.caption(palette),
+                    ),
+                    if (detailLines.isNotEmpty) ...[
+                      const SizedBox(height: ParadiseSpacing.hairline),
+                      Text(
+                        detailLines.join('\n'),
+                        style: ParadiseTypography.caption(palette),
+                      ),
+                    ],
+                  ],
+                ),
               ),
+              const SizedBox(width: ParadiseSpacing.sm),
+              ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: amountMaxWidth),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: AlignmentDirectional.centerEnd,
+                      child: ParadiseMoneyText(
+                        amountRial: doc.amountRial,
+                      ),
+                    ),
+                    // P-4 (screenshot review V2): the amount
+                    // carries its unit — a bare number in a row
+                    // reads as unit-less. The unit sits under
+                    // the amount as a caption so the figure
+                    // itself keeps its full size.
+                    Text(
+                      'تومان',
+                      style: ParadiseTypography.caption(palette),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    if (doc.source == 'manual') ...[
+                      const SizedBox(height: ParadiseSpacing.hairline),
+                      Text(
+                        'دستی',
+                        style: ParadiseTypography.caption(palette),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ),
         );
         // framed (default): the standalone look — its own cream card
         // with the list gap. Unframed: a bare padded row for inside

@@ -116,12 +116,8 @@ class _AnimatedBars extends StatelessWidget {
         maxRial == 0 ? 0.0 : (expenseRial.abs() / maxRial).clamp(0.0, 1.0);
     // A zero day still shows a 3 px stub so the week keeps its
     // rhythm (the reference's min-height rule).
-    final incomeH = (incomeFrac * barHeight)
-        .clamp(3.0, barHeight)
-        .toDouble();
-    final expenseH = (expenseFrac * barHeight)
-        .clamp(3.0, barHeight)
-        .toDouble();
+    final incomeH = (incomeFrac * barHeight).clamp(3.0, barHeight).toDouble();
+    final expenseH = (expenseFrac * barHeight).clamp(3.0, barHeight).toDouble();
     final animated = paradiseAnimationsEnabled(context);
     return TweenAnimationBuilder<double>(
       tween: Tween<double>(begin: 0, end: 1),

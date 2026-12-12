@@ -48,8 +48,7 @@ void main() {
       ],
     ])));
     expect(find.byType(ListView), findsOneWidget);
-    final scroll =
-        tester.widget<ListView>(find.byType(ListView));
+    final scroll = tester.widget<ListView>(find.byType(ListView));
     expect(scroll.scrollDirection, Axis.horizontal);
     // One vertical hairline between the two groups.
     expect(find.byType(VerticalDivider), findsOneWidget);
@@ -101,10 +100,12 @@ void main() {
       ),
     )));
     final container = tester.widget<Container>(
-      find.descendant(
-        of: find.byType(ParadiseChip),
-        matching: find.byType(Container),
-      ).first,
+      find
+          .descendant(
+            of: find.byType(ParadiseChip),
+            matching: find.byType(Container),
+          )
+          .first,
     );
     final decoration = container.decoration as BoxDecoration;
     expect(decoration.color, paradiseLightPalette.primary);

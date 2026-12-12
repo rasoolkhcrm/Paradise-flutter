@@ -79,8 +79,8 @@ void main() {
       }
       // R-329: the ONE allowed chevron home is the shared section
       // header action. Everything else stays chevron-free (R-249).
-      final allowed = entity.path
-          .endsWith('lib/ui/widgets/paradise_section_header.dart');
+      final allowed =
+          entity.path.endsWith('lib/ui/widgets/paradise_section_header.dart');
       if (allowed) continue;
       final source = entity.readAsStringSync();
       if (source.contains('ParadiseForwardChevron') ||
