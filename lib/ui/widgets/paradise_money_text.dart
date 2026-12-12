@@ -7,7 +7,13 @@ import 'package:paradise/ui/paradise_theme.dart';
 // stored as integer Rial (1 Toman = 10 Rial) and displayed in
 // Toman, truncated toward zero via [formatToman] — never rounded.
 // Direction is told by the explicit +/- sign AND colour, never by
-// colour alone (in = success green, out = danger red, fixed).
+// colour alone (in = up green, out = down red, fixed).
+//
+// R-332 sign placement: the text renders in the ambient (RTL)
+// direction, so the sign sits adjacent to the number on its
+// reading-start side — "۹۹٬۰۰۰−" / "۳۲٬۰۰۰+" on screen, exactly
+// like the approved prototype — and the unit word follows the
+// amount. Forcing LTR here put the sign on the wrong side.
 
 /// Signed money text: an explicit +/- sign plus the Toman
 /// display. Green for money in, red for money out (financial
@@ -67,15 +73,12 @@ class ParadiseMoneyText extends StatelessWidget {
     return FittedBox(
       fit: BoxFit.scaleDown,
       alignment: AlignmentDirectional.centerStart,
-      child: Directionality(
-        textDirection: TextDirection.ltr,
-        child: Text(
-          text,
-          style: (style ?? ParadiseTypography.money(palette)).copyWith(
-            color: color,
-          ),
-          maxLines: 1,
+      child: Text(
+        text,
+        style: (style ?? ParadiseTypography.money(palette)).copyWith(
+          color: color,
         ),
+        maxLines: 1,
       ),
     );
   }
@@ -106,15 +109,12 @@ class ParadiseBalanceText extends StatelessWidget {
     return FittedBox(
       fit: BoxFit.scaleDown,
       alignment: AlignmentDirectional.centerStart,
-      child: Directionality(
-        textDirection: TextDirection.ltr,
-        child: Text(
-          formatTomanWithUnit(amountRial),
-          style: (style ?? ParadiseTypography.moneyLarge(palette)).copyWith(
-            color: palette.text,
-          ),
-          maxLines: 1,
+      child: Text(
+        formatTomanWithUnit(amountRial),
+        style: (style ?? ParadiseTypography.moneyLarge(palette)).copyWith(
+          color: palette.text,
         ),
+        maxLines: 1,
       ),
     );
   }
