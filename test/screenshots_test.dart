@@ -38,6 +38,7 @@ import 'package:paradise/accounting/shared_preferences_store.dart';
 import 'package:paradise/auth/biometric_auth.dart';
 import 'package:paradise/auth/pin_auth.dart';
 import 'package:paradise/auth/pin_lock.dart';
+import 'package:paradise/pages/account_discovery_page.dart';
 import 'package:paradise/pages/account_history_page.dart';
 import 'package:paradise/pages/accounting_page.dart';
 import 'package:paradise/pages/assets_page.dart';
@@ -58,6 +59,7 @@ import 'package:paradise/permissions/permission_gate.dart';
 import 'package:paradise/phase5/phase5_models.dart';
 import 'package:paradise/phase5/phase5_store.dart';
 import 'package:paradise/phase5/price_history.dart';
+import 'package:paradise/sms/account_discovery.dart';
 import 'package:paradise/sms/sms_models.dart';
 import 'package:paradise/sms/sms_service.dart';
 import 'package:paradise/sync/persistent_outbox.dart';
@@ -923,6 +925,48 @@ void main() {
       },
     ),
     _ScreenSpec('share', sharePage),
+    // R-332 stage 8: the discovery review page had no golden.
+    // Two invented candidates (one pending, one skipped) are
+    // seeded through the real discovery store.
+    _ScreenSpec(
+      'account_discovery',
+      (seed) async {
+        final discovery = AccountDiscoveryStore();
+        await discovery.upsert(
+          DiscoveredAccount(
+            key: 'Refah|6789',
+            bankName: 'Refah',
+            clue: '6789',
+            cardNumber: '',
+            accountNumber: '000006789',
+            sender: 'RighTel',
+            lastBalanceRial: 20000000,
+            firstSmsDateMillis: _now - _day,
+            lastSmsDateMillis: _now,
+            messageCount: 3,
+            status: DiscoveryStatus.pending,
+            messages: const [],
+          ),
+        );
+        await discovery.upsert(
+          DiscoveredAccount(
+            key: 'Mellat|2223',
+            bankName: 'Mellat',
+            clue: '2223',
+            cardNumber: '',
+            accountNumber: '0000002223',
+            sender: '',
+            lastBalanceRial: null,
+            firstSmsDateMillis: _now - 2 * _day,
+            lastSmsDateMillis: _now - _day,
+            messageCount: 1,
+            status: DiscoveryStatus.skipped,
+            messages: const [],
+          ),
+        );
+        return const AccountDiscoveryPage();
+      },
+    ),
   ];
 
   String fileName(String name, ThemeMode mode, Size size) =>
