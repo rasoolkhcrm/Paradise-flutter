@@ -72,8 +72,9 @@ Future<void> _pumpAssets(WidgetTester tester, Phase5Store store) async {
 }
 
 /// The rendered width of one indicator dot (the AnimatedContainer
-/// inside the dot's GestureDetector): 16 dp for the active pill,
-/// 8 dp for an inactive dot.
+/// inside the dot's GestureDetector): R-332 prototype geometry —
+/// 22 dp for the active pill, 7 dp for an inactive dot, inside a
+/// fixed 26 dp slot.
 double _dotWidth(WidgetTester tester, String key) {
   final containers = find.descendant(
     of: find.byKey(ValueKey(key)),
@@ -118,16 +119,17 @@ void main() {
   group('carousel indicator RTL geometry (R-272)', () {
     testWidgets(
         'Assets: page 1 highlights the rightmost dot, '
-        'counter beside it, row centred', (tester) async {
+        'dots only, row centred', (tester) async {
       final store = await _seedFourAccounts();
       await _pumpAssets(tester, store);
 
-      expect(find.text('۱ از ۴'), findsOneWidget);
-      // The pill is the rightmost dot: dot 0 is 16 dp wide, the
-      // rest are 8 dp, and the centres run right to left.
-      expect(_dotWidth(tester, 'assets-carousel-dot-0'), 16);
+      // R-332 stage 4: dots only on Assets — no counter.
+      expect(find.text('۱ از ۴'), findsNothing);
+      // The pill is the rightmost dot: dot 0 is 22 dp wide, the
+      // rest are 7 dp, and the centres run right to left.
+      expect(_dotWidth(tester, 'assets-carousel-dot-0'), 22);
       for (var i = 1; i < 4; i++) {
-        expect(_dotWidth(tester, 'assets-carousel-dot-$i'), 8);
+        expect(_dotWidth(tester, 'assets-carousel-dot-$i'), 7);
       }
       final centers = [
         for (var i = 0; i < 4; i++)
@@ -136,28 +138,25 @@ void main() {
       expect(centers[0].dx, greaterThan(centers[1].dx));
       expect(centers[1].dx, greaterThan(centers[2].dx));
       expect(centers[2].dx, greaterThan(centers[3].dx));
-      // One fixed slot apart: every pitch is exactly 16 dp, so
+      // One fixed slot apart: every pitch is exactly 26 dp, so
       // the pill is in step with the dots, not a detached bar.
       for (var i = 0; i < 3; i++) {
         expect(
           centers[i].dx - centers[i + 1].dx,
-          moreOrLessEquals(16, epsilon: 0.5),
+          moreOrLessEquals(26, epsilon: 0.5),
         );
       }
-      // The counter sits first in reading order: in RTL it is
-      // RIGHT of every dot, beside the pill.
-      final counterX = tester.getCenter(find.text('۱ از ۴')).dx;
-      expect(counterX, greaterThan(centers[0].dx));
-      // Pill, dots and counter share one vertical centre.
-      final counterY = tester.getCenter(find.text('۱ از ۴')).dy;
+      // Pill and dots share one vertical centre.
       for (final c in centers) {
-        expect(c.dy, moreOrLessEquals(counterY, epsilon: 1));
+        expect(c.dy, moreOrLessEquals(centers[0].dy, epsilon: 1));
       }
       // The whole group is centred under the carousel.
       final left = tester
           .getTopLeft(find.byKey(const ValueKey('assets-carousel-dot-3')))
           .dx;
-      final right = tester.getTopRight(find.text('۱ از ۴')).dx;
+      final right = tester
+          .getTopRight(find.byKey(const ValueKey('assets-carousel-dot-0')))
+          .dx;
       final screenW = tester.view.physicalSize.width;
       expect(
         (left + right) / 2,
@@ -182,18 +181,15 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // The counter agrees with the highlighted dot.
-      expect(find.text('۲ از ۴'), findsOneWidget);
-      expect(_dotWidth(tester, 'assets-carousel-dot-0'), 8);
-      expect(_dotWidth(tester, 'assets-carousel-dot-1'), 16);
-      expect(_dotWidth(tester, 'assets-carousel-dot-2'), 8);
-      expect(_dotWidth(tester, 'assets-carousel-dot-3'), 8);
+      // The highlighted dot follows the page; still no counter.
+      expect(find.text('۲ از ۴'), findsNothing);
+      expect(_dotWidth(tester, 'assets-carousel-dot-0'), 7);
+      expect(_dotWidth(tester, 'assets-carousel-dot-1'), 22);
+      expect(_dotWidth(tester, 'assets-carousel-dot-2'), 7);
+      expect(_dotWidth(tester, 'assets-carousel-dot-3'), 7);
       // Fixed slots: the dots never move relative to each other
       // when the page changes — only the pill's own width
-      // animates, in place. (The whole centred group may shift by
-      // a pixel when the counter text itself changes width: the
-      // digit ۲ is narrower than ۱. The pitch between dots is
-      // what must not move.)
+      // animates, in place.
       final after = [
         for (var i = 0; i < 4; i++)
           _dotCenter(tester, 'assets-carousel-dot-$i'),
@@ -201,7 +197,7 @@ void main() {
       for (var i = 0; i < 3; i++) {
         expect(
           after[i].dx - after[i + 1].dx,
-          moreOrLessEquals(16, epsilon: 0.5),
+          moreOrLessEquals(26, epsilon: 0.5),
         );
         expect(
           after[i].dx - after[i + 1].dx,
@@ -212,7 +208,7 @@ void main() {
 
     testWidgets(
         'Assets: tapping a dot jumps to its page and the '
-        'counter follows', (tester) async {
+        'pill follows', (tester) async {
       final store = await _seedFourAccounts();
       await _pumpAssets(tester, store);
 
@@ -220,21 +216,22 @@ void main() {
         find.byKey(const ValueKey('assets-carousel-dot-3')),
       );
       await tester.pumpAndSettle();
-      expect(find.text('۴ از ۴'), findsOneWidget);
-      expect(_dotWidth(tester, 'assets-carousel-dot-3'), 16);
+      expect(find.text('۴ از ۴'), findsNothing);
+      expect(_dotWidth(tester, 'assets-carousel-dot-3'), 22);
     });
 
     testWidgets(
-        'Assets: tapping the counter opens the full '
+        'Assets: the management entry opens the full '
         'account list', (tester) async {
       final store = await _seedFourAccounts();
       await _pumpAssets(tester, store);
 
-      await tester.tap(find.text('۱ از ۴'));
+      // R-332 stage 4: no counter to tap; the quiet management
+      // entry under the summary opens the full list instead.
+      await tester.tap(find.text('مدیریت حساب‌های بانکی'));
       await tester.pumpAndSettle();
       // The full list opened: its own counter format ("۱ / ۴",
-      // with a slash) is showing, and the Assets counter is gone
-      // from the top of the stack.
+      // with a slash) is showing.
       expect(find.text('۱ / ۴'), findsOneWidget);
     });
 
@@ -244,9 +241,9 @@ void main() {
       await _pumpBankAccounts(tester);
 
       expect(find.text('۱ / ۴'), findsOneWidget);
-      expect(_dotWidth(tester, 'bank-accounts-dot-0'), 16);
+      expect(_dotWidth(tester, 'bank-accounts-dot-0'), 22);
       for (var i = 1; i < 4; i++) {
-        expect(_dotWidth(tester, 'bank-accounts-dot-$i'), 8);
+        expect(_dotWidth(tester, 'bank-accounts-dot-$i'), 7);
       }
       final counterX = tester.getCenter(find.text('۱ / ۴')).dx;
       expect(
@@ -262,8 +259,8 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('۲ / ۴'), findsOneWidget);
-      expect(_dotWidth(tester, 'bank-accounts-dot-1'), 16);
-      expect(_dotWidth(tester, 'bank-accounts-dot-0'), 8);
+      expect(_dotWidth(tester, 'bank-accounts-dot-1'), 22);
+      expect(_dotWidth(tester, 'bank-accounts-dot-0'), 7);
     });
   });
 }
