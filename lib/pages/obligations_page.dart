@@ -1,16 +1,23 @@
 // Obligations page (R-015, R-016; old R-105, R-152..R-154, R-165,
-// R-178, R-104).
+// R-178, R-104; R-332 stage 6 redesign).
 //
-// ONE page with three tabs (cheques / installments / debts) and a
-// shared upcoming-dues overview on top: all dues sorted by date,
-// with month totals and overdue rows (old R-165). Direct creation
-// of each kind (old R-152). Debts are first-class records: partial
-// or full settlement with a live remaining balance (old R-153).
-// Due alerts: 7 days, cheques 3 days (old R-104).
+// ONE page with three tabs (cheques / installments / debts),
+// rebuilt to the owner-approved prototype (05-commitments.png):
+// «تعهدات» header with a plus button, the pill search with live
+// filtering, the segmented tabs, the two-half due-summary bar
+// (overdue / due this week, real totals for the visible tab),
+// and clean row cards whose circular tick on the right settles
+// or reopens the obligation in place. Tapping a row opens its
+// actions sheet: partial settlement, bounced, settlement
+// history and delete — every existing flow kept, only the
+// presentation changed. Filters (due range incl. custom,
+// status) and sort live in the filter sheet, never a chip wall.
+// Debts are first-class records: partial or full settlement with
+// a live remaining balance (old R-153). Due alerts: 7 days,
+// cheques 3 days (old R-104).
 library;
 
 import 'package:flutter/material.dart';
-import 'package:paradise/notifications/due_alerts.dart';
 import 'package:paradise/phase5/phase5_models.dart';
 import 'package:paradise/phase5/phase5_store.dart';
 import 'package:paradise/ui/paradise_ui.dart';
@@ -20,14 +27,6 @@ const Map<String, String> _kindLabels = {
   'cheque': 'چک',
   'installment': 'قسط',
   'debt': 'بدهی',
-};
-
-/// Per-kind leading tile for an obligation card (Trigen visual
-/// structure): the kind reads by colour and shape before the tag.
-const Map<String, (IconData, ParadiseTileTone)> _kindTiles = {
-  'cheque': (Icons.receipt_outlined, ParadiseTileTone.primary),
-  'installment': (Icons.event_repeat_outlined, ParadiseTileTone.info),
-  'debt': (Icons.request_quote_outlined, ParadiseTileTone.warning),
 };
 
 const List<String> _kinds = ['cheque', 'installment', 'debt'];
@@ -47,7 +46,7 @@ class ObligationsPage extends StatefulWidget {
   /// the page scrolls its list to the top.
   final ValueNotifier<int>? scrollToTopSignal;
 
-  /// Clock for the hero, the filters and the overdue marks
+  /// Clock for the summary bar, the filters and the due badges
   /// (screenshot review V2, clock drift): defaults to the real
   /// clock. Tests pass a fixed "today" so the seeded due dates
   /// never shift the goldens when the real day rolls over. Write
@@ -70,11 +69,6 @@ class ObligationsPage extends StatefulWidget {
 }
 
 class _ObligationsPageState extends State<ObligationsPage> {
-  /// One scroll controller for the whole page (R-273): the page is
-  /// a single scrolling list — summary, tabs, filters and cards —
-  /// so the summary scrolls away and the list gets the full height
-  /// (the Bank Accounts page pattern). Tabs switch by tap; the
-  /// switch scrolls back to the top.
   final ScrollController _scrollController = ScrollController();
   int _tabIndex = 0;
   List<Obligation> _obligations = [];
@@ -112,9 +106,35 @@ class _ObligationsPageState extends State<ObligationsPage> {
   }
 
   /// Pinned "now" for display logic (see the widget's `now`
-  /// field): the hero, the filters and the overdue marks all read
+  /// field): the summary, the filters and the due badges all read
   /// this, never the real clock directly.
   int get _nowMillis => (widget.now ?? DateTime.now)().millisecondsSinceEpoch;
+
+  /// Whole calendar days from today to [dueMillis] (negative =
+  /// overdue). The badge and the summary bar count days the way
+  /// the prototype does — by calendar day, not by the hour.
+  int _dayDiff(int dueMillis) {
+    const dayMillis = 24 * 60 * 60 * 1000;
+    final now = DateTime.fromMillisecondsSinceEpoch(_nowMillis);
+    final todayStart =
+        DateTime(now.year, now.month, now.day).millisecondsSinceEpoch;
+    final due = DateTime.fromMillisecondsSinceEpoch(dueMillis);
+    final dueStart =
+        DateTime(due.year, due.month, due.day).millisecondsSinceEpoch;
+    return (dueStart - todayStart) ~/ dayMillis;
+  }
+
+  /// «سررسید ۱۸ آذر» — the year is named only when the due date
+  /// falls in a different Jalali year than today (prototype).
+  String _dueDateLabel(int dueMillis) {
+    final due = jalaliFromMillis(dueMillis);
+    final today = jalaliFromMillis(_nowMillis);
+    if (due.jy == today.jy) {
+      return 'سررسید ${toFaDigits('${due.jd}')} '
+          '${jalaliMonthNamesFa[due.jm - 1]}';
+    }
+    return 'سررسید ${phase5Date(dueMillis)}';
+  }
 
   /// Scrolls the page to the top (R-212f).
   void _scrollToTop() {
@@ -158,6 +178,18 @@ class _ObligationsPageState extends State<ObligationsPage> {
 
   String get _currentKind => _kinds[_tabIndex];
 
+  /// Every obligation of the visible tab, before search/filters:
+  /// the summary bar and the empty-state choice read this.
+  List<Obligation> get _tabItems =>
+      _obligations.where((o) => o.kind == _currentKind).toList();
+
+  /// How many sheet filters differ from their defaults — the
+  /// badge on the filter button.
+  int get _activeFilterCount =>
+      (_dueRange != 'all' ? 1 : 0) +
+      (_statusFilter != 'all' ? 1 : 0) +
+      (_sort != 'dueSoon' ? 1 : 0);
+
   List<Obligation> _visible(String kind) {
     final now = _nowMillis;
     final customStart = _customFrom == null
@@ -187,7 +219,9 @@ class _ObligationsPageState extends State<ObligationsPage> {
       }
       if (_query.isNotEmpty) {
         final q = normalizeDigits(_query);
-        final hay = normalizeDigits('${o.title} ${o.personName}');
+        final hay = normalizeDigits(
+          '${o.title} ${o.personName} ${o.bankName} ${o.chequeNumber}',
+        );
         if (!hay.contains(q)) return false;
       }
       return true;
@@ -336,6 +370,66 @@ class _ObligationsPageState extends State<ObligationsPage> {
     await _load();
   }
 
+  /// The tick toggle (prototype .due-check): an open obligation
+  /// settles its full remaining balance in place through the
+  /// existing settle() rule (history record appended, old
+  /// R-153/R-178); a settled one reopens by undoing its last
+  /// settlement record, so the toggle is its own exact inverse.
+  /// Partial settlement stays reachable from the row sheet.
+  Future<void> _toggleSettled(Obligation obligation) async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    if (obligation.isSettled) {
+      await widget.store.upsertObligation(_reopened(obligation, now));
+      await _load();
+      if (!mounted) return;
+      showParadiseSnackBar(
+        context,
+        '${obligation.title} به حالت باز برگشت',
+      );
+    } else {
+      await widget.store.upsertObligation(
+        obligation.settle(obligation.remainingRial, now),
+      );
+      await _load();
+      if (!mounted) return;
+      showParadiseSnackBar(context, '${obligation.title} تسویه شد');
+    }
+  }
+
+  /// The inverse of one settle() call: the last history record
+  /// is removed and its amount returns to the remaining balance.
+  /// A legacy settled record with no history reopens in full.
+  Obligation _reopened(Obligation obligation, int nowMillis) {
+    final settlements = [...obligation.settlements];
+    var paid = obligation.paidRial;
+    if (settlements.isNotEmpty) {
+      paid -= settlements.removeLast().amountRial;
+      if (paid < 0) paid = 0;
+    } else {
+      paid = 0;
+    }
+    return Obligation(
+      id: obligation.id,
+      kind: obligation.kind,
+      title: obligation.title,
+      amountRial: obligation.amountRial,
+      paidRial: paid,
+      dueDateMillis: obligation.dueDateMillis,
+      personName: obligation.personName,
+      dealId: obligation.dealId,
+      status: paid > 0 ? 'partial' : 'pending',
+      notes: obligation.notes,
+      chequeNumber: obligation.chequeNumber,
+      bankName: obligation.bankName,
+      installmentCount: obligation.installmentCount,
+      settlements: settlements,
+      createdAtMillis: obligation.createdAtMillis,
+      updatedAtMillis: nowMillis,
+    );
+  }
+
+  /// Partial (or full) settlement dialog (old R-153), reached
+  /// from the row sheet — unchanged semantics.
   Future<void> _settle(Obligation obligation) async {
     final amountController = TextEditingController(
       text: (obligation.remainingRial ~/ 10).toString(),
@@ -412,404 +506,435 @@ class _ObligationsPageState extends State<ObligationsPage> {
 
   @override
   Widget build(BuildContext context) {
+    final palette = context.paradisePalette;
     final items = _visible(_currentKind);
+    final tabHasItems = _tabItems.isNotEmpty;
+    // Wide windows keep the prototype column centred (the stage
+    // 4/5 pattern) instead of stretching row cards edge to edge.
+    final double sidePadding = () {
+      final width = MediaQuery.sizeOf(context).width;
+      final extra = (width - 820) / 2;
+      return extra > ParadiseSpacing.pagePadding
+          ? extra
+          : ParadiseSpacing.pagePadding;
+    }();
     return Scaffold(
-      appBar: const ParadiseAppBar(
-        title: 'تعهدات',
-      ),
-      body: _loading
-          ? const Padding(
-              padding: EdgeInsets.all(ParadiseSpacing.pagePadding),
-              child: ParadiseSkeletonList(itemCount: 5),
-            )
-          : ListView(
-              controller: _scrollController,
-              // Bottom padding clears the floating bottom nav
-              // (R-242 safe-zone contract): the R-329 empty state
-              // is taller, and the last control must stay tappable
-              // above the nav.
-              padding: const EdgeInsetsDirectional.only(
-                start: ParadiseSpacing.pagePadding,
-                end: ParadiseSpacing.pagePadding,
-                top: ParadiseSpacing.pagePadding,
-                bottom: ParadiseSpacing.fabClearance,
-              ),
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: EdgeInsetsDirectional.fromSTEB(
+              sidePadding,
+              ParadiseSpacing.pagePadding + MediaQuery.paddingOf(context).top,
+              sidePadding,
+              0,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                // The three sections, switched from the top with
-                // the premium segmented control (R-273): the same
-                // control the Assets page uses, with a per-kind
-                // icon. The + beside it adds to the visible tab
-                // (old R-213: no full-width add button anywhere).
+                // Page head (prototype .page-head): the title at
+                // the reading start, the plain plus at the far
+                // corner opening the new-obligation flow for the
+                // visible tab.
+                Row(
+                  children: [
+                    Text(
+                      'تعهدات',
+                      style: ParadiseTypography.title(palette),
+                    ),
+                    const Spacer(),
+                    Semantics(
+                      button: true,
+                      label: '${_kindLabels[_currentKind]} جدید',
+                      child: IconButton(
+                        icon: const Icon(Icons.add, size: 26),
+                        color: palette.textHeading,
+                        tooltip: '${_kindLabels[_currentKind]} جدید',
+                        constraints: const BoxConstraints.tightFor(
+                          width: ParadiseTargets.min,
+                          height: ParadiseTargets.min,
+                        ),
+                        onPressed: _addObligation,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: ParadiseSpacing.sm),
+                // Pill search with live filtering (prototype
+                // .due-search) beside the filter button — the
+                // stage-5 pattern that keeps due-range, status
+                // and sort in a sheet, never a chip wall.
                 Row(
                   children: [
                     Expanded(
-                      child: ParadiseSegmentedTabs(
-                        tabs: const [
-                          ParadiseSegmentedTab(
-                            label: 'چک‌ها',
-                            icon: Icons.receipt_outlined,
-                          ),
-                          ParadiseSegmentedTab(
-                            label: 'اقساط',
-                            icon: Icons.event_repeat_outlined,
-                          ),
-                          ParadiseSegmentedTab(
-                            label: 'بدهی‌ها',
-                            icon: Icons.request_quote_outlined,
-                          ),
-                        ],
-                        selectedIndex: _tabIndex,
-                        onChanged: _switchTab,
+                      child: ParadiseSearchField(
+                        controller: _searchController,
+                        hint: 'جستجو در تعهدات...',
+                        semanticLabel: 'جستجو در تعهدات',
+                        pill: true,
+                        onChanged: (v) => setState(() => _query = v),
                       ),
                     ),
-                    const SizedBox(width: ParadiseSpacing.sm),
-                    ParadiseIconButton(
-                      icon: Icons.add,
-                      tooltip: '${_kindLabels[_currentKind]} جدید',
-                      onPressed: _addObligation,
+                    const SizedBox(width: 10),
+                    _FilterButton(
+                      activeCount: _activeFilterCount,
+                      onPressed: _openFilterSheet,
                     ),
                   ],
                 ),
                 const SizedBox(height: ParadiseSpacing.md),
-                // Shared upcoming-dues overview (old R-165, R-178):
-                // one primary number, the nearest due at a glance,
-                // and the counts as chips. It scrolls with the
-                // list, so the cards get the full height.
-                _summaryHero(),
-                const SizedBox(height: ParadiseSpacing.section),
-                ParadiseSearchField(
-                  controller: _searchController,
-                  hint: 'جستجو…',
-                  semanticLabel: 'جستجو در تعهدات',
-                  onChanged: (v) => setState(() => _query = v),
-                ),
-                // R-329: ONE horizontal scrolling filter bar — the
-                // due-range group (old R-178), a divider, then the
-                // status group, with the sort button at the end.
-                // A peeking chip is the scroll affordance; it
-                // replaces the stacked wrapping rows.
-                const SizedBox(height: ParadiseSpacing.sm),
-                ParadiseFilterBar(
-                  groups: [
-                    [
-                      for (final range in [
-                        ('all', 'همه سررسیدها'),
-                        ('today', 'امروز'),
-                        ('week', 'این هفته'),
-                        ('month', 'این ماه'),
-                        ('custom', 'بازهٔ دلخواه'),
-                      ])
-                        ParadiseChip(
-                          label: range.$2,
-                          selected: _dueRange == range.$1,
-                          onSelected: (_) =>
-                              setState(() => _dueRange = range.$1),
-                        ),
-                    ],
-                    [
-                      for (final status in [
-                        ('all', 'همه'),
-                        ('open', 'باز'),
-                        ('overdue', 'سررسیدگذشته'),
-                        ('settled', 'تسویه‌شده'),
-                      ])
-                        ParadiseChip(
-                          label: status.$2,
-                          selected: _statusFilter == status.$1,
-                          onSelected: (_) => setState(
-                            () => _statusFilter = status.$1,
-                          ),
-                        ),
-                    ],
+                ParadiseSegmentedTabs(
+                  tabs: const [
+                    ParadiseSegmentedTab(
+                      label: 'چک‌ها',
+                      icon: Icons.receipt_outlined,
+                    ),
+                    ParadiseSegmentedTab(
+                      label: 'اقساط',
+                      icon: Icons.calendar_month_outlined,
+                    ),
+                    ParadiseSegmentedTab(
+                      label: 'بدهی‌ها',
+                      icon: Icons.description_outlined,
+                    ),
                   ],
+                  selectedIndex: _tabIndex,
+                  onChanged: _switchTab,
                 ),
-                if (_dueRange == 'custom') ...[
-                  const SizedBox(height: ParadiseSpacing.sm),
-                  _customRangeCard(),
-                ],
-                // Sort (old R-178): the button names the active
-                // order and opens a sheet to change it.
-                const SizedBox(height: ParadiseSpacing.sm),
-                Align(
-                  alignment: AlignmentDirectional.centerEnd,
-                  child: _sortButton(),
-                ),
-                const SizedBox(height: ParadiseSpacing.md),
-                if (items.isEmpty)
-                  Padding(
-                    // R-242: compact vertical padding keeps the
-                    // empty state's CTA clear of the bottom nav at
-                    // both phone sizes.
-                    padding: const EdgeInsets.symmetric(
-                      vertical: ParadiseSpacing.lg,
-                    ),
-                    child: _emptyStateFor(_currentKind),
-                  )
-                else
-                  for (var i = 0; i < items.length; i++)
-                    ParadiseStaggeredEntrance(
-                      index: i,
-                      child: Padding(
-                        padding: const EdgeInsets.only(
-                          bottom: ParadiseSpacing.cardGap,
-                        ),
-                        child: _obligationCard(items[i]),
-                      ),
-                    ),
               ],
             ),
+          ),
+          Expanded(
+            child: _loading
+                ? Padding(
+                    padding: EdgeInsetsDirectional.fromSTEB(
+                      sidePadding,
+                      ParadiseSpacing.lg,
+                      sidePadding,
+                      0,
+                    ),
+                    child: const ParadiseSkeletonList(itemCount: 5),
+                  )
+                : ListView(
+                    controller: _scrollController,
+                    // Bottom padding clears the floating bottom
+                    // nav and the pill FAB (R-242 safe zone).
+                    padding: EdgeInsetsDirectional.fromSTEB(
+                      sidePadding,
+                      14,
+                      sidePadding,
+                      ParadiseSpacing.fabClearance +
+                          MediaQuery.paddingOf(context).bottom,
+                    ),
+                    children: [
+                      // The due-summary bar tops the list whenever
+                      // the tab holds anything — its totals are
+                      // the tab's, independent of search/filters.
+                      if (tabHasItems) ...[
+                        _summaryBar(),
+                        const SizedBox(height: ParadiseSpacing.md),
+                      ],
+                      if (items.isEmpty)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(
+                            vertical: ParadiseSpacing.lg,
+                          ),
+                          child: _emptyStateFor(_currentKind),
+                        )
+                      else
+                        for (var i = 0; i < items.length; i++)
+                          ParadiseStaggeredEntrance(
+                            index: i,
+                            child: Padding(
+                              padding: const EdgeInsets.only(
+                                bottom: ParadiseSpacing.cardGap,
+                              ),
+                              child: _obligationRow(items[i]),
+                            ),
+                          ),
+                    ],
+                  ),
+          ),
+        ],
+      ),
+      // The dark pill FAB (prototype .fab), labelled for the
+      // visible tab. Hidden while the tab is genuinely empty —
+      // the empty state already carries the one creation CTA.
+      floatingActionButton: _loading || !tabHasItems
+          ? null
+          : _NewObligationFab(
+              label: '${_kindLabels[_currentKind]} جدید',
+              onPressed: _addObligation,
+            ),
+      floatingActionButtonLocation: FloatingActionButtonLocation.centerFloat,
     );
   }
 
-  /// Shared upcoming-dues overview (old R-165, R-178, R-104):
-  /// the one primary number (total remaining), the nearest due
-  /// with what it is, how much is left and when (Toman,
-  /// truncated), and the counts as chips — including the
-  /// needs-attention count, the obligations half of the bell badge
-  /// (overdue, cheques within 3 days, the rest within 7 days).
-  Widget _summaryHero() {
+  /// The two-half due-summary bar (prototype .due-summary):
+  /// overdue on the reading-start side, due-this-week after the
+  /// divider. Real remaining totals and counts for the visible
+  /// tab; zeros render honestly when nothing is due.
+  Widget _summaryBar() {
     final palette = context.paradisePalette;
-    final now = _nowMillis;
-    final upcoming = upcomingDues(_obligations, now);
-    final overdueCount =
-        _obligations.where((o) => !o.isSettled && o.dueDateMillis < now).length;
-    final dueTodayCount = _obligations.where((o) {
-      if (o.isSettled) return false;
-      final due = DateTime.fromMillisecondsSinceEpoch(o.dueDateMillis);
-      final today = (widget.now ?? DateTime.now)();
-      return due.year == today.year &&
-          due.month == today.month &&
-          due.day == today.day;
-    }).length;
-    final totalRemaining = upcoming.fold(0, (s, o) => s + o.remainingRial);
-    final settledCount = _obligations.where((o) => o.isSettled).length;
-    final monthlyRemaining = monthlyObligationsRemaining(_obligations, now);
-    final attentionCount = dueAlertCandidates(_obligations, now).length;
-    // P-10: the nearest due belongs to the tab that is showing —
-    // the installments tab must not headline a cheque.
-    final tabUpcoming = upcomingDues(
-      _obligations.where((o) => o.kind == _currentKind).toList(),
-      now,
-    );
-    final nearest = tabUpcoming.isEmpty ? null : tabUpcoming.first;
-    return ParadiseHeroCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            'ماندهٔ کل سررسیدها',
-            style: ParadiseTypography.caption(palette).copyWith(
-              color: ParadiseColors.onPrimary,
-            ),
-          ),
-          const SizedBox(height: ParadiseSpacing.xs),
-          ParadiseCountUpMoney(
-            amountRial: totalRemaining,
-            style: ParadiseTypography.moneyLarge(palette).copyWith(
-              color: ParadiseColors.onPrimary,
-            ),
-            withUnit: true,
-          ),
-          if (nearest != null) ...[
-            const SizedBox(height: ParadiseSpacing.md),
-            Text(
-              'نزدیک‌ترین سررسید',
-              style: ParadiseTypography.caption(palette).copyWith(
-                color: ParadiseColors.onPrimary,
+    final open = _tabItems.where((o) => !o.isSettled).toList();
+    final overdue = open.where((o) => _dayDiff(o.dueDateMillis) < 0).toList();
+    final week = open.where((o) {
+      final diff = _dayDiff(o.dueDateMillis);
+      return diff >= 0 && diff <= 7;
+    }).toList();
+    int total(List<Obligation> list) =>
+        list.fold(0, (sum, o) => sum + o.remainingRial);
+    return ParadiseCard(
+      padding: const EdgeInsets.symmetric(
+        horizontal: ParadiseSpacing.lg,
+        vertical: 15,
+      ),
+      child: IntrinsicHeight(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(
+              child: _summaryHalf(
+                icon: Icons.warning_amber_outlined,
+                iconBackground: palette.dangerSoft,
+                iconColor: palette.danger,
+                label: 'سررسیدگذشته',
+                amountRial: total(overdue),
+                amountColor: palette.danger,
+                countLine: '${toFaDigits('${overdue.length}')} مورد تسویه‌نشده',
               ),
             ),
-            const SizedBox(height: ParadiseSpacing.xs),
-            Row(
+            VerticalDivider(
+              width: ParadiseSpacing.xl,
+              thickness: 1,
+              color: palette.borderSoft,
+            ),
+            Expanded(
+              child: _summaryHalf(
+                icon: Icons.calendar_month_outlined,
+                iconBackground: palette.primarySoft,
+                iconColor: palette.primary,
+                label: 'سررسید این هفته',
+                amountRial: total(week),
+                amountColor: palette.text,
+                countLine:
+                    '${toFaDigits('${week.length}')} مورد تا ۷ روز آینده',
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// One half of the summary bar: icon square + label, the total
+  /// with its unit after it, and the count line under it.
+  Widget _summaryHalf({
+    required IconData icon,
+    required Color iconBackground,
+    required Color iconColor,
+    required String label,
+    required int amountRial,
+    required Color amountColor,
+    required String countLine,
+  }) {
+    final palette = context.paradisePalette;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Container(
+              width: 28,
+              height: 28,
+              decoration: BoxDecoration(
+                color: iconBackground,
+                borderRadius: const BorderRadius.all(
+                  Radius.circular(9),
+                ),
+              ),
+              child: Icon(icon, size: 15, color: iconColor),
+            ),
+            const SizedBox(width: 7),
+            Expanded(
+              child: Text(
+                label,
+                style: ParadiseTypography.label(palette).copyWith(
+                  color: palette.textSecondary,
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: ParadiseSpacing.sm),
+        // FittedBox: a nine-digit total plus its unit must never
+        // ellipsize the unit away at 360 px (the stage-5 money
+        // rule); it scales down a touch instead.
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: AlignmentDirectional.centerStart,
+          child: Text.rich(
+            TextSpan(
               children: [
-                Expanded(
-                  child: Text(
-                    nearest.title,
-                    style: ParadiseTypography.body(palette).copyWith(
-                      color: ParadiseColors.onPrimary,
-                      fontWeight: FontWeight.w700,
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                TextSpan(
+                  text: formatToman(amountRial),
+                  style: TextStyle(
+                    fontFamily: ParadiseTypography.fontFamily,
+                    fontSize: 15.5,
+                    height: 1.4,
+                    fontWeight: FontWeight.w800,
+                    color: amountColor,
+                    fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                 ),
-                const SizedBox(width: ParadiseSpacing.sm),
-                // Plain text, not ParadiseBalanceText: that widget
-                // forces the palette text colour, which is unreadable
-                // on the dark hero; the amount here is display-only.
-                Text(
-                  formatTomanWithUnit(nearest.remainingRial),
-                  style: ParadiseTypography.body(palette).copyWith(
-                    color: ParadiseColors.onPrimary,
+                TextSpan(
+                  text: ' تومان',
+                  style: TextStyle(
+                    fontFamily: ParadiseTypography.fontFamily,
+                    fontSize: 11.5,
+                    height: 1.4,
+                    fontWeight: FontWeight.w600,
+                    color: palette.textSecondary,
+                  ),
+                ),
+              ],
+            ),
+            maxLines: 1,
+          ),
+        ),
+        const SizedBox(height: 3),
+        Text(
+          countLine,
+          style: ParadiseTypography.caption(palette).copyWith(
+            color: palette.textTertiary,
+          ),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+      ],
+    );
+  }
+
+  /// The filter sheet (old R-178): due range (incl. the custom
+  /// from/to pickers), status and sort — everything the old chip
+  /// wall carried, in one sheet. Applies live as chips tap.
+  Future<void> _openFilterSheet() async {
+    await showParadiseSheet<void>(
+      context: context,
+      title: 'فیلتر تعهدات',
+      child: StatefulBuilder(
+        builder: (sheetContext, setSheetState) {
+          void apply(VoidCallback change) {
+            setState(change);
+            setSheetState(() {});
+          }
+
+          final palette = sheetContext.paradisePalette;
+          Widget sectionTitle(String text) => Padding(
+                padding: const EdgeInsets.only(
+                  top: ParadiseSpacing.lg,
+                  bottom: ParadiseSpacing.sm,
+                ),
+                child: Text(
+                  text,
+                  style: ParadiseTypography.label(palette).copyWith(
+                    color: palette.text,
                     fontWeight: FontWeight.w700,
                   ),
-                  maxLines: 1,
                 ),
-              ],
-            ),
-            const SizedBox(height: ParadiseSpacing.xs),
-            Text(
-              '${phase5Date(nearest.dueDateMillis)} • ${_dueRelative(nearest.dueDateMillis, now)}'
-              '${nearest.personName.isNotEmpty ? ' • ${nearest.personName}' : ''}',
-              style: ParadiseTypography.caption(palette).copyWith(
-                color: ParadiseColors.onPrimary,
-              ),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ],
-          const SizedBox(height: ParadiseSpacing.md),
-          Wrap(
-            spacing: ParadiseSpacing.sm,
-            runSpacing: ParadiseSpacing.sm,
+              );
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              // P-3/P-10: a zero count reads as a lone dot ("امروز
-              // ۰") and adds no information — zero chips are
-              // hidden. The month's remaining balance always shows:
-              // it is money with its unit, not a bare count.
-              if (attentionCount > 0)
-                ParadiseStatChip(
-                  label: 'نیازمند توجه',
-                  value: toFaDigits('$attentionCount'),
-                  icon: Icons.notifications_outlined,
-                  danger: attentionCount > 0,
-                ),
-              if (dueTodayCount > 0)
-                ParadiseStatChip(
-                  label: 'امروز',
-                  value: toFaDigits('$dueTodayCount'),
-                ),
-              if (overdueCount > 0)
-                ParadiseStatChip(
-                  label: 'سررسیدگذشته',
-                  value: toFaDigits('$overdueCount'),
-                  danger: overdueCount > 0,
-                ),
-              if (upcoming.isNotEmpty)
-                ParadiseStatChip(
-                  label: 'در راه',
-                  value: toFaDigits('${upcoming.length}'),
-                ),
-              if (settledCount > 0)
-                ParadiseStatChip(
-                  label: 'تسویه‌شده',
-                  value: toFaDigits('$settledCount'),
-                  success: true,
-                ),
-              ParadiseStatChip(
-                label: 'ماندهٔ این ماه',
-                value: formatTomanWithUnit(monthlyRemaining),
-                isMoney: true,
+              sectionTitle('سررسید'),
+              ParadiseChipRow(
+                children: [
+                  for (final range in const [
+                    ('all', 'همه سررسیدها'),
+                    ('today', 'امروز'),
+                    ('week', 'این هفته'),
+                    ('month', 'این ماه'),
+                    ('custom', 'بازهٔ دلخواه'),
+                  ])
+                    ParadiseChip(
+                      label: range.$2,
+                      selected: _dueRange == range.$1,
+                      onSelected: (_) => apply(() => _dueRange = range.$1),
+                    ),
+                ],
+              ),
+              if (_dueRange == 'custom') ...[
+                const SizedBox(height: ParadiseSpacing.md),
+                _customRangeCard(apply),
+              ],
+              sectionTitle('وضعیت'),
+              ParadiseChipRow(
+                children: [
+                  for (final status in const [
+                    ('all', 'همه'),
+                    ('open', 'باز'),
+                    ('overdue', 'سررسیدگذشته'),
+                    ('settled', 'تسویه‌شده'),
+                  ])
+                    ParadiseChip(
+                      label: status.$2,
+                      selected: _statusFilter == status.$1,
+                      onSelected: (_) => apply(() => _statusFilter = status.$1),
+                    ),
+                ],
+              ),
+              sectionTitle('مرتب‌سازی'),
+              ParadiseChipRow(
+                children: [
+                  for (final entry in _sortLabels.entries)
+                    ParadiseChip(
+                      label: entry.value,
+                      selected: _sort == entry.key,
+                      onSelected: (_) => apply(() => _sort = entry.key),
+                    ),
+                ],
+              ),
+              const SizedBox(height: ParadiseSpacing.xl),
+              Row(
+                children: [
+                  Expanded(
+                    child: ParadiseButton(
+                      label: 'حذف فیلترها',
+                      variant: ParadiseButtonVariant.outline,
+                      fullWidth: true,
+                      onPressed: () => apply(() {
+                        _dueRange = 'all';
+                        _statusFilter = 'all';
+                        _sort = 'dueSoon';
+                        _customFrom = null;
+                        _customTo = null;
+                      }),
+                    ),
+                  ),
+                  const SizedBox(width: ParadiseSpacing.md),
+                  Expanded(
+                    child: ParadiseButton(
+                      label: 'نمایش نتایج',
+                      fullWidth: true,
+                      onPressed: () => Navigator.of(sheetContext).pop(),
+                    ),
+                  ),
+                ],
               ),
             ],
-          ),
-        ],
+          );
+        },
       ),
     );
-  }
-
-  /// Sort control: a pill button naming the active order; tapping
-  /// it opens the sort sheet. The active order is never colour
-  /// alone — the button names it.
-  Widget _sortButton() {
-    final palette = context.paradisePalette;
-    return InkWell(
-      onTap: _openSortSheet,
-      borderRadius: const BorderRadius.all(
-        Radius.circular(ParadiseRadii.full),
-      ),
-      child: Container(
-        height: ParadiseTargets.min,
-        padding: const EdgeInsetsDirectional.symmetric(
-          horizontal: ParadiseSpacing.md,
-        ),
-        decoration: BoxDecoration(
-          color: palette.surface,
-          borderRadius: const BorderRadius.all(
-            Radius.circular(ParadiseRadii.full),
-          ),
-          border: Border.fromBorderSide(
-            BorderSide(color: palette.border),
-          ),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              Icons.sort,
-              size: ParadiseIconSizes.sm,
-              color: palette.primary,
-            ),
-            const SizedBox(width: ParadiseSpacing.xs),
-            Text(
-              _sortLabels[_sort] ?? _sortLabels['dueSoon']!,
-              style: ParadiseTypography.label(
-                palette,
-              ).copyWith(color: palette.primary),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  /// Sort picker (old R-178): the four orders in a bottom sheet,
-  /// the active one checked. Returns the picked order.
-  Future<void> _openSortSheet() async {
-    final picked = await showParadiseSheet<String>(
-      context: context,
-      title: 'مرتب‌سازی',
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          for (final entry in _sortLabels.entries)
-            InkWell(
-              onTap: () => Navigator.of(context).pop(entry.key),
-              borderRadius: const BorderRadius.all(
-                Radius.circular(ParadiseRadii.card),
-              ),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  vertical: ParadiseSpacing.sm,
-                  horizontal: ParadiseSpacing.sm,
-                ),
-                child: Row(
-                  children: [
-                    if (_sort == entry.key)
-                      Icon(
-                        Icons.check,
-                        size: ParadiseIconSizes.md,
-                        color: context.paradisePalette.primary,
-                      )
-                    else
-                      const SizedBox(width: ParadiseIconSizes.md),
-                    const SizedBox(width: ParadiseSpacing.sm),
-                    Text(
-                      entry.value,
-                      style: ParadiseTypography.body(
-                        context.paradisePalette,
-                      ).copyWith(
-                        fontWeight: _sort == entry.key
-                            ? FontWeight.w700
-                            : FontWeight.w400,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
-    if (picked != null && picked != _sort) {
-      setState(() => _sort = picked);
-    }
   }
 
   /// Custom due-range pickers (old R-178): two tappable date
-  /// cells in one card. The dates and bounds are exactly as
-  /// before; only the presentation changed.
-  Widget _customRangeCard() {
+  /// cells in one card, inside the filter sheet. The dates and
+  /// bounds are exactly as before.
+  Widget _customRangeCard(void Function(VoidCallback) apply) {
     return ParadiseCard(
       child: Row(
         children: [
@@ -817,7 +942,7 @@ class _ObligationsPageState extends State<ObligationsPage> {
             child: _customDateCell(
               'از',
               _customFrom,
-              () => _pickCustomDate(true),
+              () => _pickCustomDate(true, apply),
             ),
           ),
           const SizedBox(width: ParadiseSpacing.md),
@@ -825,7 +950,7 @@ class _ObligationsPageState extends State<ObligationsPage> {
             child: _customDateCell(
               'تا',
               _customTo,
-              () => _pickCustomDate(false),
+              () => _pickCustomDate(false, apply),
             ),
           ),
         ],
@@ -857,7 +982,10 @@ class _ObligationsPageState extends State<ObligationsPage> {
     );
   }
 
-  Future<void> _pickCustomDate(bool isFrom) async {
+  Future<void> _pickCustomDate(
+    bool isFrom,
+    void Function(VoidCallback) apply,
+  ) async {
     final picked = await showDatePicker(
       context: context,
       initialDate: (isFrom ? _customFrom : _customTo) ?? DateTime.now(),
@@ -865,7 +993,7 @@ class _ObligationsPageState extends State<ObligationsPage> {
       lastDate: DateTime.now().add(const Duration(days: 3650)),
     );
     if (picked == null) return;
-    setState(() {
+    apply(() {
       if (isFrom) {
         _customFrom = picked;
       } else {
@@ -874,19 +1002,30 @@ class _ObligationsPageState extends State<ObligationsPage> {
     });
   }
 
-  /// Empty state for one tab (R-273): the icon, title and guidance
-  /// belong to that tab's kind, and the action creates exactly
-  /// that kind. When filters hide every item of a tab that does
-  /// have items, the state instead offers to clear the filters.
+  /// Empty states, three distinct kinds: the tab holds nothing
+  /// at all (its own guidance + creation action), a search found
+  /// nothing (names the query, clears the search), or sheet
+  /// filters hide everything (clears the filters).
   Widget _emptyStateFor(String kind) {
     final hasAnyOfKind = _obligations.any((o) => o.kind == kind);
-    final filtersActive =
-        _query.isNotEmpty || _dueRange != 'all' || _statusFilter != 'all';
-    if (hasAnyOfKind && filtersActive) {
+    if (hasAnyOfKind && _query.isNotEmpty) {
       return ParadiseEmptyState(
         icon: Icons.search_off_outlined,
+        title: 'تعهدی پیدا نشد',
+        message: 'برای «$_query» موردی در ${_kindLabels[kind]}ها نیست.',
+        actionLabel: 'پاک کردن جستجو',
+        onAction: () {
+          _searchController.clear();
+          setState(() => _query = '');
+        },
+      );
+    }
+    final filtersActive = _dueRange != 'all' || _statusFilter != 'all';
+    if (hasAnyOfKind && filtersActive) {
+      return ParadiseEmptyState(
+        icon: Icons.filter_alt_off_outlined,
         title: 'با این فیلترها موردی نیست',
-        message: 'فیلتر یا جستجو را تغییر دهید، یا فیلترها را پاک کنید.',
+        message: 'فیلترها را تغییر دهید، یا همه را پاک کنید.',
         actionLabel: 'پاک کردن فیلترها',
         onAction: _clearFilters,
       );
@@ -912,118 +1051,350 @@ class _ObligationsPageState extends State<ObligationsPage> {
     });
   }
 
-  /// One obligation card (R-273): the kind tile opens the card,
-  /// the title and status tag sit on top, the remaining balance
-  /// is the one prominent number (with the full amount beside it
-  /// only when part is already paid), and the due line names the
-  /// Jalali date, how far away it is, and the person. Per-kind
-  /// fields, the settlement history and the actions are exactly
-  /// as before — only the hierarchy changed.
-  Widget _obligationCard(Obligation obligation) {
-    final kind = obligation.kind;
-    final now = _nowMillis;
-    final overdue = !obligation.isSettled && obligation.dueDateMillis < now;
+  /// One obligation row card (prototype .due-row): the circular
+  /// tick at the reading start, bold title with the bank/person
+  /// line under it, the remaining amount at the far side with
+  /// تومان under it, and the due badge beside the due date on
+  /// the second line. A settled row dims and strikes its title.
+  /// Tapping the row (not the tick) opens the actions sheet.
+  Widget _obligationRow(Obligation obligation) {
     final palette = context.paradisePalette;
-    final partiallyPaid = obligation.paidRial > 0 && !obligation.isSettled;
-    final (tagLabel, tagRole) = _statusTag(obligation, overdue);
+    final settled = obligation.isSettled;
+    final partiallyPaid = obligation.paidRial > 0 && !settled;
+    final subtitle = _subtitle(obligation);
+    final animate = paradiseAnimationsEnabled(context);
     return ParadiseCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // The shared tile motif opens the card.
-              ParadiseIconTile(
-                icon: _kindTiles[kind]?.$1 ?? Icons.receipt_long_outlined,
-                tone: _kindTiles[kind]?.$2 ?? ParadiseTileTone.primary,
-              ),
-              const SizedBox(width: ParadiseSpacing.md),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+      padding: EdgeInsets.zero,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: () => _openRowSheet(obligation),
+          borderRadius: const BorderRadius.all(
+            Radius.circular(ParadiseRadii.card),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: 15,
+              vertical: ParadiseSpacing.lg,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
-                    Text(
-                      obligation.title,
-                      style: ParadiseTypography.cardTitle(palette),
+                    _tickButton(obligation),
+                    const SizedBox(width: ParadiseSpacing.md),
+                    Expanded(
+                      child: AnimatedOpacity(
+                        opacity: settled ? 0.55 : 1,
+                        duration:
+                            animate ? ParadiseMotion.standard : Duration.zero,
+                        curve: ParadiseMotion.easeOut,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              obligation.title,
+                              style: TextStyle(
+                                fontFamily: ParadiseTypography.fontFamily,
+                                fontSize: 14.5,
+                                height: 1.55,
+                                fontWeight: FontWeight.w800,
+                                color: settled
+                                    ? palette.textSecondary
+                                    : palette.text,
+                                decoration:
+                                    settled ? TextDecoration.lineThrough : null,
+                                decorationThickness: 1.5,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            if (subtitle.isNotEmpty) ...[
+                              const SizedBox(height: 1),
+                              Text(
+                                subtitle,
+                                style: ParadiseTypography.secondary(palette)
+                                    .copyWith(fontSize: 12),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
                     ),
-                    const SizedBox(height: ParadiseSpacing.xs),
-                    Text(
-                      'سررسید: ${phase5Date(obligation.dueDateMillis)} • ${_dueRelative(obligation.dueDateMillis, now)}'
-                      '${obligation.personName.isNotEmpty ? ' • ${obligation.personName}' : ''}',
-                      style: ParadiseTypography.caption(palette),
+                    const SizedBox(width: ParadiseSpacing.md),
+                    AnimatedOpacity(
+                      opacity: settled ? 0.55 : 1,
+                      duration:
+                          animate ? ParadiseMotion.standard : Duration.zero,
+                      curve: ParadiseMotion.easeOut,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          Text(
+                            formatToman(
+                              settled
+                                  ? obligation.amountRial
+                                  : obligation.remainingRial,
+                            ),
+                            style: TextStyle(
+                              fontFamily: ParadiseTypography.fontFamily,
+                              fontSize: 15.5,
+                              height: 1.4,
+                              fontWeight: FontWeight.w800,
+                              color: palette.text,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                            maxLines: 1,
+                          ),
+                          Text(
+                            'تومان',
+                            style: TextStyle(
+                              fontFamily: ParadiseTypography.fontFamily,
+                              fontSize: 11,
+                              height: 1.4,
+                              color: palette.textSecondary,
+                            ),
+                          ),
+                          // Partial settlement (old R-153): the
+                          // amount above is the live remaining
+                          // balance; the full amount stays named.
+                          if (partiallyPaid)
+                            Text(
+                              'از ${formatCompactToman(obligation.amountRial)}',
+                              style: ParadiseTypography.caption(palette),
+                              maxLines: 1,
+                            ),
+                        ],
+                      ),
                     ),
                   ],
                 ),
-              ),
-              const SizedBox(width: ParadiseSpacing.sm),
-              ParadiseTag(label: tagLabel, role: tagRole),
-            ],
+                const SizedBox(height: 9),
+                // The meta line starts under the title (past the
+                // tick) and spans the card: due badge, then the
+                // Jalali due date.
+                Padding(
+                  padding: const EdgeInsetsDirectional.only(start: 54),
+                  child: AnimatedOpacity(
+                    opacity: settled ? 0.55 : 1,
+                    duration: animate ? ParadiseMotion.standard : Duration.zero,
+                    curve: ParadiseMotion.easeOut,
+                    child: Wrap(
+                      spacing: ParadiseSpacing.sm,
+                      runSpacing: ParadiseSpacing.xs,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        _dueBadge(obligation),
+                        Text(
+                          _dueDateLabel(obligation.dueDateMillis),
+                          style: ParadiseTypography.secondary(palette).copyWith(
+                            fontSize: 12,
+                            color: palette.textTertiary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
-          const SizedBox(height: ParadiseSpacing.sm),
+        ),
+      ),
+    );
+  }
+
+  /// The circular settle tick (prototype .due-check): 42 dp
+  /// circle inside a 44+ dp touch target. Settled fills green
+  /// with the white tick scaling in; open is the empty grey ring.
+  Widget _tickButton(Obligation obligation) {
+    final palette = context.paradisePalette;
+    final settled = obligation.isSettled;
+    final animate = paradiseAnimationsEnabled(context);
+    return Semantics(
+      button: true,
+      toggled: settled,
+      label: settled
+          ? 'بازگرداندن ${obligation.title}'
+          : 'تسویهٔ ${obligation.title}',
+      child: InkWell(
+        onTap: () => _toggleSettled(obligation),
+        customBorder: const CircleBorder(),
+        child: SizedBox(
+          width: ParadiseTargets.min,
+          height: ParadiseTargets.min,
+          child: Center(
+            child: AnimatedContainer(
+              duration: animate ? ParadiseMotion.fast : Duration.zero,
+              curve: ParadiseMotion.easeOut,
+              width: 42,
+              height: 42,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: settled ? palette.success : palette.surface,
+                border: Border.all(
+                  color: settled
+                      ? palette.success
+                      : palette.borderStrong.withValues(alpha: 0.55),
+                  width: 2,
+                ),
+              ),
+              child: AnimatedScale(
+                scale: settled ? 1 : 0.4,
+                duration: animate ? ParadiseMotion.fast : Duration.zero,
+                curve: ParadiseMotion.easeOut,
+                child: Icon(
+                  Icons.check,
+                  size: 20,
+                  color: settled ? Colors.white : Colors.transparent,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// The due badge (prototype .due-badge): settled green,
+  /// overdue pink with the day count, upcoming light green,
+  /// bounced amber — semantic colours only here.
+  Widget _dueBadge(Obligation obligation) {
+    final palette = context.paradisePalette;
+    final (IconData icon, String label, Color background, Color foreground) =
+        switch (obligation) {
+      _ when obligation.isSettled => (
+          Icons.check,
+          'تسویه‌شده',
+          palette.successSoft,
+          palette.success,
+        ),
+      _ when obligation.status == 'bounced' => (
+          Icons.assignment_return_outlined,
+          'برگشت خورده',
+          palette.warningSoft,
+          palette.warning,
+        ),
+      _ when _dayDiff(obligation.dueDateMillis) < 0 => (
+          Icons.schedule_outlined,
+          '${toFaDigits('${-_dayDiff(obligation.dueDateMillis)}')}'
+              ' روز سررسید گذشته',
+          palette.dangerSoft,
+          palette.danger,
+        ),
+      _ when _dayDiff(obligation.dueDateMillis) == 0 => (
+          Icons.schedule_outlined,
+          'امروز',
+          palette.primarySoft,
+          palette.primary,
+        ),
+      _ when _dayDiff(obligation.dueDateMillis) == 1 => (
+          Icons.schedule_outlined,
+          'فردا',
+          palette.primarySoft,
+          palette.primary,
+        ),
+      _ => (
+          Icons.schedule_outlined,
+          '${toFaDigits('${_dayDiff(obligation.dueDateMillis)}')} روز دیگر',
+          palette.primarySoft,
+          palette.primary,
+        ),
+    };
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+      decoration: BoxDecoration(
+        color: background,
+        borderRadius: const BorderRadius.all(
+          Radius.circular(ParadiseRadii.full),
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 13, color: foreground),
+          const SizedBox(width: 5),
+          Text(
+            label,
+            style: TextStyle(
+              fontFamily: ParadiseTypography.fontFamily,
+              fontSize: 11.5,
+              height: 1.6,
+              fontWeight: FontWeight.w700,
+              color: foreground,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// The small grey line under the title: bank and cheque number
+  /// for cheques, the installment count for plans, and the
+  /// counterparty whenever the title does not already name them.
+  String _subtitle(Obligation obligation) {
+    final parts = <String>[
+      if (obligation.kind == 'cheque' && obligation.bankName.isNotEmpty)
+        obligation.bankName,
+      if (obligation.kind == 'cheque' && obligation.chequeNumber.isNotEmpty)
+        'شمارهٔ چک ${toFaDigits(obligation.chequeNumber)}',
+      if (obligation.kind == 'installment' && obligation.installmentCount > 0)
+        'تعداد اقساط: ${toFaDigits('${obligation.installmentCount}')}',
+      if (obligation.personName.isNotEmpty &&
+          !obligation.title.contains(obligation.personName))
+        obligation.personName,
+    ];
+    return parts.join(' • ');
+  }
+
+  /// The row actions sheet: partial settlement, reopen, bounced
+  /// (cheques), the settlement history (old R-178) and delete —
+  /// everything the old card carried, one tap away.
+  Future<void> _openRowSheet(Obligation obligation) async {
+    final palette = context.paradisePalette;
+    final action = await showParadiseSheet<String>(
+      context: context,
+      title: obligation.title,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
           Row(
             children: [
-              Text(
-                'مانده: ',
-                style: ParadiseTypography.caption(palette),
+              _dueBadge(obligation),
+              const SizedBox(width: ParadiseSpacing.sm),
+              Expanded(
+                child: Text(
+                  _dueDateLabel(obligation.dueDateMillis),
+                  style: ParadiseTypography.secondary(palette),
+                ),
               ),
               ParadiseBalanceText(
                 amountRial: obligation.remainingRial,
-                // No colour here: ParadiseBalanceText forces the
-                // palette text colour; overdue reads from the
-                // status tag above, as before.
-                style: ParadiseTypography.body(
-                  palette,
-                ).copyWith(fontWeight: FontWeight.w700),
+                style: ParadiseTypography.body(palette).copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
               ),
-              if (partiallyPaid) ...[
-                Text(
-                  ' از ',
-                  style: ParadiseTypography.caption(palette),
-                ),
-                ParadiseBalanceText(
-                  amountRial: obligation.amountRial,
-                  style: ParadiseTypography.body(palette),
-                ),
-              ],
             ],
           ),
-          // Per-kind fields (old R-152).
-          if (obligation.kind == 'cheque' && obligation.chequeNumber.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(
-                top: ParadiseSpacing.xs,
-              ),
-              child: Text(
-                'شمارهٔ چک: ${toFaDigits(obligation.chequeNumber)}'
-                '${obligation.bankName.isNotEmpty ? ' • ${obligation.bankName}' : ''}',
-                style: ParadiseTypography.caption(palette),
-              ),
-            ),
-          if (obligation.kind == 'installment' &&
-              obligation.installmentCount > 0)
-            Padding(
-              padding: const EdgeInsets.only(
-                top: ParadiseSpacing.xs,
-              ),
-              child: Text(
-                'تعداد اقساط: ${toFaDigits('${obligation.installmentCount}')}',
-                style: ParadiseTypography.caption(palette),
-              ),
-            ),
-          // Settlement history (old R-178): every payment with
-          // its date and amount.
           if (obligation.settlements.isNotEmpty) ...[
-            const SizedBox(height: ParadiseSpacing.sm),
+            const SizedBox(height: ParadiseSpacing.lg),
             Text(
               'سابقهٔ تسویه',
-              style: ParadiseTypography.label(palette),
+              style: ParadiseTypography.label(palette).copyWith(
+                color: palette.text,
+                fontWeight: FontWeight.w700,
+              ),
             ),
             for (final record in obligation.settlements)
               Padding(
-                padding: const EdgeInsets.only(
-                  top: ParadiseSpacing.xs,
-                ),
+                padding: const EdgeInsets.only(top: ParadiseSpacing.xs),
                 child: Row(
                   children: [
                     Expanded(
@@ -1040,85 +1411,101 @@ class _ObligationsPageState extends State<ObligationsPage> {
                 ),
               ),
           ],
-          const SizedBox(height: ParadiseSpacing.md),
-          Row(
-            children: [
-              if (!obligation.isSettled)
-                ParadiseButton(
-                  label: 'تسویه',
-                  onPressed: () => _settle(obligation),
-                ),
-              if (!obligation.isSettled)
-                const SizedBox(width: ParadiseSpacing.sm),
-              if (!obligation.isSettled && obligation.kind == 'cheque')
-                ParadiseButton(
-                  label: 'برگشت خورد',
-                  variant: ParadiseButtonVariant.secondary,
-                  onPressed: () async {
-                    await widget.store.upsertObligation(
-                      obligation.copyWith(
-                        status: 'bounced',
-                        updatedAtMillis: DateTime.now().millisecondsSinceEpoch,
-                      ),
-                    );
-                    await _load();
-                  },
-                ),
-              const Spacer(),
-              ParadiseIconButton(
-                icon: Icons.delete_outline,
-                tooltip: 'حذف تعهد',
-                onPressed: () async {
-                  final confirmed = await confirmDelete(context, 'حذف تعهد');
-                  if (!confirmed) return;
-                  await widget.store.deleteObligation(obligation, '');
-                  await _load();
-                },
-              ),
-            ],
+          const SizedBox(height: ParadiseSpacing.lg),
+          if (!obligation.isSettled)
+            _sheetAction(
+              icon: Icons.payments_outlined,
+              label: 'ثبت تسویهٔ جزئی',
+              value: 'settle',
+            ),
+          if (obligation.isSettled)
+            _sheetAction(
+              icon: Icons.undo_outlined,
+              label: 'بازگرداندن به حالت باز',
+              value: 'reopen',
+            ),
+          if (!obligation.isSettled &&
+              obligation.kind == 'cheque' &&
+              obligation.status != 'bounced')
+            _sheetAction(
+              icon: Icons.assignment_return_outlined,
+              label: 'برگشت خورد',
+              value: 'bounced',
+            ),
+          _sheetAction(
+            icon: Icons.delete_outline,
+            label: 'حذف تعهد',
+            value: 'delete',
+            danger: true,
           ),
         ],
       ),
     );
+    if (action == null || !mounted) return;
+    switch (action) {
+      case 'settle':
+        await _settle(obligation);
+      case 'reopen':
+        await _toggleSettled(obligation);
+      case 'bounced':
+        await widget.store.upsertObligation(
+          obligation.copyWith(
+            status: 'bounced',
+            updatedAtMillis: DateTime.now().millisecondsSinceEpoch,
+          ),
+        );
+        await _load();
+      case 'delete':
+        final confirmed = await confirmDelete(context, 'حذف تعهد');
+        if (!confirmed) return;
+        await widget.store.deleteObligation(obligation, '');
+        await _load();
+    }
   }
 
-  /// Status tag for one card: settled, bounced, overdue or open.
-  /// A bounced cheque reads as bounced (old R-152 wrote the
-  /// status but the tag still said "باز"); nothing else about the
-  /// status logic changed.
-  (String, ParadiseTagRole) _statusTag(Obligation obligation, bool overdue) {
-    if (obligation.isSettled) {
-      return ('تسویه‌شده', ParadiseTagRole.success);
-    }
-    if (obligation.status == 'bounced') {
-      return ('برگشت خورده', ParadiseTagRole.warning);
-    }
-    if (overdue) {
-      return ('سررسیدگذشته', ParadiseTagRole.danger);
-    }
-    return ('باز', ParadiseTagRole.primary);
-  }
-
-  /// How far away a due date is, in whole days (presentation
-  /// only): today, tomorrow, yesterday, or "N روز دیگر/گذشته".
-  String _dueRelative(int dueMillis, int nowMillis) {
-    const dayMillis = 24 * 60 * 60 * 1000;
-    final now = DateTime.fromMillisecondsSinceEpoch(nowMillis);
-    final todayStart =
-        DateTime(now.year, now.month, now.day).millisecondsSinceEpoch;
-    final due = DateTime.fromMillisecondsSinceEpoch(dueMillis);
-    final dueStart =
-        DateTime(due.year, due.month, due.day).millisecondsSinceEpoch;
-    final diff = (dueStart - todayStart) ~/ dayMillis;
-    if (diff == 0) return 'امروز';
-    if (diff == 1) return 'فردا';
-    if (diff == -1) return 'دیروز';
-    if (diff > 1) return '${toFaDigits('$diff')} روز دیگر';
-    return '${toFaDigits('${-diff}')} روز گذشته';
+  /// One action row inside the row sheet (44+ dp target).
+  Widget _sheetAction({
+    required IconData icon,
+    required String label,
+    required String value,
+    bool danger = false,
+  }) {
+    final palette = context.paradisePalette;
+    final color = danger ? palette.danger : palette.text;
+    return InkWell(
+      onTap: () => Navigator.of(context).pop(value),
+      borderRadius: const BorderRadius.all(
+        Radius.circular(ParadiseRadii.control),
+      ),
+      child: Container(
+        constraints: const BoxConstraints(minHeight: ParadiseTargets.min),
+        padding: const EdgeInsets.symmetric(
+          horizontal: ParadiseSpacing.sm,
+          vertical: ParadiseSpacing.sm,
+        ),
+        child: Row(
+          children: [
+            Icon(
+              icon,
+              size: ParadiseIconSizes.md,
+              color: danger ? palette.danger : palette.primary,
+            ),
+            const SizedBox(width: ParadiseSpacing.md),
+            Text(
+              label,
+              style: ParadiseTypography.body(palette).copyWith(
+                color: color,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }
 
-/// Sort orders (old R-178) with their button/sheet labels.
+/// Sort orders (old R-178) with their filter-sheet labels.
 const Map<String, String> _sortLabels = {
   'dueSoon': 'نزدیک‌ترین سررسید',
   'dueLate': 'دورترین سررسید',
@@ -1126,9 +1513,9 @@ const Map<String, String> _sortLabels = {
   'amountLow': 'مانده کمتر',
 };
 
-/// Per-tab empty state (R-273): icon, title and guidance for the
-/// tab's kind. The action label is "${kind} جدید" (built by the
-/// caller from [_kindLabels]).
+/// Per-tab empty state: icon, title and guidance for the tab's
+/// kind. The action label is "${kind} جدید" (built by the caller
+/// from [_kindLabels]).
 const Map<String, (IconData, String, String)> _emptyContent = {
   'cheque': (
     Icons.receipt_outlined,
@@ -1136,13 +1523,168 @@ const Map<String, (IconData, String, String)> _emptyContent = {
     'چک‌های خود را اینجا ثبت کنید تا سررسیدشان را از دست ندهید.',
   ),
   'installment': (
-    Icons.event_repeat_outlined,
+    Icons.calendar_month_outlined,
     'قسطی ثبت نشده است',
     'اقساط خود را اینجا ثبت کنید تا سررسید هر قسط را از دست ندهید.',
   ),
   'debt': (
-    Icons.request_quote_outlined,
+    Icons.description_outlined,
     'بدهی ثبت نشده است',
     'بدهی‌های خود را اینجا ثبت کنید تا مانده و سررسیدشان همیشه جلو چشمتان باشد.',
   ),
 };
+
+/// The filter button beside the search field (the stage-5
+/// pattern): a 48 dp surface square with the filter glyph and,
+/// while sheet filters are active, a small brand count badge.
+class _FilterButton extends StatelessWidget {
+  const _FilterButton({required this.activeCount, required this.onPressed});
+
+  final int activeCount;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.paradisePalette;
+    return Semantics(
+      button: true,
+      label: 'فیلترها',
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Material(
+            color: palette.surface,
+            borderRadius: const BorderRadius.all(
+              Radius.circular(ParadiseRadii.control),
+            ),
+            child: InkWell(
+              onTap: onPressed,
+              borderRadius: const BorderRadius.all(
+                Radius.circular(ParadiseRadii.control),
+              ),
+              child: Container(
+                width: 48,
+                height: 48,
+                decoration: BoxDecoration(
+                  borderRadius: const BorderRadius.all(
+                    Radius.circular(ParadiseRadii.control),
+                  ),
+                  border: Border.fromBorderSide(
+                    BorderSide(color: palette.border),
+                  ),
+                ),
+                child: Icon(
+                  Icons.tune_outlined,
+                  size: ParadiseIconSizes.lg,
+                  color: palette.textSecondary,
+                ),
+              ),
+            ),
+          ),
+          if (activeCount > 0)
+            PositionedDirectional(
+              top: -6,
+              end: -6,
+              child: Container(
+                width: 20,
+                height: 20,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: palette.primary,
+                  shape: BoxShape.circle,
+                ),
+                child: Text(
+                  toFaDigits('$activeCount'),
+                  style: TextStyle(
+                    fontFamily: ParadiseTypography.fontFamily,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    height: 1,
+                    color: palette.onPrimary,
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The dark pill FAB (prototype .fab, the stage-5 «فایل جدید»
+/// pattern): the FAB gradient, 54 dp tall, white bold label,
+/// soft deep-green shadow, 120 ms press scale.
+class _NewObligationFab extends StatefulWidget {
+  const _NewObligationFab({required this.label, required this.onPressed});
+
+  final String label;
+  final VoidCallback onPressed;
+
+  @override
+  State<_NewObligationFab> createState() => _NewObligationFabState();
+}
+
+class _NewObligationFabState extends State<_NewObligationFab> {
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final animate = paradiseAnimationsEnabled(context);
+    return Semantics(
+      button: true,
+      label: widget.label,
+      child: GestureDetector(
+        onTapDown: (_) => setState(() => _pressed = true),
+        onTapUp: (_) => setState(() => _pressed = false),
+        onTapCancel: () => setState(() => _pressed = false),
+        onTap: widget.onPressed,
+        child: AnimatedScale(
+          scale: _pressed ? 0.97 : 1,
+          duration: animate ? ParadiseMotion.instant : Duration.zero,
+          curve: ParadiseMotion.press,
+          child: Container(
+            height: 54,
+            padding: const EdgeInsetsDirectional.symmetric(
+              horizontal: 30,
+            ),
+            decoration: const BoxDecoration(
+              gradient: ParadiseColors.fabGradient,
+              borderRadius: BorderRadius.all(
+                Radius.circular(ParadiseRadii.full),
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: Color(0x8C08452F),
+                  blurRadius: 32,
+                  spreadRadius: -10,
+                  offset: Offset(0, 16),
+                ),
+              ],
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(
+                  Icons.add,
+                  size: 21,
+                  color: Colors.white,
+                ),
+                const SizedBox(width: 9),
+                Text(
+                  widget.label,
+                  style: TextStyle(
+                    fontFamily: ParadiseTypography.fontFamily,
+                    fontSize: 15.5,
+                    fontWeight: FontWeight.w800,
+                    height: 1.4,
+                    color: Colors.white,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
