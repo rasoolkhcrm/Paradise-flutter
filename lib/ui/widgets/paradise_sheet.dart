@@ -4,7 +4,7 @@ import 'package:paradise/ui/paradise_theme.dart';
 import 'package:paradise/ui/paradise_tokens.dart';
 
 // Paradise bottom sheet: one sheet style for the whole app —
-// rounded top corners (14 px, the card radius), a drag handle,
+// rounded top corners (24 px), a drag handle,
 // an optional title, and a scrollable body. Use
 // [showParadiseSheet] instead of calling `showModalBottomSheet`
 // directly so every sheet matches.
@@ -54,7 +54,7 @@ class ParadiseSheet extends StatelessWidget {
       decoration: BoxDecoration(
         color: palette.surface,
         borderRadius: const BorderRadius.vertical(
-          top: Radius.circular(ParadiseRadii.card),
+          top: Radius.circular(ParadiseRadii.sheet),
         ),
         boxShadow: ParadiseElevation.strong,
       ),
@@ -91,7 +91,8 @@ class ParadiseSheet extends StatelessWidget {
                     ),
                     child: Text(
                       title!,
-                      style: ParadiseTypography.title(palette),
+                      style: ParadiseTypography.title(palette)
+                          .copyWith(fontSize: 17),
                       textAlign: TextAlign.start,
                     ),
                   ),
