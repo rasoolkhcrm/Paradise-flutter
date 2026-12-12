@@ -847,7 +847,37 @@ void main() {
       (seed) => AccountingPage(store: seed.store, now: () => _today),
       windows: true,
     ),
-    _ScreenSpec('assets', (seed) => AssetsPage(store: seed.store)),
+    // R-332 stage 4: the Assets redesign — bank deck with peek,
+    // day-grouped transactions, monthly summary. The clock is
+    // pinned so امروز/دیروز and the Azar summary are stable;
+    // the fake SMS service keeps the on-open discovery sweep
+    // deterministic (empty inbox, no candidates).
+    _ScreenSpec(
+      'assets',
+      (seed) => AssetsPage(
+        store: seed.store,
+        smsService: FakeSmsService(inbox: const []),
+        now: () => _today,
+      ),
+    ),
+    _ScreenSpec(
+      'assets_personal',
+      (seed) => AssetsPage(
+        store: seed.store,
+        initialTab: 1,
+        smsService: FakeSmsService(inbox: const []),
+        now: () => _today,
+      ),
+    ),
+    _ScreenSpec(
+      'assets_empty',
+      (seed) => AssetsPage(
+        store: seed.store,
+        smsService: FakeSmsService(inbox: const []),
+        now: () => _today,
+      ),
+      withData: false,
+    ),
     _ScreenSpec('settings', settingsPage, windows: true),
     _ScreenSpec('more', (seed) => MorePage(store: seed.store)),
     _ScreenSpec('trash', (seed) => TrashPage(store: seed.store)),
