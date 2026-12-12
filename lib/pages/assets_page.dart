@@ -525,34 +525,40 @@ class _AssetsPageState extends State<AssetsPage> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            DropdownButtonFormField<String>(
-              value: kind,
-              decoration: const InputDecoration(labelText: 'نوع دارایی'),
-              items: _kindLabels.entries
-                  .map(
-                    (e) => DropdownMenuItem(
-                      value: e.key,
-                      child: Text(e.value),
-                    ),
-                  )
-                  .toList(),
-              onChanged: (v) => setDialogState(() => kind = v ?? 'gold'),
+            Text(
+              'نوع دارایی',
+              style: ParadiseTypography.label(context.paradisePalette),
+            ),
+            const SizedBox(height: ParadiseSpacing.sm),
+            ParadiseChipRow(
+              children: [
+                for (final entry in _kindLabels.entries)
+                  ParadiseChip(
+                    label: entry.value,
+                    selected: kind == entry.key,
+                    onSelected: (_) => setDialogState(() => kind = entry.key),
+                  ),
+              ],
             ),
             const SizedBox(height: ParadiseSpacing.md),
-            if (kind == 'coin')
-              DropdownButtonFormField<String>(
-                value: coinKey,
-                decoration: const InputDecoration(labelText: 'نوع سکه'),
-                items: _coinLabels.entries
-                    .map(
-                      (e) => DropdownMenuItem(
-                        value: e.key,
-                        child: Text(e.value),
-                      ),
-                    )
-                    .toList(),
-                onChanged: (v) => setDialogState(() => coinKey = v ?? 'sekee'),
+            if (kind == 'coin') ...[
+              Text(
+                'نوع سکه',
+                style: ParadiseTypography.label(context.paradisePalette),
               ),
+              const SizedBox(height: ParadiseSpacing.sm),
+              ParadiseChipRow(
+                children: [
+                  for (final entry in _coinLabels.entries)
+                    ParadiseChip(
+                      label: entry.value,
+                      selected: coinKey == entry.key,
+                      onSelected: (_) =>
+                          setDialogState(() => coinKey = entry.key),
+                    ),
+                ],
+              ),
+            ],
             if (kind == 'coin') const SizedBox(height: ParadiseSpacing.md),
             ParadiseTextField(
               controller: nameController,
@@ -587,28 +593,52 @@ class _AssetsPageState extends State<AssetsPage> {
               normalizeDigits: true,
             ),
             const SizedBox(height: ParadiseSpacing.md),
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    'تاریخ خرید: ${phase5Date(purchaseAt.millisecondsSinceEpoch)}',
+            ParadiseCard(
+              padding: const EdgeInsetsDirectional.symmetric(
+                horizontal: ParadiseSpacing.md,
+                vertical: ParadiseSpacing.sm,
+              ),
+              child: Row(
+                children: [
+                  const ParadiseIconTile(
+                    icon: Icons.calendar_month_outlined,
                   ),
-                ),
-                ParadiseTextButton(
-                  label: 'تغییر',
-                  onPressed: () async {
-                    final picked = await showDatePicker(
-                      context: context,
-                      initialDate: purchaseAt,
-                      firstDate: DateTime(2000),
-                      lastDate: DateTime.now(),
-                    );
-                    if (picked != null) {
-                      setDialogState(() => purchaseAt = picked);
-                    }
-                  },
-                ),
-              ],
+                  const SizedBox(width: ParadiseSpacing.md),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'تاریخ خرید',
+                          style: ParadiseTypography.caption(
+                            context.paradisePalette,
+                          ),
+                        ),
+                        Text(
+                          phase5Date(purchaseAt.millisecondsSinceEpoch),
+                          style: ParadiseTypography.cardTitle(
+                            context.paradisePalette,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  ParadiseTextButton(
+                    label: 'تغییر',
+                    onPressed: () async {
+                      final picked = await showDatePicker(
+                        context: context,
+                        initialDate: purchaseAt,
+                        firstDate: DateTime(2000),
+                        lastDate: DateTime.now(),
+                      );
+                      if (picked != null) {
+                        setDialogState(() => purchaseAt = picked);
+                      }
+                    },
+                  ),
+                ],
+              ),
             ),
             const SizedBox(height: ParadiseSpacing.md),
             ParadiseTextField(
@@ -621,19 +651,21 @@ class _AssetsPageState extends State<AssetsPage> {
             // informational only, feeding no totals (old R-119).
             if (kind == 'other') ...[
               const SizedBox(height: ParadiseSpacing.md),
-              DropdownButtonFormField<String>(
-                value: propertyKind,
-                decoration: const InputDecoration(labelText: 'نوع ملک'),
-                items: _propertyKindLabels.entries
-                    .map(
-                      (e) => DropdownMenuItem(
-                        value: e.key,
-                        child: Text(e.value),
-                      ),
-                    )
-                    .toList(),
-                onChanged: (v) =>
-                    setDialogState(() => propertyKind = v ?? 'other'),
+              Text(
+                'نوع ملک',
+                style: ParadiseTypography.label(context.paradisePalette),
+              ),
+              const SizedBox(height: ParadiseSpacing.sm),
+              ParadiseChipRow(
+                children: [
+                  for (final entry in _propertyKindLabels.entries)
+                    ParadiseChip(
+                      label: entry.value,
+                      selected: propertyKind == entry.key,
+                      onSelected: (_) =>
+                          setDialogState(() => propertyKind = entry.key),
+                    ),
+                ],
               ),
               const SizedBox(height: ParadiseSpacing.md),
               ParadiseTextField(
@@ -794,7 +826,7 @@ class _AssetsPageState extends State<AssetsPage> {
                             style: ParadiseTypography.title(palette),
                           ),
                         ),
-                        _livePill(palette, 'به‌روزرسانی لحظه‌ای'),
+                        const ParadiseLivePill(),
                       ],
                     ),
                     const SizedBox(height: ParadiseSpacing.md),
@@ -859,47 +891,12 @@ class _AssetsPageState extends State<AssetsPage> {
       // tab adds accounts through confirm-first discovery, never
       // here.
       floatingActionButton: _tabIndex == 1
-          ? FloatingActionButton(
+          ? ParadisePillFab(
+              label: 'دارایی جدید',
               onPressed: () => _editAsset(),
-              tooltip: 'دارایی جدید',
-              child: const Icon(Icons.add),
             )
           : null,
-    );
-  }
-
-  /// The live indicator pill (prototype .live-pill): green dot +
-  /// label on the brand-soft fill. An indicator, never a button.
-  Widget _livePill(ParadisePalette palette, String label) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
-      decoration: BoxDecoration(
-        color: palette.primarySoft,
-        borderRadius: BorderRadius.circular(ParadiseRadii.full),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 7,
-            height: 7,
-            decoration: BoxDecoration(
-              color: palette.success,
-              shape: BoxShape.circle,
-            ),
-          ),
-          const SizedBox(width: 6),
-          Text(
-            label,
-            style: ParadiseTypography.label(palette).copyWith(
-              color: palette.success,
-              fontSize: 11.5,
-              fontWeight: FontWeight.w700,
-            ),
-            maxLines: 1,
-          ),
-        ],
-      ),
+      floatingActionButtonLocation: FloatingActionButtonLocation.centerFloat,
     );
   }
 
@@ -983,7 +980,7 @@ class _AssetsPageState extends State<AssetsPage> {
                   ),
                 ),
               ),
-              _livePill(palette, 'لحظه‌ای'),
+              const ParadiseLivePill(label: 'لحظه‌ای'),
             ],
           ),
         ),
