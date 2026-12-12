@@ -94,8 +94,10 @@ void main() {
         find.textContaining('حساب بانکی جدید پیدا شد'),
         findsOneWidget,
       );
-      // The scan button is visible for the next manual re-scan.
-      expect(find.text('بررسی پیامک'), findsOneWidget);
+      // Stage 8: NO manual scan button anywhere — discovery is
+      // automatic and the banner is the only entry.
+      expect(find.text('بررسی پیامک'), findsNothing);
+      expect(find.text('به‌روزرسانی لحظه‌ای'), findsOneWidget);
     });
 
     testWidgets('confirming one candidate creates only that one',
@@ -130,8 +132,10 @@ void main() {
       expect(find.text('Mellat'), findsNothing);
 
       // The review page lists both candidates (the title is both
-      // the app bar and the pending section header).
-      await tester.tap(find.text('بررسی پیامک'));
+      // the app bar and the pending section header). It opens
+      // from the automatic-discovery banner — no scan button.
+      expect(find.text('بررسی پیامک'), findsNothing);
+      await tester.tap(find.text('مشاهده'));
       await tester.pumpAndSettle();
       expect(find.text('حساب‌های پیدا شده'), findsWidgets);
       expect(find.textContaining('بانک رفاه'), findsOneWidget);
@@ -187,7 +191,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('بررسی پیامک'));
+      await tester.tap(find.text('مشاهده'));
       await tester.pumpAndSettle();
       expect(find.text('حساب‌های پیدا شده'), findsWidgets);
 
@@ -206,8 +210,15 @@ void main() {
       expect(find.text('Refah'), findsNothing);
       expect(find.text('حساب بانکی ثبت نشده است'), findsOneWidget);
 
-      // A re-scan does not re-offer it as pending.
-      await tester.tap(find.text('بررسی پیامک'));
+      // The skipped candidate stays reachable from its banner
+      // (stage 8: no scan button), and a re-scan does not
+      // re-offer it as pending.
+      expect(find.text('بررسی پیامک'), findsNothing);
+      expect(
+        find.textContaining('حساب کشف‌شده اضافه نشده است'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('مشاهده'));
       await tester.pumpAndSettle();
       expect(find.textContaining('انتخاب همه'), findsNothing);
       expect(find.text('کشف‌شده، اضافه‌نشده'), findsOneWidget);
@@ -238,7 +249,7 @@ void main() {
         findsOneWidget,
       );
 
-      await tester.tap(find.text('بررسی پیامک'));
+      await tester.tap(find.text('مشاهده'));
       await tester.pumpAndSettle();
       expect(find.textContaining('بانک ملت'), findsOneWidget);
 
@@ -271,12 +282,10 @@ void main() {
         find.textContaining('حساب بانکی جدید پیدا شد'),
         findsNothing,
       );
-      expect(find.text('بررسی پیامک'), findsOneWidget);
-
-      // The review page is empty too.
-      await tester.tap(find.text('بررسی پیامک'));
-      await tester.pumpAndSettle();
-      expect(find.text('حساب جدیدی پیدا نشد'), findsOneWidget);
+      // No scan button and no discovery banner: nothing was
+      // found, so there is nothing to review.
+      expect(find.text('بررسی پیامک'), findsNothing);
+      expect(find.text('مشاهده'), findsNothing);
     });
   });
 
