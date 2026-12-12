@@ -49,7 +49,7 @@ class ParadiseFilterBar extends StatelessWidget {
       }
     }
     return SizedBox(
-      height: ParadiseTargets.min,
+      height: 44,
       child: ListView(
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsetsDirectional.only(end: ParadiseSpacing.sm),
