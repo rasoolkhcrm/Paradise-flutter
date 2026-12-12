@@ -41,6 +41,10 @@ class _HomeShellState extends State<HomeShell>
     with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   int _index = 0;
 
+  /// Assets section the shell asks for (R-332: the dashboard
+  /// rate card's «جزئیات» lands on personal assets).
+  int _assetsTab = 0;
+
   /// Scroll-to-top signal (R-212f): bumped whenever a bottom-nav
   /// tab is tapped; every tab page listens and scrolls its own
   /// list to the top, keeping the other tabs' positions.
@@ -151,10 +155,18 @@ class _HomeShellState extends State<HomeShell>
       DashboardPage(
         store: _store,
         onOpenTab: _setIndex,
+        onOpenRateDetails: () {
+          setState(() => _assetsTab = 1);
+          _setIndex(1);
+        },
         scrollToTopSignal: _scrollToTopSignal,
         now: widget.now,
       ),
-      AssetsPage(store: _store, scrollToTopSignal: _scrollToTopSignal),
+      AssetsPage(
+        store: _store,
+        scrollToTopSignal: _scrollToTopSignal,
+        initialTab: _assetsTab,
+      ),
       PropertiesPage(store: _store, scrollToTopSignal: _scrollToTopSignal),
       ObligationsPage(
         store: _store,
