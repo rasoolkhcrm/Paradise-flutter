@@ -4,8 +4,8 @@ import 'package:flutter/services.dart';
 import 'package:paradise/ui/paradise_theme.dart';
 import 'package:paradise/ui/paradise_tokens.dart';
 
-// Paradise text field. One input style for the whole app: 14 px
-// radius, hairline border, 2 dp primary border when focused,
+// Paradise text field. One input style for the whole app (R-332):
+// 12 px control radius, line border, 1.5 dp brand border focused,
 // 48 dp minimum height, label above the field (never only a
 // placeholder), Persian digits accepted and converted to Latin
 // before validation and storage (docs/PERSIAN_RTL.md).
@@ -118,7 +118,7 @@ class ParadiseTextField extends StatelessWidget {
       inputFormatters: formatters.isEmpty ? null : formatters,
       enabled: enabled,
       textAlign: TextAlign.start,
-      style: ParadiseTypography.body(palette),
+      style: ParadiseTypography.body(palette).copyWith(fontSize: 14),
       decoration: InputDecoration(
         labelText: label,
         hintText: hint,
@@ -130,7 +130,11 @@ class ParadiseTextField extends StatelessWidget {
         errorMaxLines: 2,
         prefixIcon: prefixIcon == null
             ? null
-            : Icon(prefixIcon, size: ParadiseIconSizes.md),
+            : Icon(
+                prefixIcon,
+                size: ParadiseIconSizes.md,
+                color: palette.textTertiary,
+              ),
         suffixIcon: suffixIcon,
         contentPadding: const EdgeInsets.symmetric(
           horizontal: ParadiseSpacing.lg,
@@ -138,27 +142,27 @@ class ParadiseTextField extends StatelessWidget {
         ),
         border: OutlineInputBorder(
           borderRadius: const BorderRadius.all(
-            Radius.circular(ParadiseRadii.card),
+            Radius.circular(ParadiseRadii.control),
           ),
-          borderSide: BorderSide(color: palette.borderStrong),
+          borderSide: BorderSide(color: palette.border),
         ),
         enabledBorder: OutlineInputBorder(
           borderRadius: const BorderRadius.all(
-            Radius.circular(ParadiseRadii.card),
+            Radius.circular(ParadiseRadii.control),
           ),
-          borderSide: BorderSide(color: palette.borderStrong),
+          borderSide: BorderSide(color: palette.border),
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: const BorderRadius.all(
-            Radius.circular(ParadiseRadii.card),
+            Radius.circular(ParadiseRadii.control),
           ),
-          borderSide: BorderSide(color: palette.primary, width: 2),
+          borderSide: BorderSide(color: palette.primary, width: 1.5),
         ),
         errorBorder: OutlineInputBorder(
           borderRadius: const BorderRadius.all(
-            Radius.circular(ParadiseRadii.card),
+            Radius.circular(ParadiseRadii.control),
           ),
-          borderSide: BorderSide(color: palette.danger, width: 2),
+          borderSide: BorderSide(color: palette.danger, width: 1.5),
         ),
       ),
     );
