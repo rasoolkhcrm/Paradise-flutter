@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 
-import 'package:paradise/ui/paradise_theme.dart';
 import 'package:paradise/ui/paradise_tokens.dart';
 
 // Paradise glass icon button (R-329): a small translucent-white

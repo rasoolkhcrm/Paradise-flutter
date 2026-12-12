@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 
 import 'package:paradise/ui/paradise_theme.dart';
-import 'package:paradise/ui/paradise_tokens.dart';
 
 // Paradise donut (R-329): a lightweight allocation donut drawn
 // with one CustomPainter — rounded segment caps and small gaps

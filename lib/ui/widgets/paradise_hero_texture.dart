@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 
 import 'package:paradise/ui/paradise_theme.dart';
-import 'package:paradise/ui/paradise_tokens.dart';
 
 // Paradise hero texture (R-329): the dotted-grid overlay and the
 // soft gold glow the reference hero cards carry — a subtle
