@@ -203,6 +203,8 @@ class _AccountDiscoveryPageState extends State<AccountDiscoveryPage> {
         children: [
           Row(
             children: [
+              const ParadiseIconTile(icon: Icons.account_balance_outlined),
+              const SizedBox(width: ParadiseSpacing.md),
               if (selectable)
                 Checkbox(
                   value: selected,
@@ -226,13 +228,23 @@ class _AccountDiscoveryPageState extends State<AccountDiscoveryPage> {
               ),
             ],
           ),
+          const SizedBox(height: ParadiseSpacing.md),
+          const Divider(height: 1),
           const SizedBox(height: ParadiseSpacing.sm),
           Row(
             children: [
+              Text(
+                'موجودی اعلامی',
+                style: ParadiseTypography.label(palette),
+              ),
+              const SizedBox(width: ParadiseSpacing.md),
               if (candidate.lastBalanceRial != null)
                 Expanded(
                   child: ParadiseBalanceText(
                     amountRial: candidate.lastBalanceRial!,
+                    style: ParadiseTypography.body(palette).copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                 )
               else
@@ -255,7 +267,8 @@ class _AccountDiscoveryPageState extends State<AccountDiscoveryPage> {
               Expanded(
                 child: ParadiseButton(
                   label: 'افزودن حساب',
-                  icon: Icons.add,
+                  // No icon: beside «نادیده گرفتن» the half-width
+                  // button wrapped its label to two lines.
                   loading: _working,
                   onPressed:
                       _working ? null : () => _confirmCandidate(candidate),
@@ -263,9 +276,13 @@ class _AccountDiscoveryPageState extends State<AccountDiscoveryPage> {
               ),
               if (candidate.status == DiscoveryStatus.pending) ...[
                 const SizedBox(width: ParadiseSpacing.sm),
-                ParadiseTextButton(
-                  label: 'نادیده گرفتن',
-                  onPressed: _working ? null : () => _skipCandidate(candidate),
+                Expanded(
+                  child: ParadiseButton(
+                    label: 'نادیده گرفتن',
+                    variant: ParadiseButtonVariant.outline,
+                    onPressed:
+                        _working ? null : () => _skipCandidate(candidate),
+                  ),
                 ),
               ],
             ],
@@ -278,7 +295,12 @@ class _AccountDiscoveryPageState extends State<AccountDiscoveryPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: const ParadiseAppBar(title: 'حساب‌های پیدا شده'),
+      appBar: ParadiseAppBar(
+        title: 'حساب‌های پیدا شده',
+        subtitle: _loading || _candidates.isEmpty
+            ? null
+            : '${toFaDigits('${_pending.length}')} در انتظار تایید',
+      ),
       body: _loading
           ? ListView(
               padding: const EdgeInsets.all(ParadiseSpacing.pagePadding),
@@ -295,6 +317,11 @@ class _AccountDiscoveryPageState extends State<AccountDiscoveryPage> {
                   ParadiseBanner(message: _error!),
                   const SizedBox(height: ParadiseSpacing.md),
                 ],
+                const Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: ParadiseLivePill(),
+                ),
+                const SizedBox(height: ParadiseSpacing.md),
                 Text(
                   'این حساب‌ها از روی پیامک‌های بانکی گوشی پیدا شده‌اند. فقط حساب‌هایی که انتخاب می‌کنید اضافه می‌شوند؛ بقیه ساخته نمی‌شوند و تراکنش‌هایشان ثبت نمی‌شود.',
                   style: ParadiseTypography.body(context.paradisePalette),
