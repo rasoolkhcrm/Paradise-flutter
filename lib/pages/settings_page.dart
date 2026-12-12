@@ -115,7 +115,9 @@ class _SettingsPageState extends State<SettingsPage> {
       final info = await PackageInfo.fromPlatform();
       autostartEnabled = await WindowsAutostart().enabled;
       deviceRegistered = await DeviceAuth().isRegistered;
-      versionLine = '${info.version} (${info.buildNumber})';
+      versionLine = toFaDigits(
+        '${info.version.replaceAll('.', '٫')} (${info.buildNumber})',
+      );
     } catch (_) {
       // Best-effort: the counters below still load.
     }
@@ -308,6 +310,10 @@ class _SettingsPageState extends State<SettingsPage> {
   @override
   Widget build(BuildContext context) {
     final palette = context.paradisePalette;
+    // R-332 stage 7: same design system as the More page —
+    // section headers, ONE list-group card per group with
+    // hairline dividers, radius-16 cards, one green accent.
+    // Every existing setting stays in its group.
     return Scaffold(
       appBar: const ParadiseAppBar(title: 'تنظیمات'),
       body: SingleChildScrollView(
@@ -318,161 +324,174 @@ class _SettingsPageState extends State<SettingsPage> {
             // Appearance (old R-053, R-207).
             const ParadiseSectionHeader(title: 'ظاهر'),
             const SizedBox(height: ParadiseSpacing.sm),
-            ValueListenableBuilder<ThemeMode>(
-              valueListenable: ThemeModeController.instance.mode,
-              builder: (context, mode, _) {
-                return Wrap(
-                  spacing: ParadiseSpacing.sm,
-                  runSpacing: ParadiseSpacing.sm,
-                  children: [
-                    ParadiseChip(
-                      label: 'هماهنگ با سیستم',
-                      selected: mode == ThemeMode.system,
-                      onSelected: (_) => ThemeModeController.instance
-                          .setMode(ThemeMode.system),
-                    ),
-                    ParadiseChip(
-                      label: 'روشن',
-                      selected: mode == ThemeMode.light,
-                      onSelected: (_) =>
-                          ThemeModeController.instance.setMode(ThemeMode.light),
-                    ),
-                    ParadiseChip(
-                      label: 'تیره',
-                      selected: mode == ThemeMode.dark,
-                      onSelected: (_) =>
-                          ThemeModeController.instance.setMode(ThemeMode.dark),
-                    ),
-                  ],
-                );
-              },
+            ParadiseCard(
+              child: ValueListenableBuilder<ThemeMode>(
+                valueListenable: ThemeModeController.instance.mode,
+                builder: (context, mode, _) {
+                  return Wrap(
+                    spacing: ParadiseSpacing.sm,
+                    runSpacing: ParadiseSpacing.sm,
+                    children: [
+                      ParadiseChip(
+                        label: 'هماهنگ با سیستم',
+                        selected: mode == ThemeMode.system,
+                        onSelected: (_) => ThemeModeController.instance
+                            .setMode(ThemeMode.system),
+                      ),
+                      ParadiseChip(
+                        label: 'روشن',
+                        selected: mode == ThemeMode.light,
+                        onSelected: (_) => ThemeModeController.instance
+                            .setMode(ThemeMode.light),
+                      ),
+                      ParadiseChip(
+                        label: 'تیره',
+                        selected: mode == ThemeMode.dark,
+                        onSelected: (_) => ThemeModeController.instance
+                            .setMode(ThemeMode.dark),
+                      ),
+                    ],
+                  );
+                },
+              ),
             ),
             const SizedBox(height: ParadiseSpacing.xl),
             // Bank SMS (old R-166).
             const ParadiseSectionHeader(title: 'پیامک‌های بانکی'),
             const SizedBox(height: ParadiseSpacing.sm),
-            ParadiseCard(
-              child: Column(
-                children: [
-                  _infoRow(
-                    'فرستنده‌های شناسایی‌شده',
-                    toFaDigits('$_senderCount'),
-                  ),
-                  _infoRow('حساب‌های بانکی', toFaDigits('$_accountCount')),
-                  _infoRow(
-                    'تراکنش‌های پیامکی',
-                    toFaDigits('$_smsTransactionCount'),
-                  ),
-                ],
-              ),
+            ParadiseListGroup(
+              children: [
+                _infoRow(
+                  'فرستنده‌های شناسایی‌شده',
+                  toFaDigits('$_senderCount'),
+                ),
+                _infoRow('حساب‌های بانکی', toFaDigits('$_accountCount')),
+                _infoRow(
+                  'تراکنش‌های پیامکی',
+                  toFaDigits('$_smsTransactionCount'),
+                ),
+              ],
             ),
             const SizedBox(height: ParadiseSpacing.xl),
-            // Bank SMS health (old R-129): how many bank SMS were
-            // processed into transactions, and how many are still
-            // waiting for the owner (a reason, or a balance check).
-            // Read-only counters from the ledger — there is no
-            // auto-accept setting here (obsolete since automatic
-            // sender discovery, R-029) and account mappings stay
-            // on the account detail page.
+            // Bank SMS health (old R-129): processed vs waiting.
+            // Read-only counters; no auto-accept setting here.
             const ParadiseSectionHeader(title: 'سلامت پیامک‌های بانکی'),
             const SizedBox(height: ParadiseSpacing.sm),
-            ParadiseCard(
-              child: Column(
-                children: [
-                  _infoRow(
-                    'پیامک‌های پردازش‌شده',
-                    toFaDigits('$_smsTransactionCount'),
-                  ),
-                  _infoRow(
-                    'در انتظار بررسی',
-                    toFaDigits('$_pendingSmsCount'),
-                  ),
-                ],
-              ),
+            ParadiseListGroup(
+              children: [
+                _infoRow(
+                  'پیامک‌های پردازش‌شده',
+                  toFaDigits('$_smsTransactionCount'),
+                ),
+                _infoRow(
+                  'در انتظار بررسی',
+                  toFaDigits('$_pendingSmsCount'),
+                ),
+              ],
             ),
             const SizedBox(height: ParadiseSpacing.xl),
-            // Data & security (old R-014, R-122).
+            // Data & security (old R-014, R-122): version and the
+            // photo-cleanup entry (with its retention policy) in
+            // one list group.
             const ParadiseSectionHeader(title: 'داده و امنیت'),
             const SizedBox(height: ParadiseSpacing.sm),
-            ParadiseCard(
-              child: _infoRow('نسخهٔ برنامه', _versionLine),
+            ParadiseListGroup(
+              children: [
+                _infoRow('نسخهٔ برنامه', _versionLine),
+                if (widget.store != null)
+                  Material(
+                    color: Colors.transparent,
+                    child: InkWell(
+                      onTap: () {
+                        Navigator.of(context).push(
+                          paradisePageRoute(
+                            (_) => PhotoCleanupPage(store: widget.store!),
+                          ),
+                        );
+                      },
+                      child: Padding(
+                        padding: const EdgeInsetsDirectional.symmetric(
+                          horizontal: ParadiseSpacing.lg,
+                          vertical: 13,
+                        ),
+                        child: Row(
+                          children: [
+                            const ParadiseIconTile(
+                              icon: Icons.cleaning_services_outlined,
+                            ),
+                            const SizedBox(width: 13),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'پاک‌سازی عکس‌های اضافی',
+                                    style: ParadiseTypography.cardTitle(
+                                      palette,
+                                    ).copyWith(fontSize: 14.5),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    'عکس‌هایی که به هیچ فایلی وصل نیستند را نشان می‌دهد و با تأیید شما حذف می‌کند.',
+                                    style: ParadiseTypography.caption(
+                                      palette,
+                                    ).copyWith(
+                                      fontSize: 12,
+                                      color: palette.textSecondary,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
             ),
-            if (widget.store != null) ...[
-              const SizedBox(height: ParadiseSpacing.cardGap),
-              ParadiseCard(
-                onTap: () {
-                  Navigator.of(context).push(
-                    paradisePageRoute(
-                      (_) => PhotoCleanupPage(store: widget.store!),
-                    ),
-                  );
-                },
-                child: Row(
-                  children: [
-                    const ParadiseIconTile(
-                      icon: Icons.cleaning_services_outlined,
-                    ),
-                    const SizedBox(width: ParadiseSpacing.md),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'پاک‌سازی عکس‌های اضافی',
-                            style: ParadiseTypography.cardTitle(palette),
-                          ),
-                          Text(
-                            'عکس‌هایی که به هیچ فایلی وصل نیستند را نشان می‌دهد و با تأیید شما حذف می‌کند.',
-                            style: ParadiseTypography.caption(palette),
-                          ),
-                        ],
+            const SizedBox(height: ParadiseSpacing.xl),
+            // PIN change (old R-014) in its own card. Fingerprint
+            // unlock lives on the lock screen (no toggle exists);
+            // nothing is invented here.
+            const ParadiseSectionHeader(title: 'تغییر رمز عبور'),
+            const SizedBox(height: ParadiseSpacing.sm),
+            ParadiseCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    'برای تغییر رمز، اول رمز قبلی را وارد کنید. رمز جدید باید ۴ تا ۸ رقم باشد.',
+                    style: ParadiseTypography.body(palette),
+                  ),
+                  const SizedBox(height: ParadiseSpacing.lg),
+                  _pinField(controller: _oldPinController, label: 'رمز قبلی'),
+                  const SizedBox(height: ParadiseSpacing.md),
+                  _pinField(controller: _newPinController, label: 'رمز جدید'),
+                  const SizedBox(height: ParadiseSpacing.md),
+                  _pinField(
+                    controller: _confirmController,
+                    label: 'تکرار رمز جدید',
+                    onSubmitted: (_) => _changePin(),
+                  ),
+                  if (_message != null) ...[
+                    const SizedBox(height: ParadiseSpacing.md),
+                    Text(
+                      _message!,
+                      style: ParadiseTypography.body(palette).copyWith(
+                        color: _isError ? palette.danger : palette.success,
                       ),
                     ),
                   ],
-                ),
+                  const SizedBox(height: ParadiseSpacing.lg),
+                  ParadiseButton(
+                    label: 'تغییر رمز عبور',
+                    fullWidth: true,
+                    loading: _busy,
+                    onPressed: _busy ? null : _changePin,
+                  ),
+                ],
               ),
-            ],
-            const SizedBox(height: ParadiseSpacing.lg),
-            Text(
-              'تغییر رمز عبور',
-              style: ParadiseTypography.heading(palette),
-            ),
-            const SizedBox(height: ParadiseSpacing.sm),
-            Text(
-              'برای تغییر رمز، اول رمز قبلی را وارد کنید. رمز جدید باید ۴ تا ۸ رقم باشد.',
-              style: ParadiseTypography.body(palette),
-            ),
-            const SizedBox(height: ParadiseSpacing.lg),
-            _pinField(
-              controller: _oldPinController,
-              label: 'رمز قبلی',
-            ),
-            const SizedBox(height: ParadiseSpacing.md),
-            _pinField(
-              controller: _newPinController,
-              label: 'رمز جدید',
-            ),
-            const SizedBox(height: ParadiseSpacing.md),
-            _pinField(
-              controller: _confirmController,
-              label: 'تکرار رمز جدید',
-              onSubmitted: (_) => _changePin(),
-            ),
-            if (_message != null) ...[
-              const SizedBox(height: ParadiseSpacing.md),
-              Text(
-                _message!,
-                style: ParadiseTypography.body(palette).copyWith(
-                  color: _isError ? palette.danger : palette.success,
-                ),
-              ),
-            ],
-            const SizedBox(height: ParadiseSpacing.lg),
-            ParadiseButton(
-              label: 'تغییر رمز عبور',
-              fullWidth: true,
-              loading: _busy,
-              onPressed: _busy ? null : _changePin,
             ),
             const SizedBox(height: ParadiseSpacing.xl),
             // Windows autostart (Phase 7): only on Windows.
@@ -482,6 +501,7 @@ class _SettingsPageState extends State<SettingsPage> {
               ParadiseCard(
                 padding: const EdgeInsetsDirectional.all(ParadiseSpacing.sm),
                 child: SwitchListTile(
+                  activeThumbColor: palette.primary,
                   title: Text(
                     'اجرای خودکار با شروع ویندوز',
                     style: ParadiseTypography.cardTitle(palette),
@@ -500,49 +520,43 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
               const SizedBox(height: ParadiseSpacing.xl),
             ],
-            // Sync (old R-019): the queue uploads by itself when
-            // the internet connects; there is no manual button.
-            // Connection diagnostics (R-268): the live status, the
-            // last successful connect (Jalali + time), the last
-            // error in plain Persian, the device registration
-            // state, and the pending outbox count — all honest,
-            // all updating live through the SupabaseService
-            // listeners. No amounts or account numbers here.
-            // The server host is shown too (R-286): the host is
-            // public, the key never is — so the owner can see
-            // exactly which server the app is trying to reach.
-            // The retry button (R-286) forces one connect attempt
-            // now instead of waiting for the background backoff.
+            // Sync (old R-019) + connection diagnostics (R-268,
+            // R-286): live status, last success, last error in
+            // plain Persian, registration state, pending count.
+            // The server host row is a diagnostic value (the host
+            // is public, the key never is) so the owner can see
+            // exactly which server the app tries to reach; no
+            // technical service name is used as UI wording. The
+            // retry button forces one connect attempt now; sync
+            // itself stays automatic (no manual sync button).
             const ParadiseSectionHeader(title: 'همگام‌سازی'),
             const SizedBox(height: ParadiseSpacing.sm),
+            ParadiseListGroup(
+              children: [
+                _infoRow('وضعیت اتصال', _connected ? 'متصل' : 'آفلاین'),
+                _infoRow('سرور', Uri.parse(paradiseSupabaseUrl).host),
+                _infoRow(
+                  'آخرین اتصال موفق',
+                  _lastSuccessMillis == null
+                      ? 'هرگز'
+                      : formatDateTimeMillis(_lastSuccessMillis!, 'fa'),
+                ),
+                _infoRow('آخرین خطا', _connectionErrorFa(_lastErrorKind)),
+                _infoRow(
+                  'موارد در انتظار ارسال',
+                  toFaDigits('$_pendingSyncCount'),
+                ),
+                _infoRow(
+                  'دستگاه در سرور ثبت شده',
+                  _deviceRegistered ? 'بله' : 'خیر',
+                ),
+              ],
+            ),
+            const SizedBox(height: ParadiseSpacing.cardGap),
             ParadiseCard(
               child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  _infoRow(
-                    'وضعیت اتصال',
-                    _connected ? 'متصل' : 'آفلاین',
-                  ),
-                  _infoRow(
-                    'سرور',
-                    Uri.parse(paradiseSupabaseUrl).host,
-                  ),
-                  _infoRow(
-                    'آخرین اتصال موفق',
-                    _lastSuccessMillis == null
-                        ? 'هرگز'
-                        : formatDateTimeMillis(_lastSuccessMillis!, 'fa'),
-                  ),
-                  _infoRow('آخرین خطا', _connectionErrorFa(_lastErrorKind)),
-                  _infoRow(
-                    'موارد در انتظار ارسال',
-                    toFaDigits('$_pendingSyncCount'),
-                  ),
-                  _infoRow(
-                    'دستگاه در سرور ثبت شده',
-                    _deviceRegistered ? 'بله' : 'خیر',
-                  ),
-                  const SizedBox(height: ParadiseSpacing.sm),
                   Text(
                     'همگام‌سازی خودکار است؛ با وصل‌شدن اینترنت، موارد در صف خودشان ارسال می‌شوند.',
                     style: ParadiseTypography.body(palette),
@@ -556,15 +570,12 @@ class _SettingsPageState extends State<SettingsPage> {
                     onPressed: _retrying ? null : _retryConnection,
                   ),
                   // First registration needs a one-time bootstrap
-                  // code (F-04): the owner creates it in the
-                  // Supabase Dashboard SQL editor and enters it
-                  // here, once. Offered only while the device is
-                  // not registered; a registered device never
-                  // needs a code.
+                  // code (F-04), entered here once. Offered only
+                  // while the device is not registered.
                   if (!_deviceRegistered) ...[
                     const SizedBox(height: ParadiseSpacing.md),
                     Text(
-                      'برای ثبت این دستگاه در سرور، کد یک‌بارمصرف راه‌اندازی لازم است؛ آن را در سوپابیس می‌سازید و اینجا یک بار وارد می‌کنید.',
+                      'برای ثبت این دستگاه در سرور، کد یک‌بارمصرف راه‌اندازی لازم است؛ آن را در پنل فضای ابری می‌سازید و اینجا یک بار وارد می‌کنید.',
                       style: ParadiseTypography.body(palette),
                     ),
                     const SizedBox(height: ParadiseSpacing.md),
@@ -616,7 +627,8 @@ class _SettingsPageState extends State<SettingsPage> {
     final palette = context.paradisePalette;
     return Padding(
       padding: const EdgeInsetsDirectional.symmetric(
-        vertical: ParadiseSpacing.xs,
+        horizontal: ParadiseSpacing.lg,
+        vertical: ParadiseSpacing.md,
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -665,10 +677,25 @@ class _SettingsPageState extends State<SettingsPage> {
         labelText: label,
         hintText: '۴ تا ۸ رقم',
         counterText: '',
-        border: const OutlineInputBorder(
-          borderRadius: BorderRadius.all(
-            Radius.circular(ParadiseRadii.card),
+        filled: true,
+        fillColor: palette.surface,
+        border: OutlineInputBorder(
+          borderRadius: const BorderRadius.all(
+            Radius.circular(ParadiseRadii.control),
           ),
+          borderSide: BorderSide(color: palette.border),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: const BorderRadius.all(
+            Radius.circular(ParadiseRadii.control),
+          ),
+          borderSide: BorderSide(color: palette.border),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: const BorderRadius.all(
+            Radius.circular(ParadiseRadii.control),
+          ),
+          borderSide: BorderSide(color: palette.primary, width: 2),
         ),
       ),
       onSubmitted: onSubmitted,
