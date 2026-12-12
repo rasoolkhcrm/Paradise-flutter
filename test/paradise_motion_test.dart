@@ -25,7 +25,7 @@ void main() {
       tester,
       const ParadiseCountUpMoney(amountRial: 21775398, loading: true),
     );
-    expect(find.text('۲,۱۷۷,۵۳۹'), findsOneWidget);
+    expect(find.text('۲٬۱۷۷٬۵۳۹'), findsOneWidget);
   });
 
   testWidgets('count-up money shows the final value with animations off',
@@ -44,7 +44,7 @@ void main() {
         ),
       ),
     );
-    expect(find.text('۲,۱۷۷,۵۳۹'), findsOneWidget);
+    expect(find.text('۲٬۱۷۷٬۵۳۹'), findsOneWidget);
   });
 
   testWidgets('count-up money animates to the final value', (tester) async {
@@ -53,7 +53,7 @@ void main() {
       const ParadiseCountUpMoney(amountRial: 100000),
     );
     await tester.pumpAndSettle();
-    expect(find.text('۱۰,۰۰۰'), findsOneWidget);
+    expect(find.text('۱۰٬۰۰۰'), findsOneWidget);
   });
 
   testWidgets('staggered entrance renders its child', (tester) async {
