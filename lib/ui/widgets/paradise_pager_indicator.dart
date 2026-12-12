@@ -116,7 +116,7 @@ class ParadisePagerIndicator extends StatelessWidget {
                   height: _dotSize,
                   decoration: BoxDecoration(
                     borderRadius: BorderRadius.circular(ParadiseRadii.full),
-                    color: active ? palette.primary : palette.borderStrong,
+                    color: active ? palette.primary : palette.surface3,
                   ),
                 ),
               ),
