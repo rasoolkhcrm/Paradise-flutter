@@ -14,17 +14,17 @@ import 'package:paradise/ui/paradise_tokens.dart';
 // canvas, the 1 px hairline does the separating, no shadow (end
 // of card-soup). Only the hero and bank cards keep a lift.
 
-/// A Paradise card: cream surface, hairline border, 24 px radius
-/// (R-329), NO shadow by default. Tap feedback is a press-scale.
-/// Raised elements (the segmented pill, pressed sheets) may pass
-/// a stronger [elevation].
+/// A Paradise card: white surface, 1 px line border, 16 px
+/// radius (R-332) and the prototype's barely-there shadow. Tap
+/// feedback is a press-scale. Raised elements may pass a
+/// stronger [elevation].
 class ParadiseCard extends StatelessWidget {
   const ParadiseCard({
     super.key,
     required this.child,
     this.padding = const EdgeInsets.all(ParadiseSpacing.lg),
     this.onTap,
-    this.elevation = ParadiseElevation.none,
+    this.elevation = ParadiseElevation.soft,
   });
 
   final Widget child;
@@ -94,7 +94,7 @@ class ParadiseGradientCard extends StatelessWidget {
   /// pine-600 -> pine-700 -> pine-950 ramp).
   final LinearGradient? gradient;
 
-  /// Corner radius of the card (R-329: hero 28, bank 26).
+  /// Corner radius of the card (R-332: hero 16, bank 24).
   final double radius;
 
   final EdgeInsetsGeometry padding;
@@ -116,8 +116,9 @@ class ParadiseGradientCard extends StatelessWidget {
                 twoStop?.$1 ?? ParadiseColors.heroFrom,
                 twoStop?.$2 ?? ParadiseColors.heroTo,
               ],
-              begin: Alignment.topRight,
-              end: Alignment.bottomLeft,
+              // 145deg bank-card angle (R-332).
+              begin: Alignment(0.57, -1),
+              end: Alignment(-0.57, 1),
             ),
         borderRadius: borderRadius,
         boxShadow: ParadiseElevation.hero,
@@ -260,7 +261,7 @@ class _ParadiseBankCardState extends State<ParadiseBankCard> {
                       name,
                       style: ParadiseTypography.title(
                         context.paradisePalette,
-                      ).copyWith(color: Colors.white),
+                      ).copyWith(color: Colors.white, fontSize: 17.5),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
@@ -340,7 +341,7 @@ class _ParadiseBankCardState extends State<ParadiseBankCard> {
               formatTomanWithUnit(account.balanceRial),
               style: ParadiseTypography.moneyLarge(
                 context.paradisePalette,
-              ).copyWith(color: Colors.white),
+              ).copyWith(color: Colors.white, fontSize: 25),
               maxLines: 1,
             ),
           ),
