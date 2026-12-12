@@ -41,11 +41,7 @@ class ParadiseSectionHeader extends StatelessWidget {
             children: [
               Text(
                 title,
-                style: ParadiseTypography.label(palette).copyWith(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w800,
-                  color: palette.textHeading,
-                ),
+                style: ParadiseTypography.heading(palette),
                 textAlign: TextAlign.start,
               ),
               if (subtitle != null) ...[
@@ -84,29 +80,18 @@ class _SectionAction extends StatelessWidget {
         ),
         child: Padding(
           padding: const EdgeInsetsDirectional.symmetric(
-            horizontal: ParadiseSpacing.sm,
-            vertical: ParadiseSpacing.sm,
+            horizontal: ParadiseSpacing.xs,
+            vertical: ParadiseSpacing.md,
           ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                label,
-                style: ParadiseTypography.label(palette).copyWith(
-                  color: palette.primary,
-                  fontWeight: FontWeight.w800,
-                  fontSize: 11,
-                ),
-              ),
-              const SizedBox(width: ParadiseSpacing.xs),
-              Icon(
-                // Forward chevron under RTL (and the reference's
-                // ChevronLeft): points to the page the action opens.
-                Icons.chevron_left_rounded,
-                size: ParadiseIconSizes.md,
-                color: palette.primary,
-              ),
-            ],
+          // R-332 prototype .sec-head: a plain brand text action,
+          // no chevron (the R-249 no-chevron rule stands).
+          child: Text(
+            label,
+            style: ParadiseTypography.label(palette).copyWith(
+              color: palette.primary,
+              fontWeight: FontWeight.w600,
+              fontSize: 13,
+            ),
           ),
         ),
       ),
