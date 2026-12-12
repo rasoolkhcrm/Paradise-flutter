@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'package:paradise/ui/paradise_theme.dart';
 import 'package:paradise/ui/paradise_tokens.dart';
 import 'package:paradise/ui/widgets/paradise_text_field.dart';
 
@@ -16,6 +17,7 @@ class ParadiseSearchField extends StatefulWidget {
     this.onChanged,
     this.onSubmitted,
     this.semanticLabel,
+    this.pill = false,
   });
 
   final TextEditingController controller;
@@ -23,6 +25,11 @@ class ParadiseSearchField extends StatefulWidget {
   final ValueChanged<String>? onChanged;
   final ValueChanged<String>? onSubmitted;
   final String? semanticLabel;
+
+  /// The prototype's pill search (R-332 stage 6, obligations):
+  /// full 999 radius on a white surface fill. Off keeps the
+  /// standard control-radius field.
+  final bool pill;
 
   @override
   State<ParadiseSearchField> createState() => _ParadiseSearchFieldState();
@@ -49,6 +56,8 @@ class _ParadiseSearchFieldState extends State<ParadiseSearchField> {
     return ParadiseTextField(
       controller: widget.controller,
       hint: widget.hint ?? 'جستجو',
+      radius: widget.pill ? ParadiseRadii.full : null,
+      filled: widget.pill,
       prefixIcon: Icons.search_outlined,
       suffixIcon: hasText
           ? IconButton(
