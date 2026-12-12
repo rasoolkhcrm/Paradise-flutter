@@ -2,7 +2,7 @@
 
 This is the plan for the future: what gets built, and in what order. `STATUS.md` looks at the present and `REQUIREMENTS.md` records what I asked for, while this file looks ahead. Every item here should trace back to a requirement. It's written in English only.
 
-Last updated: 2026-12-12 (Phase 8 recorded, awaiting the owner's plan approval)
+Last updated: 2026-12-12 (Phase 8 COMPLETE; release v1.7.0 ordered and in flight, R-330)
 
 ---
 
@@ -106,7 +106,7 @@ Goal: The Flutter app contains every feature from the old web app (v1.0.0), with
 - [x] Deep update round (R-327, D-095/D-096, 2026-12-12): every direct dependency at its latest resolvable version (launch_at_startup 0.6.0 migrated to the LaunchAtLogin API with a Windows-only native build; flutter_lints 6 with the 6 new lint infos fixed; the rest in-range), the four Dependabot action bumps as SHA pins at the new majors, all 8 Edge Functions redeployed from main (live had been one revision behind since the audit round), the 9 unformatted files formatted, and the stalled Actions runs cleared with the v1.5.0 release run re-triggered. Analyze 0 errors / 0 warnings, format clean, tests 821/821. Not in v1.5.0 — rides on main for the next owner-approved release.
 - [x] Owner phone-feedback fixes + Release v1.6.0 (R-328, D-097/D-098, 2026-12-12) — PUBLISHED https://github.com/rasoolkhcrm/Paradise-flutter/releases/tag/v1.6.0 (run 48877906500, all four jobs on the first attempt; paradise-1.6.0-android-armv8.apk 22,662,539 bytes; paradise-1.6.0-windows-portable-x64.zip 15,110,610 bytes; CI 48876201990 green on the bump head before tagging): the three v1.5.0 complaints fixed on main — (1) false "device offline": every offline verdict (wipe gate, scheduler uploads, Supabase connect) is now verified by a real HTTP probe before it is issued, and a merely timed-out connect probe falls through to the heavy initialize (the owner's VPN phone made connectivity_plus report `none` while the internet worked); (2) bank accounts off Home ships (R-326 was already on main but v1.5.0 predates it); (3) the deformed Assets/Obligations segmented capsule fixed (the pill was measured against the outer track width instead of the inner area). Analyze 0 errors / 0 warnings, format clean, flutter test 848/848, 12 goldens regenerated (assets + obligations). Pubspec 1.6.0+15; plain tag v1.6.0 pushed after a green CI run per the owner's explicit build order; close after the release publishes and the owner confirms on his phone (wipe gate with VPN on, notification to متصل, outbox draining, capsule rendering).
 
-### Phase 8: UI/UX redesign (R-329, D-099) — COMPLETE (2026-12-12, six commits on main; no release tagged yet)
+### Phase 8: UI/UX redesign (R-329, D-099) — COMPLETE (2026-12-12, six commits on main; release v1.7.0 IN FLIGHT, R-330)
 Goal: Replace the generic card-soup look with the flutter_reference design language (warm paper, cream surfaces, hairlines, deep pine + muted gold, red only for outgoing money / destructive), keeping every rule of R-329 (business logic off-limits, paradise_format.dart untouched, no new dependencies, offline bundled font, RTL per docs/PERSIAN_RTL.md, responsive Android + Windows).
 
 - [x] Phase 8.1 — Theme & design tokens (76191f9): paper #F4F2EC / cream #FBFAF6 / hairline #E4E1D6 / pine #0E5B40..#06231A / gold #C9A24B / clay #B23A2E palette, radii 24/28, pill inputs and chips, hairline-first surfaces; dark theme re-mapped to the same family (owner question pending)
@@ -116,6 +116,7 @@ Goal: Replace the generic card-soup look with the flutter_reference design langu
 - [x] Phase 8.5 — Files & Commitments (7f4a39f): single horizontal filter bar, property cards with status badges, commitments summary hero, pill search, overdue/due badges, quick settle toggles, redesigned empty states
 - [x] Phase 8.6 — Lock screen & More (aeeca35): circular keypad, animated PIN dots with shake feedback, biometric button, More as grouped list rows with danger zone
 - [x] After every phase: flutter analyze 0 errors / 0 warnings, flutter test 861/861, goldens regenerated for the changed screens, final visual QA pass over the goldens (VLM-read: dashboard light/dark, assets, properties, obligations, PIN lock, More, Settings, Accounting)
+- [x] CI format fix + Release v1.7.0 (R-330, D-100, 2026-12-12) — the owner's build order ("نسخه جدید رو بساز"). First the four R-329 files that CI's pinned Dart 3.14.2 formatter rewrapped are reformatted (e3204ba — every redesign head since 725ae72 failed the format gate; verified locally with the same pinned SDK: format clean, analyze 0 errors/0 warnings, 861/861 tests). Then pubspec 1.7.0+16 (versionCode 16), a green CI run on the bump head, the plain tag v1.7.0, and the release workflow's two assets — the first release that ships the whole redesign.
 
 ## Ideas parking lot
 
