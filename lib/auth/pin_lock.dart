@@ -1340,24 +1340,27 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
     if (_busy) {
       return;
     }
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showParadiseDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('بازنشانی رمز عبور؟'),
-        content: const Text(
+      builder: (context) => ParadiseDialog(
+        title: 'بازنشانی رمز عبور؟',
+        icon: Icons.warning_amber_outlined,
+        content: Text(
           'رمز قبلی قابل بازیابی نیست. با بازنشانی، رمز عبور و همهٔ '
           'داده‌های محلی این گوشی — حساب‌ها، تراکنش‌ها، فایل‌ها و '
           'عکس‌ها — پاک می‌شود و باید یک رمز جدید تعیین کنید.\n\n'
           'نسخهٔ سرور پاک نمی‌شود. این کار قابل بازگشت نیست.',
+          style: ParadiseTypography.body(context.paradisePalette),
         ),
         actions: [
-          ParadiseTextButton(
+          ParadiseButton(
             label: 'انصراف',
+            variant: ParadiseButtonVariant.secondary,
             onPressed: () => Navigator.of(context).pop(false),
           ),
-          ParadiseTextButton(
+          ParadiseButton(
             label: 'پاک‌کردن داده‌ها و بازنشانی',
-            danger: true,
+            variant: ParadiseButtonVariant.danger,
             onPressed: () => Navigator.of(context).pop(true),
           ),
         ],
