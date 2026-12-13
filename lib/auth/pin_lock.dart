@@ -394,12 +394,14 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
     }
   }
 
-  /// Stores the device sync key derived from the entered PIN
-  /// (D-033): the key is what the server checks on every sync
-  /// call. Pure local work (PBKDF2 + SharedPreferences), so it
-  /// runs before the app opens and never blocks the unlock; the
-  /// server registration itself happens later, at the first sync
-  /// upload attempt. Never throws.
+  /// Ensures the device sync key is stored (D-033, F-08): the key
+  /// is a random per-device key in secure storage — the PIN only
+  /// unlocks locally and no longer decides the key. Only a legacy
+  /// install that has not migrated yet still derives its key from
+  /// the entered PIN here. Pure local work, so it runs before the
+  /// app opens and never blocks the unlock; the server
+  /// registration itself happens later, at the first sync upload
+  /// attempt. Never throws.
   Future<void> _storeDeviceKey(String pin) async {
     try {
       await DeviceAuth().storeDerivedKey(pin);
@@ -1392,8 +1394,8 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
   /// the setup screen would refuse to open). The on-disk photo
   /// folder and the planned local database file go too (mirroring
   /// the local half of lib/sync/data_wipe.dart; the server half
-  /// is NOT done here — there is no verified PIN to derive the
-  /// device key from, so no server wipe can be signed).
+  /// is NOT done here — there is no verified PIN, so the device
+  /// key cannot be trusted to sign a server wipe).
   Future<void> _resetAfterCorruptPin() async {
     setState(() {
       _busy = true;

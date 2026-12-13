@@ -689,9 +689,10 @@ class SupabaseService {
   }
 
   /// Registers (or rotates) the device sync key on the server
-  /// (D-033): pin-register confirms the key derived from the
-  /// owner's PIN, so the protected functions accept this device's
-  /// proofs. Best-effort and idempotent: when the key is already
+  /// (D-033, F-08): pin-register confirms the device's random
+  /// sync key from secure storage (a legacy install's PIN-derived
+  /// key until it migrates), so the protected functions accept
+  /// this device's proofs. Best-effort and idempotent: when the key is already
   /// registered this only reads SharedPreferences. Returns true
   /// when the server confirmed the key. Called at the start of
   /// every upload attempt, so a transient failure at first

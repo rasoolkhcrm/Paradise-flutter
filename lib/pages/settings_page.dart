@@ -246,11 +246,13 @@ class _SettingsPageState extends State<SettingsPage> {
         _oldPinController.clear();
         _newPinController.clear();
         _confirmController.clear();
-        // A PIN change rotates the device sync key (D-033): the
-        // new key is stored and re-registered with the old-key
-        // proof, best-effort. Sync proofs use the new key from
-        // here on; if the re-registration fails now, the next
-        // upload attempt retries it.
+        // A PIN change no longer changes the device sync key
+        // (F-08): the key is random and lives in secure storage,
+        // independent of the PIN. This call only matters for a
+        // legacy install that has not migrated yet — there the
+        // PIN-derived key is re-stored and re-registered with the
+        // old-key proof, best-effort, and the next upload attempt
+        // retries a failed re-registration.
         try {
           await DeviceAuth().storeDerivedKey(newPin);
           await SupabaseService.instance.ensureDeviceRegistered();

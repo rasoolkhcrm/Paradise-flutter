@@ -45,8 +45,8 @@
 //
 // This file holds only the pure pieces (derive, store, sign). The
 // network registration (pin-register) lives in SupabaseService,
-// which owns the client; PinLock stores the derived key at unlock
-// time, before Supabase is even initialized.
+// which owns the client; PinLock ensures the key is stored at
+// unlock time, before Supabase is even initialized.
 library;
 
 import 'dart:convert';
@@ -226,11 +226,12 @@ class DeviceAuth {
     return id;
   }
 
-  /// Stores the key derived from [pin]. When the stored key
-  /// changes (PIN changed), the old key is kept as the previous
-  /// key so the rotation can prove it, and the registered flag is
-  /// cleared. When the key is unchanged nothing is reset. Returns
-  /// the stored key hex.
+  /// Ensures a device sync key is stored and returns its hex. On
+  /// a legacy (unmigrated) install the key is still derived from
+  /// [pin]: when it changes (PIN changed), the old key is kept as
+  /// the previous key so the rotation can prove it, and the
+  /// registered flag is cleared; when it is unchanged nothing is
+  /// reset.
   ///
   /// On a migrated install (F-08) this never touches secure
   /// storage on the unlock/PIN-change path: the PIN no longer

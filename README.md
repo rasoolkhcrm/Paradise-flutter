@@ -18,7 +18,7 @@ The single owner of Paradise: a real estate manager who tracks properties, trans
 
 ## Current status
 
-The live status is in `STATUS.md`. In one line: v1.4.0 published 2026-12-11 — https://github.com/rasoolkhcrm/Paradise-flutter/releases/tag/v1.4.0 (Windows Portable x64 zip + Android APK ARMv8); `flutter analyze` 0 errors and `flutter test` 821/821 passed on main after the Claude deep-audit fix round (2026-12-11). No newer release is built until the owner says so.
+The live status is in `STATUS.md`. In one line: v1.9.2 published 2026-12-13 — https://github.com/rasoolkhcrm/Paradise-flutter/releases/tag/v1.9.2 (Windows Portable x64 zip + Android APK ARMv8, versionCode 21); `flutter analyze` 0 errors and the full Flutter test suite (947 tests at the v1.9.2 release) plus the Deno Edge Function tests pass in CI. No newer release is built until the owner says so.
 
 ## How to run it
 

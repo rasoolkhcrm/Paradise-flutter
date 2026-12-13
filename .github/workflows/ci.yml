@@ -28,6 +28,18 @@ on:
 permissions:
   contents: read
 
+# A new push to the same branch (or a new commit on the same pull
+# request) cancels the superseded in-progress CI run instead of
+# queueing behind it (R-342: the queue once filled with 206 stale
+# runs). The group is per workflow + ref, so different branches and
+# pull requests never cancel each other, and the run for the head
+# commit always runs to completion and reports the required
+# branch-protection checks for that commit. CI only: release.yml
+# has no concurrency block, so a release run is never cancelled.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   check:
     name: Format, analyze, secrets, outdated
@@ -58,7 +70,9 @@ jobs:
       - name: Secret scan
         # Grep-based scan over tracked files for likely committed
         # secrets. The patterns are deliberately tight (real token
-        # formats with length requirements), so mentions of secret
+        # formats with length requirements, including the newer
+        # Supabase sbp_ personal-access-token and sb_secret_
+        # secret-key formats, R-342), so mentions of secret
         # *names* in docs and the fake values in .env.example do
         # not match. .env.example is excluded outright because it
         # documents secret names by design. This step must pass on
@@ -73,6 +87,8 @@ jobs:
             -e 'xox[baprs]-[A-Za-z0-9-]{10,}' \
             -e 'sk-[A-Za-z0-9]{20,}' \
             -e 'AIza[0-9A-Za-z_-]{35}' \
+            -e 'sbp_[A-Za-z0-9]{20,}' \
+            -e 'sb_secret_[A-Za-z0-9_-]{20,}' \
             -e 'eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+' \
             -e '-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----' \
             -- ':!.env.example'; then
@@ -109,8 +125,9 @@ jobs:
   edge-functions:
     name: Edge Functions (Deno)
     runs-on: ubuntu-latest
-    # Deno checks for supabase/functions (R-320, P-12): format,
-    # lint, type check and the device_auth unit tests. Deno is
+    # Deno checks for supabase/functions (R-320, P-12; full suite
+    # R-342): format, lint, type check of every function entrypoint
+    # and test file, and the full Deno test suite (67 tests). Deno is
     # pinned to 2.9.9, the version the functions were formatted
     # and verified with locally, so the job cannot go red from a
     # formatter version drift. The functions were normalized with
@@ -135,12 +152,19 @@ jobs:
         run: deno lint
 
       - name: Type check
+        # Every function entrypoint plus the shared modules and all
+        # test files (R-342: the old list checked only device_auth
+        # and its test, so the other functions' tests were never
+        # type-checked in CI).
         working-directory: supabase/functions
-        run: deno check */index.ts _shared/device_auth.ts _shared/device_auth_test.ts
+        run: deno check */index.ts _shared/device_auth.ts _shared/http.ts _shared/test_helpers.ts _shared/device_auth_test.ts _shared/http_test.ts */index_test.ts
 
-      - name: Run device_auth tests
+      - name: Run Edge Function tests (full suite)
+        # Discovers every *_test.ts under supabase/functions (the
+        # shared-module tests and each function's index_test.ts),
+        # 67 tests since R-341 — not just device_auth (R-342).
         working-directory: supabase/functions
-        run: deno test --allow-all _shared/device_auth_test.ts
+        run: deno test --allow-all .
 
   build:
     name: Debug build smoke (${{ matrix.target }})

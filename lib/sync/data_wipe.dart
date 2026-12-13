@@ -11,8 +11,10 @@
 //      NOTHING locally: a silent local-only wipe would leave the
 //      server copy alive while the owner believes everything is
 //      gone, so the wipe refuses to run offline at all.
-//   3. Register the device FIRST (R-267): derive the sync key
-//      from the PIN just entered and confirm it with pin-register.
+//   3. Register the device FIRST (R-267): ensure the device sync
+//      key is stored (random key in secure storage, F-08; only a
+//      legacy unmigrated install still derives it from the PIN
+//      just entered) and confirm it with pin-register.
 //      The wipe-data proof fails with 401 "device is not
 //      registered" when the device was never registered (live:
 //      device_auth had 0 rows), and registration only ever ran
@@ -296,7 +298,7 @@ class WipeResult {
 /// Outcome of the device-registration step that runs before the
 /// server wipe (R-267).
 enum DeviceRegistration {
-  /// pin-register confirmed the PIN-derived key.
+  /// pin-register confirmed the device sync key.
   registered,
 
   /// The key could not be confirmed on the server (pin-register
@@ -510,10 +512,12 @@ class DataWipe {
     );
   }
 
-  /// The real device registration (R-267): derives the sync key
-  /// from the PIN just entered — the wipe PIN IS the owner's PIN,
-  /// so this also repairs a key that was never stored or went
-  /// stale — then confirms it with pin-register. Supabase is
+  /// The real device registration (R-267): ensures the device
+  /// sync key is stored — the random key in secure storage
+  /// (F-08); only a legacy unmigrated install still derives it
+  /// from the PIN just entered, which also repairs a key that was
+  /// never stored or went stale — then confirms it with
+  /// pin-register. Supabase is
   /// initialized first when it is not yet (the wipe refuses to
   /// run offline, so an initialize failure here means the server
   /// cannot be reached at all). Never throws. After a successful
@@ -609,7 +613,7 @@ class DataWipe {
       return const WipeResult(outcome: WipeOutcome.offline);
     }
 
-    // (c) Register the device FIRST, with the PIN-derived key
+    // (c) Register the device FIRST, with the device sync key
     // (R-267). A wipe attempted with a proof known to fail (the
     // device was never registered) is never sent: registration
     // failure aborts here, with its own specific reason.

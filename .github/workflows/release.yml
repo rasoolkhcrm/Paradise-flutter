@@ -9,14 +9,25 @@
 # ("continue", see DECISIONS.md D-013 and D-014). The 2026-12-11
 # update (verify job, SHA-pinned actions, secrets moved to env:,
 # shared ensure-unzip action) was ordered by the owner on 2026-12-11
-# ("fix them", Claude deep-audit round, see DECISIONS.md D-090).
+# ("fix them", Claude deep-audit round, see DECISIONS.md D-090). The
+# 2026-12-13 update (empty-secret guard, top-level read-only
+# permissions, secrets scoped to the steps that need them) was
+# ordered by the owner on 2026-12-13 (five-audit fix round, R-342).
 #
 # Supabase values come from the SUPABASE_URL and SUPABASE_ANON_KEY
 # Actions secrets and are passed as --dart-define values. The secrets
 # are never printed and never committed; the repo is public (D-011).
-# Secrets are read once into each job's env: block (R-319) and the
-# scripts use the env names, so no secret reference is inline in a
-# run: script.
+# Each secret is read only into the env: block of the step that
+# needs it (R-319, R-342) and the scripts use the env names, so no
+# secret reference is inline in a run: script.
+#
+# Empty-secret guard (R-342): an EMPTY SUPABASE_ANON_KEY secret once
+# shipped months of "always offline" release builds, because nothing
+# failed when the secret was unset. The verify job therefore fails
+# before any build starts if any required secret is empty, and each
+# build job repeats the check for the secrets it uses. The checks
+# report secret NAMES only, never values or lengths beyond empty /
+# non-empty.
 #
 # Actions are pinned by full commit SHA, not by tag, so a moved tag
 # can never change what a release runs (R-319, P-04). The version
@@ -35,6 +46,11 @@ on:
     tags:
       - 'v*'
 
+# Read-only by default (R-342); only the release job below raises
+# this to contents: write, because publishing the release needs it.
+permissions:
+  contents: read
+
 jobs:
   verify:
     # P-04: a release must never ship code that CI has not checked.
@@ -43,6 +59,32 @@ jobs:
     # other branch fails here instead of publishing).
     runs-on: ubuntu-latest
     steps:
+      - name: Fail if any required secret is empty
+        # R-342: an empty SUPABASE_ANON_KEY secret shipped months of
+        # "always offline" builds. Fail here, before anything is
+        # built, and name only the missing secrets (never values).
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -e
+          missing=0
+          for name in SUPABASE_URL SUPABASE_ANON_KEY ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              echo "Required secret $name is empty or unset. Set it in the repository Actions secrets before releasing."
+              missing=1
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then
+            echo "Refusing to build a release with empty secrets (R-342)."
+            exit 1
+          fi
+          echo "All required secrets are present (values not shown)."
+
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -77,10 +119,29 @@ jobs:
   build-windows:
     needs: verify
     runs-on: windows-latest
-    env:
-      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-      SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
     steps:
+      - name: Fail if a required secret is empty
+        # R-342: repeat the verify-job guard for the secrets this
+        # job uses, so this job can never build keyless even if it
+        # is ever run without verify. Names only, never values.
+        shell: pwsh
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          $missing = @()
+          foreach ($name in @('SUPABASE_URL', 'SUPABASE_ANON_KEY')) {
+            if ([string]::IsNullOrEmpty([Environment]::GetEnvironmentVariable($name))) {
+              Write-Host "Required secret $name is empty or unset. Set it in the repository Actions secrets before releasing."
+              $missing += $name
+            }
+          }
+          if ($missing.Count -gt 0) {
+            Write-Error "Refusing to build a release with empty secrets (R-342)."
+            exit 1
+          }
+          Write-Host "Required secrets are present (values not shown)."
+
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
@@ -110,7 +171,11 @@ jobs:
           }
 
       - name: Build Windows (release)
-        run: flutter build windows --release --build-name=${{ env.VERSION_NAME }} --build-number=${{ env.VERSION_CODE }} --dart-define=SUPABASE_URL=${{ env.SUPABASE_URL }} --dart-define=SUPABASE_ANON_KEY=${{ env.SUPABASE_ANON_KEY }}
+        shell: pwsh
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: flutter build windows --release "--build-name=$env:VERSION_NAME" "--build-number=$env:VERSION_CODE" "--dart-define=SUPABASE_URL=$env:SUPABASE_URL" "--dart-define=SUPABASE_ANON_KEY=$env:SUPABASE_ANON_KEY"
 
       - name: Package portable zip
         shell: pwsh
@@ -129,14 +194,34 @@ jobs:
   build-android:
     needs: verify
     runs-on: ubuntu-latest
-    env:
-      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-      SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
-      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
     steps:
+      - name: Fail if any required secret is empty
+        # R-342: repeat the verify-job guard for every secret this
+        # job uses, so this job can never build keyless or unsigned
+        # even if it is ever run without verify. Names only, never
+        # values.
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -e
+          missing=0
+          for name in SUPABASE_URL SUPABASE_ANON_KEY ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              echo "Required secret $name is empty or unset. Set it in the repository Actions secrets before releasing."
+              missing=1
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then
+            echo "Refusing to build a release with empty secrets (R-342)."
+            exit 1
+          fi
+          echo "All required secrets are present (values not shown)."
+
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -171,6 +256,11 @@ jobs:
           fi
 
       - name: Restore release keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > android/app/paradise-release.keystore
           cat > android/key.properties <<EOF
@@ -190,7 +280,10 @@ jobs:
         run: flutter pub get
 
       - name: Build Android APK (release, ARMv8 only)
-        run: flutter build apk --release --target-platform android-arm64 --build-name=${{ env.VERSION_NAME }} --build-number=${{ env.VERSION_CODE }} --dart-define=SUPABASE_URL=${{ env.SUPABASE_URL }} --dart-define=SUPABASE_ANON_KEY=${{ env.SUPABASE_ANON_KEY }}
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: flutter build apk --release --target-platform android-arm64 --build-name="$VERSION_NAME" --build-number="$VERSION_CODE" --dart-define=SUPABASE_URL="$SUPABASE_URL" --dart-define=SUPABASE_ANON_KEY="$SUPABASE_ANON_KEY"
 
       - name: Rename APK
         run: |
@@ -208,6 +301,8 @@ jobs:
   release:
     needs: [build-windows, build-android]
     runs-on: ubuntu-latest
+    # The only job that writes: publishing the GitHub release. Every
+    # other job runs with the top-level contents: read (R-342).
     permissions:
       contents: write
     steps:
