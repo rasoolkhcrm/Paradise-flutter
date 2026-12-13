@@ -741,7 +741,14 @@ void main() {
         .runAsync(() => pin.setPin('1234', '1234'));
     // P-3: the seeded ledger, so the counters show the real
     // numbers instead of all-zero from a fresh store.
-    return SettingsPage(auth: pin, store: seed.store, ledger: seed.ledger);
+    // showScreenshotBlock: the harness runs on the host, but the
+    // golden must show the row the owner sees on Android (R-339).
+    return SettingsPage(
+      auth: pin,
+      store: seed.store,
+      ledger: seed.ledger,
+      showScreenshotBlock: true,
+    );
   }
 
   Future<Widget> accountHistoryPage(_Seed seed) async {

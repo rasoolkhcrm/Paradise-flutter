@@ -14,7 +14,7 @@
 // so starting the service or showing a notification can never crash
 // the app. The service is started only after the permission gate
 // passes AND the owner unlocks with the PIN (R-014, D-022) —
-// PinLock starts it after the first unlock of the launch, never
+// PinLock starts it after every unlock (R-338), never
 // the permission gate, because no background work starts before
 // the PIN is entered. It respects the
 // ignore-battery-optimisation and auto-start permissions the owner
@@ -60,7 +60,8 @@ class BackgroundService {
   /// without the native channel the call is a silent no-op.
   /// Callers must still call this only after the permission gate
   /// passes (R-021) AND the owner unlocks with the PIN (R-014):
-  /// only PinLock calls it, after the first unlock of the launch.
+  /// only PinLock calls it, after an unlock (R-338: every
+  /// unlock, so a system timeout stop is restarted).
   static Future<void> start() async {
     if (!_isAndroid) {
       return;
@@ -140,6 +141,28 @@ class BackgroundService {
       return await _channel.invokeMethod<String>('getLaunchTarget');
     } catch (_) {
       return null;
+    }
+  }
+
+  /// Applies or clears FLAG_SECURE on the app window (Android
+  /// only, R-339): when [enabled], Android blocks screenshots
+  /// and screen recording and blanks the Recents card. This is
+  /// the owner's opt-in setting (default off — see
+  /// lib/ui/screen_security_store.dart); the native side sets
+  /// or clears the window flag immediately. Never throws: on
+  /// Windows and in tests it is a silent no-op.
+  static Future<void> setScreenshotBlock(bool enabled) async {
+    if (!_isAndroid) {
+      return;
+    }
+    try {
+      await _channel.invokeMethod<void>('setFlagSecure', {
+        'enabled': enabled,
+      });
+    } catch (_) {
+      // No channel: screenshots stay as they were; the stored
+      // choice still applies on the next real launch, where
+      // MainActivity reads it natively before Dart runs.
     }
   }
 

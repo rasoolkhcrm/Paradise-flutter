@@ -11,7 +11,8 @@
        notifications to the user.
      - REQUEST_IGNORE_BATTERY_OPTIMIZATIONS lets the app ask Android
        not to kill the background service to save battery.
-     - FOREGROUND_SERVICE (and FOREGROUND_SERVICE_DATA_SYNC on API 34+)
+     - FOREGROUND_SERVICE (and FOREGROUND_SERVICE_SPECIAL_USE on API 34+,
+       R-338: specialUse, not the 6h/24h-capped dataSync)
        lets the app run a foreground service in the background.
      Auto-start is NOT a manifest permission: it is a manufacturer
      setting (Xiaomi, Oppo, Vivo, Huawei) the owner must enable
@@ -22,4 +23,4 @@
 <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
 <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
 <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
-<uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
+<uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>

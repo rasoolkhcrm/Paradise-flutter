@@ -17,7 +17,16 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
+    <!-- specialUse foreground service (R-338): the always-on SMS
+         monitor fits no capped type. dataSync (the old type) is
+         limited to 6 hours per 24 hours on Android 15+ and may
+         not be started from BOOT_COMPLETED, so it cannot keep
+         the monitor alive; specialUse has no time cap and may
+         start at boot. The subtype property on the service below
+         explains the use. If the app is ever distributed through
+         Google Play, this type also needs a Play Console
+         declaration; the owner installs the APK directly. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
     <!-- Fingerprint unlock on the PIN screen (R-252, local_auth):
          the system biometric prompt needs this permission. -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC"/>
@@ -66,14 +75,31 @@
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />
-        <!-- Foreground service (R-020, D-021): keeps the app alive in
-             the background so the SMS listener keeps working. The
-             type is dataSync: the service's job is syncing bank SMS
-             to Supabase. Not exported: only the app starts it. -->
+        <!-- Foreground service (R-020, D-021, R-338): keeps the app
+             alive in the background so the SMS listener keeps
+             working. The type is specialUse, NOT dataSync: Android
+             15+ caps dataSync at 6 hours per 24 hours (then
+             onTimeout + a forced stop, and no restart until the
+             owner foregrounds the app) and forbids starting it
+             from BOOT_COMPLETED — both break always-on SMS
+             monitoring. specialUse is the type for a legitimate
+             always-on use that fits no other type; it has no time
+             cap. Not exported: only the app starts it. -->
         <service
             android:name=".ParadiseForegroundService"
             android:exported="false"
-            android:foregroundServiceType="dataSync" />
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Always-on monitoring of incoming bank SMS so transactions are recorded and synced; no other foreground service type covers continuous SMS monitoring." />
+        </service>
+        <!-- Restart receiver (R-338): the alarm target that retries
+             starting the foreground service after an onTimeout stop
+             (defense in depth if a future Android caps specialUse).
+             Not exported: only our own alarm PendingIntent fires it. -->
+        <receiver
+            android:name=".ParadiseServiceRestartReceiver"
+            android:exported="false" />
         <!-- Boot receiver (R-020, D-021): restarts the foreground
              service after a reboot. Not exported: only the system
              sends BOOT_COMPLETED. -->

@@ -14,7 +14,10 @@
 // A started service is best-effort: if the system refuses the start,
 // the app still works normally in the foreground, and the inbox
 // re-scan applies any SMS received in the meantime when the app
-// opens.
+// opens. The service type is specialUse (R-338), which Android
+// 15+ allows from BOOT_COMPLETED — the old dataSync type is
+// explicitly forbidden from a boot receiver there, so this
+// restart would have been refused on Android 15+ before R-338.
 
 package com.paradise.paradise
 

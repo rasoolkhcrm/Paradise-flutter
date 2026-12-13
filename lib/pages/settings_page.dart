@@ -3,7 +3,8 @@
 //
 // Groups: Appearance (theme: system / light / dark, old R-053),
 // Bank SMS (discovered senders and SMS counts, old R-166), Data
-// & security (PIN change, app version, old R-014/R-122) and Sync
+// & security (PIN change, app version, old R-014/R-122, and the
+// opt-in screenshot-blocking switch, R-339, default off) and Sync
 // (pending outbox entries, old R-019). Changing the PIN requires
 // the old PIN; a wrong old PIN counts toward the same 5-failure
 // lockout as a wrong unlock, and a locked PIN screen cannot change
@@ -30,7 +31,14 @@ import 'package:paradise/ui/paradise_ui.dart';
 /// Settings. Groups (old R-129, R-168, R-181): appearance, Bank
 /// SMS, data & security (PIN change), sync.
 class SettingsPage extends StatefulWidget {
-  const SettingsPage({super.key, this.auth, this.store, this.ledger});
+  const SettingsPage({
+    super.key,
+    this.auth,
+    this.store,
+    this.ledger,
+    this.screenSecurity,
+    this.showScreenshotBlock,
+  });
 
   /// PIN logic. Defaults to the SharedPreferences-backed store.
   /// Injectable so tests can use a fast in-memory store.
@@ -47,6 +55,17 @@ class SettingsPage extends StatefulWidget {
   /// showed all-zero counters only because the page built its own
   /// fresh ledger).
   final LedgerStore? ledger;
+
+  /// Screenshot-blocking setting (R-339). Defaults to the shared
+  /// [ScreenSecurityController.instance]; injectable for tests.
+  final ScreenSecurityController? screenSecurity;
+
+  /// Whether the screenshot-blocking row shows. Defaults to
+  /// Android only (FLAG_SECURE is an Android window flag; a
+  /// Windows toggle would do nothing). Injectable so widget
+  /// tests and the golden harness, which run on the host, can
+  /// show the row the owner sees on his phone.
+  final bool? showScreenshotBlock;
 
   @override
   State<SettingsPage> createState() => _SettingsPageState();
@@ -368,6 +387,50 @@ class _SettingsPageState extends State<SettingsPage> {
             ParadiseListGroup(
               children: [
                 _infoRow('نسخهٔ برنامه', _versionLine),
+                // Screenshot blocking (R-339): opt-in, default
+                // OFF — the owner takes his own screenshots, so
+                // this only ever turns on by his own toggle.
+                // Android only: FLAG_SECURE has no Windows twin.
+                if (widget.showScreenshotBlock ?? Platform.isAndroid)
+                  ValueListenableBuilder<bool>(
+                    valueListenable: (widget.screenSecurity ??
+                            ScreenSecurityController.instance)
+                        .enabled,
+                    builder: (context, enabled, _) {
+                      // Own transparent Material, like the
+                      // photo-cleanup row below: a ListTile inside
+                      // the list group's DecoratedBox otherwise
+                      // hides its ink splash (framework assertion).
+                      return Material(
+                        color: Colors.transparent,
+                        child: SwitchListTile(
+                          activeThumbColor: palette.primary,
+                          contentPadding: const EdgeInsetsDirectional.symmetric(
+                            horizontal: ParadiseSpacing.lg,
+                            vertical: ParadiseSpacing.xs,
+                          ),
+                          title: Text(
+                            'جلوگیری از اسکرین‌شات',
+                            style: ParadiseTypography.cardTitle(palette)
+                                .copyWith(fontSize: 14.5),
+                          ),
+                          subtitle: Text(
+                            'با روشن‌کردن این گزینه، اسکرین‌شات و ضبط صفحه از برنامه ممکن نیست و در فهرست برنامه‌های اخیر هم محتوای برنامه دیده نمی‌شود.',
+                            style: ParadiseTypography.caption(palette).copyWith(
+                              fontSize: 12,
+                              color: palette.textSecondary,
+                            ),
+                          ),
+                          value: enabled,
+                          onChanged: (value) async {
+                            await (widget.screenSecurity ??
+                                    ScreenSecurityController.instance)
+                                .setEnabled(value);
+                          },
+                        ),
+                      );
+                    },
+                  ),
                 if (widget.store != null)
                   Material(
                     color: Colors.transparent,

@@ -291,6 +291,7 @@ Future<SharedPreferences> _seedData() async {
 
   // Preferences that must SURVIVE the wipe.
   await prefs.setString('theme_mode', 'dark');
+  await prefs.setBool('screenshot_block_enabled', true);
   await prefs.setBool('autostart_confirmed', true);
   await prefs.setBool('windows_autostart', true);
   await prefs.setInt('photo_retention_days', 30);
@@ -549,7 +550,7 @@ void main() {
       );
     });
 
-    test('keeps theme, autostart and photo-retention preferences', () async {
+    test('keeps theme, screenshot-block, autostart and photo-retention preferences', () async {
       final pinStore = MemoryPinStore();
       final auth = await _setPin(pinStore);
       final built = await _buildWipe(pinAuth: auth);
@@ -564,6 +565,7 @@ void main() {
         );
       }
       expect(built.prefs.getString('theme_mode'), 'dark');
+      expect(built.prefs.getBool('screenshot_block_enabled'), isTrue);
       expect(built.prefs.getBool('autostart_confirmed'), isTrue);
       expect(built.prefs.getBool('windows_autostart'), isTrue);
       expect(built.prefs.getInt('photo_retention_days'), 30);

@@ -33,6 +33,7 @@ import 'package:paradise/sync/photo_upload.dart';
 import 'package:paradise/sync/sync_coordinator.dart';
 import 'package:paradise/sync/sync_scheduler.dart';
 import 'package:paradise/ui/paradise_theme.dart';
+import 'package:paradise/ui/screen_security_store.dart';
 import 'package:paradise/ui/theme_mode_store.dart';
 
 /// Background SMS entry point (old R-020, D-021): the Android
@@ -67,6 +68,16 @@ Future<void> main() async {
     await ThemeModeController.instance.load();
   } catch (_) {
     // System mode stays; the app still opens.
+  }
+  // Screenshot blocking (R-339): the owner's opt-in choice
+  // (default off) is loaded and applied to the window before
+  // the first frame. MainActivity already applied the same
+  // stored value natively in onCreate; this keeps the Dart
+  // controller (and the settings switch) in sync with it.
+  try {
+    await ScreenSecurityController.instance.load();
+  } catch (_) {
+    // Screenshots stay allowed; the app still opens.
   }
   // Windows autostart (Phase 7): re-apply the stored choice at
   // every launch, so an in-place upgrade (new app path) keeps the

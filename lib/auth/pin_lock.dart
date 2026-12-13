@@ -9,8 +9,9 @@
 // PIN. No SMS scanning, sync or background work starts before the
 // PIN is entered: [SupabaseBootstrap] is the child of this widget,
 // so it only mounts after an unlock, and the foreground service is
-// started here, after the first unlock of the launch — not in the
-// permission gate (R-021, R-020).
+// started here, after every unlock (and re-asserted on a resume
+// that stays unlocked, R-338) — not in the permission gate
+// (R-021, R-020).
 //
 // Re-lock: when the app comes back from the background and more
 // than [lockTimeout] (default 5 minutes) has passed since the last
@@ -152,11 +153,6 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
   /// When the current unlock happened. A resume more than
   /// [lockTimeout] after this moment re-locks the app.
   DateTime? _lastUnlockedAt;
-
-  /// The foreground service was started once for this launch, after
-  /// the first unlock. No background work starts before the PIN
-  /// (R-014): the permission gate alone is not enough.
-  bool _backgroundStarted = false;
 
   final _pinController = TextEditingController();
   final _confirmController = TextEditingController();
@@ -302,6 +298,15 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
       if (_phase == _PinPhase.unlocked && lastUnlocked != null) {
         if (_now().difference(lastUnlocked) > widget.lockTimeout) {
           _relock();
+        } else {
+          // Still unlocked and back in the foreground (R-338):
+          // re-assert the foreground service. Starting it is
+          // idempotent natively, and this is the restart path
+          // after a system timeout stop — the owner foregrounding
+          // the app is also what resets any capped-type budget.
+          // When the resume re-locks instead, the unlock that
+          // follows restarts the service (see _unlock).
+          unawaited(BackgroundService.start());
         }
       }
     }
@@ -363,7 +368,7 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
   Future<void> _unlock() async {
     _lastUnlockedAt = _now();
     await _enableBackgroundProcessing();
-    await _startBackgroundOnce();
+    await _startBackground();
     if (!mounted) {
       return;
     }
@@ -404,14 +409,16 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
     }
   }
 
-  /// Starts the foreground service once per launch, after the PIN
-  /// (R-020, D-021). Best-effort: a failed start only loses the
-  /// background service, never the app itself.
-  Future<void> _startBackgroundOnce() async {
-    if (_backgroundStarted) {
-      return;
-    }
-    _backgroundStarted = true;
+  /// Starts the foreground service after the PIN (R-020, D-021).
+  /// Called on EVERY unlock, not once per launch (R-338): if the
+  /// system stopped the service at a foreground-service time
+  /// limit while the app was backgrounded, the next unlock must
+  /// restart it — the old once-per-launch guard would have left
+  /// SMS monitoring stopped until a full process restart. The
+  /// native start is idempotent, so calling it again while the
+  /// service runs is harmless. Best-effort: a failed start only
+  /// loses the background service, never the app itself.
+  Future<void> _startBackground() async {
     try {
       await BackgroundService.start();
     } catch (_) {

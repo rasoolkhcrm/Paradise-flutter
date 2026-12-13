@@ -1,7 +1,9 @@
 package com.paradise.paradise
 
+import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.view.WindowManager
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 
@@ -22,6 +24,7 @@ class MainActivity : FlutterFragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        applyStoredFlagSecure()
         // A tap on the persistent notification (or a transaction
         // alert) launches the app with the Bank SMS review target
         // (R-244): stash it where Dart reads it once the engine
@@ -45,6 +48,30 @@ class MainActivity : FlutterFragmentActivity() {
         // so Dart can start the foreground service and show
         // notifications (R-020).
         ParadiseBackgroundChannel.register(flutterEngine, this)
+    }
+
+    /** Screenshot blocking (R-339): applies the owner's stored
+     * opt-in choice (default OFF) before the Flutter UI draws,
+     * so the first frame and the Recents card are already
+     * protected. Dart writes the choice through
+     * shared_preferences, whose Android file is
+     * FlutterSharedPreferences with a `flutter.` key prefix;
+     * the key must stay in sync with screenshotBlockKey in
+     * lib/ui/screen_security_store.dart. Toggling later goes
+     * through ParadiseBackgroundChannel.setFlagSecure. */
+    private fun applyStoredFlagSecure() {
+        try {
+            val enabled = getSharedPreferences(
+                "FlutterSharedPreferences",
+                Context.MODE_PRIVATE
+            ).getBoolean("flutter.screenshot_block_enabled", false)
+            if (enabled) {
+                window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            }
+        } catch (_: Exception) {
+            // Best-effort: Dart applies the stored choice at
+            // startup through the channel as well.
+        }
     }
 
     override fun onDestroy() {

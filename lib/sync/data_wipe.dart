@@ -396,10 +396,12 @@ class DataWipe {
   ];
 
   /// Preference keys that are NOT business data and are kept
-  /// through a wipe: the theme choice, the auto-start
-  /// confirmations, and the photo retention setting.
+  /// through a wipe: the theme choice, the screenshot-blocking
+  /// choice (R-339), the auto-start confirmations, and the
+  /// photo retention setting.
   static const List<String> keptPreferenceKeys = [
     'theme_mode',
+    'screenshot_block_enabled',
     'autostart_confirmed',
     'windows_autostart',
     'photo_retention_days',

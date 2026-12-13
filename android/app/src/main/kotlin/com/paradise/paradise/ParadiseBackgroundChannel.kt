@@ -16,6 +16,9 @@
 // - getLaunchTarget: returns the deep-link target the app was
 //   launched from ('bank_sms' from a notification tap), once,
 //   then clears it (R-244).
+// - setFlagSecure {enabled}: sets or clears FLAG_SECURE on the
+//   activity window (R-339, the owner's opt-in screenshot
+//   blocking, default off).
 //
 // WIRING: MainActivity (same package) calls
 // `ParadiseBackgroundChannel.register(flutterEngine, this)` inside
@@ -24,8 +27,11 @@
 
 package com.paradise.paradise
 
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.view.WindowManager
+import java.lang.ref.WeakReference
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
@@ -36,6 +42,11 @@ object ParadiseBackgroundChannel {
 
     private var backgroundChannel: MethodChannel? = null
     private var appContext: Context? = null
+
+    /** The activity whose window FLAG_SECURE applies to
+     * (R-339). Weak, so a destroyed activity is never leaked;
+     * cleared in unregister(). */
+    private var activityRef: WeakReference<Activity>? = null
 
     /** Deep-link target from the launch intent, if any (R-244):
      * 'bank_sms' when the owner tapped the persistent
@@ -62,6 +73,9 @@ object ParadiseBackgroundChannel {
      */
     fun register(flutterEngine: FlutterEngine, context: Context) {
         appContext = context.applicationContext
+        // MainActivity passes itself, so the window is reachable
+        // for setFlagSecure (R-339).
+        activityRef = (context as? Activity)?.let { WeakReference(it) }
         val channel = MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             CHANNEL_NAME
@@ -75,8 +89,9 @@ object ParadiseBackgroundChannel {
                         if (context == null) {
                             result.success(false)
                         } else {
-                            ParadiseForegroundService.start(context)
-                            result.success(true)
+                            result.success(
+                                ParadiseForegroundService.start(context)
+                            )
                         }
                     } catch (e: Exception) {
                         result.error(
@@ -144,6 +159,31 @@ object ParadiseBackgroundChannel {
                         )
                     }
                 }
+                "setFlagSecure" -> {
+                    // R-339: apply the owner's screenshot-blocking
+                    // choice to the window immediately. Window
+                    // flags must change on the UI thread; the
+                    // channel handler already runs there, but
+                    // runOnUiThread keeps that true regardless.
+                    val enabled = call.argument<Boolean>("enabled") ?: false
+                    val activity = activityRef?.get()
+                    if (activity == null) {
+                        result.success(false)
+                    } else {
+                        activity.runOnUiThread {
+                            if (enabled) {
+                                activity.window.addFlags(
+                                    WindowManager.LayoutParams.FLAG_SECURE
+                                )
+                            } else {
+                                activity.window.clearFlags(
+                                    WindowManager.LayoutParams.FLAG_SECURE
+                                )
+                            }
+                        }
+                        result.success(true)
+                    }
+                }
                 "getLaunchTarget" -> {
                     // Read once: a later launch must not re-open
                     // the same page.
@@ -161,5 +201,6 @@ object ParadiseBackgroundChannel {
         backgroundChannel?.setMethodCallHandler(null)
         backgroundChannel = null
         appContext = null
+        activityRef = null
     }
 }

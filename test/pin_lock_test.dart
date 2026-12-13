@@ -6,10 +6,12 @@
 // for the PIN again. PIN change in settings requires the old PIN.
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:paradise/auth/pin_auth.dart';
 import 'package:paradise/auth/pin_lock.dart';
+import 'package:paradise/background/background_service.dart';
 import 'package:paradise/pages/settings_page.dart';
 import 'package:paradise/supabase/device_auth.dart';
 
@@ -298,6 +300,72 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('bank accounts page'), findsOneWidget);
+    });
+
+    testWidgets(
+        'resume while unlocked re-asserts the foreground service (R-338)',
+        (tester) async {
+      // If the system stopped the service at a foreground-service
+      // time limit while backgrounded, foregrounding the app
+      // (still unlocked) must start it again — and so must the
+      // unlock after a re-lock. The native start is idempotent.
+      const channel = MethodChannel('paradise/android/background');
+      final starts = <MethodCall>[];
+      BackgroundService.androidOverride = true;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'startForegroundService') {
+          starts.add(call);
+        }
+        return true;
+      });
+      addTearDown(() {
+        BackgroundService.androidOverride = null;
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, null);
+      });
+
+      final store = MemoryPinStore();
+      await runIsolateWork(tester, () => auth(store).setPin('1234', '1234'));
+      var unlocked = false;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: PinLock(
+            auth: auth(store),
+            now: () => now,
+            lockTimeout: const Duration(minutes: 5),
+            onUnlocked: () => unlocked = true,
+            child: unlockedChild,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(starts, isEmpty, reason: 'no service before the PIN');
+      await runIsolateInteraction(
+        tester,
+        () async {
+          await tapPin(tester, '1234');
+        },
+        () => unlocked,
+      );
+      expect(find.text('bank accounts page'), findsOneWidget);
+      expect(starts, hasLength(1), reason: 'unlock starts the service');
+
+      tester.binding.handleAppLifecycleStateChanged(
+        AppLifecycleState.paused,
+      );
+      now = now.add(const Duration(seconds: 30));
+      tester.binding.handleAppLifecycleStateChanged(
+        AppLifecycleState.resumed,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('bank accounts page'), findsOneWidget);
+      expect(
+        starts,
+        hasLength(2),
+        reason: 'a resume that stays unlocked restarts a '
+            'timeout-stopped service',
+      );
     });
   });
 

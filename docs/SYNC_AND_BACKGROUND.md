@@ -75,8 +75,13 @@ Built 2026-12-10 (D-020, D-021):
 
 - Android: a foreground service (`ParadiseForegroundService`) with a
   persistent ongoing notification ("Paradise is running"), type
-  dataSync, START_STICKY, the `FOREGROUND_SERVICE` and
-  `FOREGROUND_SERVICE_DATA_SYNC` manifest permissions, the
+  specialUse (R-338: dataSync is capped at 6 hours per 24 hours
+  on Android 15+ and cannot start from BOOT_COMPLETED, so it
+  cannot keep the monitor always on; onTimeout is implemented
+  as defense in depth with a persisted restart, an honest
+  paused notification and an alarm retry), START_STICKY, the
+  `FOREGROUND_SERVICE` and `FOREGROUND_SERVICE_SPECIAL_USE`
+  manifest permissions, the
   `POST_NOTIFICATIONS` runtime permission (step 1 of the gate), and
   `RECEIVE_BOOT_COMPLETED` so the service restarts after a reboot
   (`ParadiseBootReceiver`). Dart starts it through the
@@ -131,7 +136,7 @@ are:
 - Steps 1-3 are real runtime permissions, checked and requested with
   `permission_handler`. The Android manifest declares them in
   `android/AndroidManifest-sms-snippet.xml`, together with
-  `FOREGROUND_SERVICE` and `FOREGROUND_SERVICE_DATA_SYNC` (API 34+)
+  `FOREGROUND_SERVICE` and `FOREGROUND_SERVICE_SPECIAL_USE` (API 34+)
   for the background service.
 - Step 4 (auto-start) is different and must not be misrepresented:
   auto-start has NO runtime permission dialog on Android. It is a
