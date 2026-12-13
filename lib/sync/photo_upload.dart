@@ -15,6 +15,19 @@
 // an in-place upgrade. An entry leaves the queue only after the
 // function confirms the upload and the property row records the
 // storage reference; a failure stays queued for a later retry.
+//
+// Queue entries are keyed by the property's STABLE SYNC UUID
+// (syncUuidForLocalId, R-340), never by the local id: the first
+// sync pull rewrites a locally created file's id from 'prop-...'
+// to that uuid, and an entry keyed by the old local id could no
+// longer find its file, so the uploaded reference was silently
+// dropped. The same document also holds the uploaded-photo
+// registry (property uuid + local path -> storage reference):
+// editing a file re-queues only photos with no registry entry,
+// so already-uploaded photos never upload twice (R-340). Local
+// photo paths are unique per pick and never mutated in place
+// (properties_page copies each pick to a timestamped file), so
+// the path identifies the photo content on this device.
 // Every mutation goes through the serial awaited writer (F-09,
 // [SerialPrefsWriter] in persistent_outbox.dart): the write is
 // durable before the mutation's Future completes, and the drain
@@ -42,6 +55,9 @@ import 'package:paradise/sync/persistent_outbox.dart';
 import 'package:paradise/sync/sync_payloads.dart';
 
 /// One photo waiting to upload: its property and its local file.
+/// [propertyId] is the property's stable sync uuid (R-340), so the
+/// entry still finds its file after a sync pull rewrites the
+/// file's local id to that uuid.
 class PendingPhotoUpload {
   const PendingPhotoUpload({
     required this.propertyId,
@@ -71,6 +87,47 @@ class PendingPhotoUpload {
 
   @override
   int get hashCode => Object.hash(propertyId, localPath);
+}
+
+/// One photo already uploaded from this device (R-340): the
+/// property's stable sync uuid, the local file it came from, and
+/// the storage reference the upload returned. The registry lives
+/// in the same durable document as the queue, so it survives a
+/// restart and an in-place upgrade, and the single data wipe
+/// clears it together with the queue (same storage key).
+class UploadedPhoto {
+  const UploadedPhoto({
+    required this.propertyId,
+    required this.localPath,
+    required this.ref,
+  });
+
+  final String propertyId;
+  final String localPath;
+  final String ref;
+
+  Map<String, dynamic> toJson() {
+    return {'propertyId': propertyId, 'localPath': localPath, 'ref': ref};
+  }
+
+  factory UploadedPhoto.fromJson(Map<String, dynamic> json) {
+    return UploadedPhoto(
+      propertyId: json['propertyId'] as String? ?? '',
+      localPath: json['localPath'] as String? ?? '',
+      ref: json['ref'] as String? ?? '',
+    );
+  }
+
+  @override
+  bool operator ==(Object other) {
+    return other is UploadedPhoto &&
+        other.propertyId == propertyId &&
+        other.localPath == localPath &&
+        other.ref == ref;
+  }
+
+  @override
+  int get hashCode => Object.hash(propertyId, localPath, ref);
 }
 
 /// The durable photo upload queue. Follows the PersistentOutbox
@@ -117,6 +174,13 @@ class PhotoUploadQueue {
 
   int get pendingCount => _pending.length;
 
+  /// Photos already uploaded from this device (R-340). Read by
+  /// [enqueueForProperty] (skip what is uploaded) and by the
+  /// drain (re-register a known reference without re-uploading).
+  final List<UploadedPhoto> _uploaded = [];
+
+  List<UploadedPhoto> get uploaded => List.unmodifiable(_uploaded);
+
   void _load() {
     final prefs = _prefs;
     if (prefs == null) return;
@@ -131,14 +195,46 @@ class PhotoUploadQueue {
       for (final item in items) {
         if (item is! Map<String, dynamic>) continue;
         try {
-          final pending = PendingPhotoUpload.fromJson(item);
-          if (pending.propertyId.isNotEmpty &&
+          final stored = PendingPhotoUpload.fromJson(item);
+          // R-340: entries written by older builds carry the
+          // local id ('prop-...'); normalize to the stable sync
+          // uuid on load so they survive the pull id rewrite.
+          final pending = PendingPhotoUpload(
+            propertyId: syncUuidForLocalId(stored.propertyId),
+            localPath: stored.localPath,
+          );
+          if (stored.propertyId.isNotEmpty &&
               pending.localPath.isNotEmpty &&
               !_pending.contains(pending)) {
             _pending.add(pending);
           }
         } catch (_) {
           continue;
+        }
+      }
+      // The uploaded registry (R-340). Absent in documents written
+      // by older builds: those photos simply upload once more on
+      // the next edit and are registered from then on.
+      final uploadedItems = decoded['uploaded'];
+      if (uploadedItems is List) {
+        for (final item in uploadedItems) {
+          if (item is! Map<String, dynamic>) continue;
+          try {
+            final stored = UploadedPhoto.fromJson(item);
+            final uploaded = UploadedPhoto(
+              propertyId: syncUuidForLocalId(stored.propertyId),
+              localPath: stored.localPath,
+              ref: stored.ref,
+            );
+            if (stored.propertyId.isNotEmpty &&
+                uploaded.localPath.isNotEmpty &&
+                uploaded.ref.isNotEmpty &&
+                !_uploaded.contains(uploaded)) {
+              _uploaded.add(uploaded);
+            }
+          } catch (_) {
+            continue;
+          }
         }
       }
     } catch (_) {
@@ -152,6 +248,7 @@ class PhotoUploadQueue {
     return jsonEncode({
       'version': storageVersion,
       'items': _pending.map((p) => p.toJson()).toList(),
+      'uploaded': _uploaded.map((p) => p.toJson()).toList(),
     });
   }
 
@@ -159,11 +256,13 @@ class PhotoUploadQueue {
   Future<void> _save() => _writer.save(_encode());
 
   /// Queues a local photo for upload. A duplicate (same property
-  /// and path) is ignored. The returned Future completes only
-  /// after the queue is durably written.
+  /// and path) is ignored. The property is keyed by its stable
+  /// sync uuid (R-340), whichever id form the caller passes. The
+  /// returned Future completes only after the queue is durably
+  /// written.
   Future<void> enqueue(String propertyId, String localPath) {
     final pending = PendingPhotoUpload(
-      propertyId: propertyId,
+      propertyId: syncUuidForLocalId(propertyId),
       localPath: localPath,
     );
     if (_pending.contains(pending)) {
@@ -173,13 +272,51 @@ class PhotoUploadQueue {
     return _save();
   }
 
-  /// Queues every local photo of a property that is not already
-  /// uploaded (a photo whose local path has no matching storage
-  /// reference in [photoUrls] yet).
+  /// The storage reference this device already uploaded for
+  /// [localPath] of [propertyId] (either id form), or null when
+  /// the photo has not uploaded yet (R-340).
+  String? uploadedRefFor(String propertyId, String localPath) {
+    final uuid = syncUuidForLocalId(propertyId);
+    for (final photo in _uploaded) {
+      if (photo.propertyId == uuid && photo.localPath == localPath) {
+        return photo.ref;
+      }
+    }
+    return null;
+  }
+
+  /// Records a confirmed upload in the registry (R-340), durably,
+  /// before the drain registers the reference on the property
+  /// row: a kill between the upload and the registration then
+  /// re-registers the known reference on the next drain instead
+  /// of uploading a duplicate object. The pending entry itself
+  /// stays queued until the reference is on the row.
+  Future<void> recordUploaded(PendingPhotoUpload pending, String ref) {
+    final uploaded = UploadedPhoto(
+      propertyId: syncUuidForLocalId(pending.propertyId),
+      localPath: pending.localPath,
+      ref: ref,
+    );
+    _uploaded.removeWhere(
+      (p) =>
+          p.propertyId == uploaded.propertyId &&
+          p.localPath == uploaded.localPath,
+    );
+    _uploaded.add(uploaded);
+    return _save();
+  }
+
+  /// Queues every local photo of a property that still needs the
+  /// drain (R-340): a photo whose uploaded reference is already
+  /// recorded on the file is skipped, so editing a file never
+  /// re-uploads its photos. A photo with a known reference that
+  /// is missing from the file (a pull overwrote photoUrls with an
+  /// older server copy) is queued again, and the drain
+  /// re-registers the known reference without uploading.
   Future<void> enqueueForProperty(PropertyFile file) async {
-    final uploaded = file.photoUrls.toSet();
     for (final path in file.photoPaths) {
-      if (uploaded.contains(path)) continue;
+      final ref = uploadedRefFor(file.id, path);
+      if (ref != null && file.photoUrls.contains(ref)) continue;
       await enqueue(file.id, path);
     }
   }
@@ -276,6 +413,15 @@ class PhotoService {
   /// which also enqueues the property for sync) and the entry
   /// leaves the queue. On failure the entry stays queued for a
   /// later retry. Never throws.
+  ///
+  /// The file is matched by stable sync uuid (R-340), so an entry
+  /// queued before the first pull still finds its file after the
+  /// pull rewrote the file's local id to that uuid. A photo the
+  /// registry already knows is never uploaded again: the drain
+  /// only re-registers its reference. When the file cannot be
+  /// found at all (deleted since queueing) the entry stays queued
+  /// and counts as failed — the reference is never silently
+  /// dropped, and the registry keeps later retries upload-free.
   Future<PhotoDrainResult> drainQueue({
     required PhotoUploadQueue queue,
     required Phase5Store store,
@@ -284,24 +430,32 @@ class PhotoService {
     var failed = 0;
     for (final pending in List.of(queue.pending)) {
       try {
-        final ref = await uploadPhoto(
-          propertyId: pending.propertyId,
-          localPath: pending.localPath,
-        );
+        var ref = queue.uploadedRefFor(pending.propertyId, pending.localPath);
+        if (ref == null) {
+          ref = await uploadPhoto(
+            propertyId: pending.propertyId,
+            localPath: pending.localPath,
+          );
+          // R-340: the registry write is awaited before the row
+          // update, so a kill in between cannot re-upload.
+          await queue.recordUploaded(pending, ref);
+        }
         final properties = await store.loadProperties();
         final index = properties.indexWhere(
-          (p) => p.id == pending.propertyId,
+          (p) => syncUuidForLocalId(p.id) == pending.propertyId,
         );
-        if (index >= 0) {
-          final file = properties[index];
-          if (!file.photoUrls.contains(ref)) {
-            await store.upsertProperty(
-              file.copyWith(
-                photoUrls: [...file.photoUrls, ref],
-                updatedAtMillis: DateTime.now().millisecondsSinceEpoch,
-              ),
-            );
-          }
+        if (index < 0) {
+          failed++;
+          continue;
+        }
+        final file = properties[index];
+        if (!file.photoUrls.contains(ref)) {
+          await store.upsertProperty(
+            file.copyWith(
+              photoUrls: [...file.photoUrls, ref],
+              updatedAtMillis: DateTime.now().millisecondsSinceEpoch,
+            ),
+          );
         }
         // F-09: the removal is awaited, so the photo leaves the
         // durable queue before the drain reports success — a kill

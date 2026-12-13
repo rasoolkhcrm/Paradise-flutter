@@ -594,11 +594,24 @@ class _DealFormPageState extends State<DealFormPage> {
 
   LedgerStore get _ledger => widget.ledger ?? LedgerStore(backend: JsonStore());
 
+  /// The file this deal belongs to, or null when it is not in the
+  /// list the form was opened with (R-340). There is deliberately
+  /// NO fallback to the first file: a deal whose file is missing
+  /// must fail visibly, never silently attach to another file.
+  PropertyFile? get _selectedProperty => widget.properties
+      .where((p) => p.id == (widget.existing?.propertyId ?? _propertyId))
+      .firstOrNull;
+
   @override
   void initState() {
     super.initState();
     final existing = widget.existing;
-    _propertyId = existing?.propertyId ?? widget.properties.first.id;
+    // A new deal starts on the first available file (the dropdown
+    // shows it, so the choice is visible). An empty list leaves
+    // the id empty and the form reports the missing file instead
+    // of crashing or silently picking another file (R-340).
+    _propertyId = existing?.propertyId ??
+        (widget.properties.isEmpty ? '' : widget.properties.first.id);
     _kind = existing?.kind ?? 'sell';
     _dealDate = existing == null
         ? (widget.now?.call() ?? DateTime.now())
@@ -707,10 +720,16 @@ class _DealFormPageState extends State<DealFormPage> {
       );
       return;
     }
-    final property = widget.properties.firstWhere(
-      (p) => p.id == (existing?.propertyId ?? _propertyId),
-      orElse: () => widget.properties.first,
-    );
+    final property = _selectedProperty;
+    if (property == null) {
+      // R-340: never attach the deal to a different file.
+      showParadiseSnackBar(
+        context,
+        'فایل این معامله پیدا نشد.',
+        isError: true,
+      );
+      return;
+    }
     final receipts = <CommissionReceipt>[
       ...?existing?.receipts,
       if (linked != null)
@@ -760,10 +779,7 @@ class _DealFormPageState extends State<DealFormPage> {
   @override
   Widget build(BuildContext context) {
     final existing = widget.existing;
-    final property = widget.properties.firstWhere(
-      (p) => p.id == (existing?.propertyId ?? _propertyId),
-      orElse: () => widget.properties.first,
-    );
+    final property = _selectedProperty;
     final commission = parseTomanInput(_commission.text);
     // Local copy of the linked transaction (same pattern as the
     // save path below): a nullable field is not promoted across
@@ -796,7 +812,10 @@ class _DealFormPageState extends State<DealFormPage> {
             // one-line ellipsis; the menu itself keeps the full titles
             // (see docs/SCREENSHOT_REVIEW.md).
             DropdownButtonFormField<String>(
-              value: _propertyId,
+              // Null when the selected file is not in the list
+              // (R-340): the field then shows no file instead of
+              // silently showing the first one.
+              value: property?.id,
               isExpanded: true,
               decoration: const InputDecoration(labelText: 'فایل ملکی'),
               items: widget.properties
@@ -820,10 +839,18 @@ class _DealFormPageState extends State<DealFormPage> {
                   .toList(),
               onChanged: (v) => setState(() => _propertyId = v ?? _propertyId),
             )
-          else
+          else if (property != null)
             Text(
               'فایل: ${property.title.isEmpty ? property.type : property.title} — ${toFaDigits(property.code)}',
               style: ParadiseTypography.body(context.paradisePalette),
+            )
+          else
+            // R-340: the deal's file is missing — say so plainly
+            // instead of naming a different file.
+            Text(
+              'فایل این معامله پیدا نشد.',
+              style: ParadiseTypography.body(context.paradisePalette)
+                  .copyWith(color: context.paradisePalette.danger),
             ),
           const SizedBox(height: ParadiseSpacing.md),
           Text(
@@ -1006,11 +1033,13 @@ class _DealFormPageState extends State<DealFormPage> {
             controller: _notes,
             maxLines: 3,
           ),
-          const SizedBox(height: ParadiseSpacing.sm),
-          Text(
-            'فایل «${property.title.isEmpty ? property.type : property.title}» پس از تکمیل معامله بایگانی می‌شود.',
-            style: ParadiseTypography.caption(context.paradisePalette),
-          ),
+          if (property != null) ...[
+            const SizedBox(height: ParadiseSpacing.sm),
+            Text(
+              'فایل «${property.title.isEmpty ? property.type : property.title}» پس از تکمیل معامله بایگانی می‌شود.',
+              style: ParadiseTypography.caption(context.paradisePalette),
+            ),
+          ],
           const SizedBox(height: ParadiseSpacing.lg),
           ParadiseButton(
             label: 'ثبت معامله',
