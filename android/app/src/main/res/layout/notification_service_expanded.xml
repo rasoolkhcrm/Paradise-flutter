@@ -47,10 +47,17 @@
             android:textSize="13sp"
             android:textStyle="bold" />
 
-        <View
+        <!-- Flexible spacer. A plain <View> is NOT in the
+             RemoteViews widget whitelist: SystemUI fails to
+             inflate it and Android kills the app with
+             BadForegroundServiceNotificationException
+             (v1.9.4 crash on the owner's phone). A weighted
+             empty LinearLayout renders identically. -->
+        <LinearLayout
             android:layout_width="0dp"
             android:layout_height="1dp"
-            android:layout_weight="1" />
+            android:layout_weight="1"
+            android:orientation="horizontal" />
 
         <LinearLayout
             android:layout_width="wrap_content"
