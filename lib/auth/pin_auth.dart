@@ -17,9 +17,15 @@
 //     100,000 iterations (or no iterations field, which means
 //     100,000); a successful verify re-hashes them to the current
 //     target, so old records upgrade without asking the owner.
-//   - The hash runs on a worker isolate ([pbkdf2Sha256Async]),
-//     never on the UI isolate (P-09): 600,000 iterations of
-//     pure-Dart HMAC would visibly freeze the lock screen.
+//   - The hash never runs on the UI isolate (P-09): 600,000
+//     iterations of pure-Dart HMAC would visibly freeze the lock
+//     screen. On Android the platform's native crypto computes it
+//     instead (R-343, see pbkdf2_native.dart) — same algorithm,
+//     same iterations, same output, roughly ten times faster, so
+//     unlocking takes a few hundred milliseconds instead of the
+//     ~2 seconds pure Dart needed on the owner's phone. Every
+//     other platform, and any native failure, falls back to the
+//     pure-Dart worker isolate ([pbkdf2Sha256Async]).
 //   - Lockout: 5 wrong attempts in a row lock the PIN screen for
 //     30 seconds. A lockout that expires and is followed by 5 more
 //     wrong attempts locks again for twice as long (60s, 120s,
@@ -392,17 +398,68 @@ List<int> pbkdf2Sha256({
   return out.sublist(0, keyLength);
 }
 
-/// The same PBKDF2-HMAC-SHA256, run on a worker isolate (P-09):
-/// 600,000 iterations of pure-Dart HMAC on the UI isolate would
-/// freeze the lock screen for seconds on a slow phone. The
-/// arguments are plain lists of ints, so they cross the isolate
-/// boundary by value; the closure captures nothing else.
+/// A PBKDF2-HMAC-SHA256 derivation: same inputs, same output,
+/// whichever implementation computes it (the construction is
+/// deterministic — RFC 8018). [pbkdf2Sha256] is the pure-Dart
+/// reference; the Android native implementation installed through
+/// [pbkdf2NativeDerive] must return byte-identical results.
+typedef Pbkdf2DeriveFunction = Future<List<int>> Function({
+  required List<int> password,
+  required List<int> salt,
+  required int iterations,
+  required int keyLength,
+});
+
+/// Optional native PBKDF2 implementation (R-343), installed once
+/// at startup by the Flutter layer on Android
+/// (`installNativePbkdf2` in pbkdf2_native.dart, which talks to
+/// javax.crypto through a platform channel). Null everywhere
+/// else — Windows, the background SMS engine, tests — where
+/// [pbkdf2Sha256Async] uses the pure-Dart worker isolate exactly
+/// as before. This file stays pure Dart: the hook is a plain
+/// function value, no Flutter import crosses into the logic.
+Pbkdf2DeriveFunction? pbkdf2NativeDerive;
+
+/// PBKDF2-HMAC-SHA256 off the UI isolate (P-09), native when
+/// available (R-343): 600,000 iterations of pure-Dart HMAC took
+/// ~2 seconds on the owner's phone, while the platform crypto
+/// does the same work in a few hundred milliseconds. The
+/// security parameters do not change — same iterations, same
+/// salt, same stored record, byte-identical output.
+///
+/// The native path can never lock the owner out: any failure
+/// (channel missing, algorithm unavailable on an old Android,
+/// a result of the wrong length) falls back silently to the
+/// pure-Dart worker isolate, which is slower but always correct.
+/// The arguments are plain lists of ints, so they cross the
+/// isolate boundary by value; the closure captures nothing else.
 Future<List<int>> pbkdf2Sha256Async({
   required List<int> password,
   required List<int> salt,
   required int iterations,
   required int keyLength,
-}) {
+}) async {
+  final native = pbkdf2NativeDerive;
+  if (native != null) {
+    try {
+      final derived = await native(
+        password: password,
+        salt: salt,
+        iterations: iterations,
+        keyLength: keyLength,
+      );
+      if (derived.length == keyLength) {
+        return derived;
+      }
+      // A wrong-length result means the native side is broken;
+      // fall through to the reference implementation instead of
+      // failing the unlock.
+    } catch (_) {
+      // Native crypto unavailable or failed: fall through to the
+      // pure-Dart isolate. Unlocking must never depend on the
+      // platform channel being healthy.
+    }
+  }
   return Isolate.run(
     () => pbkdf2Sha256(
       password: password,

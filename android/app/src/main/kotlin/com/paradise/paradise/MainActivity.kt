@@ -48,6 +48,11 @@ class MainActivity : FlutterFragmentActivity() {
         // so Dart can start the foreground service and show
         // notifications (R-020).
         ParadiseBackgroundChannel.register(flutterEngine, this)
+        // Wires the crypto channel (paradise/android/crypto) so
+        // the PIN unlock derives its 600,000-iteration PBKDF2
+        // hash with the platform crypto instead of pure Dart
+        // (R-343).
+        ParadiseCryptoChannel.register(flutterEngine)
     }
 
     /** Screenshot blocking (R-339): applies the owner's stored
@@ -78,6 +83,7 @@ class MainActivity : FlutterFragmentActivity() {
         uiAlive = false
         ParadiseSmsChannel.unregister()
         ParadiseBackgroundChannel.unregister()
+        ParadiseCryptoChannel.unregister()
         super.onDestroy()
     }
 }

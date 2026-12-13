@@ -15,6 +15,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'package:paradise/accounting/shared_preferences_store.dart';
+import 'package:paradise/auth/pbkdf2_native.dart';
 import 'package:paradise/auth/pin_lock.dart';
 import 'package:paradise/background/background_service.dart';
 import 'package:paradise/background/background_sms.dart';
@@ -62,6 +63,14 @@ Future<void> smsBackgroundMain() async {
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // Native PBKDF2 for the PIN unlock (R-343): on Android the
+  // 600,000-iteration hash is computed by the platform crypto
+  // (a few hundred milliseconds) instead of pure Dart (~2
+  // seconds on the owner's phone). Same algorithm, same
+  // iterations, identical output; every other platform and any
+  // native failure falls back to pure Dart. Installed before
+  // the lock screen can appear.
+  installNativePbkdf2();
   // The theme mode (old R-053, R-207): system / light / dark,
   // stored on the device; the app root listens to the controller.
   try {

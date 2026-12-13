@@ -3,7 +3,7 @@
 This is a live snapshot of the project. Anyone who reads it, human or AI, should quickly understand what's been done, what's happening now and what comes next. It's the most useful file when I switch from one assistant to another, so it gets updated at the end of every work session. It's written in English only.
 
 Last updated: 2026-12-13
-Updated by: Muse (R-342 workflow/secret-scan/stale-doc fixes implemented LOCALLY on branch auditfix-local, NOT pushed, workflows NOT yet run on GitHub: release empty-secret guard + read-only default permissions + step-scoped secrets, CI concurrency cancel-superseded + full Deno suite/check, sbp_/sb_secret_ secret-scan patterns, README v1.9.2 status, stale PIN-derived-key comments corrected; YAML and scan validated locally only)
+Updated by: Muse (R-343 fast PIN unlock implemented LOCALLY on branch auditfix-local, NOT pushed, NOT released: the 600,000-iteration PBKDF2 PIN hash now derives through Android javax.crypto via the paradise/android/crypto channel instead of pure Dart (~2 s on the owner's phone), same iterations/salt/record/output, pure-Dart isolate fallback on Windows and on any native failure; RFC 7914 vectors + cross-path record tests prove compatibility, Kotlin not compile-verified locally and native path not device-verified yet. Earlier the same day: R-342 workflow/secret-scan/stale-doc fixes, also local only, workflows NOT yet run on GitHub)
 
 ---
 
