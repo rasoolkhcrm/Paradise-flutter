@@ -550,7 +550,9 @@ void main() {
       );
     });
 
-    test('keeps theme, screenshot-block, autostart and photo-retention preferences', () async {
+    test(
+        'keeps theme, screenshot-block, autostart and photo-retention preferences',
+        () async {
       final pinStore = MemoryPinStore();
       final auth = await _setPin(pinStore);
       final built = await _buildWipe(pinAuth: auth);
