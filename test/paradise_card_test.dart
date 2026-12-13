@@ -75,7 +75,7 @@ void main() {
     expect(find.textContaining('تومان', findRichText: true), findsWidgets);
   });
 
-  testWidgets('bank card shows the live-balance label', (tester) async {
+  testWidgets('bank card shows the balance label only (R-336)', (tester) async {
     final account = BankAccount(
       bankName: 'Tejarat',
       cardNumber: '6037991123456789',
@@ -89,10 +89,14 @@ void main() {
       tester,
       ParadiseBankCard(account: account, locale: 'fa'),
     );
-    expect(find.text('موجودی فعلی · به‌روزرسانی لحظه‌ای'), findsOneWidget);
+    // R-336: the green dot and «به‌روزرسانی لحظه‌ای» are gone
+    // from the card — the page's ONE connection light owns that
+    // statement.
+    expect(find.text('موجودی فعلی'), findsOneWidget);
+    expect(find.textContaining('به‌روزرسانی لحظه‌ای'), findsNothing);
   });
 
-  testWidgets('bank card live label shows even without an SMS date',
+  testWidgets('bank card balance label shows even without an SMS date',
       (tester) async {
     final account = BankAccount(
       bankName: 'Tejarat',
@@ -105,7 +109,7 @@ void main() {
       tester,
       ParadiseBankCard(account: account, locale: 'fa'),
     );
-    expect(find.text('موجودی فعلی · به‌روزرسانی لحظه‌ای'), findsOneWidget);
+    expect(find.text('موجودی فعلی'), findsOneWidget);
   });
 
   testWidgets('bank card details pill fires onDetails', (tester) async {

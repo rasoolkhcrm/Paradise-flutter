@@ -144,7 +144,10 @@ void main() {
 
       expect(find.text('بررسی پیامک'), findsNothing);
       expect(find.byType(RefreshIndicator), findsNothing);
-      expect(find.text('به‌روزرسانی لحظه‌ای'), findsOneWidget);
+      // R-336: the ONE text-free connection light replaces the
+      // «به‌روزرسانی لحظه‌ای» pill on this page.
+      expect(find.byType(ParadiseConnectivityDot), findsOneWidget);
+      expect(find.text('به‌روزرسانی لحظه‌ای'), findsNothing);
       // The candidate surfaced on its own, with no button press.
       expect(
         find.textContaining('حساب بانکی جدید پیدا شد'),

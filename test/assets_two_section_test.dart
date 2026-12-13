@@ -267,24 +267,24 @@ void main() {
     });
   });
 
-  group('Assets bank carousel (R-253)', () {
-    testWidgets('one card at a time, with dots and the first account',
+  group('Assets bank carousel (R-253, R-336)', () {
+    testWidgets('one card at a time, with dots and the merged rows',
         (tester) async {
       final store = await _seedTwoBankAccounts();
       await _pumpAssets(tester, store);
 
-      // R-332 stage 4: dots only, no counter — and only the
-      // first account's transactions show below the deck.
+      // R-332 stage 4: dots only, no counter. R-336: the merged
+      // list below the deck carries EVERY account's rows.
       expect(find.text('۱ از ۲'), findsNothing);
       expect(
           find.byKey(const ValueKey('assets-carousel-dot-0')), findsOneWidget);
       expect(
           find.byKey(const ValueKey('assets-carousel-dot-1')), findsOneWidget);
-      expect(find.text('تراکنش‌های بانک تجارت'), findsOneWidget);
-      expect(find.byType(ParadiseTransactionRow), findsNWidgets(2));
+      expect(find.text('تراکنش‌های اخیر'), findsOneWidget);
+      expect(find.byType(ParadiseTransactionRow), findsNWidgets(3));
       expect(find.text('خرید'), findsOneWidget);
       expect(find.text('واریز حقوق'), findsOneWidget);
-      expect(find.text('واریز بلو'), findsNothing);
+      expect(find.text('واریز بلو'), findsOneWidget);
     });
 
     testWidgets('the first card is the one showing, Persian names only',
@@ -301,7 +301,7 @@ void main() {
       expect(find.text('Blu'), findsNothing);
     });
 
-    testWidgets('swiping switches the account and its transactions',
+    testWidgets('swiping moves the deck; the merged list stays put',
         (tester) async {
       final store = await _seedTwoBankAccounts();
       await _pumpAssets(tester, store);
@@ -316,24 +316,31 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Only the Blu transaction shows now.
-      expect(find.byType(ParadiseTransactionRow), findsNWidgets(1));
+      // R-336: the rows below no longer follow the pager — every
+      // account's rows stay, and the header stays merged.
+      expect(find.byType(ParadiseTransactionRow), findsNWidgets(3));
       expect(find.text('واریز بلو'), findsOneWidget);
-      expect(find.text('خرید'), findsNothing);
-      // The transactions header names the shown account, in
-      // Persian.
-      expect(find.text('تراکنش‌های بانک بلو'), findsOneWidget);
-      expect(find.textContaining('Blu'), findsNothing);
+      expect(find.text('خرید'), findsOneWidget);
+      expect(find.text('تراکنش‌های اخیر'), findsOneWidget);
     });
 
-    testWidgets('tapping a dot jumps to its page', (tester) async {
+    testWidgets(
+        'tapping a dot jumps to its page; a card tap opens '
+        'that account history', (tester) async {
       final store = await _seedTwoBankAccounts();
       await _pumpAssets(tester, store);
 
       await tester.tap(find.byKey(const ValueKey('assets-carousel-dot-1')));
       await tester.pumpAndSettle();
-      expect(find.text('تراکنش‌های بانک بلو'), findsOneWidget);
-      expect(find.text('واریز بلو'), findsOneWidget);
+      // The Blu card is centred now: tapping the deck opens the
+      // FULL history of that one account (R-336), which loads
+      // gradually while scrolling.
+      final deck = tester.getRect(find.byType(PageView));
+      await tester.tapAt(deck.center);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text('سابقه حساب'), findsOneWidget);
     });
   });
 

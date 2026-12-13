@@ -18,6 +18,7 @@ export 'package:paradise/ui/widgets/paradise_button.dart';
 export 'package:paradise/ui/widgets/paradise_card.dart';
 export 'package:paradise/ui/widgets/paradise_cashflow_bars.dart';
 export 'package:paradise/ui/widgets/paradise_chip.dart';
+export 'package:paradise/ui/widgets/paradise_connectivity_dot.dart';
 export 'package:paradise/ui/widgets/paradise_dialog.dart';
 export 'package:paradise/ui/widgets/paradise_donut.dart';
 export 'package:paradise/ui/widgets/paradise_empty_state.dart';

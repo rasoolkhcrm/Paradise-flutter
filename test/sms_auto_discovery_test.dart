@@ -20,6 +20,7 @@ import 'package:paradise/permissions/permission_gate.dart';
 import 'package:paradise/sms/sms_models.dart';
 import 'package:paradise/sms/sms_service.dart';
 import 'package:paradise/ui/widgets/paradise_card.dart';
+import 'package:paradise/ui/widgets/paradise_connectivity_dot.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'permission_channel_mock.dart';
@@ -97,7 +98,10 @@ void main() {
       // Stage 8: NO manual scan button anywhere — discovery is
       // automatic and the banner is the only entry.
       expect(find.text('بررسی پیامک'), findsNothing);
-      expect(find.text('به‌روزرسانی لحظه‌ای'), findsOneWidget);
+      // R-336: the ONE text-free connection light replaces the
+      // pill.
+      expect(find.byType(ParadiseConnectivityDot), findsOneWidget);
+      expect(find.text('به‌روزرسانی لحظه‌ای'), findsNothing);
     });
 
     testWidgets('confirming one candidate creates only that one',

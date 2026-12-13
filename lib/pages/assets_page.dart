@@ -8,13 +8,16 @@
 // switcher «حساب‌های بانکی» / «دارایی‌های شخصی» (R-252: one
 // section at a time, never stacked).
 //
-// Bank tab: «کارت‌های بانکی» + «لحظه‌ای» pill, the swipeable
-// bank-card deck (each card its own bank colour, Persian name
-// only, masked number, live balance, «مشخصات کارت» pill, a peek
-// of the next card at the edge, dots under the deck), then ONLY
-// the selected account's transactions — day-grouped (امروز،
-// دیروز، Jalali dates), one-tap reason recording — and the
-// monthly in/out summary bar for that account.
+// Bank tab: «کارت‌های بانکی», the swipeable bank-card deck (each
+// card its own bank colour, Persian name only, masked number,
+// live balance, «مشخصات کارت» pill, a peek of the next card at
+// the edge, dots under the deck), then the MERGED recent
+// transactions of ALL accounts (R-336, newest 30, day-grouped
+// امروز، دیروز، Jalali dates — each row carrying its own bank
+// colours and label, one-tap reason recording) and the monthly
+// in/out summary bar across all accounts. Tapping a card opens
+// that account's FULL history, which loads gradually while
+// scrolling (AccountHistoryPage).
 //
 // Account discovery without a button (R-246): opening this page
 // sweeps the inbox through the same confirm-first path the Bank
@@ -59,6 +62,12 @@ const Map<String, String> _kindLabels = {
   'cash': 'نقد',
   'other': 'سایر',
 };
+
+/// How many merged transactions the Assets bank tab shows under
+/// the deck (R-336, the owner's «مثلاً ۳۰ تای اخیر»): the newest
+/// 30 across ALL accounts; one card tap opens that account's
+/// full, lazily loaded history.
+const int _recentTransactionLimit = 30;
 
 /// Per-kind leading tile for a personal-asset row (Trigen visual
 /// structure): icon and semantic tone together, so the kind reads
@@ -133,7 +142,7 @@ class _AssetsPageState extends State<AssetsPage> {
   late int _tabIndex = widget.initialTab;
 
   /// Bank card deck (R-253, R-332 stage 4): the index of the
-  /// selected card, and the pager controller. The approved
+  /// shown card, and the pager controller. The approved
   /// prototype deck shows a peek of the next card at the edge —
   /// viewportFraction 0.93 with the card inset inside its page,
   /// so the neighbour reads as a clean colour edge (its text is
@@ -142,7 +151,14 @@ class _AssetsPageState extends State<AssetsPage> {
   /// call for THIS page, on the owner's approved design. In RTL
   /// the first card sits on the right and swiping moves
   /// right-to-left (R-212b, settled).
-  int _bankPageIndex = 0;
+  ///
+  /// R-336 smoothness: the index lives in a ValueNotifier, not a
+  /// setState field — a swipe rebuilds ONLY the deck's selected
+  /// card and the dots. The merged transaction list and the
+  /// summary below are index-independent, so nothing else in the
+  /// tab rebuilds while the pager settles (the whole-list rebuild
+  /// on every page change was the jank the owner reported).
+  final ValueNotifier<int> _bankPage = ValueNotifier<int>(0);
   late final PageController _bankPageController = PageController(
     viewportFraction: 0.93,
   );
@@ -206,6 +222,7 @@ class _AssetsPageState extends State<AssetsPage> {
     _ratesRefresher.cancel();
     _bankScroll.dispose();
     _personalScroll.dispose();
+    _bankPage.dispose();
     _bankPageController.dispose();
     super.dispose();
   }
@@ -404,8 +421,8 @@ class _AssetsPageState extends State<AssetsPage> {
         _pendingReasonIds = pending.map((d) => d.id).toSet();
         // A reload that drops accounts (or an empty list) must
         // never leave the carousel pointing past the last card.
-        if (_bankPageIndex >= _bankAccounts.length) {
-          _bankPageIndex = 0;
+        if (_bankPage.value >= _bankAccounts.length) {
+          _bankPage.value = 0;
         }
       });
     } catch (_) {
@@ -443,13 +460,23 @@ class _AssetsPageState extends State<AssetsPage> {
     await _loadBankData();
   }
 
-  /// Short bank label for one transaction row (R-332 stage 4):
-  /// the Persian bank name only («بانک بلو»). The masked digits
-  /// the row used to carry pushed the date off the row on a
-  /// phone; the card above already shows them.
+  /// Short bank label for one merged transaction row (R-336): the
+  /// Persian bank name only («بانک بلو»). The masked digits the
+  /// row used to carry pushed the date off the row on a phone;
+  /// the cards above already show them. Empty for a deleted
+  /// account, so the row shows just its date.
   String _rowAccountLabel(BankAccount? account) {
     if (account == null) return '';
     return bankDisplayName(account.bankName, 'fa');
+  }
+
+  /// Per-row bank brand gradient (R-336 merged list): with the
+  /// accounts mixed, the leading square carries each row's own
+  /// bank colours, so the bank reads at a glance without the
+  /// label. Null only when the account is gone.
+  (Color, Color)? _rowBankGradient(BankAccount? account) {
+    if (account == null) return null;
+    return bankCardGradient(account.bankName);
   }
 
   Future<void> _refreshPrices() async {
@@ -826,7 +853,11 @@ class _AssetsPageState extends State<AssetsPage> {
                             style: ParadiseTypography.title(palette),
                           ),
                         ),
-                        const ParadiseLivePill(),
+                        // The ONE connection light (R-336): green
+                        // while online, amber while offline, no
+                        // text — it replaces the two text-carrying
+                        // green marks this page used to have.
+                        const ParadiseConnectivityDot(),
                       ],
                     ),
                     const SizedBox(height: ParadiseSpacing.md),
@@ -916,13 +947,14 @@ class _AssetsPageState extends State<AssetsPage> {
     );
   }
 
-  /// Bank accounts tab (R-332 stage 4): «کارت‌های بانکی» head,
-  /// the swipeable card deck with dots, then ONLY the selected
-  /// account's transactions day-grouped, then its monthly in/out
-  /// summary. Discovered candidates awaiting confirmation sit
-  /// above the deck (R-246) — or above the empty state when no
-  /// account exists yet. One scroll for the whole tab, like the
-  /// prototype page.
+  /// Bank accounts tab (R-332 stage 4, R-336): «کارت‌های بانکی»
+  /// head, the swipeable card deck with dots, then the MERGED
+  /// recent transactions of ALL accounts (newest 30, day-grouped,
+  /// each row carrying its own bank), then the monthly in/out
+  /// summary across all accounts. Discovered candidates awaiting
+  /// confirmation sit above the deck (R-246) — or above the empty
+  /// state when no account exists yet. One scroll for the whole
+  /// tab, like the prototype page.
   Widget _buildBankTab(ParadisePalette palette) {
     final bottomInset = ParadiseSafeZone.pageInsets(context).bottom;
     if (_bankAccounts.isEmpty) {
@@ -948,16 +980,20 @@ class _AssetsPageState extends State<AssetsPage> {
         ],
       );
     }
-    final index = _bankPageIndex.clamp(0, _bankAccounts.length - 1);
-    final account = _bankAccounts[index];
-    final accountTransactions =
-        _transactions.where((d) => d.accountId == account.id).toList();
-    final pendingCount = accountTransactions
+    // R-336 merged list: every account's transactions together,
+    // newest first, capped at the newest 30 — the deck no longer
+    // filters it. Tapping a card opens that account's full
+    // history instead.
+    final recent = _transactions.take(_recentTransactionLimit).toList();
+    final accountsById = {
+      for (final account in _bankAccounts) account.id: account,
+    };
+    final pendingCount = recent
         .where(
           (d) => d.reason.trim().isEmpty && !d.isOwnTransfer && !d.rejected,
         )
         .length;
-    final bankName = bankDisplayName(account.bankName, 'fa');
+    final scopeLabel = _bankAccounts.length > 1 ? ' · همه حساب‌ها' : '';
     return ListView(
       key: const ValueKey('assets-bank-tab'),
       controller: _bankScroll,
@@ -969,19 +1005,12 @@ class _AssetsPageState extends State<AssetsPage> {
         ],
         const SizedBox(height: ParadiseSpacing.lg),
         _bankSection(
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  'کارت‌های بانکی',
-                  style: ParadiseTypography.body(palette).copyWith(
-                    fontWeight: FontWeight.w700,
-                    color: palette.textHeading,
-                  ),
-                ),
-              ),
-              const ParadiseLivePill(label: 'لحظه‌ای'),
-            ],
+          Text(
+            'کارت‌های بانکی',
+            style: ParadiseTypography.body(palette).copyWith(
+              fontWeight: FontWeight.w700,
+              color: palette.textHeading,
+            ),
           ),
         ),
         const SizedBox(height: ParadiseSpacing.sm),
@@ -995,31 +1024,44 @@ class _AssetsPageState extends State<AssetsPage> {
               height: 232,
               child: PageView.builder(
                 controller: _bankPageController,
+                // R-336 smoothness: pre-build the neighbouring
+                // cards so a drag never stops mid-gesture to build
+                // the next card, and give every card its own
+                // repaint boundary so a dragging repaint stays
+                // inside the deck.
+                allowImplicitScrolling: true,
                 // RTL swipe (R-212b, settled): no `reverse` —
                 // the first card sits on the right, the next
                 // peeks at the left edge, dragging right
                 // advances.
                 padEnds: false,
                 itemCount: _bankAccounts.length,
-                onPageChanged: (i) => setState(() => _bankPageIndex = i),
+                onPageChanged: (i) => _bankPage.value = i,
                 itemBuilder: (context, i) {
                   final cardAccount = _bankAccounts[i];
-                  return Padding(
-                    padding: const EdgeInsetsDirectional.fromSTEB(
-                      ParadiseSpacing.pagePadding,
-                      ParadiseSpacing.sm,
-                      ParadiseSpacing.sm,
-                      ParadiseSpacing.sm,
-                    ),
-                    child: ParadiseBankCard(
-                      account: cardAccount,
-                      locale: 'fa',
-                      selected: i == index,
-                      // Tapping a card SELECTS it: its
-                      // transactions show below. The details
-                      // pill opens the account flow.
-                      onTap: () => _selectBankCard(i),
-                      onDetails: () => _openHistory(cardAccount),
+                  return RepaintBoundary(
+                    child: Padding(
+                      padding: const EdgeInsetsDirectional.fromSTEB(
+                        ParadiseSpacing.pagePadding,
+                        ParadiseSpacing.sm,
+                        ParadiseSpacing.sm,
+                        ParadiseSpacing.sm,
+                      ),
+                      child: ValueListenableBuilder<int>(
+                        valueListenable: _bankPage,
+                        builder: (context, current, _) => ParadiseBankCard(
+                          account: cardAccount,
+                          locale: 'fa',
+                          selected: i == current,
+                          // Tapping a card opens that account's
+                          // FULL history (R-336) — it loads more
+                          // rows while scrolling, never all at
+                          // once. The details pill opens the same
+                          // account flow.
+                          onTap: () => _openHistory(cardAccount),
+                          onDetails: () => _openHistory(cardAccount),
+                        ),
+                      ),
                     ),
                   );
                 },
@@ -1036,7 +1078,7 @@ class _AssetsPageState extends State<AssetsPage> {
             children: [
               Expanded(
                 child: Text(
-                  'تراکنش‌های $bankName',
+                  'تراکنش‌های اخیر',
                   style: ParadiseTypography.heading(palette),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
@@ -1044,7 +1086,7 @@ class _AssetsPageState extends State<AssetsPage> {
               ),
               const SizedBox(width: ParadiseSpacing.md),
               Text(
-                '${toFaDigits('${accountTransactions.length}')} تراکنش'
+                '${toFaDigits('${recent.length}')} تراکنش$scopeLabel'
                 '${pendingCount > 0 ? ' · ${toFaDigits('$pendingCount')} در انتظار دلیل' : ''}',
                 style: ParadiseTypography.secondary(palette).copyWith(
                   fontSize: 12,
@@ -1055,35 +1097,17 @@ class _AssetsPageState extends State<AssetsPage> {
           ),
         ),
         const SizedBox(height: ParadiseSpacing.sm),
-        // The transaction list swaps with the selected account
-        // (prototype .tx-anim: fade + small rise, 250 ms).
-        AnimatedSwitcher(
-          duration: paradiseAnimationsEnabled(context)
-              ? ParadiseMotion.standard
-              : Duration.zero,
-          switchInCurve: ParadiseMotion.easeOut,
-          transitionBuilder: (child, animation) {
-            return FadeTransition(
-              opacity: animation,
-              child: SlideTransition(
-                position: Tween<Offset>(
-                  begin: const Offset(0, 0.03),
-                  end: Offset.zero,
-                ).animate(animation),
-                child: child,
-              ),
-            );
-          },
-          child: _bankSection(
-            KeyedSubtree(
-              key: ValueKey('assets-bank-tx-${account.id}'),
-              child:
-                  _accountTransactions(palette, account, accountTransactions),
-            ),
+        // The merged list (R-336): it does not follow the pager
+        // anymore, so no switch animation — it renders once per
+        // data load and stays put while the deck swipes.
+        _bankSection(
+          KeyedSubtree(
+            key: const ValueKey('assets-bank-tx-recent'),
+            child: _recentTransactions(palette, recent, accountsById),
           ),
         ),
         const SizedBox(height: ParadiseSpacing.lg),
-        _bankSection(_monthlySummary(palette, accountTransactions)),
+        _bankSection(_monthlySummary(palette, _transactions)),
         const SizedBox(height: ParadiseSpacing.md),
         // The full account-management page stays reachable
         // (edit/delete, skipped candidates, monthly report):
@@ -1101,10 +1125,11 @@ class _AssetsPageState extends State<AssetsPage> {
     );
   }
 
-  /// Selects one deck card (tap or dot): the pager animates to
-  /// it and onPageChanged switches the transaction list.
+  /// Jumps the deck to one card (dot tap): the pager animates to
+  /// it and onPageChanged updates the selected card. The merged
+  /// list below no longer follows the pager (R-336).
   void _selectBankCard(int index) {
-    if (index == _bankPageIndex) return;
+    if (index == _bankPage.value) return;
     _bankPageController.animateToPage(
       index,
       duration: paradiseAnimationsEnabled(context)
@@ -1128,33 +1153,41 @@ class _AssetsPageState extends State<AssetsPage> {
   }
 
   /// Deck dots (prototype .bank-dots): the active dot is an
-  /// elongated dark-green pill. No counter — dots only.
+  /// elongated dark-green pill. No counter — dots only. Listening
+  /// to the page notifier (R-336): a swipe repaints the dots
+  /// alone, never the whole tab.
   Widget _bankDots() {
-    return ParadisePagerIndicator(
-      total: _bankAccounts.length,
-      currentIndex: _bankPageIndex.clamp(0, _bankAccounts.length - 1),
-      dotKeyPrefix: 'assets-carousel-dot',
-      onDotTap: _selectBankCard,
+    return ValueListenableBuilder<int>(
+      valueListenable: _bankPage,
+      builder: (context, current, _) => ParadisePagerIndicator(
+        total: _bankAccounts.length,
+        currentIndex: current.clamp(0, _bankAccounts.length - 1),
+        dotKeyPrefix: 'assets-carousel-dot',
+        onDotTap: _selectBankCard,
+      ),
     );
   }
 
-  /// The selected account's transactions, day-grouped (امروز،
-  /// دیروز, then Jalali dates), each day one grouped surface of
-  /// compact rows. Empty: the design-language empty state.
-  Widget _accountTransactions(
+  /// The MERGED recent transactions of every account (R-336),
+  /// day-grouped (امروز، دیروز, then Jalali dates), each day one
+  /// grouped surface of compact rows. Each row carries its OWN
+  /// bank's brand gradient and Persian name, so a mixed list
+  /// still reads at a glance. Empty: the design-language empty
+  /// state. The full history of ONE account is one card tap away.
+  Widget _recentTransactions(
     ParadisePalette palette,
-    BankAccount account,
-    List<LedgerDocument> transactions,
+    List<LedgerDocument> recent,
+    Map<String, BankAccount> accountsById,
   ) {
-    if (transactions.isEmpty) {
+    if (recent.isEmpty) {
       return const ParadiseEmptyState(
         icon: Icons.receipt_long_outlined,
         title: 'تراکنشی نیست',
-        message: 'برای این حساب هنوز تراکنشی ثبت نشده است.',
+        message: 'هنوز برای هیچ حسابی تراکنشی ثبت نشده است.',
       );
     }
     final groups = <String, List<LedgerDocument>>{};
-    for (final doc in transactions) {
+    for (final doc in recent) {
       groups.putIfAbsent(_dayLabel(doc), () => []).add(doc);
     }
     return Column(
@@ -1176,9 +1209,12 @@ class _AssetsPageState extends State<AssetsPage> {
               for (final doc in entry.value)
                 ParadiseTransactionRow(
                   doc: doc,
-                  // Short label (R-332): the Persian bank name
-                  // only, so the date always fits beside it.
-                  accountLabel: _rowAccountLabel(account),
+                  // Per-row bank identity (R-336): the accounts are
+                  // mixed now, so every row names and colours its
+                  // own bank — the Persian name only, so the date
+                  // always fits beside it.
+                  accountLabel: _rowAccountLabel(accountsById[doc.accountId]),
+                  bankGradient: _rowBankGradient(accountsById[doc.accountId]),
                   locale: 'fa',
                   shortDate: true,
                   isNew: _pendingReasonIds.contains(doc.id),
@@ -1210,8 +1246,8 @@ class _AssetsPageState extends State<AssetsPage> {
     return toFaDigits(j.jy == nowJalali.jy ? base : '$base ${j.jy}');
   }
 
-  /// Monthly in/out summary bar for the selected account
-  /// (prototype .tx-summary): «واریز آذر» / «برداشت آذر» for the
+  /// Monthly in/out summary bar across ALL accounts (R-336;
+  /// prototype .tx-summary): «واریز آذر» / «برداشت آذر» for the
   /// current Jalali month, signed totals and counts, direction
   /// icons, a divider between the halves. Real data only.
   Widget _monthlySummary(
@@ -1250,7 +1286,7 @@ class _AssetsPageState extends State<AssetsPage> {
                 palette,
                 label: 'واریز $monthName',
                 amountRial: sumIn,
-                countLabel: '${toFaDigits('$countIn')} واریز در این حساب',
+                countLabel: '${toFaDigits('$countIn')} واریز',
                 incoming: true,
               ),
             ),
@@ -1264,7 +1300,7 @@ class _AssetsPageState extends State<AssetsPage> {
                 palette,
                 label: 'برداشت $monthName',
                 amountRial: sumOut,
-                countLabel: '${toFaDigits('$countOut')} برداشت در این حساب',
+                countLabel: '${toFaDigits('$countOut')} برداشت',
                 incoming: false,
               ),
             ),

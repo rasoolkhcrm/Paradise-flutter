@@ -177,7 +177,13 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
   /// is no scan button, so this count drives the quiet entry into
   /// the review page's "discovered, not added" section.
   int _skippedCandidates = 0;
-  int _pageIndex = 0;
+
+  /// The pager's shown card. A ValueNotifier, not a setState
+  /// field (R-336 smoothness, the owner's swipe-jank order): a
+  /// swipe updates ONLY the counter and the dots — the unified
+  /// transaction list below no longer rebuilds while the pager
+  /// settles.
+  final ValueNotifier<int> _pageIndex = ValueNotifier<int>(0);
   // The controller lets the dots jump to a page; it is created once
   // here and disposed with the page. M-5/P-1 (screenshot review
   // V2): viewportFraction is 1.0 — one full card, no peek of the
@@ -219,9 +225,10 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
   Future<void> reload() => _load();
 
   void _onPageChanged(int index) {
-    setState(() {
-      _pageIndex = index;
-    });
+    // No setState (R-336): only the counter and the dots listen —
+    // the whole page (and the unified list under the pager) used
+    // to rebuild on every page change, which stuttered the swipe.
+    _pageIndex.value = index;
   }
 
   /// Loads the unified transaction list: every 'transaction'
@@ -318,6 +325,7 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
   @override
   void dispose() {
     _pageController.dispose();
+    _pageIndex.dispose();
     super.dispose();
   }
 
@@ -357,8 +365,8 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
         setState(() {
           _accounts = accounts;
           _loadError = null;
-          if (_pageIndex >= _accounts.length) {
-            _pageIndex = 0;
+          if (_pageIndex.value >= _accounts.length) {
+            _pageIndex.value = 0;
           }
         });
       }
@@ -772,24 +780,32 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
   /// so the row never shifts. The counter here is plain text (the
   /// Assets counter is the one that opens this page); the dots
   /// follow the page direction (RTL in Persian, LTR in English)
-  /// and each dot jumps to its page.
+  /// and each dot jumps to its page. Listening to the page
+  /// notifier (R-336): a swipe repaints the counter and dots
+  /// alone, never the whole page.
   Widget _pagerDots() {
     final locale = widget.locale;
-    final pageLabel =
-        '${toFaDigits('${_pageIndex + 1}')} / ${toFaDigits('${_accounts.length}')}';
-    return Directionality(
-      textDirection: isFaLocale(locale) ? TextDirection.rtl : TextDirection.ltr,
-      child: ParadisePagerIndicator(
-        total: _accounts.length,
-        currentIndex: _pageIndex,
-        counterLabel: pageLabel,
-        dotKeyPrefix: 'bank-accounts-dot',
-        onDotTap: (index) => _pageController.animateToPage(
-          index,
-          duration: ParadiseMotion.standard,
-          curve: ParadiseMotion.easeInOut,
-        ),
-      ),
+    return ValueListenableBuilder<int>(
+      valueListenable: _pageIndex,
+      builder: (context, page, _) {
+        final pageLabel =
+            '${toFaDigits('${page + 1}')} / ${toFaDigits('${_accounts.length}')}';
+        return Directionality(
+          textDirection:
+              isFaLocale(locale) ? TextDirection.rtl : TextDirection.ltr,
+          child: ParadisePagerIndicator(
+            total: _accounts.length,
+            currentIndex: page,
+            counterLabel: pageLabel,
+            dotKeyPrefix: 'bank-accounts-dot',
+            onDotTap: (index) => _pageController.animateToPage(
+              index,
+              duration: ParadiseMotion.standard,
+              curve: ParadiseMotion.easeInOut,
+            ),
+          ),
+        );
+      },
     );
   }
 
@@ -942,9 +958,12 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
         padding: ParadiseSafeZone.pageInsets(context),
         children: [
           if (_sms.supportsSms) ...[
+            // The ONE connection light (R-336): no text, green
+            // while online, amber while offline — same dot as
+            // Assets.
             const Align(
               alignment: AlignmentDirectional.centerStart,
-              child: ParadiseLivePill(),
+              child: ParadiseConnectivityDot(),
             ),
             const SizedBox(height: ParadiseSpacing.md),
           ],
@@ -1008,9 +1027,11 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
       // the only affordance, exactly like Assets (stage 4).
       if (_sms.supportsSms) ...[
         const SizedBox(height: ParadiseSpacing.md),
+        // The ONE connection light (R-336): no text, green while
+        // online, amber while offline — same dot as Assets.
         const Align(
           alignment: AlignmentDirectional.centerStart,
-          child: ParadiseLivePill(),
+          child: ParadiseConnectivityDot(),
         ),
       ],
       ..._discoveryBanners(),
@@ -1046,6 +1067,12 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
             height: pagerHeight,
             child: PageView.builder(
               controller: _pageController,
+              // R-336 smoothness (the owner's swipe-jank order,
+              // same fix as the Assets deck): pre-build the
+              // neighbouring card so a drag never stops mid-gesture
+              // to build it, and keep every card in its own
+              // repaint boundary.
+              allowImplicitScrolling: true,
               // RTL swipe (R-212b, owner decision 2026-12-10):
               // NO `reverse` here, on purpose. Flutter's default
               // already is RTL-natural under the RTL Directionality
@@ -1065,21 +1092,26 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
               onPageChanged: _onPageChanged,
               itemBuilder: (context, index) {
                 final account = _accounts[index];
-                return Align(
-                  // Centre the card inside the pager box so a
-                  // short card never leaves all the empty space
-                  // at the bottom.
-                  alignment: Alignment.center,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: ParadiseSpacing.xs,
-                    ),
-                    child: ParadiseBankCard(
-                      key: _cardKeys.putIfAbsent(account.id, () => GlobalKey()),
-                      account: account,
-                      locale: widget.locale,
-                      onTap: () => _openHistory(account),
-                      onDetails: () => _openHistory(account),
+                return RepaintBoundary(
+                  child: Align(
+                    // Centre the card inside the pager box so a
+                    // short card never leaves all the empty space
+                    // at the bottom.
+                    alignment: Alignment.center,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: ParadiseSpacing.xs,
+                      ),
+                      child: ParadiseBankCard(
+                        key: _cardKeys.putIfAbsent(
+                          account.id,
+                          () => GlobalKey(),
+                        ),
+                        account: account,
+                        locale: widget.locale,
+                        onTap: () => _openHistory(account),
+                        onDetails: () => _openHistory(account),
+                      ),
                     ),
                   ),
                 );

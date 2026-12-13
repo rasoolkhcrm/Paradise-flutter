@@ -200,6 +200,10 @@ class ParadiseHeroCard extends StatelessWidget {
 /// four digits show; the full grouped numbers with copy buttons
 /// are on the details page the pill opens.
 ///
+/// Live marker (R-336): the card carries NO online pill and no
+/// «به‌روزرسانی لحظه‌ای» text — one real connection light on the
+/// page (ParadiseConnectivityDot) is the app's single statement.
+///
 /// Contrast note (docs/UI_AUDIT.md): secondary text on the card
 /// is white at 72–80% only for the small labels the prototype
 /// specifies; the bank name, number and balance are pure white,
@@ -218,9 +222,11 @@ class ParadiseBankCard extends StatelessWidget {
   final BankAccount account;
   final String locale;
 
-  /// Tapping the card body. On Assets this SELECTS the account
-  /// (its transactions show below); on the Bank Accounts page it
-  /// opens the account history.
+  /// Tapping the card body. On Assets this opens the account's
+  /// full history (R-336: the deck is for browsing, the tap is the
+  /// deep dive); on the Bank Accounts page it opens the account
+  /// history too. The transactions under the Assets deck are the
+  /// merged recent ones and no longer follow the pager.
   final VoidCallback? onTap;
 
   /// The «مشخصات کارت» pill: the existing card-details/account
@@ -369,29 +375,17 @@ class ParadiseBankCard extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(height: ParadiseSpacing.md),
-                    Row(
-                      children: [
-                        Container(
-                          width: 7,
-                          height: 7,
-                          decoration: const BoxDecoration(
-                            color: Color(0xFF7DFFC4),
-                            shape: BoxShape.circle,
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                        Flexible(
-                          child: Text(
-                            'موجودی فعلی · به‌روزرسانی لحظه‌ای',
-                            style: ParadiseTypography.caption(palette).copyWith(
-                              color: Colors.white.withValues(alpha: 0.82),
-                              fontWeight: FontWeight.w600,
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                      ],
+                    // The balance label only (R-336): no green dot
+                    // and no «به‌روزرسانی لحظه‌ای» text — the page's
+                    // ONE connection light (ParadiseConnectivityDot)
+                    // says online/offline, and it says it honestly.
+                    Text(
+                      'موجودی فعلی',
+                      style: ParadiseTypography.caption(palette).copyWith(
+                        color: Colors.white.withValues(alpha: 0.78),
+                        fontWeight: FontWeight.w600,
+                      ),
+                      maxLines: 1,
                     ),
                     const SizedBox(height: ParadiseSpacing.xs),
                     FittedBox(

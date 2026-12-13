@@ -1,13 +1,16 @@
 // Assets redesign tests (R-332 stage 4, approved prototype
-// 03-assets.png).
+// 03-assets.png; R-336 merged-list round).
 //
 // The bank tab is the swipeable card deck (Persian bank name
 // only, masked number, live balance, «مشخصات کارت» pill, peek
-// of the next card, dots under the deck) with ONLY the selected
-// account's transactions below it — day-grouped, real pending
-// counts — and the monthly in/out summary bar. There is NO
-// manual SMS-scan or refresh button anywhere on the page:
-// account discovery (R-246) runs on its own when the page
+// of the next card, dots under the deck) with the MERGED recent
+// transactions of ALL accounts below it (R-336: newest 30,
+// day-grouped, each row carrying its own bank, real pending
+// counts) and the monthly in/out summary bar across all
+// accounts. Tapping a card opens that account's full history.
+// The page carries ONE connection light — the text-free
+// ParadiseConnectivityDot — and NO manual SMS-scan or refresh
+// button: account discovery (R-246) runs on its own when the page
 // opens and surfaces candidates inline for confirm/skip.
 //
 // Seeding follows test/assets_two_section_test.dart: both
@@ -26,7 +29,9 @@ import 'package:paradise/phase5/phase5_store.dart';
 import 'package:paradise/sms/account_discovery.dart';
 import 'package:paradise/sms/sms_models.dart';
 import 'package:paradise/sms/sms_service.dart';
+import 'package:paradise/ui/paradise_format.dart';
 import 'package:paradise/ui/paradise_theme.dart';
+import 'package:paradise/ui/widgets/paradise_connectivity_dot.dart';
 import 'package:paradise/ui/widgets/paradise_rate_card.dart';
 import 'package:paradise/ui/widgets/paradise_transaction_row.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -189,17 +194,67 @@ double _dotWidth(WidgetTester tester, int index) {
   return tester.widget<AnimatedContainer>(dot).constraints!.maxWidth;
 }
 
+/// Two accounts and 35 transactions spread over 35 days for the
+/// merged-list cap (R-336): «هزینهٔ ۱» is the newest, alternating
+/// between the two accounts, all with a recorded reason.
+Future<Phase5Store> _seedDeckMany() async {
+  SharedPreferences.setMockInitialValues(<String, Object>{});
+  final store = Phase5Store(JsonStore());
+  final ledger = LedgerStore(backend: JsonStore());
+  await ledger.saveAccounts([
+    BankAccount(
+      bankName: 'Blu',
+      cardNumber: '6219861234564821',
+      accountNumber: '0000055555',
+      iban: '',
+      balanceRial: 245905900,
+      id: 'acc-blu',
+      sender: 'Blu',
+      createdAtMillis: 1000,
+    ),
+    BankAccount(
+      bankName: 'Mellat',
+      cardNumber: '6104331111222233',
+      accountNumber: '0000099887',
+      iban: '',
+      balanceRial: 90000000,
+      id: 'acc-mellat',
+      sender: 'Mellat',
+      createdAtMillis: 1000,
+    ),
+  ]);
+  final base = _now.millisecondsSinceEpoch;
+  final day = const Duration(days: 1).inMilliseconds;
+  await ledger.saveDocuments([
+    for (var i = 1; i <= 35; i++)
+      LedgerDocument(
+        id: 'doc-many-$i',
+        accountId: i.isOdd ? 'acc-blu' : 'acc-mellat',
+        kind: 'transaction',
+        amountRial: -1000000 * i,
+        smsDateMillis: base - day * i,
+        createdAtMillis: base - day * i,
+        description: 'هزینهٔ ${toFaDigits('$i')}',
+        reason: 'دلیل $i',
+      ),
+  ]);
+  return store;
+}
+
 void main() {
   group('Assets bank deck (R-332 stage 4)', () {
-    testWidgets('header, live pills, deck and selected transactions',
+    testWidgets('header, connection light, deck and merged transactions',
         (tester) async {
       final store = await _seedDeck();
       await _pumpAssets(tester, store);
 
       expect(find.text('دارایی‌ها'), findsOneWidget);
-      expect(find.text('به‌روزرسانی لحظه‌ای'), findsOneWidget);
+      // R-336: ONE text-free connection light replaces the two
+      // «به‌روزرسانی لحظه‌ای» / «لحظه‌ای» pills.
+      expect(find.byType(ParadiseConnectivityDot), findsOneWidget);
+      expect(find.text('به‌روزرسانی لحظه‌ای'), findsNothing);
+      expect(find.text('لحظه‌ای'), findsNothing);
       expect(find.text('کارت‌های بانکی'), findsOneWidget);
-      expect(find.text('لحظه‌ای'), findsOneWidget);
       // Persian bank names only, on both cards (selected + peek).
       expect(find.text('بانک بلو'), findsWidgets);
       expect(find.text('بانک ملت'), findsOneWidget);
@@ -208,19 +263,46 @@ void main() {
       expect(find.text('شمارهٔ کارت'), findsWidgets);
       expect(find.text('•••• ۴۸۲۱'), findsOneWidget);
       expect(find.text('مشخصات کارت'), findsWidgets);
-      // Only the selected (Blu) account's transactions, with
-      // real counts in the header.
-      expect(find.text('تراکنش‌های بانک بلو'), findsOneWidget);
-      expect(find.text('۴ تراکنش · ۲ در انتظار دلیل'), findsOneWidget);
-      expect(find.byType(ParadiseTransactionRow), findsNWidgets(4));
-      expect(find.text('واریز ملت'), findsNothing);
+      // R-336 merged list: every account's transactions together,
+      // with real counts in the header.
+      expect(find.text('تراکنش‌های اخیر'), findsOneWidget);
+      expect(
+        find.text('۵ تراکنش · همه حساب‌ها · ۲ در انتظار دلیل'),
+        findsOneWidget,
+      );
+      expect(find.byType(ParadiseTransactionRow), findsNWidgets(5));
+      // The OTHER account's row is right here too — no swipe
+      // needed.
+      expect(find.text('واریز ملت'), findsOneWidget);
       // Day groups: today, yesterday, then the Jalali date.
       expect(find.text('امروز'), findsOneWidget);
       expect(find.text('دیروز'), findsOneWidget);
       expect(find.text('۱۹ آبان'), findsOneWidget);
-      // Dots reflect the selection: first elongated, second not.
+      // Dots reflect the shown card: first elongated, second not.
       expect(_dotWidth(tester, 0), 22);
       expect(_dotWidth(tester, 1), 7);
+    });
+
+    testWidgets('the merged list is capped at the newest 30 (R-336)',
+        (tester) async {
+      final store = await _seedDeckMany();
+      await _pumpAssets(tester, store);
+
+      expect(find.text('تراکنش‌های اخیر'), findsOneWidget);
+      expect(find.text('۳۰ تراکنش · همه حساب‌ها'), findsOneWidget);
+      // The newest row is visible without scrolling.
+      expect(find.text('هزینهٔ ۱'), findsOneWidget);
+
+      // Scroll the bank tab down to the end of the merged list:
+      // the 30th row is there; the 31st never is.
+      var found = false;
+      for (var i = 0; i < 40 && !found; i++) {
+        await tester.dragFrom(const Offset(400, 900), const Offset(0, -400));
+        await tester.pump();
+        found = tester.any(find.text('هزینهٔ ۳۰'));
+      }
+      expect(find.text('هزینهٔ ۳۰'), findsOneWidget);
+      expect(find.text('هزینهٔ ۳۱'), findsNothing);
     });
 
     testWidgets('no scan or refresh button anywhere on the page',
@@ -244,16 +326,18 @@ void main() {
 
       expect(find.text('واریز آذر'), findsOneWidget);
       expect(find.text('برداشت آذر'), findsOneWidget);
-      // In: 800,000 Rial = 80,000 Toman, 1 deposit. The Aban
-      // deposit never counts.
-      expect(find.text('+۸۰٬۰۰۰ تومان'), findsOneWidget);
-      expect(find.text('۱ واریز در این حساب'), findsOneWidget);
-      // Out: 450,000 + 125,000 Rial = 57,500 Toman, 2 withdrawals.
+      // R-336: the summary spans ALL accounts now. In: Blu's
+      // 800,000 Rial + Mellat's 300,000 Rial = 110,000 Toman,
+      // 2 deposits. The Aban deposit never counts.
+      expect(find.text('+۱۱۰٬۰۰۰ تومان'), findsOneWidget);
+      expect(find.text('۲ واریز'), findsOneWidget);
+      // Out: 450,000 + 125,000 Rial = 57,500 Toman, 2 withdrawals
+      // (both Blu's — Mellat has none).
       expect(find.text('−۵۷٬۵۰۰ تومان'), findsOneWidget);
-      expect(find.text('۲ برداشت در این حساب'), findsOneWidget);
+      expect(find.text('۲ برداشت'), findsOneWidget);
     });
 
-    testWidgets('swiping switches the list, header, dots and summary',
+    testWidgets('swiping moves the deck and dots, the merged list stays',
         (tester) async {
       final store = await _seedDeck();
       await _pumpAssets(tester, store);
@@ -262,28 +346,31 @@ void main() {
       await tester.fling(find.byType(PageView), const Offset(400, 0), 1000);
       await tester.pumpAndSettle();
 
-      expect(find.text('تراکنش‌های بانک ملت'), findsOneWidget);
-      expect(find.text('۱ تراکنش'), findsOneWidget);
-      expect(find.byType(ParadiseTransactionRow), findsNWidgets(1));
-      expect(find.text('واریز ملت'), findsOneWidget);
-      expect(find.text('+۳۰٬۰۰۰ تومان'), findsOneWidget);
-      expect(find.text('۰ برداشت در این حساب'), findsOneWidget);
+      // R-336: the deck and dots move, but the merged list below
+      // stays exactly as it was — it no longer follows the pager.
       expect(_dotWidth(tester, 0), 7);
       expect(_dotWidth(tester, 1), 22);
+      expect(find.text('تراکنش‌های اخیر'), findsOneWidget);
+      expect(find.byType(ParadiseTransactionRow), findsNWidgets(5));
+      expect(find.text('واریز ملت'), findsOneWidget);
+      expect(find.text('+۱۱۰٬۰۰۰ تومان'), findsOneWidget);
     });
 
-    testWidgets('tapping the peeking card selects it', (tester) async {
+    testWidgets('tapping the peeking card opens its history', (tester) async {
       final store = await _seedDeck();
       await _pumpAssets(tester, store);
 
       // The next card peeks at the left edge; tap that strip.
+      // R-336: a card tap is the deep dive — the full history of
+      // THAT account opens (Mellat, the peeking one).
       final deck = tester.getRect(find.byType(PageView));
       await tester.tapAt(Offset(deck.left + 12, deck.center.dy));
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 500));
 
-      expect(find.text('تراکنش‌های بانک ملت'), findsOneWidget);
-      expect(find.text('واریز ملت'), findsOneWidget);
-      expect(_dotWidth(tester, 1), 22);
+      expect(find.text('سابقه حساب'), findsOneWidget);
+      expect(find.text('مشخصات حساب'), findsOneWidget);
     });
 
     testWidgets('the details pill opens the account flow', (tester) async {
@@ -368,7 +455,7 @@ void main() {
       expect(accounts.single.bankName, 'Refah');
       expect(find.text('بانک رفاه'), findsWidgets);
       expect(find.text('حساب پیدا شده'), findsNothing);
-      expect(find.text('تراکنش‌های بانک رفاه'), findsOneWidget);
+      expect(find.text('تراکنش‌های اخیر'), findsOneWidget);
     });
 
     testWidgets('skipping remembers and never re-offers on Assets',

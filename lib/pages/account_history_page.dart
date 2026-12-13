@@ -89,6 +89,21 @@ class _AccountHistoryPageState extends State<AccountHistoryPage> {
   String? _loadError;
   bool _loading = true;
 
+  /// Gradual reveal (R-336, the owner's «همه رو یکجا لود نکنه، کم‌کم
+  /// بکنه با اسکرول کردن به پایین»): the page never puts the
+  /// whole history on screen at once. It starts with the newest
+  /// [_visibleStep] rows and appends another step while the
+  /// owner scrolls towards the bottom, so an account with years
+  /// of bank SMS builds and lays out at most a screenful of extra
+  /// rows at a time. The documents themselves are device-local
+  /// (one offline read); only the reveal is paged.
+  static const int _visibleStep = 30;
+  int _visibleCount = _visibleStep;
+
+  /// Notices scrolls that get close to the revealed end and
+  /// appends the next step before the owner reaches it.
+  final _scroll = ScrollController();
+
   /// The account as edited on this page (old R-068): the header and
   /// the detail card read from here, not from widget.account, so an
   /// edit shows at once.
@@ -97,7 +112,32 @@ class _AccountHistoryPageState extends State<AccountHistoryPage> {
   @override
   void initState() {
     super.initState();
+    _scroll.addListener(_onScroll);
     _load();
+  }
+
+  @override
+  void dispose() {
+    _scroll.removeListener(_onScroll);
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  /// One scroll: near the revealed end, the next step of rows
+  /// appears. The 400 px lead keeps the next rows ready before the
+  /// owner can scroll past the last one.
+  void _onScroll() {
+    if (_loading || !_scroll.hasClients) return;
+    final position = _scroll.position;
+    if (position.maxScrollExtent - position.pixels <= 400) {
+      _revealMoreRows();
+    }
+  }
+
+  /// Appends one step of rows, if any remain.
+  void _revealMoreRows() {
+    if (_visibleCount >= _documents.length) return;
+    setState(() => _visibleCount += _visibleStep);
   }
 
   Future<void> _load() async {
@@ -112,6 +152,8 @@ class _AccountHistoryPageState extends State<AccountHistoryPage> {
           _documents = docs;
           _loadError = null;
           _loading = false;
+          // A fresh load starts from the newest page again (R-336).
+          _visibleCount = _visibleStep;
         });
       }
     } catch (_) {
@@ -357,9 +399,16 @@ class _AccountHistoryPageState extends State<AccountHistoryPage> {
                         ),
                       )
                     : ListView.builder(
+                        controller: _scroll,
                         padding:
                             const EdgeInsets.all(ParadiseSpacing.pagePadding),
-                        itemCount: _documents.length + 3,
+                        // 3 fixed rows (identity header, details
+                        // card, section header) + the revealed
+                        // documents + a loading-more row while more
+                        // steps remain (R-336 gradual reveal).
+                        itemCount: 3 +
+                            _visibleCount.clamp(0, _documents.length) +
+                            (_visibleCount < _documents.length ? 1 : 0),
                         itemBuilder: (context, index) {
                           if (index == 0) {
                             // Account identity header: which account this
@@ -533,10 +582,35 @@ class _AccountHistoryPageState extends State<AccountHistoryPage> {
                                             title: 'تراکنش‌ها',
                                           ),
                                         ),
-                                        ParadiseLivePill(),
+                                        // The ONE connection light (R-336):
+                                        // no text — the same dot the
+                                        // Assets page carries.
+                                        ParadiseConnectivityDot(),
                                       ],
                                     ),
                                   );
+                          }
+                          // The gradual-reveal footer (R-336): a
+                          // quiet "more is coming" mark that the
+                          // scroll trigger has already extended the
+                          // list below — it disappears when the
+                          // last step is revealed.
+                          if (index ==
+                              3 + _visibleCount.clamp(0, _documents.length)) {
+                            return const Padding(
+                              padding: EdgeInsets.symmetric(
+                                vertical: ParadiseSpacing.lg,
+                              ),
+                              child: Center(
+                                child: SizedBox(
+                                  width: 22,
+                                  height: 22,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2.4,
+                                  ),
+                                ),
+                              ),
+                            );
                           }
                           final doc = _documents[index - 3];
                           // One document row: a Paradise card with a
