@@ -36,6 +36,8 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import 'package:paradise/notifications/service_notification.dart';
+
 /// Entry point for the background service.
 class BackgroundService {
   /// True: a real background service is implemented (Android
@@ -103,36 +105,47 @@ class BackgroundService {
     }
   }
 
-  /// Updates the persistent foreground-service notification's text
-  /// (Android only, R-244): the service keeps showing [title] and
-  /// [body] until the next update. The text comes from
-  /// buildServiceNotificationContent, so it is the real connection
-  /// state plus the new-transaction count — never an amount. The
-  /// native side also re-applies the tap target (Bank SMS review)
-  /// when it rebuilds the notification. Never throws.
-  static Future<void> updateServiceNotification({
-    required String title,
-    required String body,
-  }) async {
+  /// Updates the persistent foreground-service notification
+  /// (Android only, R-244, card R-345): the service keeps
+  /// showing [content] — headline, live status, warning row and
+  /// rate chips — until the next update. The content comes from
+  /// buildServiceNotificationContent, so it is the real
+  /// connection state plus the new-transaction count — never an
+  /// amount, and never the technical service name. The native
+  /// side renders the custom card and re-applies the tap targets
+  /// (body/«ثبت دلیل» to the add-reason flow, «مشاهده» to the
+  /// transactions view) when it rebuilds the notification.
+  /// Never throws.
+  static Future<void> updateServiceNotification(
+    ServiceNotificationContent content,
+  ) async {
     if (!_isAndroid) {
       return;
     }
     try {
       await _channel.invokeMethod<void>('updateServiceNotification', {
-        'title': title,
-        'body': body,
+        'title': content.title,
+        'body': content.body,
+        'status': content.statusLine,
+        'warning': content.warningLine,
+        'dollar': content.dollarChip,
+        'gold': content.goldChip,
+        'connected': content.connected,
+        'pending': content.pendingCount,
       });
     } catch (_) {
-      // No channel: the notification keeps its previous text.
+      // No channel: the notification keeps its previous content.
     }
   }
 
   /// The deep-link target the app was launched from, if any
-  /// (Android only, R-244): 'bank_sms' when the owner tapped the
-  /// persistent notification or a transaction alert. Returns the
-  /// target once and clears it, so a later launch does not
-  /// re-open the same page. Null when the app was launched
-  /// normally. Never throws.
+  /// (Android only, R-244, R-345): 'bank_sms' when the owner
+  /// tapped «مشاهده» (or an alert), 'add_reason' when he tapped
+  /// the notification body or «ثبت دلیل». Returns the target
+  /// once and clears it, so a later launch does not re-open the
+  /// same page. Null when the app was launched normally. Never
+  /// throws. A tap while the app is already running arrives
+  /// through [onLaunchTarget] instead.
   static Future<String?> getLaunchTarget() async {
     if (!_isAndroid) {
       return null;
@@ -142,6 +155,33 @@ class BackgroundService {
     } catch (_) {
       return null;
     }
+  }
+
+  /// Warm-start deep links (R-345): when the owner taps the
+  /// notification while the app process is already running, the
+  /// native side pushes the target here instead of through the
+  /// launch intent. The app root registers one listener; the
+  /// PIN gate still runs first because the shell only mounts
+  /// after unlock, so a locked app lands on the target page
+  /// only after the owner unlocks.
+  static void Function(String target)? onLaunchTarget;
+
+  static bool _launchTargetHandlerInstalled = false;
+
+  /// Installs the native-to-Dart launch-target handler once.
+  /// Called by the app root before it can receive a warm tap.
+  static void installLaunchTargetHandler() {
+    if (_launchTargetHandlerInstalled) return;
+    _launchTargetHandlerInstalled = true;
+    _channel.setMethodCallHandler((call) async {
+      if (call.method == 'launchTarget') {
+        final target = call.arguments;
+        if (target is String && target.isNotEmpty) {
+          onLaunchTarget?.call(target);
+        }
+      }
+      return null;
+    });
   }
 
   /// Applies or clears FLAG_SECURE on the app window (Android

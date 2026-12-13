@@ -175,10 +175,12 @@ Future<void> main() async {
 /// The theme follows the owner's stored choice (system / light /
 /// dark, old R-053) and rebuilds when the settings page changes it.
 ///
-/// Stateful only to read the notification deep-link target once
-/// at launch (R-244): when the owner tapped the persistent
-/// notification or a transaction alert, the app opens the Bank
-/// SMS review page instead of the home tab.
+/// Stateful only to carry the notification deep-link target
+/// (R-244, R-345): when the owner tapped the persistent
+/// notification («مشاهده», the card body or «ثبت دلیل») or a
+/// transaction alert, the app opens the matching page instead
+/// of the home tab — after the permission gate and PIN unlock,
+/// which mount before the shell.
 class ParadiseApp extends StatefulWidget {
   const ParadiseApp({super.key});
 
@@ -187,22 +189,48 @@ class ParadiseApp extends StatefulWidget {
 }
 
 class _ParadiseAppState extends State<ParadiseApp> {
-  /// True when this launch came from a notification tap (R-244).
-  bool _openBankSmsReview = false;
+  /// Deep-link target from a notification tap (R-244, R-345):
+  /// 'bank_sms' («مشاهده») or 'add_reason' (notification body /
+  /// «ثبت دلیل»). The nonce increments per tap so a repeated tap
+  /// on the same target still navigates. The shell only mounts
+  /// after the permission gate and the PIN unlock, so the target
+  /// is honoured after unlock, never instead of it.
+  String? _launchTarget;
+  int _launchNonce = 0;
 
   @override
   void initState() {
     super.initState();
+    // Warm taps (app already running) arrive through the
+    // channel; the cold-launch target is read once below.
+    BackgroundService.installLaunchTargetHandler();
+    BackgroundService.onLaunchTarget = _handleLaunchTarget;
     // Read once: the native side clears the target when it is
     // read, so a later launch never re-opens the same page.
-    // Fire-and-forget: a normal launch just stays false.
+    // Fire-and-forget: a normal launch just stays null.
     unawaited(_readLaunchTarget());
+  }
+
+  @override
+  void dispose() {
+    if (BackgroundService.onLaunchTarget == _handleLaunchTarget) {
+      BackgroundService.onLaunchTarget = null;
+    }
+    super.dispose();
+  }
+
+  void _handleLaunchTarget(String target) {
+    if (!mounted) return;
+    setState(() {
+      _launchTarget = target;
+      _launchNonce++;
+    });
   }
 
   Future<void> _readLaunchTarget() async {
     final target = await BackgroundService.getLaunchTarget();
-    if (target == 'bank_sms' && mounted) {
-      setState(() => _openBankSmsReview = true);
+    if (target != null && mounted) {
+      _handleLaunchTarget(target);
     }
   }
 
@@ -258,7 +286,8 @@ class _ParadiseAppState extends State<ParadiseApp> {
                 unawaited(ServiceNotificationRefresher().refresh());
               },
               child: HomeShell(
-                openBankSmsReview: _openBankSmsReview,
+                openTarget: _launchTarget,
+                openTargetNonce: _launchNonce,
               ),
             ),
           ),

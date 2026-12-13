@@ -11,11 +11,15 @@
 //   notification through the service's notification helper.
 //   The title and body come from Dart, which never puts an amount in
 //   either field (R-020, D-020); this side only shows what it gets.
-// - updateServiceNotification {title, body}: replaces the
-//   persistent foreground-service notification's text (R-244).
+// - updateServiceNotification {title, body, status, warning,
+//   dollar, gold, connected, pending}: replaces the persistent
+//   foreground-service notification's card content (R-244,
+//   R-345).
 // - getLaunchTarget: returns the deep-link target the app was
-//   launched from ('bank_sms' from a notification tap), once,
-//   then clears it (R-244).
+//   launched from ('bank_sms' / 'add_reason' from a notification
+//   tap), once, then clears it (R-244, R-345). A tap while the
+//   app is already running is pushed to Dart as a 'launchTarget'
+//   call instead (R-345).
 // - setFlagSecure {enabled}: sets or clears FLAG_SECURE on the
 //   activity window (R-339, the owner's opt-in screenshot
 //   blocking, default off).
@@ -48,10 +52,11 @@ object ParadiseBackgroundChannel {
      * cleared in unregister(). */
     private var activityRef: WeakReference<Activity>? = null
 
-    /** Deep-link target from the launch intent, if any (R-244):
-     * 'bank_sms' when the owner tapped the persistent
-     * notification or a transaction alert. Read once by Dart
-     * through getLaunchTarget, which clears it. */
+    /** Deep-link target from the launch intent, if any (R-244,
+     * R-345): 'bank_sms' («مشاهده» / alert tap) or 'add_reason'
+     * (card body / «ثبت دلیل»). Read once by Dart through
+     * getLaunchTarget, which clears it; a warm tap is pushed
+     * live instead and never lands here. */
     @Volatile
     private var pendingLaunchTarget: String? = null
 
@@ -63,7 +68,16 @@ object ParadiseBackgroundChannel {
             ParadiseForegroundService.EXTRA_OPEN_TARGET
         )
         if (target != null) {
-            pendingLaunchTarget = target
+            val channel = backgroundChannel
+            if (channel != null) {
+                // Warm tap (R-345): the Dart side is alive, push
+                // the target now. Dart honours it in the shell,
+                // which mounts only after the PIN unlock, so a
+                // locked app still unlocks first.
+                channel.invokeMethod("launchTarget", target)
+            } else {
+                pendingLaunchTarget = target
+            }
         }
     }
 
@@ -146,8 +160,30 @@ object ParadiseBackgroundChannel {
                         } else {
                             ParadiseForegroundService.updateNotification(
                                 context,
-                                call.argument<String>("title") ?: "پارادایس",
-                                call.argument<String>("body") ?: ""
+                                ServiceNotificationData(
+                                    title = call.argument<String>("title")
+                                        ?: "پارادایس",
+                                    body = call.argument<String>("body")
+                                        ?: "",
+                                    status = call.argument<String>("status")
+                                        ?: call.argument<String>("body")
+                                        ?: "",
+                                    warning = call.argument<String>(
+                                        "warning"
+                                    ),
+                                    dollarChip = call.argument<String>(
+                                        "dollar"
+                                    ),
+                                    goldChip = call.argument<String>(
+                                        "gold"
+                                    ),
+                                    connected = call.argument<Boolean>(
+                                        "connected"
+                                    ) ?: false,
+                                    pendingCount = call.argument<Int>(
+                                        "pending"
+                                    ) ?: 0
+                                )
                             )
                             result.success(true)
                         }

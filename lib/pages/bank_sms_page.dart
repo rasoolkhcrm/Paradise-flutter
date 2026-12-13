@@ -24,6 +24,7 @@ class BankSmsPage extends StatefulWidget {
     this.ledger,
     this.phase5Store,
     this.initialTab = 0,
+    this.autoOpenReasonForNewestPending = false,
   });
 
   /// Injectable for tests; defaults to the real store.
@@ -38,6 +39,14 @@ class BankSmsPage extends StatefulWidget {
   /// the notification deep-link (R-244) opens 0 too.
   final int initialTab;
 
+  /// Notification deep-link (R-345): when true, the reason sheet
+  /// for the newest pending transaction opens by itself as soon
+  /// as the list loads — tapping the persistent notification or
+  /// its «ثبت دلیل» action lands directly on adding the reason
+  /// for that transaction. No pending transaction: the page
+  /// simply opens, nothing is invented.
+  final bool autoOpenReasonForNewestPending;
+
   @override
   State<BankSmsPage> createState() => _BankSmsPageState();
 }
@@ -50,6 +59,10 @@ class _BankSmsPageState extends State<BankSmsPage>
   List<LedgerDocument> _documents = [];
   List<LedgerDocument> _pending = [];
   bool _loading = true;
+
+  /// The R-345 auto-opened reason sheet fires once, not on
+  /// every reload of this page.
+  bool _autoOpenedReason = false;
 
   @override
   void initState() {
@@ -86,6 +99,17 @@ class _BankSmsPageState extends State<BankSmsPage>
       _pending = pending;
       _loading = false;
     });
+    // R-345: land directly on the add-reason sheet for the
+    // newest pending transaction, once. _needsReview is
+    // newest-first (the documents sort above).
+    if (widget.autoOpenReasonForNewestPending &&
+        !_autoOpenedReason &&
+        _needsReview.isNotEmpty) {
+      _autoOpenedReason = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _openReason(_needsReview.first);
+      });
+    }
   }
 
   List<LedgerDocument> get _needsReview {

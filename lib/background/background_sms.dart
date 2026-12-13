@@ -103,7 +103,7 @@ Future<int> backgroundSmsMain({
       //
       // R-255: this engine used to never initialise Supabase, so
       // its isolate always read isConnected == false and every
-      // background refresh OVERWROTE a good "متصل به سوپابیس"
+      // background refresh OVERWROTE a good connected
       // text with an "آفلاین" one — that is how the owner's
       // lock screen went back to offline after a bank SMS arrived
       // while the app was closed. So before refreshing, the engine

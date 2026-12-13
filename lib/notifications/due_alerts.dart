@@ -24,6 +24,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:paradise/notifications/paradise_notifications.dart';
 import 'package:paradise/phase5/phase5_models.dart';
+import 'package:paradise/ui/paradise_format.dart';
 
 /// The alert rule (old R-104), pure and testable: cheques alert at
 /// 3 days, everything else at 7 days; overdue always alerts;
@@ -48,6 +49,39 @@ List<Obligation> dueAlertCandidates(
       obligations.where((o) => dueAlertDue(o, nowMillis)).toList();
   candidates.sort((a, b) => a.dueDateMillis.compareTo(b.dueDateMillis));
   return candidates;
+}
+
+/// The persistent-notification warning row (R-345): when a due
+/// needs attention under the same alert rule as the bell
+/// ([dueAlertCandidates]), the soonest one becomes one short
+/// amber line on the notification card, e.g. «چک سررسید فردا
+/// است». Kind + relative day only — never an amount, a title or
+/// a cheque number (D-020). Null when nothing needs attention,
+/// so the row hides cleanly. The relative day is a calendar-day
+/// difference, so "tomorrow" means the next calendar day.
+String? notificationWarningLine(
+  List<Obligation> obligations,
+  int nowMillis,
+) {
+  final candidates = dueAlertCandidates(obligations, nowMillis);
+  if (candidates.isEmpty) return null;
+  final soonest = candidates.first;
+  final kindLabel = switch (soonest.kind) {
+    'cheque' => 'چک',
+    'installment' => 'قسط',
+    _ => 'بدهی',
+  };
+  final now = DateTime.fromMillisecondsSinceEpoch(nowMillis);
+  final due = DateTime.fromMillisecondsSinceEpoch(soonest.dueDateMillis);
+  final days = DateTime(due.year, due.month, due.day)
+      .difference(DateTime(now.year, now.month, now.day))
+      .inDays;
+  return switch (days) {
+    < 0 => '$kindLabel سررسید گذشته است',
+    0 => '$kindLabel سررسید امروز است',
+    1 => '$kindLabel سررسید فردا است',
+    _ => '$kindLabel تا ${toFaDigits('$days')} روز دیگر سررسید می‌شود',
+  };
 }
 
 /// Due reminders (old R-167): not done and due now or earlier.

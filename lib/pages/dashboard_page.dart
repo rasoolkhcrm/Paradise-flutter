@@ -172,6 +172,7 @@ class _DashboardPageState extends State<DashboardPage> {
     unawaited(
       ServiceNotificationRefresher().refresh(
         newTransactionCount: pending.length,
+        obligations: obligations,
       ),
     );
     // Due-date bell (old R-104, D-032): fire-and-forget.
@@ -198,6 +199,7 @@ class _DashboardPageState extends State<DashboardPage> {
           newTransactionCount: pending.length,
           rates: rates,
           ratesFresh: prices != null,
+          obligations: obligations,
         ),
       );
     }

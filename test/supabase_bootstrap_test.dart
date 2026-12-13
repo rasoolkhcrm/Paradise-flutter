@@ -249,9 +249,11 @@ void main() {
 
     expect(pushed, isNotEmpty,
         reason: 'the listener must refresh the notification on the flip');
-    expect(pushed.last['title'], 'متصل به سوپابیس');
-    // Connected with no new transactions: the title carries the
-    // connection state and the body the monitoring state.
-    expect(pushed.last['body'], 'در حال بررسی پیامک‌ها');
+    // R-345: the headline is the monitoring line and the
+    // technical service name never appears.
+    expect(pushed.last['title'], 'پایش پیامک فعال است');
+    expect(pushed.last['status'], 'متصل • در حال بررسی پیامک‌ها');
+    expect(pushed.last['body'], 'متصل • در حال بررسی پیامک‌ها');
+    expect(pushed.last['connected'], isTrue);
   });
 }

@@ -6,14 +6,24 @@
 // started from Dart (BackgroundService) only after the permission
 // gate passes, and restarted after a reboot by ParadiseBootReceiver.
 //
-// The persistent notification's text is LIVE (R-244): Dart
-// rebuilds it from the real state — Supabase connected or not,
-// and how many new bank SMS transactions have no reason assigned
-// yet — and pushes it through updateNotification(). Tapping it
-// opens the Bank SMS review page, never the home tab. The text is
-// stored in SharedPreferences so a service restart (START_STICKY,
-// reboot) restores the last text instead of a stale default; the
-// default before any update is the honest offline line.
+// The persistent notification's content is LIVE (R-244): Dart
+// rebuilds it from the real state — connected or not, how many
+// new bank SMS transactions have no reason assigned yet, the
+// soonest due warning and the dollar/gold rate chips — and
+// pushes it through updateNotification(). The card design is
+// the owner-approved slim premium card (R-345): subtle dark
+// gradient, no big green band, no green side line, white palm
+// avatar, live status pill, amber warning row, two rate chips
+// (no charts) and the standing «مشاهده» / «ثبت دلیل» actions.
+// The word «سوپابیس» never appears in it (owner order
+// 2026-12-13). Tapping the card body or «ثبت دلیل» deep-links
+// directly to the add-reason flow for the newest pending
+// transaction; «مشاهده» opens the transactions view; the PIN
+// gate still runs first because the shell mounts after unlock.
+// The content is stored in SharedPreferences so a service
+// restart (START_STICKY, reboot) restores the last card instead
+// of a stale default; the default before any update is the
+// honest offline line.
 //
 // What this service does NOT do: it keeps the app process alive so
 // the existing in-app SMS listener keeps running. SMS received
@@ -60,11 +70,13 @@
 // direction only. Premium rendering (R-250, R-257): the small icon
 // is a white palm silhouette (a full-colour launcher icon renders
 // as a broken blue circle on the lock screen), the accent is the
-// brand emerald, the expanded text uses BigTextStyle, and every
-// notification carries a "مشاهده" action that opens the Bank SMS
-// review page. There is NO large icon: the owner said the
-// green-and-gold palm logo on the right of the expanded
-// notification is extra, so no notification sets one (R-257).
+// brand deep green, alert text uses BigTextStyle, and every alert
+// carries a "مشاهده" action that opens the Bank SMS review page.
+// There is NO large icon: the owner said the green-and-gold palm
+// logo on the right of the expanded notification is extra, so no
+// notification sets one (R-257). The persistent notification
+// renders the R-345 custom card (RemoteViews) with the plain
+// title/body as fallback if the custom view ever fails.
 
 package com.paradise.paradise
 
@@ -79,7 +91,27 @@ import android.content.Intent
 import android.graphics.Color
 import android.os.Build
 import android.os.IBinder
+import android.view.View
+import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
+
+/** The structured persistent-notification content Dart
+ * pushes (R-345): headline, plain fallback body, live
+ * status line, optional warning row and rate chips, and
+ * the state behind the tap targets. Built in pure Dart
+ * (buildServiceNotificationContent) so no amount or
+ * account identifier can appear; the technical service
+ * name never appears either (owner order 2026-12-13). */
+data class ServiceNotificationData(
+    val title: String,
+    val body: String,
+    val status: String,
+    val warning: String?,
+    val dollarChip: String?,
+    val goldChip: String?,
+    val connected: Boolean,
+    val pendingCount: Int
+)
 
 /** Foreground service that keeps Paradise alive in the background. */
 class ParadiseForegroundService : Service() {
@@ -96,14 +128,20 @@ class ParadiseForegroundService : Service() {
         const val NOTIFICATION_ID_SYNC = 3
         const val NOTIFICATION_ID_DUE = 4
 
-        /** Brand accent colour (R-207 deep emerald, #012D28):
+        /** Brand accent colour (R-332 deep green, #0C5A41):
          * tints the notification small icon and title, so the
          * notification renders in brand colour instead of the
          * system default. */
-        private val NOTIFICATION_COLOR = Color.parseColor("#012D28")
+        private val NOTIFICATION_COLOR = Color.parseColor("#0C5A41")
 
         /** Label of the "view" action on every notification. */
         private const val ACTION_VIEW = "مشاهده"
+
+        /** Label of the "add reason" action (R-345). */
+        private const val ACTION_REASON = "ثبت دلیل"
+
+        /** Amber tint for the warning-row icon (R-345). */
+        private val WARNING_COLOR = Color.parseColor("#F5B544")
 
         /** Start command: run the background SMS engine once
          * (ParadiseSmsReceiver sends this when a bank SMS arrives
@@ -118,14 +156,27 @@ class ParadiseForegroundService : Service() {
         /** Intent extra carrying the deep-link target (R-244). */
         const val EXTRA_OPEN_TARGET = "paradise_open_target"
 
-        /** Deep-link target: open the Bank SMS review page. */
+        /** Deep-link target: open the Bank SMS review page
+         * (the transactions view, «مشاهده»). */
         const val TARGET_BANK_SMS = "bank_sms"
 
-        /** Stored persistent-notification text (R-244): the last
-         * text Dart pushed, so a service restart restores it. */
+        /** Deep-link target (R-345): open the Bank SMS review
+         * page with the reason sheet for the newest pending
+         * transaction already up (card body / «ثبت دلیل»). */
+        const val TARGET_ADD_REASON = "add_reason"
+
+        /** Stored persistent-notification content (R-244,
+         * R-345): the last card Dart pushed, so a service
+         * restart restores it. */
         private const val PREFS_NAME = "paradise_service_notification"
         private const val PREF_TITLE = "title"
         private const val PREF_BODY = "body"
+        private const val PREF_STATUS = "status"
+        private const val PREF_WARNING = "warning"
+        private const val PREF_DOLLAR = "dollar"
+        private const val PREF_GOLD = "gold"
+        private const val PREF_CONNECTED = "connected"
+        private const val PREF_PENDING = "pending"
 
         /** True after an onTimeout stop until the service runs
          * again (R-338). Persisted so a process death in the gap
@@ -163,33 +214,186 @@ class ParadiseForegroundService : Service() {
         @Volatile
         private var instance: ParadiseForegroundService? = null
 
-        /** Tap target for the persistent notification and for
-         * transaction alerts (R-244): opens MainActivity with
-         * the Bank SMS review target. FLAG_IMMUTABLE: the intent
-         * carries no mutable extras. */
-        fun contentIntent(context: Context): PendingIntent {
+        /** Default content before any Dart update: the honest
+         * offline card. The old "running" text is gone by owner
+         * order (R-244) and must never come back. */
+        val DEFAULT_DATA = ServiceNotificationData(
+            title = DEFAULT_TITLE,
+            body = "$DEFAULT_TITLE — $DEFAULT_BODY",
+            status = "$DEFAULT_TITLE — $DEFAULT_BODY",
+            warning = null,
+            dollarChip = null,
+            goldChip = null,
+            connected = false,
+            pendingCount = 0
+        )
+
+        /** Tap target opening MainActivity with a deep-link
+         * [target] (R-244, R-345). Each target gets its own
+         * request code and action so the PendingIntents never
+         * overwrite each other. FLAG_IMMUTABLE: the intent
+         * carries no mutable extras. The PIN gate is not
+         * bypassed: Dart honours the target only in the shell,
+         * which mounts after unlock. */
+        fun contentIntent(context: Context, target: String): PendingIntent {
             val intent = Intent(context, MainActivity::class.java).apply {
-                action = "com.paradise.paradise.OPEN_BANK_SMS"
-                putExtra(EXTRA_OPEN_TARGET, TARGET_BANK_SMS)
+                action = "com.paradise.paradise.OPEN_" + target.uppercase()
+                putExtra(EXTRA_OPEN_TARGET, target)
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP
             }
+            val requestCode = if (target == TARGET_ADD_REASON) 2 else 1
             return PendingIntent.getActivity(
                 context,
-                0,
+                requestCode,
                 intent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
         }
 
-        /** The persistent notification for [title] and [body],
-         * ongoing so the owner cannot swipe it away. Premium
-         * layout (R-250, R-257): BigTextStyle so the expanded text is
-         * fully readable, the white palm small icon on the brand
-         * emerald accent, and a "مشاهده" action that opens the Bank
-         * SMS review page. No large icon is set (R-257). The title
-         * is a real headline (status or "N تراکنش جدید"), never a
-         * repeated app name — Android already shows "Paradise" in
-         * the notification header. */
+        /** The expanded R-345 card (RemoteViews): header with
+         * the palm avatar and live status pill, headline,
+         * warning row, rate chips and the standing actions.
+         * Tapping the card body goes to the add-reason flow when
+         * a transaction is pending (the content intent), and
+         * each action pill carries its own PendingIntent. */
+        private fun expandedCard(
+            context: Context,
+            data: ServiceNotificationData
+        ): RemoteViews {
+            val views = RemoteViews(
+                context.packageName,
+                R.layout.notification_service_expanded
+            )
+            views.setTextViewText(R.id.notif_title, data.title)
+            views.setTextViewText(R.id.notif_status, data.status)
+            views.setImageViewResource(
+                R.id.notif_dot,
+                if (data.connected) {
+                    R.drawable.notification_live_dot
+                } else {
+                    R.drawable.notification_offline_dot
+                }
+            )
+            if (data.warning.isNullOrEmpty()) {
+                views.setViewVisibility(R.id.notif_warning_row, View.GONE)
+            } else {
+                views.setViewVisibility(R.id.notif_warning_row, View.VISIBLE)
+                views.setTextViewText(R.id.notif_warning, data.warning)
+                views.setInt(
+                    R.id.notif_warning_icon,
+                    "setColorFilter",
+                    WARNING_COLOR
+                )
+            }
+            val hasChips = !data.dollarChip.isNullOrEmpty() ||
+                !data.goldChip.isNullOrEmpty()
+            views.setViewVisibility(
+                R.id.notif_chips_row,
+                if (hasChips) View.VISIBLE else View.GONE
+            )
+            views.setViewVisibility(
+                R.id.notif_dollar_chip,
+                if (data.dollarChip.isNullOrEmpty()) View.GONE else View.VISIBLE
+            )
+            views.setTextViewText(R.id.notif_dollar_chip, data.dollarChip ?: "")
+            views.setViewVisibility(
+                R.id.notif_gold_chip,
+                if (data.goldChip.isNullOrEmpty()) View.GONE else View.VISIBLE
+            )
+            views.setTextViewText(R.id.notif_gold_chip, data.goldChip ?: "")
+            views.setOnClickPendingIntent(
+                R.id.notif_view_button,
+                contentIntent(context, TARGET_BANK_SMS)
+            )
+            views.setOnClickPendingIntent(
+                R.id.notif_reason_button,
+                contentIntent(context, TARGET_ADD_REASON)
+            )
+            return views
+        }
+
+        /** The collapsed R-345 card: headline + live status on
+         * one slim line, same gradient. */
+        private fun collapsedCard(
+            context: Context,
+            data: ServiceNotificationData
+        ): RemoteViews {
+            val views = RemoteViews(
+                context.packageName,
+                R.layout.notification_service_collapsed
+            )
+            views.setTextViewText(R.id.notif_title_small, data.title)
+            views.setTextViewText(R.id.notif_status_small, data.status)
+            views.setImageViewResource(
+                R.id.notif_dot_small,
+                if (data.connected) {
+                    R.drawable.notification_live_dot
+                } else {
+                    R.drawable.notification_offline_dot
+                }
+            )
+            return views
+        }
+
+        /** The persistent notification for [data], ongoing so
+         * the owner cannot swipe it away. R-345 custom card
+         * (DecoratedCustomViewStyle) with the plain title/body
+         * kept as the system fallback text; if building the
+         * custom views ever fails, the plain BigTextStyle card
+         * with the same actions is posted instead — the
+         * notification must never disappear over a layout. The
+         * body tap goes straight to the add-reason flow while a
+         * transaction is pending, else to the transactions
+         * view. No large icon is set (R-257). */
         fun buildServiceNotification(
+            context: Context,
+            data: ServiceNotificationData
+        ): Notification {
+            val bodyTarget = if (data.pendingCount > 0) {
+                TARGET_ADD_REASON
+            } else {
+                TARGET_BANK_SMS
+            }
+            val builder = NotificationCompat.Builder(
+                context,
+                CHANNEL_ID_BACKGROUND
+            )
+                .setContentTitle(data.title)
+                .setContentText(data.body)
+                .setSmallIcon(R.drawable.ic_notification)
+                .setColor(NOTIFICATION_COLOR)
+                .setContentIntent(contentIntent(context, bodyTarget))
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+            try {
+                builder
+                    .setStyle(NotificationCompat.DecoratedCustomViewStyle())
+                    .setCustomContentView(collapsedCard(context, data))
+                    .setCustomBigContentView(expandedCard(context, data))
+            } catch (_: Exception) {
+                builder
+                    .setStyle(
+                        NotificationCompat.BigTextStyle().bigText(data.body)
+                    )
+                    .addAction(
+                        R.drawable.ic_notification,
+                        ACTION_VIEW,
+                        contentIntent(context, TARGET_BANK_SMS)
+                    )
+                    .addAction(
+                        R.drawable.ic_notification,
+                        ACTION_REASON,
+                        contentIntent(context, TARGET_ADD_REASON)
+                    )
+            }
+            return builder.build()
+        }
+
+        /** A plain persistent notification (the R-338 paused
+         * state): BigTextStyle, tap opens the app. Kept plain
+         * on purpose — it must read as a stopped state, not as
+         * the live card. */
+        fun buildPlainServiceNotification(
             context: Context,
             title: String,
             body: String
@@ -200,53 +404,74 @@ class ParadiseForegroundService : Service() {
                 .setStyle(NotificationCompat.BigTextStyle().bigText(body))
                 .setSmallIcon(R.drawable.ic_notification)
                 .setColor(NOTIFICATION_COLOR)
-                .setContentIntent(contentIntent(context))
-                .addAction(
-                    R.drawable.ic_notification,
-                    ACTION_VIEW,
-                    contentIntent(context)
-                )
+                .setContentIntent(contentIntent(context, TARGET_BANK_SMS))
                 .setOngoing(true)
                 .build()
         }
 
-        /** The last stored persistent-notification text, or the
-         * honest offline default when nothing was stored yet. */
-        fun storedText(context: Context): Pair<String, String> {
+        /** The last stored persistent-notification content, or
+         * the honest offline default when nothing was stored
+         * yet. A card stored by an older version (title/body
+         * only) restores with the body as its status line. */
+        fun storedData(context: Context): ServiceNotificationData {
             val prefs = context.getSharedPreferences(
                 PREFS_NAME,
                 Context.MODE_PRIVATE
             )
-            val title = prefs.getString(PREF_TITLE, DEFAULT_TITLE)
-                ?: DEFAULT_TITLE
-            val body = prefs.getString(PREF_BODY, DEFAULT_BODY)
-                ?: DEFAULT_BODY
-            return title to body
+            val title = prefs.getString(PREF_TITLE, null) ?: return DEFAULT_DATA
+            val body = prefs.getString(PREF_BODY, DEFAULT_BODY) ?: DEFAULT_BODY
+            // A card stored by an older version can carry the
+            // technical service name the owner banned from the
+            // notification (R-345); never restore it — Dart
+            // pushes the real card right after unlock.
+            if (title.contains("سوپابیس") || body.contains("سوپابیس")) {
+                return DEFAULT_DATA
+            }
+            return ServiceNotificationData(
+                title = title,
+                body = body,
+                status = prefs.getString(PREF_STATUS, null) ?: body,
+                warning = prefs.getString(PREF_WARNING, null),
+                dollarChip = prefs.getString(PREF_DOLLAR, null),
+                goldChip = prefs.getString(PREF_GOLD, null),
+                connected = prefs.getBoolean(PREF_CONNECTED, false),
+                pendingCount = prefs.getInt(PREF_PENDING, 0)
+            )
         }
 
-        /** Replaces the persistent notification's text (R-244).
-         * Stores it first, then re-posts it: through the live
-         * service when it exists, otherwise straight through the
-         * notification manager. Never throws. */
-        fun updateNotification(context: Context, title: String, body: String) {
+        /** Replaces the persistent notification's content
+         * (R-244, R-345). Stores it first, then re-posts it:
+         * through the live service when it exists, otherwise
+         * straight through the notification manager. Never
+         * throws. */
+        fun updateNotification(
+            context: Context,
+            data: ServiceNotificationData
+        ) {
             try {
                 context.getSharedPreferences(
                     PREFS_NAME,
                     Context.MODE_PRIVATE
                 ).edit()
-                    .putString(PREF_TITLE, title)
-                    .putString(PREF_BODY, body)
+                    .putString(PREF_TITLE, data.title)
+                    .putString(PREF_BODY, data.body)
+                    .putString(PREF_STATUS, data.status)
+                    .putString(PREF_WARNING, data.warning)
+                    .putString(PREF_DOLLAR, data.dollarChip)
+                    .putString(PREF_GOLD, data.goldChip)
+                    .putBoolean(PREF_CONNECTED, data.connected)
+                    .putInt(PREF_PENDING, data.pendingCount)
                     .apply()
                 val live = instance
                 if (live == null && isRestartNeeded(context)) {
                     // R-338: the service is stopped after a timeout.
-                    // The text above is stored for the restart, but
-                    // the visible notification must keep saying
+                    // The content above is stored for the restart,
+                    // but the visible notification must keep saying
                     // monitoring is paused — never a stale live
-                    // status while nothing is running.
+                    // card while nothing is running.
                     return
                 }
-                val notification = buildServiceNotification(context, title, body)
+                val notification = buildServiceNotification(context, data)
                 if (live != null) {
                     live.startForeground(NOTIFICATION_ID_SERVICE, notification)
                 } else {
@@ -256,7 +481,7 @@ class ParadiseForegroundService : Service() {
                     manager.notify(NOTIFICATION_ID_SERVICE, notification)
                 }
             } catch (_: Exception) {
-                // Best-effort: the notification keeps its old text.
+                // Best-effort: the notification keeps its old content.
             }
         }
 
@@ -380,7 +605,7 @@ class ParadiseForegroundService : Service() {
                 ) as? NotificationManager ?: return
                 manager.notify(
                     NOTIFICATION_ID_SERVICE,
-                    buildServiceNotification(context, PAUSED_TITLE, PAUSED_BODY)
+                    buildPlainServiceNotification(context, PAUSED_TITLE, PAUSED_BODY)
                 )
             } catch (_: Exception) {
                 // Best-effort: the restart flag and alarm remain.
@@ -485,13 +710,12 @@ class ParadiseForegroundService : Service() {
                     .setSmallIcon(R.drawable.ic_notification)
                     .setColor(NOTIFICATION_COLOR)
                     // Tapping an alert opens the Bank SMS review
-                    // page (R-244), the same target as the
-                    // persistent notification.
-                    .setContentIntent(contentIntent(context))
+                    // page (R-244), the «مشاهده» target.
+                    .setContentIntent(contentIntent(context, TARGET_BANK_SMS))
                     .addAction(
                         R.drawable.ic_notification,
                         ACTION_VIEW,
-                        contentIntent(context)
+                        contentIntent(context, TARGET_BANK_SMS)
                     )
                     .setAutoCancel(true)
                     .build()
@@ -539,8 +763,7 @@ class ParadiseForegroundService : Service() {
         // The text is the last one Dart pushed (or the honest
         // offline default before any update) — the old "running"
         // text is gone by owner order (R-244).
-        val (title, body) = storedText(this)
-        val notification = buildServiceNotification(this, title, body)
+        val notification = buildServiceNotification(this, storedData(this))
         startForeground(NOTIFICATION_ID_SERVICE, notification)
         // A bank SMS arrived while the UI engine was dead: run the
         // background Flutter engine once (BackgroundSmsEngine).

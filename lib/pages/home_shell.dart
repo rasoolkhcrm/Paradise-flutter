@@ -20,12 +20,31 @@ import 'package:paradise/sync/sync_scheduler.dart';
 import 'package:paradise/ui/paradise_ui.dart';
 
 class HomeShell extends StatefulWidget {
-  const HomeShell({super.key, this.openBankSmsReview = false, this.now});
+  const HomeShell({
+    super.key,
+    this.openBankSmsReview = false,
+    this.openTarget,
+    this.openTargetNonce = 0,
+    this.now,
+  });
 
   /// True when this launch came from a notification tap (R-244):
   /// open the Bank SMS review page on top of the shell instead
-  /// of landing on the home tab.
+  /// of landing on the home tab. Kept for the R-244 tests;
+  /// [openTarget] is the general form (R-345).
   final bool openBankSmsReview;
+
+  /// Notification deep-link target (R-345): 'bank_sms' opens the
+  /// Bank SMS review page («مشاهده»); 'add_reason' opens it with
+  /// the reason sheet for the newest pending transaction already
+  /// up (notification body / «ثبت دلیل»). Null on a normal
+  /// launch. The shell mounts only after the permission gate
+  /// and PIN unlock, so the target never bypasses either.
+  final String? openTarget;
+
+  /// Increments per notification tap, so a repeated tap on the
+  /// same target while the app is running navigates again.
+  final int openTargetNonce;
 
   /// Clock for the due badge and the dashboard tab (screenshot
   /// review V2, clock drift): defaults to the real clock. Tests
@@ -80,18 +99,41 @@ class _HomeShellState extends State<HomeShell>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _refreshDueBadge();
-    if (widget.openBankSmsReview) {
-      // Notification tap (R-244): open the review page once the
-      // first frame is up, on top of the shell, so Back returns
-      // to the home tab. The PIN and permission gate already ran
-      // before this widget mounted.
+    final target =
+        widget.openTarget ?? (widget.openBankSmsReview ? 'bank_sms' : null);
+    if (target != null) {
+      // Notification tap (R-244, R-345): open the target page
+      // once the first frame is up, on top of the shell, so Back
+      // returns to the home tab. The PIN and permission gate
+      // already ran before this widget mounted.
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
-        Navigator.of(context).push(
-          paradisePageRoute((_) => BankSmsPage(phase5Store: _store)),
-        );
+        _openNotificationTarget(target);
       });
     }
+  }
+
+  @override
+  void didUpdateWidget(HomeShell oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // Warm tap (R-345): the app was already running (and already
+    // unlocked — the shell is mounted) when the owner tapped the
+    // notification again.
+    if (widget.openTarget != null &&
+        widget.openTargetNonce != oldWidget.openTargetNonce) {
+      _openNotificationTarget(widget.openTarget!);
+    }
+  }
+
+  void _openNotificationTarget(String target) {
+    Navigator.of(context).push(
+      paradisePageRoute(
+        (_) => BankSmsPage(
+          phase5Store: _store,
+          autoOpenReasonForNewestPending: target == 'add_reason',
+        ),
+      ),
+    );
   }
 
   Future<void> _refreshDueBadge() async {

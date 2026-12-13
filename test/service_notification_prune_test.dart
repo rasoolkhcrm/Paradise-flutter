@@ -90,10 +90,12 @@ void main() {
     final refresher = ServiceNotificationRefresher(
       ledger: ledger,
       isConnected: () => false,
-      update: ({required String title, required String body}) async {
-        pushedTitle = title;
-        pushedBody = body;
+      update: (content) async {
+        pushedTitle = content.title;
+        pushedBody = content.body;
       },
+      loadObligations: () async => const [],
+      loadRatesHistory: () async => const [],
     );
     await refresher.refresh();
 
@@ -102,7 +104,7 @@ void main() {
     // notification no longer claims a new transaction.
     expect((await ledger.pendingReasonDocuments()).isEmpty, isTrue);
     expect(pushedTitle, 'آفلاین');
-    expect(pushedBody, 'به‌محض اتصال همگام می‌شود');
+    expect(pushedBody, 'آفلاین — به‌محض اتصال همگام می‌شود');
     expect(pushedTitle, isNot(contains('تراکنش جدید')));
   });
 
@@ -121,10 +123,12 @@ void main() {
     final refresher = ServiceNotificationRefresher(
       ledger: ledger,
       isConnected: () => false,
-      update: ({required String title, required String body}) async {
-        pushedTitle = title;
-        pushedBody = body;
+      update: (content) async {
+        pushedTitle = content.title;
+        pushedBody = content.body;
       },
+      loadObligations: () async => const [],
+      loadRatesHistory: () async => const [],
     );
     await refresher.refresh();
 
@@ -185,9 +189,11 @@ void main() {
     final refresher = ServiceNotificationRefresher(
       ledger: ledger,
       isConnected: () => false,
-      update: ({required String title, required String body}) async {
-        pushedTitle = title;
+      update: (content) async {
+        pushedTitle = content.title;
       },
+      loadObligations: () async => const [],
+      loadRatesHistory: () async => const [],
     );
     await refresher.refresh();
     expect(pushedTitle, '۱ تراکنش جدید');

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Palm avatar background on the notification card (R-345):
+     the brand deep green in one small rounded square only. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="#FF0C5A41" />
+    <corners android:radius="10dp" />
+</shape>

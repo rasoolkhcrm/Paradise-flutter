@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Persistent-notification card background (R-345): a subtle
+     dark gradient, charcoal with a faint deep-green tint
+     (#0C5A41 family). Owner-approved: no big green band, no
+     green side line — just a little gradient. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <gradient
+        android:angle="135"
+        android:startColor="#FF232B28"
+        android:centerColor="#FF171E1B"
+        android:endColor="#FF101613"
+        android:type="linear" />
+    <corners android:radius="24dp" />
+</shape>

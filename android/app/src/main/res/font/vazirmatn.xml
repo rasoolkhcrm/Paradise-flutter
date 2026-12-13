@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Vazirmatn for the persistent-notification card (R-345).
+     Same font files as the Flutter assets; RemoteViews can only
+     use Android font resources, and fontFamily in a layout is
+     honoured on API 26+ (older Android falls back to the system
+     font, which still renders Persian). -->
+<font-family xmlns:android="http://schemas.android.com/apk/res/android">
+    <font
+        android:fontStyle="normal"
+        android:fontWeight="400"
+        android:font="@font/vazirmatn_regular" />
+    <font
+        android:fontStyle="normal"
+        android:fontWeight="700"
+        android:font="@font/vazirmatn_bold" />
+</font-family>
