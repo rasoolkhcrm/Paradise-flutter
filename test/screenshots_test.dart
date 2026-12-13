@@ -757,7 +757,13 @@ void main() {
 
   Future<Widget> dealFormPage(_Seed seed) async {
     final files = await seed.store.loadProperties();
-    return DealFormPage(store: seed.store, properties: files);
+    // now pinned (R-336 round): the form's default date is "today",
+    // so the golden must render the SAME today every run — the
+    // date card used to follow the real clock and the 4 goldens
+    // went stale the day it rolled past their capture date (CI
+    // 2026-12-13).
+    return DealFormPage(
+        store: seed.store, properties: files, now: () => _today);
   }
 
   Future<Widget> dealDetailPage(_Seed seed) async {

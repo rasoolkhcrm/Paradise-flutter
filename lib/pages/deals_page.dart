@@ -549,6 +549,7 @@ class DealFormPage extends StatefulWidget {
     required this.properties,
     this.existing,
     this.ledger,
+    this.now,
   });
 
   final Phase5Store store;
@@ -560,6 +561,14 @@ class DealFormPage extends StatefulWidget {
   /// Ledger for the commission-transaction picker. Defaults to the
   /// SharedPreferences-backed store.
   final LedgerStore? ledger;
+
+  /// Clock for the default deal date (old R-042's "today").
+  /// Injectable so tests and the golden harness can pin "today" —
+  /// the same pattern as the dashboard, obligations and assets
+  /// pages; the deal_form goldens used to bake in whatever the
+  /// real clock said and went stale the day the calendar moved
+  /// (found by CI 2026-12-13, R-336 round). Null is the real clock.
+  final DateTime Function()? now;
 
   @override
   State<DealFormPage> createState() => _DealFormPageState();
@@ -592,7 +601,7 @@ class _DealFormPageState extends State<DealFormPage> {
     _propertyId = existing?.propertyId ?? widget.properties.first.id;
     _kind = existing?.kind ?? 'sell';
     _dealDate = existing == null
-        ? DateTime.now()
+        ? (widget.now?.call() ?? DateTime.now())
         : DateTime.fromMillisecondsSinceEpoch(existing.createdAtMillis);
     if (existing != null) {
       _finalPrice.text = (existing.finalPriceRial ~/ 10).toString();
