@@ -15,8 +15,10 @@
 //   photo_paths }. The property must exist; expires_at must be an
 //   ISO timestamp in the future or null (no expiry); every photo
 //   path must be a storage reference inside this property's
-//   folder (`property-photos/<property uuid>/...`), so a link can
-//   only share this file's own uploaded photos. The token is 32
+//   folder (`property-photos/<property uuid>/...`) with no `..`
+//   or backslash anywhere in it (R-341, the same rule photo-url
+//   always applied), so a link can only share this file's own
+//   uploaded photos and a crafted path cannot traverse out. The token is 32
 //   random hex characters. Returns { link }, including the public
 //   URL: the GitHub Pages static page (P-01), NOT the function
 //   URL (public-share returns JSON only):
@@ -31,12 +33,26 @@
 //   docs/share/index.html (GitHub Pages, P-01); public-share only
 //   returns the JSON it renders.
 
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2.120.0";
-import { SHARE_LINKS_PATH, verifyDeviceAuth } from "../_shared/device_auth.ts";
+import {
+  deviceAuthClient,
+  SHARE_LINKS_PATH,
+  verifyDeviceAuth,
+} from "../_shared/device_auth.ts";
+import {
+  isSafeObjectPath,
+  logServerError,
+  readBodyWithLimit,
+  serveFunction,
+} from "../_shared/http.ts";
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const BUCKET = "property-photos";
+
+/** Request body cap (R-341) and photo_paths count cap: a share
+ *  link carries at most a property's photo list. */
+const MAX_BODY_BYTES = 64 * 1024;
+const MAX_PHOTO_PATHS = 100;
 
 type JsonObject = Record<string, unknown>;
 
@@ -82,7 +98,15 @@ function linkJson(row: JsonObject): JsonObject {
   };
 }
 
-Deno.serve(async (req: Request) => {
+/**
+ * The share-links handler, exported for unit tests with a
+ * mocked Supabase client (R-341).
+ */
+export async function handleRequest(
+  req: Request,
+  // deno-lint-ignore no-explicit-any
+  supabase: any,
+): Promise<Response> {
   if (req.method === "OPTIONS") {
     return new Response(null, { status: 204 });
   }
@@ -98,22 +122,23 @@ Deno.serve(async (req: Request) => {
     });
   }
 
-  const supabaseUrl = Deno.env.get("SUPABASE_URL");
-  const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-  if (!supabaseUrl || !serviceRoleKey) {
+  if (supabase === null) {
     return jsonResponse(500, {
       ok: false,
       errors: ["server is not configured"],
     });
   }
 
-  const supabase = createClient(supabaseUrl, serviceRoleKey, {
-    auth: { persistSession: false, autoRefreshToken: false },
-  });
-
   // Device authentication (D-033): the proof is computed over the
   // exact raw body bytes, so the body is read as text first.
-  const rawBody = await req.text();
+  // The read is size-capped (R-341) before anything hashes it.
+  const rawBody = await readBodyWithLimit(req, MAX_BODY_BYTES);
+  if (rawBody === null) {
+    return jsonResponse(413, {
+      ok: false,
+      errors: ["request body is too large"],
+    });
+  }
   const deviceCheck = await verifyDeviceAuth(
     req,
     supabase,
@@ -175,8 +200,11 @@ Deno.serve(async (req: Request) => {
     const photoPaths = body.photo_paths;
     if (
       !Array.isArray(photoPaths) ||
+      photoPaths.length > MAX_PHOTO_PATHS ||
       photoPaths.some((p) =>
-        typeof p !== "string" || !p.startsWith(`${BUCKET}/${propertyId}/`)
+        typeof p !== "string" ||
+        !p.startsWith(`${BUCKET}/${propertyId}/`) ||
+        !isSafeObjectPath(p.slice(BUCKET.length + 1))
       )
     ) {
       return jsonResponse(400, {
@@ -192,9 +220,10 @@ Deno.serve(async (req: Request) => {
       .eq("id", propertyId)
       .maybeSingle();
     if (propertyError) {
+      logServerError("share-links: failed to check property", propertyError);
       return jsonResponse(500, {
         ok: false,
-        errors: [`failed to check property: ${propertyError.message}`],
+        errors: ["failed to check property"],
       });
     }
     if (!property) {
@@ -213,9 +242,10 @@ Deno.serve(async (req: Request) => {
       .select()
       .single();
     if (error || !data) {
+      if (error) logServerError("share-links: failed to create link", error);
       return jsonResponse(500, {
         ok: false,
-        errors: [`failed to create link: ${error?.message ?? "unknown error"}`],
+        errors: ["failed to create link"],
       });
     }
     return jsonResponse(200, { ok: true, link: linkJson(data) });
@@ -235,20 +265,21 @@ Deno.serve(async (req: Request) => {
       .eq("property_id", propertyId)
       .order("created_at", { ascending: false });
     if (error) {
+      logServerError("share-links: failed to list links", error);
       return jsonResponse(500, {
         ok: false,
-        errors: [`failed to list links: ${error.message}`],
+        errors: ["failed to list links"],
       });
     }
     return jsonResponse(200, {
       ok: true,
-      links: (data ?? []).map((row) => linkJson(row)),
+      links: (data ?? []).map((row: JsonObject) => linkJson(row)),
     });
   }
 
   if (action === "revoke") {
     const token = body.token;
-    if (typeof token !== "string" || token.length === 0) {
+    if (typeof token !== "string" || token.length === 0 || token.length > 128) {
       return jsonResponse(400, {
         ok: false,
         errors: ["token must be non-empty text"],
@@ -260,9 +291,10 @@ Deno.serve(async (req: Request) => {
       .eq("token", token)
       .select("id");
     if (error) {
+      logServerError("share-links: failed to revoke link", error);
       return jsonResponse(500, {
         ok: false,
-        errors: [`failed to revoke link: ${error.message}`],
+        errors: ["failed to revoke link"],
       });
     }
     if (!data || data.length === 0) {
@@ -275,4 +307,6 @@ Deno.serve(async (req: Request) => {
     ok: false,
     errors: ["action must be 'create', 'list' or 'revoke'"],
   });
-});
+}
+
+serveFunction((req: Request) => handleRequest(req, deviceAuthClient()));

@@ -75,15 +75,24 @@
 //   and wipes again — the second wipe finds empty tables and deletes
 //   whatever storage is left.
 
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2.120.0";
 import {
+  deviceAuthClient,
   sha256Hex,
   verifyDeviceAuth,
   verifyWipeConfirm,
   WIPE_DATA_PATH,
 } from "../_shared/device_auth.ts";
+import {
+  logServerError,
+  readBodyWithLimit,
+  serveFunction,
+} from "../_shared/http.ts";
 
 const BUCKET = "property-photos";
+
+/** Request body cap (R-341): a wipe request is {} or a resume
+ *  { operation_id, resume_token }; 16 KiB is generous. */
+const MAX_BODY_BYTES = 16 * 1024;
 
 type JsonObject = Record<string, unknown>;
 
@@ -151,7 +160,16 @@ async function listBucketObjects(
   return { paths, error: null };
 }
 
-Deno.serve(async (req: Request) => {
+/**
+ * The wipe-data handler, exported for unit tests with a mocked
+ * Supabase client (R-341). [supabase] is the service_role
+ * client, or null when the server is not configured.
+ */
+export async function handleRequest(
+  req: Request,
+  // deno-lint-ignore no-explicit-any
+  supabase: any,
+): Promise<Response> {
   if (req.method === "OPTIONS") {
     return new Response(null, { status: 204 });
   }
@@ -166,19 +184,17 @@ Deno.serve(async (req: Request) => {
     });
   }
 
-  const supabaseUrl = Deno.env.get("SUPABASE_URL");
-  const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-  if (!supabaseUrl || !serviceRoleKey) {
+  if (supabase === null) {
     return jsonResponse(500, { errors: ["server is not configured"] });
   }
 
-  const supabase = createClient(supabaseUrl, serviceRoleKey, {
-    auth: { persistSession: false, autoRefreshToken: false },
-  });
-
   // The body is read as text first: the device proof is computed
-  // over the exact raw body bytes.
-  const rawBody = await req.text();
+  // over the exact raw body bytes. The read is size-capped
+  // (R-341) before anything hashes or parses it.
+  const rawBody = await readBodyWithLimit(req, MAX_BODY_BYTES);
+  if (rawBody === null) {
+    return jsonResponse(413, { errors: ["request body is too large"] });
+  }
   let body: unknown = {};
   try {
     body = rawBody.length === 0 ? {} : JSON.parse(rawBody);
@@ -282,11 +298,18 @@ Deno.serve(async (req: Request) => {
   }
 
   const opId = operation.id as string;
+  // A failed step: the detail (raw database/storage error text)
+  // goes to the server log and the wipe_operations row only;
+  // the client gets a generic message (R-341), plus the
+  // operation id and resume token it needs to resume. A
+  // [publicMessage] is used only for facts that are safe and
+  // useful to show, never for raw error text.
   // deno-lint-ignore no-explicit-any
-  const fail = async (message: string, deleted: any) => {
+  const fail = async (detail: string, deleted: any, publicMessage?: string) => {
+    logServerError("wipe-data", detail);
     await supabase.from("wipe_operations").update({
       state: "failed",
-      error: message,
+      error: detail,
       updated_at: new Date().toISOString(),
     }).eq("id", opId);
     return jsonResponse(500, {
@@ -294,7 +317,10 @@ Deno.serve(async (req: Request) => {
       operation_id: opId,
       resume_token: resumeTokenPlain,
       wipe_state: "failed",
-      errors: [message],
+      errors: [
+        publicMessage ??
+          "the wipe did not complete; resume it with the operation id and token",
+      ],
     });
   };
 
@@ -421,10 +447,9 @@ Deno.serve(async (req: Request) => {
         deleted,
       );
     }
-    return await fail(
-      `storage still holds ${verify.paths.length} object(s) after delete; wipe not completed`,
-      deleted,
-    );
+    const remainingMessage =
+      `storage still holds ${verify.paths.length} object(s) after delete; wipe not completed`;
+    return await fail(remainingMessage, deleted, remainingMessage);
   }
 
   deleted = {
@@ -453,4 +478,6 @@ Deno.serve(async (req: Request) => {
     wipe_state: "completed",
     errors: [],
   });
-});
+}
+
+serveFunction((req: Request) => handleRequest(req, deviceAuthClient()));

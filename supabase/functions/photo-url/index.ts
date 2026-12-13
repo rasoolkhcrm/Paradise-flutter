@@ -17,11 +17,23 @@
 //   expires; the storage reference itself never expires.
 // - Any invalid request is rejected with 400.
 
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2.120.0";
-import { PHOTO_URL_PATH, verifyDeviceAuth } from "../_shared/device_auth.ts";
+import {
+  deviceAuthClient,
+  PHOTO_URL_PATH,
+  verifyDeviceAuth,
+} from "../_shared/device_auth.ts";
+import {
+  isSafeObjectPath,
+  logServerError,
+  readBodyWithLimit,
+  serveFunction,
+} from "../_shared/http.ts";
 
 const BUCKET = "property-photos";
 const EXPIRES_IN_SECONDS = 3600;
+
+/** Request body cap (R-341): a photo-url request is one ref. */
+const MAX_BODY_BYTES = 16 * 1024;
 
 type JsonObject = Record<string, unknown>;
 
@@ -39,7 +51,15 @@ function jsonResponse(
   });
 }
 
-Deno.serve(async (req: Request) => {
+/**
+ * The photo-url handler, exported for unit tests with a mocked
+ * Supabase client (R-341).
+ */
+export async function handleRequest(
+  req: Request,
+  // deno-lint-ignore no-explicit-any
+  supabase: any,
+): Promise<Response> {
   if (req.method === "OPTIONS") {
     return new Response(null, { status: 204 });
   }
@@ -54,19 +74,17 @@ Deno.serve(async (req: Request) => {
     });
   }
 
-  const supabaseUrl = Deno.env.get("SUPABASE_URL");
-  const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-  if (!supabaseUrl || !serviceRoleKey) {
+  if (supabase === null) {
     return jsonResponse(500, { errors: ["server is not configured"] });
   }
 
-  const supabase = createClient(supabaseUrl, serviceRoleKey, {
-    auth: { persistSession: false, autoRefreshToken: false },
-  });
-
   // Device authentication (D-033): the proof is computed over the
   // exact raw body bytes, so the body is read as text first.
-  const rawBody = await req.text();
+  // The read is size-capped (R-341) before anything hashes it.
+  const rawBody = await readBodyWithLimit(req, MAX_BODY_BYTES);
+  if (rawBody === null) {
+    return jsonResponse(413, { errors: ["request body is too large"] });
+  }
   const deviceCheck = await verifyDeviceAuth(
     req,
     supabase,
@@ -96,10 +114,7 @@ Deno.serve(async (req: Request) => {
     });
   }
   const objectPath = ref.slice(BUCKET.length + 1);
-  if (
-    objectPath.length === 0 || objectPath.includes("..") ||
-    objectPath.includes("\\")
-  ) {
+  if (!isSafeObjectPath(objectPath)) {
     return jsonResponse(400, { errors: ["ref must be a plain object path"] });
   }
 
@@ -107,10 +122,11 @@ Deno.serve(async (req: Request) => {
     .from(BUCKET)
     .createSignedUrl(objectPath, EXPIRES_IN_SECONDS);
   if (error || !data) {
-    return jsonResponse(404, {
-      errors: [`cannot sign this photo: ${error?.message ?? "unknown photo"}`],
-    });
+    if (error) logServerError("photo-url: cannot sign this photo", error);
+    return jsonResponse(404, { errors: ["cannot sign this photo"] });
   }
 
   return jsonResponse(200, { url: data.signedUrl, errors: [] });
-});
+}
+
+serveFunction((req: Request) => handleRequest(req, deviceAuthClient()));

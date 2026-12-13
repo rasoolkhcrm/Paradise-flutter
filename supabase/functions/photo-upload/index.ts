@@ -30,7 +30,11 @@
 //   escape the property folder.
 // - content_base64 must decode to at most 5 MB and must start with
 //   JPEG, PNG or WebP magic bytes (old R-136), checked server-side
-//   as well as in the app.
+//   as well as in the app. The decoded size is estimated from
+//   the base64 length and rejected BEFORE decoding (R-341), the
+//   whole request body is capped, and the magic bytes must
+//   match the filename extension — a PNG named .jpg is refused
+//   instead of being stored under the wrong type.
 // - Returns { ref } where ref is
 //   `property-photos/<property uuid>/<file uuid>.<ext>` (bucket +
 //   object path). The app records the ref in the property row and
@@ -39,19 +43,37 @@
 // - Any invalid request is rejected with 400 and nothing is
 //   stored; a missing property is 404.
 
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2.120.0";
-import { PHOTO_UPLOAD_PATH, verifyDeviceAuth } from "../_shared/device_auth.ts";
+import {
+  deviceAuthClient,
+  PHOTO_UPLOAD_PATH,
+  verifyDeviceAuth,
+} from "../_shared/device_auth.ts";
+import {
+  logServerError,
+  readBodyWithLimit,
+  serveFunction,
+} from "../_shared/http.ts";
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const BUCKET = "property-photos";
 const MAX_BYTES = 5 * 1024 * 1024;
 
-const EXTENSIONS: Record<string, { ext: string; contentType: string }> = {
-  jpg: { ext: "jpg", contentType: "image/jpeg" },
-  jpeg: { ext: "jpg", contentType: "image/jpeg" },
-  png: { ext: "png", contentType: "image/png" },
-  webp: { ext: "webp", contentType: "image/webp" },
+/** Request body cap (R-341): base64 inflates 5 MiB to about
+ *  6.7 MiB, plus the JSON wrapper; 8 MiB covers a maximum-size
+ *  photo and nothing much larger. */
+const MAX_BODY_BYTES = 8 * 1024 * 1024;
+
+type ImageKind = "jpeg" | "png" | "webp";
+
+const EXTENSIONS: Record<
+  string,
+  { ext: string; contentType: string; kind: ImageKind }
+> = {
+  jpg: { ext: "jpg", contentType: "image/jpeg", kind: "jpeg" },
+  jpeg: { ext: "jpg", contentType: "image/jpeg", kind: "jpeg" },
+  png: { ext: "png", contentType: "image/png", kind: "png" },
+  webp: { ext: "webp", contentType: "image/webp", kind: "webp" },
 };
 
 type JsonObject = Record<string, unknown>;
@@ -70,30 +92,51 @@ function jsonResponse(
   });
 }
 
-/// True when the bytes start with a JPEG, PNG or WebP magic header
-/// (old R-136, same rule as the app's isSupportedImageBytes).
-function isSupportedImageBytes(bytes: Uint8Array): boolean {
+/// The image kind the magic bytes declare (old R-136, same rule
+/// as the app's isSupportedImageBytes), or null when the bytes
+/// start with none of the JPEG, PNG or WebP headers. Exported
+/// for unit tests (R-341): the kind must match the filename
+/// extension, so the stored object never lies about its type.
+export function detectImageKind(bytes: Uint8Array): ImageKind | null {
   if (
     bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 &&
     bytes[2] === 0xff
   ) {
-    return true; // JPEG
+    return "jpeg";
   }
   if (
     bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 &&
     bytes[2] === 0x4e && bytes[3] === 0x47 && bytes[4] === 0x0d &&
     bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a
   ) {
-    return true; // PNG
+    return "png";
   }
   if (
     bytes.length >= 12 && bytes[0] === 0x52 && bytes[1] === 0x49 &&
     bytes[2] === 0x46 && bytes[3] === 0x46 && bytes[8] === 0x57 &&
     bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50
   ) {
-    return true; // WebP
+    return "webp";
   }
-  return false;
+  return null;
+}
+
+/**
+ * The decoded byte count of a base64 string, computed from its
+ * length and padding WITHOUT decoding it (R-341), or null when
+ * the string is not well-formed base64 (bad characters, bad
+ * padding, whitespace — the app sends plain base64Encode
+ * output). Lets the handler reject an oversize photo before
+ * allocating the decoded bytes.
+ */
+export function decodedBase64Size(value: string): number | null {
+  if (value.length === 0 || value.length % 4 !== 0) return null;
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(value)) return null;
+  const padding = value.endsWith("==") ? 2 : value.endsWith("=") ? 1 : 0;
+  // Padding is only valid in the final group, which the regex
+  // plus the length check already enforce; a single '=' after
+  // two data chars etc. is exactly what atob accepts.
+  return (value.length / 4) * 3 - padding;
 }
 
 function base64ToBytes(value: string): Uint8Array | null {
@@ -109,7 +152,15 @@ function base64ToBytes(value: string): Uint8Array | null {
   }
 }
 
-Deno.serve(async (req: Request) => {
+/**
+ * The photo-upload handler, exported for unit tests with a
+ * mocked Supabase client (R-341).
+ */
+export async function handleRequest(
+  req: Request,
+  // deno-lint-ignore no-explicit-any
+  supabase: any,
+): Promise<Response> {
   if (req.method === "OPTIONS") {
     return new Response(null, { status: 204 });
   }
@@ -124,19 +175,17 @@ Deno.serve(async (req: Request) => {
     });
   }
 
-  const supabaseUrl = Deno.env.get("SUPABASE_URL");
-  const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-  if (!supabaseUrl || !serviceRoleKey) {
+  if (supabase === null) {
     return jsonResponse(500, { errors: ["server is not configured"] });
   }
 
-  const supabase = createClient(supabaseUrl, serviceRoleKey, {
-    auth: { persistSession: false, autoRefreshToken: false },
-  });
-
   // Device authentication (D-033): the proof is computed over the
   // exact raw body bytes, so the body is read as text first.
-  const rawBody = await req.text();
+  // The read is size-capped (R-341) before anything hashes it.
+  const rawBody = await readBodyWithLimit(req, MAX_BODY_BYTES);
+  if (rawBody === null) {
+    return jsonResponse(413, { errors: ["request body is too large"] });
+  }
   const deviceCheck = await verifyDeviceAuth(
     req,
     supabase,
@@ -182,20 +231,34 @@ Deno.serve(async (req: Request) => {
       errors: ["content_base64 must be non-empty text"],
     });
   }
-  const bytes = base64ToBytes(contentBase64);
-  if (bytes === null) {
+  // Size first, from the base64 length alone (R-341): an
+  // oversize photo is rejected before a single byte is decoded.
+  const decodedSize = decodedBase64Size(contentBase64);
+  if (decodedSize === null) {
     return jsonResponse(400, {
       errors: ["content_base64 must be valid base64"],
     });
   }
-  if (bytes.length > MAX_BYTES) {
+  if (decodedSize > MAX_BYTES) {
     return jsonResponse(400, {
       errors: ["photo must be at most 5 MB"],
     });
   }
-  if (!isSupportedImageBytes(bytes)) {
+  const bytes = base64ToBytes(contentBase64);
+  if (bytes === null || bytes.length !== decodedSize) {
+    return jsonResponse(400, {
+      errors: ["content_base64 must be valid base64"],
+    });
+  }
+  const kind = detectImageKind(bytes);
+  if (kind === null) {
     return jsonResponse(400, {
       errors: ["photo must be a JPEG, PNG or WebP image"],
+    });
+  }
+  if (kind !== ext.kind) {
+    return jsonResponse(400, {
+      errors: ["photo content does not match its filename extension"],
     });
   }
 
@@ -205,9 +268,8 @@ Deno.serve(async (req: Request) => {
     .eq("id", propertyId)
     .maybeSingle();
   if (propertyError) {
-    return jsonResponse(500, {
-      errors: [`failed to check property: ${propertyError.message}`],
-    });
+    logServerError("photo-upload: failed to check property", propertyError);
+    return jsonResponse(500, { errors: ["failed to check property"] });
   }
   if (!property) {
     return jsonResponse(404, { errors: ["unknown property_id"] });
@@ -218,10 +280,11 @@ Deno.serve(async (req: Request) => {
     .from(BUCKET)
     .upload(objectPath, bytes, { contentType: ext.contentType, upsert: false });
   if (uploadError) {
-    return jsonResponse(500, {
-      errors: [`failed to store photo: ${uploadError.message}`],
-    });
+    logServerError("photo-upload: failed to store photo", uploadError);
+    return jsonResponse(500, { errors: ["failed to store photo"] });
   }
 
   return jsonResponse(200, { ref: `${BUCKET}/${objectPath}`, errors: [] });
-});
+}
+
+serveFunction((req: Request) => handleRequest(req, deviceAuthClient()));

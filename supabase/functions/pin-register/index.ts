@@ -44,12 +44,17 @@
 //   validated as a 64-char hex string; anything else is 400. The
 //   key is never logged or returned.
 
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2.120.0";
 import {
   clientSourceKey,
+  deviceAuthClient,
   PIN_REGISTER_PATH,
   verifyRotationProof,
 } from "../_shared/device_auth.ts";
+import {
+  logServerError,
+  readBodyWithLimit,
+  serveFunction,
+} from "../_shared/http.ts";
 
 type JsonObject = Record<string, unknown>;
 
@@ -67,7 +72,21 @@ function isRecord(value: unknown): value is JsonObject {
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-Deno.serve(async (req: Request) => {
+/** Request body cap (R-341): a registration body is a device id
+ *  plus a 64-char hex key; 16 KiB is generous. */
+const MAX_BODY_BYTES = 16 * 1024;
+
+/**
+ * The pin-register handler, exported for unit tests with a
+ * mocked Supabase client (R-341). [supabase] is the
+ * service_role client, or null when the server is not
+ * configured. First registration stays open (D-106).
+ */
+export async function handleRequest(
+  req: Request,
+  // deno-lint-ignore no-explicit-any
+  supabase: any,
+): Promise<Response> {
   if (req.method === "OPTIONS") {
     return new Response(null, { status: 204 });
   }
@@ -78,17 +97,18 @@ Deno.serve(async (req: Request) => {
   const auth = req.headers.get("Authorization");
   if (auth === null || !auth.startsWith("Bearer ") || auth.length < 10) {
     return jsonResponse(401, {
-      errors: ["missing Authorization Bearer <redacted>"],
+      errors: ["missing Authorization Bearer token"],
     });
   }
 
-  const supabaseUrl = Deno.env.get("SUPABASE_URL");
-  const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-  if (!supabaseUrl || !serviceRoleKey) {
+  if (supabase === null) {
     return jsonResponse(500, { errors: ["server is not configured"] });
   }
 
-  const rawBody = await req.text();
+  const rawBody = await readBodyWithLimit(req, MAX_BODY_BYTES);
+  if (rawBody === null) {
+    return jsonResponse(413, { errors: ["request body is too large"] });
+  }
   let body: unknown;
   try {
     body = JSON.parse(rawBody);
@@ -114,9 +134,6 @@ Deno.serve(async (req: Request) => {
     });
   }
 
-  const supabase = createClient(supabaseUrl, serviceRoleKey, {
-    auth: { persistSession: false, autoRefreshToken: false },
-  });
   const source = clientSourceKey(req);
 
   // Source lockout first: a locked source is rejected without
@@ -141,6 +158,7 @@ Deno.serve(async (req: Request) => {
     .eq("id", deviceId)
     .maybeSingle();
   if (readError) {
+    logServerError("pin-register: device lookup failed", readError);
     return jsonResponse(500, { errors: ["device lookup failed"] });
   }
 
@@ -165,6 +183,7 @@ Deno.serve(async (req: Request) => {
           errors: ["device already registered: retry as a rotation"],
         });
       }
+      logServerError("pin-register: registration failed", error);
       return jsonResponse(500, { errors: ["registration failed"] });
     }
     return jsonResponse(200, { registered: true, deviceId });
@@ -206,7 +225,10 @@ Deno.serve(async (req: Request) => {
     updated_at: new Date().toISOString(),
   }).eq("id", deviceId);
   if (error) {
+    logServerError("pin-register: rotation failed", error);
     return jsonResponse(500, { errors: ["rotation failed"] });
   }
   return jsonResponse(200, { rotated: true, deviceId });
-});
+}
+
+serveFunction((req: Request) => handleRequest(req, deviceAuthClient()));

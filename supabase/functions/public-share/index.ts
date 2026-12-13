@@ -40,7 +40,8 @@
 //   no-referrer keeps the token out of the Referer header when
 //   the page links out (for example to OpenStreetMap).
 
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2.120.0";
+import { deviceAuthClient } from "../_shared/device_auth.ts";
+import { isSafeObjectPath, serveFunction } from "../_shared/http.ts";
 
 const BUCKET = "property-photos";
 
@@ -80,7 +81,16 @@ function notFound(): Response {
   });
 }
 
-Deno.serve(async (req: Request) => {
+/**
+ * The public-share handler, exported for unit tests with a
+ * mocked Supabase client (R-341). A GET carries no body to
+ * cap; the token is length-capped instead.
+ */
+export async function handleRequest(
+  req: Request,
+  // deno-lint-ignore no-explicit-any
+  supabase: any,
+): Promise<Response> {
   if (req.method === "OPTIONS") {
     return new Response(null, {
       status: 204,
@@ -100,22 +110,18 @@ Deno.serve(async (req: Request) => {
 
   const url = new URL(req.url);
   const token = url.searchParams.get("token");
-  if (!token) {
+  // Real tokens are 32 hex chars; anything far longer is not a
+  // token and gets the same generic 404 as a wrong one.
+  if (!token || token.length > 128) {
     return notFound();
   }
 
-  const supabaseUrl = Deno.env.get("SUPABASE_URL");
-  const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-  if (!supabaseUrl || !serviceRoleKey) {
+  if (supabase === null) {
     return new Response(JSON.stringify({ error: "server is not configured" }), {
       status: 500,
       headers: jsonHeaders(),
     });
   }
-
-  const supabase = createClient(supabaseUrl, serviceRoleKey, {
-    auth: { persistSession: false, autoRefreshToken: false },
-  });
 
   const { data: link, error: linkError } = await supabase
     .from("share_links")
@@ -147,10 +153,17 @@ Deno.serve(async (req: Request) => {
   const photoPaths = (link.photo_paths as string[]) ?? [];
   const photoUrls: string[] = [];
   for (const ref of photoPaths) {
-    if (typeof ref !== "string" || !ref.startsWith(`${BUCKET}/`)) continue;
+    // Defence in depth (R-341): even a stored path must be a
+    // plain object path inside THIS link's property folder —
+    // no `..`, no backslash, no other property's photos — or
+    // it is skipped, exactly like a malformed ref always was.
+    if (typeof ref !== "string") continue;
+    if (!ref.startsWith(`${BUCKET}/${link.property_id as string}/`)) continue;
+    const objectPath = ref.slice(BUCKET.length + 1);
+    if (!isSafeObjectPath(objectPath)) continue;
     const { data } = await supabase.storage
       .from(BUCKET)
-      .createSignedUrl(ref.slice(BUCKET.length + 1), 3600);
+      .createSignedUrl(objectPath, 3600);
     if (data) photoUrls.push(data.signedUrl);
   }
 
@@ -226,4 +239,6 @@ Deno.serve(async (req: Request) => {
       headers: jsonHeaders(),
     },
   );
-});
+}
+
+serveFunction((req: Request) => handleRequest(req, deviceAuthClient()));

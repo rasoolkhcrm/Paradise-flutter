@@ -44,14 +44,69 @@
 //   inserting, entries whose id or sms_hash already exists are
 //   skipped: onConflict alone is not enough, because a re-sent entry
 //   carries the same id and would violate the primary key first.
-// - Returns JSON { applied, skipped, errors }.
+// - Returns JSON { applied, skipped, errors }. The counts are
+//   honest on partial failure too (R-341): the writes are
+//   separate requests, so when a later step fails the response
+//   still reports the rows the earlier steps really applied or
+//   skipped — never applied:0/skipped:0 after partial writes.
+//   The client retries (batch, then one by one) and relies on
+//   id/sms_hash uniqueness, so a retry of an applied entry is
+//   skipped, never duplicated. Duplicate entries inside one
+//   batch are deduplicated the same way and counted skipped.
+// - sms_hash is validated (R-341): the real values are the
+//   document ids the app mints — `doc-<64 hex>` for an SMS
+//   transaction and `doc-manual-<16 hex>` for a manual one
+//   (lib/accounting/ledger_store.dart) — plus older `doc-...`
+//   ids a restored snapshot may still carry. Anything with
+//   PostgREST filter characters (commas, parentheses, quotes,
+//   whitespace) is rejected, and the existing-row check uses
+//   parameterised .in() filters, never a hand-built .or()
+//   string the raw value could break out of. One request
+//   carries at most 100 entries (the client sends 25).
 
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2.120.0";
-import { SYNC_INGEST_PATH, verifyDeviceAuth } from "../_shared/device_auth.ts";
+import {
+  deviceAuthClient,
+  SYNC_INGEST_PATH,
+  verifyDeviceAuth,
+} from "../_shared/device_auth.ts";
+import {
+  logServerError,
+  readBodyWithLimit,
+  serveFunction,
+} from "../_shared/http.ts";
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const LAST4_RE = /^\d{4}$/;
+
+/** Entries per request cap (R-341). The client batches 25
+ *  (syncIngestBatchSize in lib/supabase/supabase_service.dart);
+ *  100 leaves headroom without letting one request grow
+ *  unbounded validation/write work. */
+export const MAX_ENTRIES = 100;
+
+/** Request body cap (R-341): 100 entries of the largest payload
+ *  (a property with receipts/lines) fit well inside 1 MiB. */
+const MAX_BODY_BYTES = 1024 * 1024;
+
+/**
+ * The sms_hash shapes the app really sends (R-341): the
+ * transaction document id itself — `doc-<sha256 hex>` for an
+ * SMS transaction, `doc-manual-<16 hex>` for a manual entry —
+ * and, because the snapshot re-enqueues every transaction
+ * document it holds, any older `doc-...` id from a restored
+ * backup. The pattern therefore requires the `doc-` prefix and
+ * a plain token after it, and rejects every PostgREST filter
+ * character (comma, parentheses, quotes, whitespace, slash):
+ * a crafted sms_hash can never break out of a filter. A bare
+ * hex-hash pattern would reject every real transaction.
+ */
+const SMS_HASH_RE = /^doc-[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
+
+/** True when [value] is a sms_hash shape the app really sends. */
+export function isValidSmsHash(value: unknown): value is string {
+  return typeof value === "string" && SMS_HASH_RE.test(value);
+}
 
 const BANK_ACCOUNT_KEYS = [
   "id",
@@ -296,8 +351,8 @@ function validateTransaction(
     return `${where}: direction must be 'in' or 'out'`;
   }
   const smsHash = payload.sms_hash;
-  if (smsHash !== null && typeof smsHash !== "string") {
-    return `${where}: sms_hash must be text or null`;
+  if (smsHash !== null && !isValidSmsHash(smsHash)) {
+    return `${where}: sms_hash must be a doc- document id or null`;
   }
   const occurredAt = payload.occurred_at;
   if (occurredAt !== null && !isIsoTimestamp(occurredAt)) {
@@ -586,7 +641,35 @@ function validateDelete(payload: JsonObject, where: string): string | null {
   return null;
 }
 
-Deno.serve(async (req: Request) => {
+/**
+ * Deduplicates upsert rows by id, keeping the LAST occurrence
+ * (the later entry in the batch is the newer write). Postgres
+ * rejects one upsert statement that touches the same row
+ * twice, and the duplicates are real batch entries, so the
+ * caller counts them as skipped: applied + skipped still
+ * covers the whole batch (R-341).
+ */
+function dedupeById(
+  rows: JsonObject[],
+): { rows: JsonObject[]; duplicates: number } {
+  const byId = new Map<string, JsonObject>();
+  for (const row of rows) {
+    byId.set(row.id as string, row);
+  }
+  return { rows: [...byId.values()], duplicates: rows.length - byId.size };
+}
+
+/**
+ * The sync-ingest handler, exported for unit tests with a
+ * mocked Supabase client (R-341). [supabase] is the
+ * service_role client, or null when the server is not
+ * configured.
+ */
+export async function handleRequest(
+  req: Request,
+  // deno-lint-ignore no-explicit-any
+  supabase: any,
+): Promise<Response> {
   if (req.method === "OPTIONS") {
     return new Response(null, { status: 204 });
   }
@@ -607,9 +690,7 @@ Deno.serve(async (req: Request) => {
     });
   }
 
-  const supabaseUrl = Deno.env.get("SUPABASE_URL");
-  const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-  if (!supabaseUrl || !serviceRoleKey) {
+  if (supabase === null) {
     return jsonResponse(500, {
       applied: 0,
       skipped: 0,
@@ -617,13 +698,17 @@ Deno.serve(async (req: Request) => {
     });
   }
 
-  const supabase = createClient(supabaseUrl, serviceRoleKey, {
-    auth: { persistSession: false, autoRefreshToken: false },
-  });
-
   // Device authentication (D-033): the proof is computed over the
   // exact raw body bytes, so the body is read as text first.
-  const rawBody = await req.text();
+  // The read is size-capped (R-341) before anything hashes it.
+  const rawBody = await readBodyWithLimit(req, MAX_BODY_BYTES);
+  if (rawBody === null) {
+    return jsonResponse(413, {
+      applied: 0,
+      skipped: 0,
+      errors: ["request body is too large"],
+    });
+  }
   const deviceCheck = await verifyDeviceAuth(
     req,
     supabase,
@@ -661,6 +746,16 @@ Deno.serve(async (req: Request) => {
       applied: 0,
       skipped: 0,
       errors: ["'entries' must be an array"],
+    });
+  }
+  if (entries.length > MAX_ENTRIES) {
+    return jsonResponse(400, {
+      applied: 0,
+      skipped: 0,
+      errors: [
+        `'entries' must contain at most ${MAX_ENTRIES} entries ` +
+        `(got ${entries.length}); send smaller batches`,
+      ],
     });
   }
 
@@ -758,13 +853,16 @@ Deno.serve(async (req: Request) => {
         .select("id")
         .in("id", referencedIds);
       if (error) {
+        logServerError("sync-ingest: failed to check bank accounts", error);
         return jsonResponse(500, {
           applied: 0,
           skipped: 0,
-          errors: [`failed to check bank accounts: ${error.message}`],
+          errors: ["failed to check bank accounts"],
         });
       }
-      const existingIds = new Set((data ?? []).map((row) => row.id as string));
+      const existingIds = new Set(
+        (data ?? []).map((row: JsonObject) => row.id as string),
+      );
       const missing = referencedIds.filter((id) => !existingIds.has(id));
       if (missing.length > 0) {
         return jsonResponse(400, {
@@ -787,17 +885,27 @@ Deno.serve(async (req: Request) => {
     ids: string[],
     batchIds: Set<string>,
     label: string,
-  ): Promise<string | null> {
-    const missing = ids.filter((id) => !batchIds.has(id));
+  ): Promise<{ status: number; message: string } | null> {
+    const missing = [...new Set(ids.filter((id) => !batchIds.has(id)))];
     if (missing.length === 0) return null;
     const { data, error } = await supabase.from(table).select("id").in(
       "id",
       missing,
     );
-    if (error) return `failed to check ${label}: ${error.message}`;
-    const existing = new Set((data ?? []).map((row) => row.id as string));
+    if (error) {
+      logServerError(`sync-ingest: failed to check ${label}`, error);
+      return { status: 500, message: `failed to check ${label}` };
+    }
+    const existing = new Set(
+      (data ?? []).map((row: JsonObject) => row.id as string),
+    );
     const unknown = missing.filter((id) => !existing.has(id));
-    if (unknown.length > 0) return `unknown ${label}: ${unknown.join(", ")}`;
+    if (unknown.length > 0) {
+      return {
+        status: 400,
+        message: `unknown ${label}: ${unknown.join(", ")}`,
+      };
+    }
     return null;
   }
   const propertyIds = new Set(properties.map((p) => p.id as string));
@@ -817,11 +925,24 @@ Deno.serve(async (req: Request) => {
   )) ??
     (await checkReferences("deals", dealRefs, dealIds, "deal_id"));
   if (refError) {
-    return jsonResponse(400, { applied: 0, skipped: 0, errors: [refError] });
+    return jsonResponse(refError.status, {
+      applied: 0,
+      skipped: 0,
+      errors: [refError.message],
+    });
   }
 
   let applied = 0;
   let skipped = 0;
+
+  // Every failure from here on reports the REAL applied/skipped
+  // counts so far (R-341): earlier steps may already have
+  // written rows, and claiming applied:0/skipped:0 would lie to
+  // the retrying client. A retry is safe — upserts by id and
+  // transaction id/sms_hash uniqueness make re-sent entries
+  // skip instead of duplicating.
+  const failWrite = (message: string): Response =>
+    jsonResponse(500, { applied, skipped, errors: [message] });
 
   // Phase 5 entities upsert by id, in dependency order.
   const upserts: Array<{ table: string; rows: JsonObject[] }> = [
@@ -831,58 +952,83 @@ Deno.serve(async (req: Request) => {
     { table: "personal_assets", rows: personalAssets },
     { table: "journal_entries", rows: journalEntries },
     { table: "phase5_trash", rows: trashRecords },
+    { table: "bank_accounts", rows: bankAccounts },
   ];
-  for (const { table, rows } of upserts) {
-    if (rows.length === 0) continue;
+  for (const { table, rows: batchRows } of upserts) {
+    if (batchRows.length === 0) continue;
+    const { rows, duplicates } = dedupeById(batchRows);
+    skipped += duplicates;
     const { data, error } = await supabase
       .from(table)
       .upsert(rows, { onConflict: "id" })
       .select("id");
     if (error) {
-      return jsonResponse(500, {
-        applied,
-        skipped: 0,
-        errors: [`failed to upsert ${table}: ${error.message}`],
-      });
+      logServerError(`sync-ingest: failed to upsert ${table}`, error);
+      return failWrite(`failed to upsert ${table}`);
     }
-    applied += data?.length ?? 0;
+    if (data === null) {
+      // No error but no confirmation either: do not claim the
+      // rows applied. The client retries; the upsert is
+      // idempotent, so the retry confirms them honestly.
+      logServerError(
+        `sync-ingest: upsert ${table} returned no rows`,
+        "empty response",
+      );
+      return failWrite(`failed to upsert ${table}`);
+    }
+    applied += data.length;
+    // Rows the upsert did not confirm are not silently dropped
+    // from the accounting: they count as skipped, so
+    // applied + skipped still covers the batch.
+    skipped += rows.length - data.length;
   }
 
-  if (bankAccounts.length > 0) {
-    const { data, error } = await supabase
-      .from("bank_accounts")
-      .upsert(bankAccounts, { onConflict: "id" })
-      .select("id");
-    if (error) {
-      return jsonResponse(500, {
-        applied: 0,
-        skipped: 0,
-        errors: [`failed to upsert bank_accounts: ${error.message}`],
-      });
-    }
-    applied += data?.length ?? 0;
-  }
-
-  // Deletes run last, after the upserts: a batch that upserts and
+  // Deletes run after the upserts: a batch that upserts and
   // then deletes the same row ends deleted, never resurrected.
   // Deleting a missing row is not an error (the row is already
-  // gone), so it still counts as applied.
+  // gone), so it still counts as applied. A duplicate delete
+  // in the same batch counts as skipped.
+  const seenDeletes = new Set<string>();
   for (const row of deletes) {
+    const key = `${row.table as string}:${row.id as string}`;
+    if (seenDeletes.has(key)) {
+      skipped += 1;
+      continue;
+    }
+    seenDeletes.add(key);
     const { error } = await supabase
       .from(row.table as string)
       .delete()
       .eq("id", row.id as string);
     if (error) {
-      return jsonResponse(500, {
-        applied,
-        skipped: 0,
-        errors: [`failed to delete ${row.table}: ${error.message}`],
-      });
+      logServerError(
+        `sync-ingest: failed to delete ${row.table as string}`,
+        error,
+      );
+      return failWrite(`failed to delete ${row.table as string}`);
     }
     applied += 1;
   }
 
   if (transactions.length > 0) {
+    // Deduplicate inside the batch first (R-341): the same id
+    // or the same sms_hash twice in one upsert statement would
+    // fail in Postgres instead of skipping honestly.
+    const seenIds = new Set<string>();
+    const seenHashes = new Set<string>();
+    const uniqueTransactions: JsonObject[] = [];
+    for (const tx of transactions) {
+      const id = tx.id as string;
+      const hash = tx.sms_hash as string | null;
+      if (seenIds.has(id) || (hash !== null && seenHashes.has(hash))) {
+        skipped += 1;
+        continue;
+      }
+      seenIds.add(id);
+      if (hash !== null) seenHashes.add(hash);
+      uniqueTransactions.push(tx);
+    }
+
     // Idempotency: a re-sent entry must be skipped, never fail. The
     // upsert's `onConflict: 'sms_hash'` alone is NOT enough — a
     // re-sent entry carries the same `id`, so it would violate the
@@ -890,39 +1036,51 @@ Deno.serve(async (req: Request) => {
     // skip entries whose id already exists (same entry retried) or
     // whose sms_hash already exists (same SMS, new id). The
     // onConflict below stays as a belt-and-braces guard for races.
-    const txIds = transactions.map((tx) => tx.id as string);
-    const txHashes = transactions
+    // The checks are parameterised .in() filters (R-341): the
+    // old hand-built .or() string interpolated the raw sms_hash,
+    // so a crafted value could break out of the filter.
+    const txIds = uniqueTransactions.map((tx) => tx.id as string);
+    const txHashes = uniqueTransactions
       .map((tx) => tx.sms_hash as string | null)
       .filter((hash): hash is string => hash !== null);
-    const { data: existing, error: existingError } = await supabase
+    const byId = await supabase
       .from("transactions")
       .select("id, sms_hash")
-      .or(
-        `id.in.(${txIds.join(",")})${
-          txHashes.length > 0 ? `,sms_hash.in.(${txHashes.join(",")})` : ""
-        }`,
+      .in("id", txIds);
+    if (byId.error) {
+      logServerError(
+        "sync-ingest: failed to check existing transactions",
+        byId.error,
       );
-    if (existingError) {
-      return jsonResponse(500, {
-        applied,
-        skipped: 0,
-        errors: [
-          `failed to check existing transactions: ${existingError.message}`,
-        ],
-      });
+      return failWrite("failed to check existing transactions");
+    }
+    let existingRows: JsonObject[] = byId.data ?? [];
+    if (txHashes.length > 0) {
+      const byHash = await supabase
+        .from("transactions")
+        .select("id, sms_hash")
+        .in("sms_hash", txHashes);
+      if (byHash.error) {
+        logServerError(
+          "sync-ingest: failed to check existing transactions",
+          byHash.error,
+        );
+        return failWrite("failed to check existing transactions");
+      }
+      existingRows = [...existingRows, ...(byHash.data ?? [])];
     }
     const existingIds = new Set(
-      (existing ?? []).map((row) => row.id as string),
+      existingRows.map((row) => row.id as string),
     );
     const existingHashes = new Set(
-      (existing ?? []).map((row) => row.sms_hash as string | null),
+      existingRows.map((row) => row.sms_hash as string | null),
     );
-    const fresh = transactions.filter((tx) => {
+    const fresh = uniqueTransactions.filter((tx) => {
       if (existingIds.has(tx.id as string)) return false;
       const hash = tx.sms_hash as string | null;
       return !(hash !== null && existingHashes.has(hash));
     });
-    skipped += transactions.length - fresh.length;
+    skipped += uniqueTransactions.length - fresh.length;
     if (fresh.length > 0) {
       const { data, error } = await supabase
         .from("transactions")
@@ -936,13 +1094,17 @@ Deno.serve(async (req: Request) => {
         })
         .select("id");
       if (error) {
-        return jsonResponse(500, {
-          applied,
-          skipped: 0,
-          errors: [`failed to insert transactions: ${error.message}`],
-        });
+        logServerError("sync-ingest: failed to insert transactions", error);
+        return failWrite("failed to insert transactions");
       }
-      const inserted = data?.length ?? 0;
+      if (data === null) {
+        logServerError(
+          "sync-ingest: insert transactions returned no rows",
+          "empty response",
+        );
+        return failWrite("failed to insert transactions");
+      }
+      const inserted = data.length;
       applied += inserted;
       // Rows ignored by onConflict were re-sent SMS messages that
       // arrived between the check above and the upsert: skipped,
@@ -952,4 +1114,6 @@ Deno.serve(async (req: Request) => {
   }
 
   return jsonResponse(200, { applied, skipped, errors: [] });
-});
+}
+
+serveFunction((req: Request) => handleRequest(req, deviceAuthClient()));
