@@ -46,27 +46,51 @@ List<TgjuPrices> dedupePriceHistoryByDay(List<TgjuPrices> entries) {
   return days.take(tgjuHistoryMaxEntries).toList();
 }
 
-/// Merges fetched daily closes into [history] (R-354): a past
-/// day takes the TGJU close (the day's real final price, better
-/// than an intraday fetch), today keeps the live/local fetch,
-/// and days only one side knows are kept. Pure.
+/// Merges fetched daily closes into [history] (R-354), quote by
+/// quote: for a past day the TGJU close wins for each instrument
+/// it carries (the day's real final price, better than an
+/// intraday fetch), today keeps the live/local fetch, and an
+/// instrument missing from the fetched daily history keeps its
+/// stored quote instead of being erased when only the other
+/// instrument's endpoint answered. Pure.
 List<TgjuPrices> mergeDailyPriceHistory(
   List<TgjuPrices> history,
   List<TgjuPrices> daily, {
   int? nowMillis,
 }) {
   final today = _dayOf(nowMillis ?? DateTime.now().millisecondsSinceEpoch);
-  final byDay = <int, TgjuPrices>{};
-  for (final entry in daily) {
-    byDay[_dayOf(entry.fetchedAtMillis)] = entry;
-  }
-  for (final entry in history) {
-    final day = _dayOf(entry.fetchedAtMillis);
-    if (day >= today || !byDay.containsKey(day)) {
-      byDay[day] = entry;
+  final quotesByDay = <int, Map<String, TgjuQuote>>{};
+  final fetchedAtByDay = <int, int>{};
+
+  void rememberTimestamp(int day, int fetchedAtMillis) {
+    final existing = fetchedAtByDay[day];
+    if (existing == null || fetchedAtMillis > existing) {
+      fetchedAtByDay[day] = fetchedAtMillis;
     }
   }
-  return dedupePriceHistoryByDay(byDay.values.toList());
+
+  for (final entry in dedupePriceHistoryByDay(history)) {
+    final day = _dayOf(entry.fetchedAtMillis);
+    quotesByDay[day] = {...entry.quotes};
+    rememberTimestamp(day, entry.fetchedAtMillis);
+  }
+  for (final entry in daily) {
+    final day = _dayOf(entry.fetchedAtMillis);
+    final quotes = quotesByDay.putIfAbsent(day, () => {});
+    for (final quote in entry.quotes.entries) {
+      if (day < today || !quotes.containsKey(quote.key)) {
+        quotes[quote.key] = quote.value;
+      }
+    }
+    rememberTimestamp(day, entry.fetchedAtMillis);
+  }
+  return dedupePriceHistoryByDay([
+    for (final day in quotesByDay.entries)
+      TgjuPrices(
+        quotes: day.value,
+        fetchedAtMillis: fetchedAtByDay[day.key] ?? day.key,
+      ),
+  ]);
 }
 
 Future<void> _savePriceHistory(

@@ -151,15 +151,43 @@ Future<TgjuPrices?> fetchTgjuPrices({Iterable<String>? rateKeys}) async {
 /// TGJU daily-history endpoint for one indicator (R-354): the
 /// same summary table tgju.org itself loads. Rows are
 /// `[open, low, high, close, change, changePercent, date, date]`
-/// with comma-grouped Rial strings; the last column is the
-/// Gregorian `yyyy-MM-dd` day.
+/// with comma-grouped Rial strings. The two date columns are
+/// not consistent across indicators (verified live 2026-12-14):
+/// dollar rows carry the Gregorian day in both columns
+/// (`2026/12/13`, `2026-12-13`), while 18-karat gold rows carry
+/// the Gregorian day first and the Jalali day last
+/// (`2026/12/13`, `1405/09/22`). Reading only the last column
+/// therefore parsed gold's Jalali year as Gregorian year 1405,
+/// and the trailing-window filter discarded every gold close.
 String tgjuDailyHistoryUrl(String rateKey) =>
     'https://api.tgju.org/v1/market/indicator/summary-table-data/'
     '$rateKey?lang=fa&order_dir=desc&start=0&length=60';
 
+/// Parses a `yyyy/MM/dd` or `yyyy-MM-dd` Gregorian day, or null
+/// when the text is not one. Jalali years (13xx/14xx) are
+/// rejected instead of being read as ancient Gregorian years,
+/// and impossible days (2026-02-31) are rejected instead of
+/// rolling into the next month.
+DateTime? _parseGregorianDay(Object? value) {
+  final match = RegExp(r'^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$')
+      .firstMatch(value?.toString().trim() ?? '');
+  if (match == null) return null;
+  final year = int.parse(match.group(1)!);
+  final month = int.parse(match.group(2)!);
+  final day = int.parse(match.group(3)!);
+  if (year < 1900 || year > 2100) return null;
+  final parsed = DateTime(year, month, day);
+  if (parsed.year != year || parsed.month != month || parsed.day != day) {
+    return null;
+  }
+  return parsed;
+}
+
 /// Parses one indicator's daily-history feed into day points
-/// (close price in Rial), newest first. Malformed rows are
-/// skipped, never defaulted. Pure, so it is unit-tested.
+/// (close price in Rial), newest first. The Gregorian day is
+/// taken from whichever of the two date columns carries it
+/// (see [tgjuDailyHistoryUrl]). Malformed rows are skipped,
+/// never defaulted. Pure, so it is unit-tested.
 List<({int millis, int priceRial})> parseTgjuDailyHistory(
   Map<String, dynamic> feed,
 ) {
@@ -169,10 +197,10 @@ List<({int millis, int priceRial})> parseTgjuDailyHistory(
   for (final row in data) {
     if (row is! List || row.length < 8) continue;
     final close = parseTgjuPrice(row[3]?.toString());
-    final day = DateTime.tryParse(row[7].toString().replaceAll('/', '-'));
+    final day = _parseGregorianDay(row[7]) ?? _parseGregorianDay(row[6]);
     if (close == null || close <= 0 || day == null) continue;
     points.add((
-      millis: DateTime(day.year, day.month, day.day).millisecondsSinceEpoch,
+      millis: day.millisecondsSinceEpoch,
       priceRial: close,
     ));
   }
