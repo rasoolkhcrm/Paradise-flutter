@@ -330,3 +330,114 @@ Deno.test("an oversize ingest body is rejected with 413", async () => {
   const json = await responseJson(response);
   assertEquals(json.applied, 0, "nothing applied");
 });
+
+// R-352 parity: reason metadata updates an existing transaction
+// last-write-wins; older clients without metadata never clobber.
+function metadataTransactionEntry(
+  id: string,
+  smsHash: string,
+  reason: string,
+  clock: string,
+): Row {
+  const entry = transactionEntry(id, smsHash);
+  Object.assign(entry.payload as Row, {
+    reason,
+    reason_kind: "debtPaid",
+    reason_person_name: "Ali",
+    related_transaction_id: "",
+    property_id: "",
+    deal_id: "",
+    due_id: "",
+    is_own_transfer: false,
+    rejected: false,
+    source: "sms",
+    description: "",
+    metadata_updated_at: clock,
+  });
+  return entry;
+}
+
+Deno.test("reason metadata updates an existing transaction (R-352)", async () => {
+  const db = new FakeDb();
+  const hash = `doc-${"cd".repeat(32)}`;
+  await ingest(db, [bankAccountEntry(), transactionEntry(uuid(10), hash)]);
+  const update = await ingest(db, [
+    metadataTransactionEntry(
+      uuid(10),
+      hash,
+      "debt paid",
+      "2026-12-14T10:00:00.000Z",
+    ),
+  ]);
+  assertEquals(update.json.applied, 1, "metadata update applied");
+  const row = db.rows("transactions")[0];
+  assertEquals(row.reason, "debt paid", "reason stored");
+  assertEquals(row.reason_person_name, "Ali", "person stored");
+  assertEquals(row.amount_rial, 5000, "money columns untouched");
+
+  // An older clock never overwrites.
+  const stale = await ingest(db, [
+    metadataTransactionEntry(
+      uuid(10),
+      hash,
+      "stale",
+      "2026-12-14T09:00:00.000Z",
+    ),
+  ]);
+  assertEquals(stale.json.skipped, 1, "stale metadata skipped");
+  assertEquals(
+    db.rows("transactions")[0].reason,
+    "debt paid",
+    "newer reason kept",
+  );
+
+  // An older client payload without metadata never clobbers.
+  const legacy = await ingest(db, [transactionEntry(uuid(10), hash)]);
+  assertEquals(legacy.json.skipped, 1, "legacy re-send skipped");
+  assertEquals(
+    db.rows("transactions")[0].reason,
+    "debt paid",
+    "metadata survives legacy payload",
+  );
+});
+
+Deno.test("reminder entries upsert and obligation direction promotes (R-352)", async () => {
+  const db = new FakeDb();
+  const reminder = {
+    entity: "reminder",
+    entity_id: uuid(20),
+    payload: {
+      id: uuid(20),
+      title: "Call",
+      due_date: "2026-12-20T00:00:00.000Z",
+      done: false,
+      created_at: "2026-12-14T00:00:00.000Z",
+      updated_at: "2026-12-14T00:00:00.000Z",
+    },
+  };
+  const obligation = {
+    entity: "obligation",
+    entity_id: uuid(21),
+    payload: {
+      id: uuid(21),
+      kind: "debt",
+      title: "Receivable",
+      amount_rial: 1000,
+      paid_rial: 0,
+      due_date: "2026-12-20T00:00:00.000Z",
+      person_name: "Reza",
+      deal_id: null,
+      status: "pending",
+      // Interim marker form an older build sends.
+      notes: "[paradise:receivable]\nnote",
+      created_at: "2026-12-14T00:00:00.000Z",
+      updated_at: "2026-12-14T00:00:00.000Z",
+    },
+  };
+  const result = await ingest(db, [reminder, obligation]);
+  assertEquals(result.status, 200, "batch accepted");
+  assertEquals(db.rows("reminders").length, 1, "reminder stored");
+  const row = db.rows("obligations")[0];
+  assertEquals(row.direction, "receivable", "marker promoted to column");
+  assertEquals(row.notes, "note", "marker stripped from notes");
+});

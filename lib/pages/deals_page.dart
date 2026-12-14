@@ -14,12 +14,14 @@ library;
 
 import 'package:flutter/material.dart';
 import 'package:paradise/accounting/ledger_store.dart';
+import 'package:paradise/accounting/reason_system.dart';
 import 'package:paradise/accounting/shared_preferences_store.dart';
 import 'package:paradise/accounting/transaction_titles.dart';
 import 'package:paradise/phase5/phase5_models.dart';
 import 'package:paradise/phase5/phase5_store.dart';
 import 'package:paradise/ui/paradise_ui.dart';
 import 'package:paradise/pages/phase5_helpers.dart';
+import 'package:paradise/pages/reason_sheet.dart';
 
 const Map<String, String> _kindLabels = {
   'buy': 'خرید',
@@ -749,6 +751,9 @@ class _DealFormPageState extends State<DealFormPage> {
           buyerName: _buyer.text.trim(),
           sellerName: _seller.text.trim(),
           notes: _notes.text.trim(),
+          // Saving a draft's supplementary info activates it
+          // (R-351): a draft must never be a dead end.
+          status: existing.status == 'draft' ? 'active' : existing.status,
           receipts: receipts,
           createdAtMillis: dealDateMillis,
           updatedAtMillis: now,
@@ -1068,11 +1073,22 @@ class DealDetailPage extends StatefulWidget {
 
 class _DealDetailPageState extends State<DealDetailPage> {
   late Deal _deal;
+  List<LedgerDocument> _linkedTransactions = const [];
 
   @override
   void initState() {
     super.initState();
     _deal = widget.deal;
+    _loadLinked();
+  }
+
+  Future<void> _loadLinked() async {
+    final ledger = LedgerStore(backend: JsonStore());
+    final documents = await ledger.loadDocuments();
+    if (!mounted) return;
+    setState(
+      () => _linkedTransactions = transactionsForDeal(documents, _deal),
+    );
   }
 
   Future<void> _addReceipt() async {
@@ -1257,6 +1273,7 @@ class _DealDetailPageState extends State<DealDetailPage> {
         amountRial: _deal.remainingCommissionRial,
         dueDateMillis: due.millisecondsSinceEpoch,
         dealId: _deal.id,
+        direction: 'receivable',
         createdAtMillis: now,
         updatedAtMillis: now,
       ),
@@ -1535,7 +1552,21 @@ class _DealDetailPageState extends State<DealDetailPage> {
               ],
             ),
           const SizedBox(height: ParadiseSpacing.lg),
-          if (_deal.status == 'active') ...[
+          LinkedTransactionsSection(
+            transactions: _linkedTransactions,
+            ledger: LedgerStore(backend: JsonStore()),
+            phase5Store: widget.store,
+            onChanged: () async {
+              final deals = await widget.store.loadDeals();
+              if (!mounted) return;
+              for (final d in deals) {
+                if (d.id == _deal.id) setState(() => _deal = d);
+              }
+              await _loadLinked();
+            },
+          ),
+          const SizedBox(height: ParadiseSpacing.lg),
+          if (_deal.status == 'active' || _deal.status == 'draft') ...[
             ParadiseButton(
               label: 'ثبت دریافت کمیسیون',
               icon: Icons.receipt_long_outlined,

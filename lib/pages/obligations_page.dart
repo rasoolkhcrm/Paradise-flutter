@@ -18,10 +18,14 @@
 library;
 
 import 'package:flutter/material.dart';
+import 'package:paradise/accounting/ledger_store.dart';
+import 'package:paradise/accounting/reason_system.dart';
+import 'package:paradise/accounting/shared_preferences_store.dart';
 import 'package:paradise/phase5/phase5_models.dart';
 import 'package:paradise/phase5/phase5_store.dart';
 import 'package:paradise/ui/paradise_ui.dart';
 import 'package:paradise/pages/phase5_helpers.dart';
+import 'package:paradise/pages/reason_sheet.dart';
 
 const Map<String, String> _kindLabels = {
   'cheque': 'چک',
@@ -252,6 +256,7 @@ class _ObligationsPageState extends State<ObligationsPage> {
     final bankController = TextEditingController(text: widget.initialBankName);
     final installmentCountController = TextEditingController();
     DateTime due = DateTime.now().add(const Duration(days: 30));
+    var direction = 'payable';
     final saved = await showParadiseDialog<bool>(
       context: context,
       builder: (context) => StatefulBuilder(
@@ -262,6 +267,23 @@ class _ObligationsPageState extends State<ObligationsPage> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                ParadiseChipRow(
+                  children: [
+                    ParadiseChip(
+                      label: 'بدهی من',
+                      selected: direction == 'payable',
+                      onSelected: (_) =>
+                          setDialogState(() => direction = 'payable'),
+                    ),
+                    ParadiseChip(
+                      label: 'طلب من',
+                      selected: direction == 'receivable',
+                      onSelected: (_) =>
+                          setDialogState(() => direction = 'receivable'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: ParadiseSpacing.md),
                 ParadiseTextField(
                   label: 'عنوان',
                   controller: titleController,
@@ -363,6 +385,7 @@ class _ObligationsPageState extends State<ObligationsPage> {
         installmentCount: installmentCount != null && installmentCount > 0
             ? installmentCount
             : 0,
+        direction: direction,
         createdAtMillis: now,
         updatedAtMillis: now,
       ),
@@ -423,6 +446,7 @@ class _ObligationsPageState extends State<ObligationsPage> {
       bankName: obligation.bankName,
       installmentCount: obligation.installmentCount,
       settlements: settlements,
+      direction: obligation.direction,
       createdAtMillis: obligation.createdAtMillis,
       updatedAtMillis: nowMillis,
     );
@@ -676,7 +700,9 @@ class _ObligationsPageState extends State<ObligationsPage> {
   /// tab; zeros render honestly when nothing is due.
   Widget _summaryBar() {
     final palette = context.paradisePalette;
-    final open = _tabItems.where((o) => !o.isSettled).toList();
+    final open = _tabItems
+        .where((o) => !o.isSettled && o.direction != 'receivable')
+        .toList();
     final overdue = open.where((o) => _dayDiff(o.dueDateMillis) < 0).toList();
     final week = open.where((o) {
       final diff = _dayDiff(o.dueDateMillis);
@@ -1340,6 +1366,7 @@ class _ObligationsPageState extends State<ObligationsPage> {
   /// counterparty whenever the title does not already name them.
   String _subtitle(Obligation obligation) {
     final parts = <String>[
+      if (obligation.direction == 'receivable') 'طلب',
       if (obligation.kind == 'cheque' && obligation.bankName.isNotEmpty)
         obligation.bankName,
       if (obligation.kind == 'cheque' && obligation.chequeNumber.isNotEmpty)
@@ -1358,6 +1385,10 @@ class _ObligationsPageState extends State<ObligationsPage> {
   /// everything the old card carried, one tap away.
   Future<void> _openRowSheet(Obligation obligation) async {
     final palette = context.paradisePalette;
+    final ledger = LedgerStore(backend: JsonStore());
+    final documents = await ledger.loadDocuments();
+    if (!mounted) return;
+    final linked = transactionsForObligation(documents, obligation.id);
     final action = await showParadiseSheet<String>(
       context: context,
       title: obligation.title,
@@ -1412,6 +1443,13 @@ class _ObligationsPageState extends State<ObligationsPage> {
               ),
           ],
           const SizedBox(height: ParadiseSpacing.lg),
+          LinkedTransactionsSection(
+            transactions: linked,
+            ledger: ledger,
+            phase5Store: widget.store,
+            onChanged: _load,
+          ),
+          const SizedBox(height: ParadiseSpacing.lg),
           if (!obligation.isSettled)
             _sheetAction(
               icon: Icons.payments_outlined,
@@ -1458,6 +1496,13 @@ class _ObligationsPageState extends State<ObligationsPage> {
       case 'delete':
         final confirmed = await confirmDelete(context, 'حذف تعهد');
         if (!confirmed) return;
+        final ledger = LedgerStore(backend: JsonStore());
+        for (final tx in transactionsForObligation(
+          await ledger.loadDocuments(),
+          obligation.id,
+        )) {
+          await ledger.setDocumentReason(tx.id, tx.reason, dueId: '');
+        }
         await widget.store.deleteObligation(obligation, '');
         await _load();
     }

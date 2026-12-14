@@ -36,7 +36,11 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:latlong2/latlong.dart';
+import 'package:paradise/accounting/ledger_store.dart';
+import 'package:paradise/accounting/reason_system.dart';
+import 'package:paradise/accounting/shared_preferences_store.dart';
 import 'package:paradise/pages/map_picker_page.dart';
+import 'package:paradise/pages/reason_sheet.dart';
 import 'package:paradise/pages/more_page.dart';
 import 'package:paradise/phase5/phase5_models.dart';
 import 'package:paradise/phase5/phase5_store.dart';
@@ -1930,6 +1934,19 @@ class PropertyDetailPage extends StatelessWidget {
                 ),
               ),
             ],
+          ),
+          const SizedBox(height: ParadiseSpacing.lg),
+          FutureBuilder<List<LedgerDocument>>(
+            future: LedgerStore(backend: JsonStore()).loadDocuments(),
+            builder: (context, snapshot) {
+              final ledger = LedgerStore(backend: JsonStore());
+              return LinkedTransactionsSection(
+                transactions:
+                    transactionsForProperty(snapshot.data ?? const [], file.id),
+                ledger: ledger,
+                phase5Store: store,
+              );
+            },
           ),
         ],
       ),

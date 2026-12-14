@@ -71,6 +71,8 @@ void main() {
           'account_number_last4',
           'balance_rial',
           'holder_name',
+          'expiry',
+          'low_balance_threshold_rial',
         },
       );
     });
@@ -183,6 +185,18 @@ void main() {
           'direction',
           'sms_hash',
           'occurred_at',
+          'reason',
+          'reason_kind',
+          'reason_person_name',
+          'related_transaction_id',
+          'property_id',
+          'deal_id',
+          'due_id',
+          'is_own_transfer',
+          'rejected',
+          'source',
+          'description',
+          'metadata_updated_at',
         },
       );
     });

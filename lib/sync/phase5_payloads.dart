@@ -98,6 +98,12 @@ Phase5SyncEntry dealPayload(Deal deal) {
   });
 }
 
+/// The obligations table has no direction column (R-351 sync
+/// audit), so a receivable rides the existing notes column with
+/// this machine marker; sync-pull strips it back off. Payable
+/// obligations — every legacy row — send their notes unchanged.
+const String receivableNotesMarker = '[paradise:receivable]';
+
 Phase5SyncEntry obligationPayload(Obligation obligation) {
   return _entry('obligation', obligation.id, {
     'id': syncUuidForLocalId(obligation.id),
@@ -111,7 +117,14 @@ Phase5SyncEntry obligationPayload(Obligation obligation) {
         ? null
         : syncUuidForLocalId(obligation.dealId),
     'status': obligation.status,
+    // Direction is a real column since R-352; the notes marker
+    // is only read back for rows written by older builds.
     'notes': obligation.notes,
+    'cheque_number': obligation.chequeNumber,
+    'bank_name': obligation.bankName,
+    'installment_count': obligation.installmentCount,
+    'settlements': obligation.settlements.map((s) => s.toJson()).toList(),
+    'direction': obligation.direction,
     'created_at': _iso(obligation.createdAtMillis),
     'updated_at': _iso(obligation.updatedAtMillis),
   });
@@ -130,6 +143,7 @@ Phase5SyncEntry personalAssetPayload(PersonalAsset asset) {
     'description': asset.description,
     'last_quantity_change_reason': asset.lastQuantityChangeReason,
     'estimated_sale_price_rial': asset.estimatedSalePriceRial,
+    'property_kind': asset.propertyKind,
     'created_at': _iso(asset.createdAtMillis),
     'updated_at': _iso(asset.updatedAtMillis),
   });
@@ -155,5 +169,16 @@ Phase5SyncEntry trashRecordPayload(TrashRecord record) {
     'data': record.data,
     'deleted_at': _iso(record.deletedAtMillis),
     'reason': record.reason,
+  });
+}
+
+Phase5SyncEntry reminderPayload(Reminder reminder) {
+  return _entry('reminder', reminder.id, {
+    'id': syncUuidForLocalId(reminder.id),
+    'title': reminder.title,
+    'due_date': _iso(reminder.dueDateMillis),
+    'done': reminder.done,
+    'created_at': _iso(reminder.createdAtMillis),
+    'updated_at': _iso(reminder.updatedAtMillis),
   });
 }

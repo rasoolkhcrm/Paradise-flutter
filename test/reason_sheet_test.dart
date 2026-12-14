@@ -73,12 +73,12 @@ void main() {
       await store.saveDocuments([doc]);
       await _openSheet(tester, store, doc);
 
-      for (final preset in moneyInReasonPresets) {
-        expect(find.text(preset), findsOneWidget);
-      }
-      for (final preset in moneyOutReasonPresets) {
-        expect(find.text(preset), findsNothing);
-      }
+      // Amount-aware (R-351): the plausible money-in scenarios
+      // show; money-out scenarios never do.
+      expect(find.text('کمیسیون معامله'), findsWidgets);
+      expect(find.text('پرداخت بدهی'), findsNothing);
+      expect(find.text('خرید روزانه'), findsNothing);
+      await tester.ensureVisible(find.text(otherReasonPreset));
       expect(find.text(otherReasonPreset), findsOneWidget);
       // No free-text field until "Other" is tapped.
       expect(find.byType(TextField), findsNothing);
@@ -91,12 +91,12 @@ void main() {
       await store.saveDocuments([doc]);
       await _openSheet(tester, store, doc);
 
-      for (final preset in moneyOutReasonPresets) {
-        expect(find.text(preset), findsOneWidget);
-      }
-      for (final preset in moneyInReasonPresets) {
-        expect(find.text(preset), findsNothing);
-      }
+      // ۲۰۵٬۰۰۰ تومان out: debt/installment scenarios show, the
+      // fee (a small-amount range) and money-in scenarios hide.
+      expect(find.text('پرداخت بدهی'), findsWidgets);
+      expect(find.text('کارمزد'), findsNothing);
+      expect(find.text('کمیسیون معامله'), findsNothing);
+      await tester.ensureVisible(find.text(otherReasonPreset));
       expect(find.text(otherReasonPreset), findsOneWidget);
       expect(find.byType(TextField), findsNothing);
     });
@@ -120,14 +120,19 @@ void main() {
       await store.saveDocuments([doc]);
       await _openSheet(tester, store, doc);
 
-      await tester.tap(find.text('فروش ملک'));
+      await tester.tap(find.text('دریافت طلب').first);
+      await tester.pumpAndSettle();
+      // Debt repayment asks WHO paid (R-351).
+      await tester.enterText(find.byType(TextField).first, 'رضا');
       await tester.pumpAndSettle();
       await tester.ensureVisible(find.text('ثبت دلیل'));
       await tester.tap(find.text('ثبت دلیل'));
       await tester.pumpAndSettle();
 
       final docs = await store.loadDocuments();
-      expect(docs.single.reason, 'فروش ملک');
+      expect(docs.single.reason, 'دریافت طلب — رضا');
+      expect(docs.single.reasonKind, 'debtRepaymentReceived');
+      expect(docs.single.reasonPersonName, 'رضا');
     });
 
     testWidgets('Other + free text saves the typed reason', (tester) async {

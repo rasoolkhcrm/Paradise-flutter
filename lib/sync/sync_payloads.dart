@@ -108,6 +108,11 @@ Map<String, dynamic> bankAccountSyncPayload(BankAccount account) {
     // numbers and Sheba never leave the device — only the last
     // four digits sync, as before.
     'holder_name': account.holderName,
+    // Visible on the card/account screens, so they sync too
+    // (R-352 parity). Full card/account numbers and Sheba still
+    // never leave the device.
+    'expiry': account.expiry,
+    'low_balance_threshold_rial': account.lowBalanceThresholdRial,
   };
 }
 
@@ -147,6 +152,29 @@ Map<String, dynamic> transactionSyncPayload(
     'sms_hash': smsHash,
     'occurred_at': DateTime.fromMillisecondsSinceEpoch(
       occurredMillis,
+      isUtc: true,
+    ).toIso8601String(),
+    // Reason metadata (R-351/R-352): everything the owner sees
+    // on the phone must be visible on Windows. Link ids are
+    // mapped to the linked entity's server uuid ('' when
+    // unlinked); the related transaction keeps its document id,
+    // which is identical on every device. metadata_updated_at
+    // is the last-write-wins clock sync-ingest compares before
+    // updating an existing row's metadata.
+    'reason': doc.reason,
+    'reason_kind': doc.reasonKind,
+    'reason_person_name': doc.reasonPersonName,
+    'related_transaction_id': doc.relatedTransactionId,
+    'property_id':
+        doc.propertyId.isEmpty ? '' : syncUuidForLocalId(doc.propertyId),
+    'deal_id': doc.dealId.isEmpty ? '' : syncUuidForLocalId(doc.dealId),
+    'due_id': doc.dueId.isEmpty ? '' : syncUuidForLocalId(doc.dueId),
+    'is_own_transfer': doc.isOwnTransfer,
+    'rejected': doc.rejected,
+    'source': doc.source,
+    'description': doc.description,
+    'metadata_updated_at': DateTime.fromMillisecondsSinceEpoch(
+      doc.updatedAtMillis,
       isUtc: true,
     ).toIso8601String(),
   };

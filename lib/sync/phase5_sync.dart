@@ -50,6 +50,7 @@ const List<String> deletableSyncTables = [
   'personal_assets',
   'journal_entries',
   'phase5_trash',
+  'reminders',
 ];
 
 /// Maps a trash kind ('property', 'deal', ...) to its server table.
@@ -115,6 +116,13 @@ OutboxEntry journalEntrySyncEntry(JournalEntry entry) => _entry(
       'journal_entry',
       entry.id,
       journalEntryPayload(entry)['payload'] as Map<String, dynamic>,
+    );
+
+OutboxEntry reminderSyncEntry(Reminder reminder) => _entry(
+      'sync-rem-${reminder.id}',
+      'reminder',
+      reminder.id,
+      reminderPayload(reminder)['payload'] as Map<String, dynamic>,
     );
 
 OutboxEntry trashRecordSyncEntry(TrashRecord record) => _entry(

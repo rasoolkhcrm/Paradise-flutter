@@ -84,6 +84,10 @@ class LedgerDocument {
     this.dueId = '',
     this.dealId = '',
     this.rejected = false,
+    this.reasonKind = '',
+    this.reasonPersonName = '',
+    this.relatedTransactionId = '',
+    this.propertyId = '',
   }) : updatedAtMillis = updatedAtMillis ?? createdAtMillis;
 
   final String id;
@@ -138,6 +142,22 @@ class LedgerDocument {
   /// only — the ledger entry itself is unchanged.
   final bool rejected;
 
+  /// Machine-readable smart-reason scenario (R-351), e.g. 'fee',
+  /// 'debtPaid', 'commissionReceived'. Empty for legacy/free-text
+  /// reasons. The human-readable [reason] remains the display text.
+  final String reasonKind;
+
+  /// The counterparty named by a smart reason (R-351): who was
+  /// paid, who paid the owner, tenant, borrower, and so on.
+  final String reasonPersonName;
+
+  /// For a bank fee, the larger transaction it belongs to (R-351).
+  final String relatedTransactionId;
+
+  /// Property file linked by rent/deposit/property-proceeds
+  /// scenarios (R-351), '' when none.
+  final String propertyId;
+
   /// A copy with the given fields replaced. [reason] and [source]
   /// are covered so the reason flow (R-088) and manual entry
   /// (R-089) never need to rebuild a document by hand.
@@ -159,6 +179,10 @@ class LedgerDocument {
     String? dueId,
     String? dealId,
     bool? rejected,
+    String? reasonKind,
+    String? reasonPersonName,
+    String? relatedTransactionId,
+    String? propertyId,
   }) {
     return LedgerDocument(
       id: id ?? this.id,
@@ -176,6 +200,10 @@ class LedgerDocument {
       dueId: dueId ?? this.dueId,
       dealId: dealId ?? this.dealId,
       rejected: rejected ?? this.rejected,
+      reasonKind: reasonKind ?? this.reasonKind,
+      reasonPersonName: reasonPersonName ?? this.reasonPersonName,
+      relatedTransactionId: relatedTransactionId ?? this.relatedTransactionId,
+      propertyId: propertyId ?? this.propertyId,
     );
   }
 
@@ -208,6 +236,10 @@ class LedgerDocument {
       dueId: json['dueId'] as String? ?? '',
       dealId: json['dealId'] as String? ?? '',
       rejected: json['rejected'] as bool? ?? false,
+      reasonKind: json['reasonKind'] as String? ?? '',
+      reasonPersonName: json['reasonPersonName'] as String? ?? '',
+      relatedTransactionId: json['relatedTransactionId'] as String? ?? '',
+      propertyId: json['propertyId'] as String? ?? '',
     );
   }
 
@@ -235,6 +267,11 @@ class LedgerDocument {
       if (dueId.isNotEmpty) 'dueId': dueId,
       if (dealId.isNotEmpty) 'dealId': dealId,
       if (rejected) 'rejected': true,
+      if (reasonKind.isNotEmpty) 'reasonKind': reasonKind,
+      if (reasonPersonName.isNotEmpty) 'reasonPersonName': reasonPersonName,
+      if (relatedTransactionId.isNotEmpty)
+        'relatedTransactionId': relatedTransactionId,
+      if (propertyId.isNotEmpty) 'propertyId': propertyId,
     };
   }
 }
@@ -743,6 +780,12 @@ class LedgerStore {
     String docId,
     String reason, {
     bool isOwnTransfer = false,
+    String? reasonKind,
+    String? reasonPersonName,
+    String? relatedTransactionId,
+    String? propertyId,
+    String? dealId,
+    String? dueId,
   }) async {
     final trimmed = reason.trim();
     final capped = String.fromCharCodes(trimmed.runes.take(200));
@@ -754,6 +797,12 @@ class LedgerStore {
     documents[index] = documents[index].copyWith(
       reason: capped,
       isOwnTransfer: isOwnTransfer,
+      reasonKind: reasonKind,
+      reasonPersonName: reasonPersonName,
+      relatedTransactionId: relatedTransactionId,
+      propertyId: propertyId,
+      dealId: dealId,
+      dueId: dueId,
       updatedAtMillis: DateTime.now().millisecondsSinceEpoch,
     );
     return saveDocuments(documents);
@@ -1473,6 +1522,17 @@ class LedgerStore {
           updatedAtMillis:
               existing.isEmpty ? now : existing.first.updatedAtMillis,
           reason: existing.isEmpty ? '' : existing.first.reason,
+          source: existing.isEmpty ? 'sms' : existing.first.source,
+          isOwnTransfer: existing.isNotEmpty && existing.first.isOwnTransfer,
+          dueId: existing.isEmpty ? '' : existing.first.dueId,
+          dealId: existing.isEmpty ? '' : existing.first.dealId,
+          rejected: existing.isNotEmpty && existing.first.rejected,
+          reasonKind: existing.isEmpty ? '' : existing.first.reasonKind,
+          reasonPersonName:
+              existing.isEmpty ? '' : existing.first.reasonPersonName,
+          relatedTransactionId:
+              existing.isEmpty ? '' : existing.first.relatedTransactionId,
+          propertyId: existing.isEmpty ? '' : existing.first.propertyId,
         ),
       );
     }

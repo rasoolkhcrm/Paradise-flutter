@@ -221,6 +221,7 @@ const PULL_ORDER_COLUMNS: Record<string, string | null> = {
   personal_assets: "updated_at",
   journal_entries: "date",
   phase5_trash: "deleted_at",
+  reminders: "updated_at",
 };
 
 class FakeQuery {
@@ -633,6 +634,7 @@ export class FakeDb {
           "properties",
           "personal_assets",
           "phase5_trash",
+          "reminders",
           "bank_accounts",
           "device_auth",
         ]

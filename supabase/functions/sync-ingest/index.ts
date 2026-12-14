@@ -27,7 +27,7 @@
 // - Accepts POST { entries: [{ entity, entity_id, payload }] }.
 // - entity must be 'bank_account', 'transaction', one of the
 //   Phase 5 entities: 'property', 'deal', 'obligation',
-//   'personal_asset', 'journal_entry', 'trash_record' (D-023), or
+//   'personal_asset', 'journal_entry', 'trash_record', 'reminder' (D-023, R-352), or
 //   (the former 'person' entity is gone since the People section
 //   was removed from the app — R-260 — and the table dropped,
 //   migration 20261211000001; a 'person' entry is rejected 400)
@@ -114,6 +114,17 @@ const BANK_ACCOUNT_KEYS = [
   "account_number_last4",
   "balance_rial",
   "holder_name",
+  // R-352 parity fields. Optional in the payload so the
+  // previous app version keeps syncing after this deploy.
+  "expiry",
+  "low_balance_threshold_rial",
+] as const;
+const BANK_ACCOUNT_REQUIRED = [
+  "id",
+  "bank_name",
+  "account_number_last4",
+  "balance_rial",
+  "holder_name",
 ] as const;
 const PROPERTY_KEYS = [
   "id",
@@ -176,8 +187,45 @@ const OBLIGATION_KEYS = [
   "notes",
   "created_at",
   "updated_at",
+  // R-352 parity fields (optional for older clients).
+  "cheque_number",
+  "bank_name",
+  "installment_count",
+  "settlements",
+  "direction",
+] as const;
+const OBLIGATION_REQUIRED = [
+  "id",
+  "kind",
+  "title",
+  "amount_rial",
+  "paid_rial",
+  "due_date",
+  "person_name",
+  "deal_id",
+  "status",
+  "notes",
+  "created_at",
+  "updated_at",
 ] as const;
 const PERSONAL_ASSET_KEYS = [
+  "id",
+  "kind",
+  "name",
+  "amount",
+  "unit",
+  "purchase_price_rial",
+  "purchase_at",
+  "rate_key",
+  "description",
+  "last_quantity_change_reason",
+  "estimated_sale_price_rial",
+  "created_at",
+  "updated_at",
+  // R-352 parity field (optional for older clients).
+  "property_kind",
+] as const;
+const PERSONAL_ASSET_REQUIRED = [
   "id",
   "kind",
   "name",
@@ -220,6 +268,15 @@ const DELETE_TABLES = [
   "personal_assets",
   "journal_entries",
   "phase5_trash",
+  "reminders",
+] as const;
+const REMINDER_KEYS = [
+  "id",
+  "title",
+  "due_date",
+  "done",
+  "created_at",
+  "updated_at",
 ] as const;
 const TRANSACTION_KEYS = [
   "id",
@@ -229,6 +286,46 @@ const TRANSACTION_KEYS = [
   "direction",
   "sms_hash",
   "occurred_at",
+  // R-352 reason metadata (optional for older clients: a
+  // payload without them inserts with column defaults and
+  // never overwrites stored metadata).
+  "reason",
+  "reason_kind",
+  "reason_person_name",
+  "related_transaction_id",
+  "property_id",
+  "deal_id",
+  "due_id",
+  "is_own_transfer",
+  "rejected",
+  "source",
+  "description",
+  "metadata_updated_at",
+] as const;
+const TRANSACTION_REQUIRED = [
+  "id",
+  "bank_account_id",
+  "amount_rial",
+  "balance_rial",
+  "direction",
+  "sms_hash",
+  "occurred_at",
+] as const;
+/** The metadata columns an existing transaction row may
+ *  receive on re-send (R-352). Money columns never update. */
+const TRANSACTION_METADATA_KEYS = [
+  "reason",
+  "reason_kind",
+  "reason_person_name",
+  "related_transaction_id",
+  "property_id",
+  "deal_id",
+  "due_id",
+  "is_own_transfer",
+  "rejected",
+  "source",
+  "description",
+  "metadata_updated_at",
 ] as const;
 
 type JsonObject = Record<string, unknown>;
@@ -290,13 +387,14 @@ function checkKeys(
   payload: JsonObject,
   allowed: readonly string[],
   where: string,
+  required: readonly string[] = allowed,
 ): string | null {
   for (const key of Object.keys(payload)) {
     if (!allowed.includes(key)) {
       return `${where}: unexpected field '${key}'`;
     }
   }
-  for (const key of allowed) {
+  for (const key of required) {
     if (!(key in payload)) {
       return `${where}: missing field '${key}'`;
     }
@@ -308,7 +406,12 @@ function validateBankAccount(
   payload: JsonObject,
   where: string,
 ): string | null {
-  const keyError = checkKeys(payload, BANK_ACCOUNT_KEYS, where);
+  const keyError = checkKeys(
+    payload,
+    BANK_ACCOUNT_KEYS,
+    where,
+    BANK_ACCOUNT_REQUIRED,
+  );
   if (keyError) return keyError;
   if (!isUuid(payload.id)) return `${where}: id must be a uuid`;
   if (!isNonEmptyText(payload.bank_name)) {
@@ -327,6 +430,15 @@ function validateBankAccount(
   ) {
     return `${where}: holder_name must be text`;
   }
+  if (payload.expiry !== undefined && typeof payload.expiry !== "string") {
+    return `${where}: expiry must be text`;
+  }
+  if (
+    payload.low_balance_threshold_rial !== undefined &&
+    !isOptInt(payload.low_balance_threshold_rial, 0)
+  ) {
+    return `${where}: low_balance_threshold_rial must be an integer >= 0 or null`;
+  }
   return null;
 }
 
@@ -334,7 +446,12 @@ function validateTransaction(
   payload: JsonObject,
   where: string,
 ): string | null {
-  const keyError = checkKeys(payload, TRANSACTION_KEYS, where);
+  const keyError = checkKeys(
+    payload,
+    TRANSACTION_KEYS,
+    where,
+    TRANSACTION_REQUIRED,
+  );
   if (keyError) return keyError;
   if (!isUuid(payload.id)) return `${where}: id must be a uuid`;
   if (!isUuid(payload.bank_account_id)) {
@@ -357,6 +474,43 @@ function validateTransaction(
   const occurredAt = payload.occurred_at;
   if (occurredAt !== null && !isIsoTimestamp(occurredAt)) {
     return `${where}: occurred_at must be an ISO timestamp or null`;
+  }
+  for (
+    const key of [
+      "reason",
+      "reason_kind",
+      "reason_person_name",
+      "related_transaction_id",
+      "property_id",
+      "deal_id",
+      "due_id",
+      "source",
+      "description",
+    ]
+  ) {
+    if (payload[key] !== undefined && typeof payload[key] !== "string") {
+      return `${where}: ${key} must be text`;
+    }
+  }
+  for (const key of ["property_id", "deal_id", "due_id"]) {
+    const value = payload[key];
+    if (
+      typeof value === "string" && value !== "" && !isUuid(value)
+    ) {
+      return `${where}: ${key} must be a uuid or empty text`;
+    }
+  }
+  for (const key of ["is_own_transfer", "rejected"]) {
+    if (payload[key] !== undefined && typeof payload[key] !== "boolean") {
+      return `${where}: ${key} must be a boolean`;
+    }
+  }
+  if (
+    payload.metadata_updated_at !== undefined &&
+    payload.metadata_updated_at !== null &&
+    !isIsoTimestamp(payload.metadata_updated_at)
+  ) {
+    return `${where}: metadata_updated_at must be an ISO timestamp or null`;
   }
   return null;
 }
@@ -477,7 +631,12 @@ function validateDeal(payload: JsonObject, where: string): string | null {
 }
 
 function validateObligation(payload: JsonObject, where: string): string | null {
-  const keyError = checkKeys(payload, OBLIGATION_KEYS, where);
+  const keyError = checkKeys(
+    payload,
+    OBLIGATION_KEYS,
+    where,
+    OBLIGATION_REQUIRED,
+  );
   if (keyError) return keyError;
   if (!isUuid(payload.id)) return `${where}: id must be a uuid`;
   if (!["cheque", "installment", "debt"].includes(payload.kind as string)) {
@@ -507,6 +666,40 @@ function validateObligation(payload: JsonObject, where: string): string | null {
   if (
     !isIsoTimestamp(payload.created_at) || !isIsoTimestamp(payload.updated_at)
   ) return `${where}: created_at and updated_at must be ISO timestamps`;
+  for (const key of ["cheque_number", "bank_name"]) {
+    if (payload[key] !== undefined && typeof payload[key] !== "string") {
+      return `${where}: ${key} must be text`;
+    }
+  }
+  if (
+    payload.installment_count !== undefined &&
+    (!isInt(payload.installment_count) || payload.installment_count < 0)
+  ) {
+    return `${where}: installment_count must be an integer >= 0`;
+  }
+  if (
+    payload.direction !== undefined &&
+    payload.direction !== "payable" &&
+    payload.direction !== "receivable"
+  ) {
+    return `${where}: direction must be 'payable' or 'receivable'`;
+  }
+  if (payload.settlements !== undefined) {
+    if (!Array.isArray(payload.settlements)) {
+      return `${where}: settlements must be an array`;
+    }
+    for (const settlement of payload.settlements as unknown[]) {
+      if (!isRecord(settlement)) {
+        return `${where}: each settlement must be an object`;
+      }
+      if (!isInt(settlement.amountRial) || settlement.amountRial <= 0) {
+        return `${where}: settlement amountRial must be a positive integer`;
+      }
+      if (!isInt(settlement.dateMillis) || settlement.dateMillis < 0) {
+        return `${where}: settlement dateMillis must be an integer >= 0`;
+      }
+    }
+  }
   return null;
 }
 
@@ -514,7 +707,12 @@ function validatePersonalAsset(
   payload: JsonObject,
   where: string,
 ): string | null {
-  const keyError = checkKeys(payload, PERSONAL_ASSET_KEYS, where);
+  const keyError = checkKeys(
+    payload,
+    PERSONAL_ASSET_KEYS,
+    where,
+    PERSONAL_ASSET_REQUIRED,
+  );
   if (keyError) return keyError;
   if (!isUuid(payload.id)) return `${where}: id must be a uuid`;
   if (
@@ -548,6 +746,12 @@ function validatePersonalAsset(
     if (typeof payload[key] !== "string") {
       return `${where}: ${key} must be text`;
     }
+  }
+  if (
+    payload.property_kind !== undefined &&
+    typeof payload.property_kind !== "string"
+  ) {
+    return `${where}: property_kind must be text`;
   }
   if (
     !isIsoTimestamp(payload.created_at) || !isIsoTimestamp(payload.updated_at)
@@ -601,6 +805,25 @@ function validateJournalEntry(
   if (!isIsoTimestamp(payload.created_at)) {
     return `${where}: created_at must be an ISO timestamp`;
   }
+  return null;
+}
+
+function validateReminder(payload: JsonObject, where: string): string | null {
+  const keyError = checkKeys(payload, REMINDER_KEYS, where);
+  if (keyError) return keyError;
+  if (!isUuid(payload.id)) return `${where}: id must be a uuid`;
+  if (!isNonEmptyText(payload.title)) {
+    return `${where}: title must be non-empty text`;
+  }
+  if (!isIsoTimestamp(payload.due_date)) {
+    return `${where}: due_date must be an ISO timestamp`;
+  }
+  if (typeof payload.done !== "boolean") {
+    return `${where}: done must be a boolean`;
+  }
+  if (
+    !isIsoTimestamp(payload.created_at) || !isIsoTimestamp(payload.updated_at)
+  ) return `${where}: created_at and updated_at must be ISO timestamps`;
   return null;
 }
 
@@ -770,6 +993,7 @@ export async function handleRequest(
   const personalAssets: JsonObject[] = [];
   const journalEntries: JsonObject[] = [];
   const trashRecords: JsonObject[] = [];
+  const reminders: JsonObject[] = [];
   const deletes: JsonObject[] = [];
   const validators: Record<
     string,
@@ -783,6 +1007,7 @@ export async function handleRequest(
     personal_asset: validatePersonalAsset,
     journal_entry: validateJournalEntry,
     trash_record: validateTrashRecord,
+    reminder: validateReminder,
     delete: validateDelete,
   };
   const buckets: Record<string, JsonObject[]> = {
@@ -794,6 +1019,7 @@ export async function handleRequest(
     personal_asset: personalAssets,
     journal_entry: journalEntries,
     trash_record: trashRecords,
+    reminder: reminders,
     delete: deletes,
   };
   entries.forEach((entry, index) => {
@@ -944,6 +1170,36 @@ export async function handleRequest(
   const failWrite = (message: string): Response =>
     jsonResponse(500, { applied, skipped, errors: [message] });
 
+  // Normalize optional R-352 fields (older clients omit them):
+  // fill column defaults so a mixed batch upserts cleanly, and
+  // promote the interim receivable notes marker (R-351) into
+  // the real direction column for rows older builds send.
+  for (const row of obligations) {
+    row.cheque_number ??= "";
+    row.bank_name ??= "";
+    row.installment_count ??= 0;
+    row.settlements ??= [];
+    if (row.direction === undefined) {
+      const notes = row.notes as string;
+      if (notes === "[paradise:receivable]") {
+        row.direction = "receivable";
+        row.notes = "";
+      } else if (notes.startsWith("[paradise:receivable]\n")) {
+        row.direction = "receivable";
+        row.notes = notes.slice("[paradise:receivable]\n".length);
+      } else {
+        row.direction = "payable";
+      }
+    }
+  }
+  for (const row of personalAssets) {
+    row.property_kind ??= "";
+  }
+  for (const row of bankAccounts) {
+    row.expiry ??= "";
+    row.low_balance_threshold_rial ??= null;
+  }
+
   // Phase 5 entities upsert by id, in dependency order.
   const upserts: Array<{ table: string; rows: JsonObject[] }> = [
     { table: "properties", rows: properties },
@@ -952,6 +1208,7 @@ export async function handleRequest(
     { table: "personal_assets", rows: personalAssets },
     { table: "journal_entries", rows: journalEntries },
     { table: "phase5_trash", rows: trashRecords },
+    { table: "reminders", rows: reminders },
     { table: "bank_accounts", rows: bankAccounts },
   ];
   for (const { table, rows: batchRows } of upserts) {
@@ -1043,9 +1300,11 @@ export async function handleRequest(
     const txHashes = uniqueTransactions
       .map((tx) => tx.sms_hash as string | null)
       .filter((hash): hash is string => hash !== null);
+    const existingSelect = "id, sms_hash, metadata_updated_at, " +
+      TRANSACTION_METADATA_KEYS.join(", ");
     const byId = await supabase
       .from("transactions")
-      .select("id, sms_hash")
+      .select(existingSelect)
       .in("id", txIds);
     if (byId.error) {
       logServerError(
@@ -1058,7 +1317,7 @@ export async function handleRequest(
     if (txHashes.length > 0) {
       const byHash = await supabase
         .from("transactions")
-        .select("id, sms_hash")
+        .select(existingSelect)
         .in("sms_hash", txHashes);
       if (byHash.error) {
         logServerError(
@@ -1069,18 +1328,85 @@ export async function handleRequest(
       }
       existingRows = [...existingRows, ...(byHash.data ?? [])];
     }
-    const existingIds = new Set(
-      existingRows.map((row) => row.id as string),
-    );
-    const existingHashes = new Set(
-      existingRows.map((row) => row.sms_hash as string | null),
-    );
-    const fresh = uniqueTransactions.filter((tx) => {
-      if (existingIds.has(tx.id as string)) return false;
+    const existingById = new Map<string, JsonObject>();
+    const existingByHash = new Map<string, JsonObject>();
+    for (const row of existingRows) {
+      existingById.set(row.id as string, row);
+      if (typeof row.sms_hash === "string") {
+        existingByHash.set(row.sms_hash, row);
+      }
+    }
+    const fresh: JsonObject[] = [];
+    const metadataUpdates: Array<{ id: string; fields: JsonObject }> = [];
+    for (const tx of uniqueTransactions) {
       const hash = tx.sms_hash as string | null;
-      return !(hash !== null && existingHashes.has(hash));
-    });
-    skipped += uniqueTransactions.length - fresh.length;
+      const existing = existingById.get(tx.id as string) ??
+        (hash !== null ? existingByHash.get(hash) : undefined);
+      if (!existing) {
+        fresh.push(tx);
+        continue;
+      }
+      // Existing row (R-352): the money columns never change,
+      // but reason metadata updates last-write-wins on
+      // metadata_updated_at. A payload without metadata (older
+      // client) or with an older clock never overwrites what
+      // is stored; an identical re-send counts as skipped.
+      const incomingClock = typeof tx.metadata_updated_at === "string"
+        ? Date.parse(tx.metadata_updated_at)
+        : NaN;
+      const storedClock = typeof existing.metadata_updated_at === "string"
+        ? Date.parse(existing.metadata_updated_at)
+        : NaN;
+      if (
+        Number.isNaN(incomingClock) ||
+        (!Number.isNaN(storedClock) && incomingClock < storedClock)
+      ) {
+        skipped += 1;
+        continue;
+      }
+      const fields: JsonObject = {};
+      let changed = false;
+      for (const key of TRANSACTION_METADATA_KEYS) {
+        if (tx[key] === undefined) continue;
+        fields[key] = tx[key];
+        if (existing[key] !== tx[key]) changed = true;
+      }
+      if (!changed) {
+        skipped += 1;
+        continue;
+      }
+      metadataUpdates.push({ id: existing.id as string, fields });
+    }
+    for (const update of metadataUpdates) {
+      const { error } = await supabase
+        .from("transactions")
+        .update(update.fields)
+        .eq("id", update.id);
+      if (error) {
+        logServerError(
+          "sync-ingest: failed to update transaction metadata",
+          error,
+        );
+        return failWrite("failed to update transaction metadata");
+      }
+      applied += 1;
+    }
+    for (const tx of fresh) {
+      // Column defaults for payloads from older clients, so a
+      // mixed batch inserts with one consistent shape.
+      tx.reason ??= "";
+      tx.reason_kind ??= "";
+      tx.reason_person_name ??= "";
+      tx.related_transaction_id ??= "";
+      tx.property_id ??= "";
+      tx.deal_id ??= "";
+      tx.due_id ??= "";
+      tx.is_own_transfer ??= false;
+      tx.rejected ??= false;
+      tx.source ??= "sms";
+      tx.description ??= "";
+      tx.metadata_updated_at ??= null;
+    }
     if (fresh.length > 0) {
       const { data, error } = await supabase
         .from("transactions")

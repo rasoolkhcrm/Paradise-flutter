@@ -32,8 +32,10 @@
 //   row is inserted with the server uuid as its local id (a uuid
 //   maps to itself in syncUuidForLocalId, D-029, so re-enqueueing
 //   it later maps back to the same server row).
-// - Transactions are immutable once posted: a pulled transaction is
-//   added when its sms_hash is unknown locally, never overwritten.
+// - Transactions: money columns are immutable once posted; a
+//   pulled transaction is added when its sms_hash is unknown
+//   locally, and its reason metadata merges last-write-wins on
+//   metadata_updated_at (R-352).
 // - A server trash row deletes the local record too, when the trash
 //   is at least as new as the record: that is how a deletion on the
 //   other device reaches this one.
@@ -49,6 +51,7 @@ import 'package:paradise/accounting/ledger_store.dart';
 import 'package:paradise/phase5/phase5_models.dart';
 import 'package:paradise/phase5/phase5_store.dart';
 import 'package:paradise/supabase/edge_functions.dart';
+import 'package:paradise/sync/phase5_payloads.dart';
 import 'package:paradise/sync/sync_outbox.dart';
 import 'package:paradise/sync/sync_payloads.dart';
 
@@ -147,6 +150,19 @@ Deal dealFromServerRow(Map<String, dynamic> row) {
 }
 
 Obligation obligationFromServerRow(Map<String, dynamic> row) {
+  // Receivable direction rides the notes column (R-351): strip
+  // the machine marker back off so the owner never reads it.
+  var notes = row['notes'] as String? ?? '';
+  // Real direction column since R-352; the notes marker below
+  // is only the fallback for rows older builds wrote.
+  var direction = row['direction'] as String? ?? 'payable';
+  if (notes == receivableNotesMarker ||
+      notes.startsWith('$receivableNotesMarker\n')) {
+    direction = 'receivable';
+    notes = notes == receivableNotesMarker
+        ? ''
+        : notes.substring(receivableNotesMarker.length + 1);
+  }
   return Obligation(
     id: row['id'] as String? ?? '',
     kind: row['kind'] as String? ?? 'cheque',
@@ -157,7 +173,18 @@ Obligation obligationFromServerRow(Map<String, dynamic> row) {
     personName: row['person_name'] as String? ?? '',
     dealId: row['deal_id'] as String? ?? '',
     status: row['status'] as String? ?? 'pending',
-    notes: row['notes'] as String? ?? '',
+    notes: notes,
+    chequeNumber: row['cheque_number'] as String? ?? '',
+    bankName: row['bank_name'] as String? ?? '',
+    installmentCount: (row['installment_count'] as num?)?.toInt() ?? 0,
+    settlements: ((row['settlements'] as List?) ?? const [])
+        .map(
+          (e) => SettlementRecord.fromJson(
+            Map<String, dynamic>.from(e as Map),
+          ),
+        )
+        .toList(),
+    direction: direction,
     createdAtMillis: _millis(row['created_at'] as String?),
     updatedAtMillis: _millis(row['updated_at'] as String?),
   );
@@ -177,6 +204,7 @@ PersonalAsset personalAssetFromServerRow(Map<String, dynamic> row) {
     lastQuantityChangeReason:
         row['last_quantity_change_reason'] as String? ?? '',
     estimatedSalePriceRial: (row['estimated_sale_price_rial'] as num?)?.toInt(),
+    propertyKind: row['property_kind'] as String? ?? '',
     createdAtMillis: _millis(row['created_at'] as String?),
     updatedAtMillis: _millis(row['updated_at'] as String?),
   );
@@ -197,6 +225,17 @@ JournalEntry journalEntryFromServerRow(Map<String, dynamic> row) {
         .toList(),
     dealId: row['deal_id'] as String? ?? '',
     createdAtMillis: _millis(row['created_at'] as String?),
+  );
+}
+
+Reminder reminderFromServerRow(Map<String, dynamic> row) {
+  return Reminder(
+    id: row['id'] as String? ?? '',
+    title: row['title'] as String? ?? '',
+    dueDateMillis: _millis(row['due_date'] as String?),
+    done: row['done'] as bool? ?? false,
+    createdAtMillis: _millis(row['created_at'] as String?),
+    updatedAtMillis: _millis(row['updated_at'] as String?),
   );
 }
 
@@ -257,6 +296,7 @@ class SyncPullService {
     'personal_assets',
     'journal_entries',
     'phase5_trash',
+    'reminders',
   ];
 
   /// The maximum pages one pull walks. 500 rows per page means
@@ -469,6 +509,33 @@ class SyncPullService {
       }
       await phase5.saveJournal(journal);
 
+      // Reminders (R-352 parity): same last-write-wins rule.
+      final reminders = await phase5.loadReminders();
+      for (final row in rowsOf('reminders')) {
+        try {
+          final server = reminderFromServerRow(row);
+          if (_hasPending(server.id)) {
+            skipped++;
+            continue;
+          }
+          final index =
+              reminders.indexWhere((r) => _sameRecord(r.id, server.id));
+          if (index < 0) {
+            reminders.add(server);
+            inserted++;
+          } else if (server.updatedAtMillis >=
+              reminders[index].updatedAtMillis) {
+            reminders[index] = server;
+            updated++;
+          } else {
+            skipped++;
+          }
+        } catch (_) {
+          skipped++;
+        }
+      }
+      await phase5.saveReminders(reminders);
+
       // Trash rows: add what is missing, then apply deletions whose
       // trash is at least as new as the record itself.
       final trash = await phase5.loadTrash();
@@ -649,6 +716,9 @@ class SyncPullService {
               iban: '',
               balanceRial: balance,
               holderName: row['holder_name'] as String? ?? '',
+              expiry: row['expiry'] as String? ?? '',
+              lowBalanceThresholdRial:
+                  (row['low_balance_threshold_rial'] as num?)?.toInt(),
               id: serverId,
               createdAtMillis: DateTime.now().millisecondsSinceEpoch,
             ),
@@ -671,7 +741,9 @@ class SyncPullService {
             holderName: current.holderName.isNotEmpty
                 ? current.holderName
                 : (row['holder_name'] as String? ?? ''),
-            expiry: current.expiry,
+            expiry: (row['expiry'] as String? ?? '').isNotEmpty
+                ? row['expiry'] as String
+                : current.expiry,
             id: current.id,
             sender: current.sender,
             accountClue: current.accountClue,
@@ -679,7 +751,9 @@ class SyncPullService {
             createdAtMillis: current.createdAtMillis,
             lastSmsDateMillis: current.lastSmsDateMillis,
             updatedAtMillis: current.updatedAtMillis,
-            lowBalanceThresholdRial: current.lowBalanceThresholdRial,
+            lowBalanceThresholdRial:
+                (row['low_balance_threshold_rial'] as num?)?.toInt() ??
+                    current.lowBalanceThresholdRial,
           );
           updated++;
         }
@@ -688,8 +762,35 @@ class SyncPullService {
       }
     }
 
-    // Transactions: immutable once posted, matched by sms_hash
-    // (the local document id).
+    // Transactions: the money columns are immutable once
+    // posted, matched by sms_hash (the local document id); the
+    // reason metadata (R-352) merges last-write-wins on
+    // metadata_updated_at, so a reason recorded on the phone
+    // appears on Windows and vice versa. A pending outbox entry
+    // still wins: the local edit has not uploaded yet.
+    // Link ids arrive as the linked entity's server uuid; map
+    // them back to this device's local id when the entity is
+    // known here (a pulled entity keeps the uuid as its local
+    // id, so the uuid itself is the fallback).
+    final entityLocalIds = <String, String>{};
+    final phase5 = phase5Store;
+    if (phase5 != null) {
+      for (final file in await phase5.loadProperties()) {
+        entityLocalIds[syncUuidForLocalId(file.id)] = file.id;
+      }
+      for (final deal in await phase5.loadDeals()) {
+        entityLocalIds[syncUuidForLocalId(deal.id)] = deal.id;
+      }
+      for (final obligation in await phase5.loadObligations()) {
+        entityLocalIds[syncUuidForLocalId(obligation.id)] = obligation.id;
+      }
+    }
+    String localEntityId(Object? serverValue) {
+      final value = serverValue as String? ?? '';
+      if (value.isEmpty) return '';
+      return entityLocalIds[value] ?? value;
+    }
+
     for (final row in rowsOf('transactions')) {
       try {
         final smsHash = row['sms_hash'] as String?;
@@ -702,8 +803,29 @@ class SyncPullService {
           skipped++;
           continue;
         }
-        if (documents.any((d) => d.id == smsHash)) {
-          skipped++;
+        final metadataMillis = _millis(row['metadata_updated_at'] as String?);
+        final index = documents.indexWhere((d) => d.id == smsHash);
+        if (index >= 0) {
+          final local = documents[index];
+          if (metadataMillis == 0 || metadataMillis < local.updatedAtMillis) {
+            skipped++;
+            continue;
+          }
+          documents[index] = local.copyWith(
+            reason: row['reason'] as String? ?? '',
+            reasonKind: row['reason_kind'] as String? ?? '',
+            reasonPersonName: row['reason_person_name'] as String? ?? '',
+            relatedTransactionId:
+                row['related_transaction_id'] as String? ?? '',
+            propertyId: localEntityId(row['property_id']),
+            dealId: localEntityId(row['deal_id']),
+            dueId: localEntityId(row['due_id']),
+            isOwnTransfer: row['is_own_transfer'] as bool? ?? false,
+            rejected: row['rejected'] as bool? ?? false,
+            source: row['source'] as String? ?? local.source,
+            updatedAtMillis: metadataMillis,
+          );
+          updated++;
           continue;
         }
         final occurred = _millis(row['occurred_at'] as String?);
@@ -716,9 +838,20 @@ class SyncPullService {
             amountRial: (row['amount_rial'] as num?)?.toInt() ?? 0,
             statedBalanceRial: (row['balance_rial'] as num?)?.toInt(),
             smsDateMillis: occurred == 0 ? null : occurred,
-            description: '',
+            description: row['description'] as String? ?? '',
             createdAtMillis: occurred,
-            source: 'sms',
+            updatedAtMillis: metadataMillis == 0 ? occurred : metadataMillis,
+            reason: row['reason'] as String? ?? '',
+            source: row['source'] as String? ?? 'sms',
+            isOwnTransfer: row['is_own_transfer'] as bool? ?? false,
+            dueId: localEntityId(row['due_id']),
+            dealId: localEntityId(row['deal_id']),
+            rejected: row['rejected'] as bool? ?? false,
+            reasonKind: row['reason_kind'] as String? ?? '',
+            reasonPersonName: row['reason_person_name'] as String? ?? '',
+            relatedTransactionId:
+                row['related_transaction_id'] as String? ?? '',
+            propertyId: localEntityId(row['property_id']),
           ),
         );
         inserted++;

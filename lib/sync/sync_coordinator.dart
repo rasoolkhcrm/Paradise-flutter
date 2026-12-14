@@ -25,7 +25,11 @@ import 'package:paradise/accounting/ledger_store.dart';
 import 'package:paradise/accounting/shared_preferences_store.dart';
 import 'package:paradise/phase5/phase5_store.dart';
 import 'package:paradise/supabase/supabase_service.dart';
+import 'package:paradise/sync/persistent_outbox.dart';
+import 'package:paradise/sync/phase5_sync.dart';
 import 'package:paradise/sync/photo_upload.dart';
+import 'package:paradise/sync/sync_payloads.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:paradise/sync/sync_outbox.dart';
 import 'package:paradise/sync/sync_pull.dart';
 import 'package:paradise/sync/sync_scheduler.dart';
@@ -71,6 +75,52 @@ class SyncCoordinator {
         SyncUploadScheduler.instanceOrNull?.notifyLocalChange();
       },
     );
+  }
+
+  /// SharedPreferences key: records changed after this moment
+  /// still need a parity enqueue (R-352).
+  static const String parityWatermarkKey = 'parity_sync_watermark_millis';
+
+  Future<void> _parityEnqueue() async {
+    final prefs = await SharedPreferences.getInstance();
+    final watermark = prefs.getInt(parityWatermarkKey) ?? 0;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final ledger = LedgerStore(backend: JsonStore());
+    for (final account in await ledger.loadAccounts()) {
+      if (watermark == 0 || account.updatedAtMillis > watermark) {
+        try {
+          outbox.upsert(bankAccountOutboxEntry(account));
+        } catch (_) {}
+      }
+    }
+    for (final doc in await ledger.loadDocuments()) {
+      if (doc.kind != 'transaction') continue;
+      if (watermark == 0 || doc.updatedAtMillis > watermark) {
+        try {
+          outbox.upsert(transactionOutboxEntry(doc));
+        } catch (_) {}
+      }
+    }
+    for (final obligation in await _phase5Store.loadObligations()) {
+      if (watermark == 0 || obligation.updatedAtMillis > watermark) {
+        outbox.upsert(obligationSyncEntry(obligation));
+      }
+    }
+    for (final asset in await _phase5Store.loadAssets()) {
+      if (watermark == 0 || asset.updatedAtMillis > watermark) {
+        outbox.upsert(personalAssetSyncEntry(asset));
+      }
+    }
+    for (final reminder in await _phase5Store.loadReminders()) {
+      if (watermark == 0 || reminder.updatedAtMillis > watermark) {
+        outbox.upsert(reminderSyncEntry(reminder));
+      }
+    }
+    final box = outbox;
+    if (box is PersistentOutbox) {
+      await box.flush();
+    }
+    await prefs.setInt(parityWatermarkKey, now);
   }
 
   static SyncCoordinator? _instance;
@@ -124,6 +174,19 @@ class SyncCoordinator {
     _running = true;
     var uploaded = 0;
     try {
+      // Parity enqueue (R-352): reason edits bump a document's
+      // updatedAtMillis but have no store hook of their own, so
+      // each run first enqueues every record changed since the
+      // watermark. The first run after upgrade (watermark 0)
+      // backfills all existing reason metadata, obligation and
+      // asset fields, reminders and bank accounts, so Windows
+      // catches up with everything already recorded.
+      try {
+        await _parityEnqueue();
+      } catch (_) {
+        // Best-effort: the watermark only advances after a
+        // durable enqueue, so a failure retries next run.
+      }
       try {
         uploaded = await uploadOutbox();
       } catch (_) {

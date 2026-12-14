@@ -254,14 +254,23 @@ class Phase5Store {
   }
 
   Future<bool> upsertReminder(Reminder reminder) async {
+    // Stamp the modification time here (R-352): callers build a
+    // fresh Reminder without one, and the sync merge needs a
+    // real last-write-wins clock. Reminders sync like every
+    // other visible record (owner parity rule).
+    final stamped = reminder.copyWith(
+      updatedAtMillis: DateTime.now().millisecondsSinceEpoch,
+    );
     final reminders = await loadReminders();
-    final index = reminders.indexWhere((r) => r.id == reminder.id);
+    final index = reminders.indexWhere((r) => r.id == stamped.id);
     if (index >= 0) {
-      reminders[index] = reminder;
+      reminders[index] = stamped;
     } else {
-      reminders.add(reminder);
+      reminders.add(stamped);
     }
-    return saveReminders(reminders);
+    final saved = await saveReminders(reminders);
+    if (saved) _enqueue(reminderSyncEntry(stamped));
+    return saved;
   }
 
   // -- trash (old R-047) -------------------------------------------------

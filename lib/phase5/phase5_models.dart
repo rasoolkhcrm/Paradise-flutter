@@ -856,20 +856,34 @@ const int chequeAlertDays = 3;
 /// settlements accumulate here, so the owner can see every payment
 /// with its date instead of only the running total.
 class SettlementRecord {
-  SettlementRecord({required this.amountRial, required this.dateMillis});
+  SettlementRecord({
+    required this.amountRial,
+    required this.dateMillis,
+    this.transactionId = '',
+  });
 
   final int amountRial;
   final int dateMillis;
+
+  /// Bank transaction that settled this amount (R-351), '' for a
+  /// hand-recorded settlement. This is the idempotency key that
+  /// stops re-saving a reason from settling an obligation twice.
+  final String transactionId;
 
   factory SettlementRecord.fromJson(Map<String, dynamic> json) {
     return SettlementRecord(
       amountRial: (json['amountRial'] as num?)?.toInt() ?? 0,
       dateMillis: (json['dateMillis'] as num?)?.toInt() ?? 0,
+      transactionId: json['transactionId'] as String? ?? '',
     );
   }
 
   Map<String, dynamic> toJson() {
-    return {'amountRial': amountRial, 'dateMillis': dateMillis};
+    return {
+      'amountRial': amountRial,
+      'dateMillis': dateMillis,
+      if (transactionId.isNotEmpty) 'transactionId': transactionId,
+    };
   }
 }
 
@@ -889,6 +903,7 @@ class Obligation {
     this.bankName = '',
     this.installmentCount = 0,
     this.settlements = const [],
+    this.direction = 'payable',
     this.createdAtMillis = 0,
     this.updatedAtMillis = 0,
   });
@@ -925,6 +940,11 @@ class Obligation {
   /// in order. Empty for obligations created before this field
   /// existed; [paidRial] stays the source of truth for the balance.
   final List<SettlementRecord> settlements;
+
+  /// 'payable' (the owner owes / must pay) or 'receivable'
+  /// (someone owes the owner) (R-351). Legacy obligations are all
+  /// payable, which is what the Obligations page always meant.
+  final String direction;
   final int createdAtMillis;
   final int updatedAtMillis;
 
@@ -949,6 +969,7 @@ class Obligation {
                   ))
               .toList() ??
           const [],
+      direction: json['direction'] as String? ?? 'payable',
       createdAtMillis: (json['createdAtMillis'] as num?)?.toInt() ?? 0,
       updatedAtMillis: (json['updatedAtMillis'] as num?)?.toInt() ?? 0,
     );
@@ -971,6 +992,7 @@ class Obligation {
       if (installmentCount > 0) 'installmentCount': installmentCount,
       if (settlements.isNotEmpty)
         'settlements': settlements.map((s) => s.toJson()).toList(),
+      if (direction != 'payable') 'direction': direction,
       'createdAtMillis': createdAtMillis,
       'updatedAtMillis': updatedAtMillis,
     };
@@ -1001,7 +1023,7 @@ class Obligation {
   /// else at 7 days; overdue always alerts.
   bool get needsAlert {
     final now = DateTime.now().millisecondsSinceEpoch;
-    if (isSettled) return false;
+    if (isSettled || direction == 'receivable') return false;
     if (dueDateMillis < now) return true;
     final days = kind == 'cheque' ? chequeAlertDays : obligationDueSoonDays;
     return dueWithin(days, now);
@@ -1011,7 +1033,8 @@ class Obligation {
   /// [ArgumentError] on a non-positive amount or an overpayment.
   /// Each settle appends a dated [SettlementRecord] to the history
   /// (old R-178); the balance rule is unchanged.
-  Obligation settle(int amountRial, int nowMillis) {
+  Obligation settle(int amountRial, int nowMillis,
+      {String transactionId = ''}) {
     if (amountRial <= 0) {
       throw ArgumentError('Settlement amount must be positive.');
     }
@@ -1035,8 +1058,13 @@ class Obligation {
       installmentCount: installmentCount,
       settlements: [
         ...settlements,
-        SettlementRecord(amountRial: amountRial, dateMillis: nowMillis),
+        SettlementRecord(
+          amountRial: amountRial,
+          dateMillis: nowMillis,
+          transactionId: transactionId,
+        ),
       ],
+      direction: direction,
       createdAtMillis: createdAtMillis,
       updatedAtMillis: nowMillis,
     );
@@ -1050,22 +1078,30 @@ class Obligation {
     String? bankName,
     int? installmentCount,
     int? updatedAtMillis,
+    String? personName,
+    String? dealId,
+    int? amountRial,
+    int? paidRial,
+    int? dueDateMillis,
+    String? direction,
+    List<SettlementRecord>? settlements,
   }) {
     return Obligation(
       id: id,
       kind: kind,
       title: title ?? this.title,
-      amountRial: amountRial,
-      paidRial: paidRial,
-      dueDateMillis: dueDateMillis,
-      personName: personName,
-      dealId: dealId,
+      amountRial: amountRial ?? this.amountRial,
+      paidRial: paidRial ?? this.paidRial,
+      dueDateMillis: dueDateMillis ?? this.dueDateMillis,
+      personName: personName ?? this.personName,
+      dealId: dealId ?? this.dealId,
       status: status ?? this.status,
       notes: notes ?? this.notes,
       chequeNumber: chequeNumber ?? this.chequeNumber,
       bankName: bankName ?? this.bankName,
       installmentCount: installmentCount ?? this.installmentCount,
-      settlements: settlements,
+      settlements: settlements ?? this.settlements,
+      direction: direction ?? this.direction,
       createdAtMillis: createdAtMillis,
       updatedAtMillis: updatedAtMillis ?? this.updatedAtMillis,
     );
@@ -1075,7 +1111,9 @@ class Obligation {
 /// Upcoming dues, soonest first, for the Obligations page overview
 /// (old R-165, R-178): all unpaid dues sorted by date.
 List<Obligation> upcomingDues(List<Obligation> obligations, int nowMillis) {
-  final open = obligations.where((o) => !o.isSettled).toList();
+  final open = obligations
+      .where((o) => !o.isSettled && o.direction != 'receivable')
+      .toList();
   open.sort((a, b) => a.dueDateMillis.compareTo(b.dueDateMillis));
   return open;
 }
@@ -1160,7 +1198,7 @@ int monthlyObligationsRemaining(
   final range = jalaliMonthRange(jalali.jy, jalali.jm);
   var total = 0;
   for (final o in obligations) {
-    if (o.isSettled) continue;
+    if (o.isSettled || o.direction == 'receivable') continue;
     if (obligationInDueRange(o, range.startMillis, range.endMillis)) {
       total += o.remainingRial;
     }
@@ -1630,13 +1668,18 @@ class Reminder {
     required this.dueDateMillis,
     this.done = false,
     this.createdAtMillis = 0,
-  });
+    int? updatedAtMillis,
+  }) : updatedAtMillis = updatedAtMillis ?? createdAtMillis;
 
   final String id;
   final String title;
   final int dueDateMillis;
   final bool done;
   final int createdAtMillis;
+
+  /// Last modification, the last-write-wins clock for sync
+  /// (R-352: reminders sync like every other visible record).
+  final int updatedAtMillis;
 
   factory Reminder.fromJson(Map<String, dynamic> json) {
     return Reminder(
@@ -1645,6 +1688,7 @@ class Reminder {
       dueDateMillis: (json['dueDateMillis'] as num?)?.toInt() ?? 0,
       done: json['done'] as bool? ?? false,
       createdAtMillis: (json['createdAtMillis'] as num?)?.toInt() ?? 0,
+      updatedAtMillis: (json['updatedAtMillis'] as num?)?.toInt(),
     );
   }
 
@@ -1655,7 +1699,25 @@ class Reminder {
       'dueDateMillis': dueDateMillis,
       'done': done,
       'createdAtMillis': createdAtMillis,
+      if (updatedAtMillis != createdAtMillis)
+        'updatedAtMillis': updatedAtMillis,
     };
+  }
+
+  Reminder copyWith({
+    String? title,
+    int? dueDateMillis,
+    bool? done,
+    int? updatedAtMillis,
+  }) {
+    return Reminder(
+      id: id,
+      title: title ?? this.title,
+      dueDateMillis: dueDateMillis ?? this.dueDateMillis,
+      done: done ?? this.done,
+      createdAtMillis: createdAtMillis,
+      updatedAtMillis: updatedAtMillis ?? this.updatedAtMillis,
+    );
   }
 }
 

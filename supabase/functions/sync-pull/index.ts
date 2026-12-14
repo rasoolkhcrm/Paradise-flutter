@@ -27,7 +27,7 @@
 //   timestamp, and a transaction with no occurred_at is never
 //   dropped. Tables: bank_accounts, transactions, properties,
 //   deals, obligations, personal_assets, journal_entries,
-//   phase5_trash. (The former 'people' key is gone: the table was
+//   phase5_trash, reminders (R-352). (The former 'people' key is gone: the table was
 //   dropped, migration 20261211000001 — R-260 removed the People
 //   section.)
 //
@@ -79,6 +79,7 @@ const TABLES = [
   "personal_assets",
   "journal_entries",
   "phase5_trash",
+  "reminders",
 ] as const;
 
 /** Rows per table per page. 5000 rows take 10 pages; the client
