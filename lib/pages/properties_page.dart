@@ -1734,7 +1734,7 @@ class PropertyDetailPage extends StatelessWidget {
     // and a labelled button states the next step.
     Future<void> openShare() async {
       await Navigator.of(context).push(
-        paradisePageRoute((_) => SharePage(file: file)),
+        paradisePageRoute((_) => SharePage(file: file, store: store)),
       );
     }
 

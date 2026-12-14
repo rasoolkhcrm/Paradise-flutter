@@ -7,68 +7,330 @@
 <meta name="robots" content="noindex, nofollow">
 <title>Paradise</title>
 <style>
+  /* Public share page (R-346): mirrors the in-app property
+     detail view — photo hero, title, city, badges, specs card,
+     embedded map when the link allows location. No edit/share
+     buttons, no owner note. Palette and radii follow the app
+     design system (lib/ui/paradise_theme.dart): canvas #F4F6F5,
+     surface white, ink #17201C, muted #68766E, the ONE accent
+     deep green #0C5A41, card radius 16. */
+  @font-face {
+    font-family: "Vazirmatn";
+    src: url("fonts/Vazirmatn-Regular.ttf") format("truetype");
+    font-weight: 400;
+    font-display: swap;
+  }
+  @font-face {
+    font-family: "Vazirmatn";
+    src: url("fonts/Vazirmatn-Bold.ttf") format("truetype");
+    font-weight: 700;
+    font-display: swap;
+  }
   * { box-sizing: border-box; }
   body {
-    font-family: Tahoma, sans-serif;
-    max-width: 680px;
+    font-family: "Vazirmatn", Tahoma, sans-serif;
+    max-width: 560px;
     margin: 0 auto;
-    padding: 24px 16px 48px;
+    padding: 16px 16px 40px;
     line-height: 1.9;
-    color: #1f2937;
-    background: #f8fafc;
+    color: #17201c;
+    background: #f4f6f5;
   }
-  h1 { font-size: 22px; margin: 8px 0 16px; }
+  .hero {
+    position: relative;
+    border-radius: 20px;
+    overflow: hidden;
+    box-shadow: 0 8px 24px rgba(23, 32, 28, 0.10);
+    background: linear-gradient(135deg, #0c5a41, #08452f);
+  }
+  .hero img {
+    width: 100%;
+    aspect-ratio: 4 / 3;
+    object-fit: cover;
+    display: block;
+    cursor: zoom-in;
+  }
+  .hero-empty {
+    aspect-ratio: 4 / 3;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: rgba(255, 255, 255, 0.75);
+    font-size: 15px;
+  }
+  .thumbs {
+    display: flex;
+    gap: 8px;
+    margin-top: 8px;
+    overflow-x: auto;
+    padding-bottom: 2px;
+  }
+  .thumbs img {
+    width: 72px;
+    height: 56px;
+    object-fit: cover;
+    border-radius: 12px;
+    cursor: zoom-in;
+    flex: 0 0 auto;
+  }
+  h1 {
+    font-size: 22px;
+    font-weight: 700;
+    margin: 18px 2px 10px;
+  }
   .card {
     background: #ffffff;
-    border: 1px solid #e5e7eb;
+    border: 1px solid #e2e8e4;
     border-radius: 16px;
-    padding: 20px;
+    padding: 18px;
+    box-shadow: 0 2px 10px rgba(23, 32, 28, 0.04);
   }
-  img.photo {
+  .city {
+    font-size: 19px;
+    font-weight: 700;
+    margin: 0 0 8px;
+  }
+  .badges {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 6px;
+  }
+  .badge {
+    background: #e4f0ea;
+    color: #0c5a41;
+    border-radius: 999px;
+    padding: 1px 14px;
+    font-size: 13.5px;
+    font-weight: 700;
+    line-height: 2;
+  }
+  .specs { margin-top: 8px; }
+  .spec {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 16px;
+    padding: 9px 2px;
+    border-top: 1px solid #edf1ee;
+  }
+  .spec .label { color: #68766e; }
+  .spec .value { font-weight: 400; text-align: left; }
+  .spec .value.strong { font-weight: 700; }
+  .description {
+    white-space: pre-wrap;
+    margin: 14px 0 0;
+    color: #17201c;
+  }
+  .map-card { margin-top: 14px; padding: 14px; }
+  .map-card h2 {
+    font-size: 16px;
+    font-weight: 700;
+    margin: 0 4px 10px;
+  }
+  .map-frame {
     width: 100%;
+    height: 260px;
+    border: 0;
     border-radius: 12px;
-    margin-bottom: 12px;
     display: block;
   }
-  table { width: 100%; border-collapse: collapse; }
-  td { padding: 8px 4px; border-bottom: 1px solid #f1f5f9; vertical-align: top; }
-  td.label { color: #6b7280; width: 35%; }
-  p.description { white-space: pre-wrap; }
-  p.footer { color: #9ca3af; font-size: 13px; text-align: center; }
-  p.error { text-align: center; color: #6b7280; padding: 48px 0; }
-  a.map-link { color: #047857; }
+  .map-link {
+    display: inline-block;
+    margin: 8px 4px 0;
+    color: #0c5a41;
+    font-weight: 700;
+    text-decoration: none;
+  }
+  .footer {
+    color: #93a198;
+    font-size: 13px;
+    text-align: center;
+    margin-top: 22px;
+  }
+  .error {
+    text-align: center;
+    color: #68766e;
+    padding: 56px 16px;
+  }
+
+  /* Fullscreen gallery (R-346): tapping the hero or a thumbnail
+     shows ALL uploaded photos in order. */
+  .lightbox {
+    position: fixed;
+    inset: 0;
+    background: rgba(10, 15, 13, 0.96);
+    display: none;
+    flex-direction: column;
+    z-index: 50;
+  }
+  .lightbox.open { display: flex; }
+  .lightbox-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 14px 18px;
+    color: #ffffff;
+  }
+  .lightbox-counter { font-size: 15px; }
+  .lightbox-close {
+    background: rgba(255, 255, 255, 0.12);
+    color: #ffffff;
+    border: 0;
+    border-radius: 999px;
+    width: 44px;
+    height: 44px;
+    font-size: 20px;
+    cursor: pointer;
+    font-family: inherit;
+  }
+  .lightbox-stage {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    position: relative;
+    overflow: hidden;
+    touch-action: pan-y;
+  }
+  .lightbox-stage img {
+    max-width: 100%;
+    max-height: 100%;
+    object-fit: contain;
+    user-select: none;
+    -webkit-user-drag: none;
+  }
+  .lightbox-nav {
+    position: absolute;
+    top: 50%;
+    transform: translateY(-50%);
+    background: rgba(255, 255, 255, 0.12);
+    color: #ffffff;
+    border: 0;
+    border-radius: 999px;
+    width: 48px;
+    height: 48px;
+    font-size: 24px;
+    cursor: pointer;
+    font-family: inherit;
+    z-index: 2;
+  }
+  /* RTL: the next photo sits to the left, the previous to the
+     right — the same direction the page reads. */
+  .lightbox-next { left: 12px; }
+  .lightbox-prev { right: 12px; }
+  .lightbox-nav:disabled { opacity: 0.3; }
 </style>
 </head>
 <body>
-<div class="card" id="content">
-  <p class="error" id="status">در حال بارگذاری…</p>
+<div id="content">
+  <div class="card"><p class="error" id="status">در حال بارگذاری…</p></div>
 </div>
 <p class="footer">Paradise</p>
+
+<div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="گالری عکس‌ها">
+  <div class="lightbox-top">
+    <span class="lightbox-counter" id="lightbox-counter"></span>
+    <button class="lightbox-close" id="lightbox-close" aria-label="بستن">✕</button>
+  </div>
+  <div class="lightbox-stage" id="lightbox-stage">
+    <button class="lightbox-nav lightbox-prev" id="lightbox-prev" aria-label="عکس قبلی">›</button>
+    <img id="lightbox-img" alt="">
+    <button class="lightbox-nav lightbox-next" id="lightbox-next" aria-label="عکس بعدی">‹</button>
+  </div>
+</div>
+
 <script>
 (function () {
   "use strict";
   var API = "https://rswkfachflzbpzzhhesg.supabase.co/functions/v1/public-share";
   var content = document.getElementById("content");
+  var FA_DIGITS = "۰۱۲۳۴۵۶۷۸۹";
+
+  function faDigits(value) {
+    return String(value).replace(/[0-9]/g, function (c) {
+      return FA_DIGITS[Number(c)];
+    });
+  }
+
+  function el(tag, className, text) {
+    var node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
 
   function showError() {
     content.textContent = "";
-    var p = document.createElement("p");
-    p.className = "error";
-    p.textContent = "این لینک در دسترس نیست. ممکن است لینک غیرفعال یا منقضی شده باشد.";
-    content.appendChild(p);
+    var card = el("div", "card");
+    card.appendChild(el("p", "error",
+      "این لینک در دسترس نیست. ممکن است لینک غیرفعال یا منقضی شده باشد."));
+    content.appendChild(card);
   }
 
-  function addRow(table, label, value) {
-    var tr = document.createElement("tr");
-    var tdLabel = document.createElement("td");
-    tdLabel.className = "label";
-    tdLabel.textContent = label;
-    var tdValue = document.createElement("td");
-    tdValue.textContent = value;
-    tr.appendChild(tdLabel);
-    tr.appendChild(tdValue);
-    table.appendChild(tr);
+  // -- Fullscreen gallery: every uploaded photo, in order. --
+  var photos = [];
+  var current = 0;
+  var lightbox = document.getElementById("lightbox");
+  var lightboxImg = document.getElementById("lightbox-img");
+  var counter = document.getElementById("lightbox-counter");
+  var prevBtn = document.getElementById("lightbox-prev");
+  var nextBtn = document.getElementById("lightbox-next");
+  var stage = document.getElementById("lightbox-stage");
+
+  function showPhoto(index) {
+    if (index < 0 || index >= photos.length) return;
+    current = index;
+    lightboxImg.src = photos[current];
+    counter.textContent =
+      faDigits(current + 1) + " از " + faDigits(photos.length);
+    prevBtn.disabled = current === 0;
+    nextBtn.disabled = current === photos.length - 1;
   }
+  function openGallery(index) {
+    if (photos.length === 0) return;
+    lightbox.classList.add("open");
+    document.body.style.overflow = "hidden";
+    showPhoto(index);
+  }
+  function closeGallery() {
+    lightbox.classList.remove("open");
+    document.body.style.overflow = "";
+    lightboxImg.removeAttribute("src");
+  }
+  prevBtn.addEventListener("click", function (e) {
+    e.stopPropagation();
+    showPhoto(current - 1);
+  });
+  nextBtn.addEventListener("click", function (e) {
+    e.stopPropagation();
+    showPhoto(current + 1);
+  });
+  document.getElementById("lightbox-close")
+    .addEventListener("click", closeGallery);
+  stage.addEventListener("click", function (e) {
+    if (e.target === stage) closeGallery();
+  });
+  document.addEventListener("keydown", function (e) {
+    if (!lightbox.classList.contains("open")) return;
+    if (e.key === "Escape") closeGallery();
+    // RTL: left arrow goes to the next photo, right to previous.
+    if (e.key === "ArrowLeft") showPhoto(current + 1);
+    if (e.key === "ArrowRight") showPhoto(current - 1);
+  });
+  var touchX = null;
+  stage.addEventListener("touchstart", function (e) {
+    touchX = e.changedTouches[0].clientX;
+  }, { passive: true });
+  stage.addEventListener("touchend", function (e) {
+    if (touchX === null) return;
+    var dx = e.changedTouches[0].clientX - touchX;
+    touchX = null;
+    if (Math.abs(dx) < 40) return;
+    // RTL: swipe left = next photo, swipe right = previous.
+    if (dx < 0) showPhoto(current + 1);
+    else showPhoto(current - 1);
+  }, { passive: true });
 
   var params = new URLSearchParams(window.location.search);
   var token = params.get("token");
@@ -90,53 +352,114 @@
       document.title = data.title + " — Paradise";
       content.textContent = "";
 
-      var h1 = document.createElement("h1");
-      h1.textContent = data.title;
-      content.appendChild(h1);
-
-      (data.photos || []).forEach(function (photoUrl) {
-        if (typeof photoUrl !== "string") return;
-        var img = document.createElement("img");
-        img.className = "photo";
-        img.src = photoUrl;
-        img.alt = "";
-        content.appendChild(img);
+      photos = (data.photos || []).filter(function (p) {
+        return typeof p === "string";
       });
 
-      var table = document.createElement("table");
+      // Photo hero (tap opens the gallery at the first photo).
+      var hero = el("div", "hero");
+      if (photos.length > 0) {
+        var heroImg = el("img");
+        heroImg.src = photos[0];
+        heroImg.alt = data.title;
+        heroImg.addEventListener("click", function () { openGallery(0); });
+        hero.appendChild(heroImg);
+      } else {
+        hero.appendChild(el("div", "hero-empty", "بدون عکس"));
+      }
+      content.appendChild(hero);
+
+      if (photos.length > 1) {
+        var thumbs = el("div", "thumbs");
+        photos.forEach(function (url, index) {
+          var thumb = el("img");
+          thumb.src = url;
+          thumb.alt = "";
+          thumb.loading = "lazy";
+          thumb.addEventListener("click", function () {
+            openGallery(index);
+          });
+          thumbs.appendChild(thumb);
+        });
+        content.appendChild(thumbs);
+      }
+
+      content.appendChild(el("h1", null, data.title));
+
+      // City + badges + specs, like the in-app detail card.
+      // Structured fields come from public-share (R-346); the
+      // rows are the fallback for an older deployment.
+      var rowValue = {};
       data.rows.forEach(function (row) {
-        if (row && typeof row.label === "string" && typeof row.value === "string") {
-          addRow(table, row.label, row.value);
+        if (row && typeof row.label === "string") {
+          rowValue[row.label] = row.value;
         }
       });
+      var city = typeof data.city === "string" && data.city.trim() !== "،"
+        ? data.city
+        : (rowValue["شهر"] || "");
+      var purpose = typeof data.purpose === "string" && data.purpose
+        ? data.purpose
+        : (rowValue["فروش / اجاره"] || "");
+      var status = typeof data.status === "string" ? data.status : "";
+
+      var card = el("div", "card");
+      if (city) card.appendChild(el("p", "city", city));
+      var badges = el("div", "badges");
+      if (purpose) badges.appendChild(el("span", "badge", purpose));
+      if (status) badges.appendChild(el("span", "badge", status));
+      if (photos.length > 0) {
+        badges.appendChild(el("span", "badge",
+          faDigits(photos.length) + " عکس"));
+      }
+      if (badges.childNodes.length > 0) card.appendChild(badges);
+
+      var specs = el("div", "specs");
+      data.rows.forEach(function (row) {
+        if (!row || typeof row.label !== "string" ||
+            typeof row.value !== "string") return;
+        // Purpose and city already show as badge/heading.
+        if (row.label === "فروش / اجاره" || row.label === "شهر") return;
+        var spec = el("div", "spec");
+        spec.appendChild(el("span", "label", row.label));
+        var strong = row.label === "قیمت" || row.label === "اجاره ماهانه";
+        spec.appendChild(el("span",
+          strong ? "value strong" : "value", faDigits(row.value)));
+        specs.appendChild(spec);
+      });
+      card.appendChild(specs);
+
+      if (typeof data.description === "string" &&
+          data.description.length > 0) {
+        card.appendChild(el("p", "description", data.description));
+      }
+      content.appendChild(card);
+
+      // Embedded map, only when the link allows location. The
+      // coordinates are never printed as text.
       if (data.location &&
           typeof data.location.latitude === "number" &&
           typeof data.location.longitude === "number") {
-        var tr = document.createElement("tr");
-        var tdLabel = document.createElement("td");
-        tdLabel.className = "label";
-        tdLabel.textContent = "موقعیت";
-        var tdValue = document.createElement("td");
-        var a = document.createElement("a");
-        a.className = "map-link";
-        a.href = "https://www.openstreetmap.org/?mlat=" + data.location.latitude +
-          "&mlon=" + data.location.longitude +
-          "#map=16/" + data.location.latitude + "/" + data.location.longitude;
-        a.rel = "noopener noreferrer";
-        a.target = "_blank";
-        a.textContent = "مشاهده روی نقشه";
-        tdValue.appendChild(a);
-        tr.appendChild(tdLabel);
-        tr.appendChild(tdValue);
-        table.appendChild(tr);
-      }
-      content.appendChild(table);
-
-      if (typeof data.description === "string" && data.description.length > 0) {
-        var p = document.createElement("p");
-        p.className = "description";
-        p.textContent = data.description;
-        content.appendChild(p);
+        var lat = data.location.latitude;
+        var lon = data.location.longitude;
+        var mapCard = el("div", "card map-card");
+        mapCard.appendChild(el("h2", null, "موقعیت"));
+        var frame = el("iframe", "map-frame");
+        var d = 0.01;
+        frame.src = "https://www.openstreetmap.org/export/embed.html" +
+          "?bbox=" + (lon - d) + "," + (lat - d) + "," +
+          (lon + d) + "," + (lat + d) +
+          "&layer=mapnik&marker=" + lat + "," + lon;
+        frame.loading = "lazy";
+        frame.title = "نقشهٔ موقعیت";
+        mapCard.appendChild(frame);
+        var link = el("a", "map-link", "مشاهده روی نقشه");
+        link.href = "https://www.openstreetmap.org/?mlat=" + lat +
+          "&mlon=" + lon + "#map=16/" + lat + "/" + lon;
+        link.rel = "noopener noreferrer";
+        link.target = "_blank";
+        mapCard.appendChild(link);
+        content.appendChild(mapCard);
       }
     })
     .catch(function () {

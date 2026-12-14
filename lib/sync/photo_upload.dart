@@ -45,6 +45,7 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -52,6 +53,7 @@ import 'package:paradise/phase5/phase5_models.dart';
 import 'package:paradise/phase5/phase5_store.dart';
 import 'package:paradise/supabase/edge_functions.dart';
 import 'package:paradise/sync/persistent_outbox.dart';
+import 'package:paradise/sync/photo_compression.dart';
 import 'package:paradise/sync/sync_payloads.dart';
 
 /// One photo waiting to upload: its property and its local file.
@@ -380,11 +382,28 @@ class PhotoService {
     if (!isSupportedImageBytes(bytes)) {
       throw Exception('Photo is not a supported image (JPEG/PNG/WebP)');
     }
-    final fileName = localPath.split('/').last;
+    // Gentle compression (R-347) in the upload path, so photos
+    // queued before this version compress too. Decoding a
+    // camera photo is heavy, so it runs off the UI isolate;
+    // any failure uploads the original bytes.
+    var uploadBytes = bytes;
+    var fileName = localPath.split('/').last;
+    try {
+      final compressed = await Isolate.run(() => compressPhotoBytes(bytes));
+      if (compressed.reEncoded) {
+        uploadBytes = compressed.bytes;
+        // The server checks magic bytes against the extension:
+        // a re-encoded photo is JPEG whatever it was picked as.
+        final dot = fileName.lastIndexOf('.');
+        fileName = '${dot > 0 ? fileName.substring(0, dot) : fileName}.jpg';
+      }
+    } catch (_) {
+      // In doubt, upload the original.
+    }
     final result = await _invoke('photo-upload', {
       'property_id': syncUuidForLocalId(propertyId),
       'filename': fileName,
-      'content_base64': base64Encode(bytes),
+      'content_base64': base64Encode(uploadBytes),
     });
     final ref = result['ref'];
     if (ref is! String || ref.isEmpty) {

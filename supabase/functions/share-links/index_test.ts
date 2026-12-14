@@ -109,8 +109,9 @@ Deno.test("public-share signs only safe paths inside the link's property", async
     type: "apartment",
     purpose: "sale",
     title: "Sample",
-    province: "",
-    city: "",
+    province: "اردبیل",
+    city: "سرعین",
+    status: "available",
   }]);
   db.seed("share_links", [{
     id: "link-1",
@@ -142,6 +143,10 @@ Deno.test("public-share signs only safe paths inside the link's property", async
     photos[0].includes(`${PROPERTY_ID}/photo.jpg`),
     "the signed photo is the property's own",
   );
+  // R-346: structured header fields for the redesigned page.
+  assertEquals(json.city, "سرعین، اردبیل", "city line is structured");
+  assertEquals(json.purpose, "فروش", "purpose badge is structured");
+  assertEquals(json.status, "فعال", "status badge is structured");
 });
 
 Deno.test("public-share answers the same 404 for an overlong token", async () => {

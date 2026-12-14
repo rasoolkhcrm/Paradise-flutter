@@ -17,14 +17,27 @@ library;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:paradise/phase5/phase5_models.dart';
+import 'package:paradise/phase5/phase5_store.dart';
 import 'package:paradise/sync/photo_upload.dart';
+import 'package:paradise/sync/sync_coordinator.dart';
+import 'package:paradise/sync/sync_payloads.dart';
 import 'package:paradise/sync/share_links.dart';
 import 'package:paradise/ui/paradise_ui.dart';
 
 class SharePage extends StatefulWidget {
-  const SharePage({super.key, required this.file, this.service});
+  const SharePage({super.key, required this.file, this.store, this.service});
 
   final PropertyFile file;
+
+  /// The shared Phase 5 store, used to reload the file before
+  /// offering or linking its photos (R-346): the passed-in
+  /// [file] is a snapshot from when the detail page opened, and
+  /// a photo whose upload finished after that snapshot has its
+  /// storage reference only in the store — a link created from
+  /// the stale snapshot carried an empty photo list even though
+  /// the photo was already on the server. Null in tests that do
+  /// not exercise the reload.
+  final Phase5Store? store;
 
   /// Injectable so tests can fake the server.
   final ShareLinkService? service;
@@ -43,18 +56,58 @@ class _SharePageState extends State<SharePage> {
   bool _allowLocation = false;
   final Set<String> _chosenPhotos = {};
 
-  List<String> get _uploadedPhotos =>
-      widget.file.photoUrls.where(PhotoService.isStorageReference).toList();
+  /// The freshest copy of the file this page knows (R-346):
+  /// starts as the passed-in snapshot and is replaced by the
+  /// store copy on open and again before a link is created.
+  late PropertyFile _file = widget.file;
 
-  List<String> get _localOnlyPhotos => widget.file.photoPaths
-      .where((path) => !widget.file.photoUrls.contains(path))
+  /// Uploaded references already offered once, so a reload adds
+  /// only NEWLY uploaded photos to the chosen set and never
+  /// re-checks one the owner deliberately unchecked.
+  final Set<String> _seenUploaded = {};
+
+  List<String> get _uploadedPhotos =>
+      _file.photoUrls.where(PhotoService.isStorageReference).toList();
+
+  List<String> get _localOnlyPhotos => _file.photoPaths
+      .where((path) => !_file.photoUrls.contains(path))
       .toList();
 
   @override
   void initState() {
     super.initState();
+    _seenUploaded.addAll(_uploadedPhotos);
     _chosenPhotos.addAll(_uploadedPhotos);
+    _refreshFile();
     _load();
+  }
+
+  /// Reloads the file from the store (R-346), so photos whose
+  /// upload finished after this page's snapshot was taken are
+  /// offered and linked. Best-effort: a failed reload keeps the
+  /// snapshot and never blocks sharing.
+  Future<void> _refreshFile() async {
+    final store = widget.store;
+    if (store == null) return;
+    try {
+      final files = await store.loadProperties();
+      PropertyFile? fresh;
+      for (final candidate in files) {
+        if (candidate.id == _file.id ||
+            candidate.id == syncUuidForLocalId(_file.id)) {
+          fresh = candidate;
+          break;
+        }
+      }
+      if (fresh == null) return;
+      _file = fresh;
+      for (final ref in _uploadedPhotos) {
+        if (_seenUploaded.add(ref)) _chosenPhotos.add(ref);
+      }
+      if (mounted) setState(() {});
+    } catch (_) {
+      // Keep the snapshot; sharing still works with what it has.
+    }
   }
 
   Future<void> _load() async {
@@ -63,7 +116,7 @@ class _SharePageState extends State<SharePage> {
       _error = null;
     });
     try {
-      final links = await _service.listLinks(widget.file.id);
+      final links = await _service.listLinks(_file.id);
       if (!mounted) return;
       setState(() {
         _links = links;
@@ -85,8 +138,24 @@ class _SharePageState extends State<SharePage> {
       _error = null;
     });
     try {
+      // R-346: never create a link from the stale snapshot. If
+      // a photo is still only on the phone, run one sync first
+      // (its drain uploads the photo and registers the
+      // reference), then reload so the new reference is chosen.
+      await _refreshFile();
+      if (_localOnlyPhotos.isNotEmpty) {
+        try {
+          await SyncCoordinator.instanceOrNull
+              ?.syncNow()
+              .timeout(const Duration(seconds: 30));
+        } catch (_) {
+          // Offline or slow: create the link with what is
+          // already uploaded instead of hanging the page.
+        }
+        await _refreshFile();
+      }
       final link = await _service.createLink(
-        propertyId: widget.file.id,
+        propertyId: _file.id,
         expiresInDays: _expiryDays,
         allowLocation: _allowLocation,
         photoRefs: _chosenPhotos.toList(),
@@ -152,12 +221,11 @@ class _SharePageState extends State<SharePage> {
 
   @override
   Widget build(BuildContext context) {
-    final hasCoordinates =
-        widget.file.latitude != null && widget.file.longitude != null;
+    final hasCoordinates = _file.latitude != null && _file.longitude != null;
     return Scaffold(
       appBar: ParadiseAppBar(
         title: 'اشتراک‌گذاری فایل',
-        subtitle: widget.file.title.isEmpty ? null : widget.file.title,
+        subtitle: _file.title.isEmpty ? null : _file.title,
       ),
       body: _loading
           ? const Padding(

@@ -28,6 +28,7 @@ import 'package:paradise/supabase/supabase_service.dart';
 import 'package:paradise/sync/photo_upload.dart';
 import 'package:paradise/sync/sync_outbox.dart';
 import 'package:paradise/sync/sync_pull.dart';
+import 'package:paradise/sync/sync_scheduler.dart';
 
 /// Runs the three sync steps, one at a time, coalescing triggers.
 class SyncCoordinator {
@@ -46,7 +47,31 @@ class SyncCoordinator {
             ),
         _photoService = photoService ?? PhotoService(),
         _photoQueue = photoQueue ?? PhotoUploadQueue.instance,
-        _phase5Store = phase5Store ?? Phase5Store(JsonStore());
+        _phase5Store = phase5Store ?? _drainStore(outbox);
+
+  /// The store the photo drain registers storage references
+  /// through. It MUST carry the sync hook (R-346): the drain
+  /// records each uploaded photo's reference with
+  /// [Phase5Store.upsertProperty], and without the hook that
+  /// change never enqueued — the photo object reached Storage
+  /// but `properties.photo_urls` stayed empty on the server, so
+  /// share links and second devices never saw the photo (the
+  /// owner's test file, diagnosed live 2026-12-14). Wired
+  /// exactly like the home shell's store: upsert into the shared
+  /// durable outbox (in production [outbox] IS
+  /// PersistentOutbox.instance) and notify the upload scheduler,
+  /// whose follow-up run uploads the reference. The pull store
+  /// above stays hook-free on purpose: pulled server rows must
+  /// not echo back into the outbox.
+  static Phase5Store _drainStore(SyncOutbox outbox) {
+    return Phase5Store(
+      JsonStore(),
+      onSyncEnqueue: (entry) {
+        outbox.upsert(entry);
+        SyncUploadScheduler.instanceOrNull?.notifyLocalChange();
+      },
+    );
+  }
 
   static SyncCoordinator? _instance;
 

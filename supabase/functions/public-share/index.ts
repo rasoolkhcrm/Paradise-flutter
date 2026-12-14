@@ -21,8 +21,11 @@
 // Visibility rules (old R-046, old R-120): the page shows the
 // property type, purpose, title, province, city, area, rooms,
 // floor, prices and description, plus the photos the manager chose
-// for this link. It NEVER shows the owner, the file code, the
-// street address, the coordinates or the internal status. The
+// for this link. Since R-346 (owner order 2026-12-14: the link
+// page must look like the in-app property view) it also shows
+// the status badge (فعال / فروخته‌شده / ...) as a structured
+// field. It NEVER shows the owner, the file code, the
+// street address or the coordinates. The
 // coordinates (with an OpenStreetMap link) are included ONLY when
 // the link's allow_location is true.
 //
@@ -226,9 +229,21 @@ export async function handleRequest(
     ? { latitude: p.latitude as number, longitude: p.longitude as number }
     : null;
 
+  const statusLabels: Record<string, string> = {
+    available: "فعال",
+    archived: "بایگانی",
+    sold: "فروخته‌شده",
+    rented: "اجاره‌داده‌شده",
+  };
   return new Response(
     JSON.stringify({
       title,
+      // Structured header fields for the redesigned share page
+      // (R-346): city line and the purpose/status badges. The
+      // rows below stay for the specs card and for older pages.
+      city: `${p.city ?? ""}، ${p.province ?? ""}`,
+      purpose,
+      status: statusLabels[p.status as string] ?? "",
       rows,
       description,
       photos: photoUrls,
