@@ -3,7 +3,7 @@
 This is a live snapshot of the project. Anyone who reads it, human or AI, should quickly understand what's been done, what's happening now and what comes next. It's the most useful file when I switch from one assistant to another, so it gets updated at the end of every work session. It's written in English only.
 
 Last updated: 2026-12-14
-Updated by: Muse (R-351 smart transaction-reason system + R-352 full cross-device data parity, owner-approved 2026-12-14 for push + release v1.9.9): direction/amount-aware reason scenarios with unified entity linking; reason metadata, obligation cheque/installment/settlement fields, asset property kind, reminders and bank-account expiry/threshold now sync phone<->Windows (additive migration 20261214000001, sync-ingest metadata update path, pull merge, first-sync backfill). Ship sequence: apply migration, deploy sync-ingest/sync-pull, one push, release v1.9.9+28.
+Updated by: Muse (R-353 full bank-identifier sync + unmasked in-app display, owner decisions 2026-12-14, shipped on his order «اعمال کن، پوش کن و نسخه بساز»): full card/account/Sheba sync phone ⇄ Windows (additive migration 20261214000002 applied live, sync-ingest v13 deployed with verify_jwt preserved, client payload/pull merge, one-time identifier backfill) and complete grouped numbers on the bank card, account details, lists/pickers and discovery candidates; notifications and public share remain number-free. Verified locally before the one push: format clean, analyze 0/0, flutter test 1037/1037, Deno 73/73. Shipped as v1.9.10+29. Previous state: R-351/R-352 shipped in v1.9.9+28.
 ---
 
 ## R-332 redesign progress

@@ -809,11 +809,12 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
     );
   }
 
-  /// Compact bank + account label for one transaction row (R-149):
-  /// the bank display name and the last four digits of the card (or
-  /// the account number when there is no card), so a row in the
-  /// unified list always says which account the money moved on.
-  /// Empty when the account is gone or has no identity at all.
+  /// Bank + account label for one transaction row (R-149, R-353):
+  /// the bank display name and the COMPLETE card number (or the
+  /// account number when there is no card), grouped in fours, so a
+  /// row in the unified list always says which account the money
+  /// moved on and no known digit is hidden. Empty when the account
+  /// is gone or has no identity at all.
   String _accountLabel(BankAccount? account) {
     if (account == null) {
       return '';
@@ -823,22 +824,16 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
     final number = account.cardNumber.isNotEmpty
         ? account.cardNumber
         : account.accountNumber;
-    final digits = toLatinDigits(number).replaceAll(RegExp(r'\D'), '');
-    final last4 = digits.isEmpty
-        ? ''
-        : digits.length <= 4
-            ? digits
-            : digits.substring(digits.length - 4);
-    final masked = last4.isEmpty
-        ? ''
-        : '•••• ${isFaLocale(locale) ? toFaDigits(last4) : last4}';
+    final shown = formatBankIdentifier(number, locale);
     if (name.isEmpty) {
-      return masked;
+      return shown;
     }
-    if (masked.isEmpty) {
+    if (shown.isEmpty) {
       return name;
     }
-    return '$name • $masked';
+    // Isolate the LTR number inside the RTL label so its groups
+    // keep their order.
+    return '$name • \u2066$shown\u2069';
   }
 
   /// Opens the shared reason sheet for one transaction (R-149,

@@ -173,10 +173,11 @@ class _AccountHistoryPageState extends State<AccountHistoryPage> {
   }
 
   /// Copies a value to the clipboard (old R-071) and confirms.
-  /// Numbers copy without spaces; names copy as typed.
+  /// Numbers copy in canonical Latin-digit form without spaces;
+  /// names copy as typed.
   Future<void> _copyValue(String label, String value,
       {bool isNumber = true}) async {
-    final text = isNumber ? value.replaceAll(RegExp(r'\s'), '') : value.trim();
+    final text = isNumber ? normalizeBankIdentifier(value) : value.trim();
     if (text.isEmpty) return;
     await Clipboard.setData(ClipboardData(text: text));
     if (!mounted) return;
@@ -188,7 +189,8 @@ class _AccountHistoryPageState extends State<AccountHistoryPage> {
   /// R-074); names are shown as-is. Empty values read as "not
   /// registered" with no copy button.
   Widget _detailRow(String label, String value, {bool isNumber = true}) {
-    final shown = isNumber ? groupInFours(value) : value.trim();
+    final shown =
+        isNumber ? formatBankIdentifier(value, widget.locale) : value.trim();
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: Row(
@@ -201,12 +203,26 @@ class _AccountHistoryPageState extends State<AccountHistoryPage> {
             ),
           ),
           Expanded(
-            child: Text(
-              shown.isEmpty ? '··· ثبت نشده' : shown,
-              style: ParadiseTypography.body(context.paradisePalette),
-              textDirection: isNumber ? TextDirection.ltr : null,
-              textAlign: TextAlign.left,
-            ),
+            // A complete Sheba is long: scale it down to one
+            // line instead of wrapping mid-number.
+            child: isNumber && shown.isNotEmpty
+                ? FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      shown,
+                      style: ParadiseTypography.body(context.paradisePalette),
+                      textDirection: TextDirection.ltr,
+                      textAlign: TextAlign.left,
+                      maxLines: 1,
+                      softWrap: false,
+                    ),
+                  )
+                : Text(
+                    shown.isEmpty ? '··· ثبت نشده' : shown,
+                    style: ParadiseTypography.body(context.paradisePalette),
+                    textAlign: TextAlign.left,
+                  ),
           ),
           if (shown.isNotEmpty)
             ParadiseIconButton(
@@ -223,7 +239,8 @@ class _AccountHistoryPageState extends State<AccountHistoryPage> {
   /// name, bank name, card number, account number and Sheba. The
   /// balance is never editable — only bank SMS move it (old R-069).
   /// Saving writes through LedgerStore.updateAccount and enqueues
-  /// the account for sync (holder name syncs; numbers stay local).
+  /// the account for sync (holder name and, since R-353, the full
+  /// numbers sync to the owner's other device).
   Future<void> _editAccount() async {
     final holderController = TextEditingController(text: _account.holderName);
     final bankController = TextEditingController(text: _account.bankName);
@@ -312,8 +329,9 @@ class _AccountHistoryPageState extends State<AccountHistoryPage> {
       );
       return;
     }
-    // Enqueue for sync (old R-068/R-072): the holder name reaches
-    // the other device; numbers never leave this device.
+    // Enqueue for sync (old R-068/R-072, R-353): the holder name
+    // and the full card/account/Sheba numbers reach the owner's
+    // other device.
     try {
       PersistentOutbox.instance.upsert(bankAccountOutboxEntry(updated));
       SyncUploadScheduler.instanceOrNull?.notifyLocalChange();
@@ -456,16 +474,25 @@ class _AccountHistoryPageState extends State<AccountHistoryPage> {
                                               height: ParadiseSpacing.hairline,
                                             ),
                                             Text(
-                                              _account.cardNumber.isEmpty
+                                              (_account.cardNumber.isNotEmpty
+                                                          ? _account.cardNumber
+                                                          : _account
+                                                              .accountNumber)
+                                                      .isEmpty
                                                   ? '··· ثبت نشده'
-                                                  : maskNumber(
-                                                      _account.cardNumber,
+                                                  : formatBankIdentifier(
+                                                      _account.cardNumber
+                                                              .isNotEmpty
+                                                          ? _account.cardNumber
+                                                          : _account
+                                                              .accountNumber,
                                                       locale,
                                                     ),
                                               style: ParadiseTypography.caption(
                                                   context.paradisePalette),
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
+                                              maxLines: 2,
+                                              textDirection: TextDirection.ltr,
+                                              textAlign: TextAlign.left,
                                             ),
                                           ],
                                         ),

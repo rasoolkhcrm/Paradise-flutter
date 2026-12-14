@@ -190,15 +190,17 @@ class ParadiseHeroCard extends StatelessWidget {
 /// chip icon, NO contactless-payment icon, NO Latin bank name
 /// (the Persian name only, «بانک بلو» — never "Blu"), NO holder
 /// name and NO refresh button (balances update on their own;
-/// the holder and the full numbers live behind «مشخصات کارت»).
+/// the holder name lives behind «مشخصات کارت»).
 /// What remains: the Persian bank name, the «مشخصات کارت» pill
 /// (eye icon) opening the existing account-details flow, the
-/// masked number with its label, and the live balance in Toman
+/// complete number with its label, and the live balance in Toman
 /// (Rial stored, truncated toward zero — the money rule).
 ///
-/// Numbers stay masked on the card (old R-070): only the last
-/// four digits show; the full grouped numbers with copy buttons
-/// are on the details page the pill opens.
+/// The number is shown complete on the card (R-353, owner:
+/// «حتی روی کارت هم کامل نشان داده شود», «مخفی نباشد»): grouped
+/// in fours with Persian digits, LTR inside the RTL card. Only a
+/// genuinely unknown tail stays a tail — digits are never
+/// invented.
 ///
 /// Live marker (R-336): the card carries NO online pill and no
 /// «به‌روزرسانی لحظه‌ای» text — one real connection light on the
@@ -357,18 +359,23 @@ class ParadiseBankCard extends StatelessWidget {
                           ),
                           const SizedBox(width: ParadiseSpacing.md),
                           Expanded(
-                            child: Text(
-                              number.isEmpty
-                                  ? 'ثبت نشده'
-                                  : maskNumber(number, locale),
-                              style: ParadiseTypography.body(palette).copyWith(
-                                color: Colors.white.withValues(alpha: 0.95),
-                                fontSize: 15.5,
-                                fontWeight: FontWeight.w700,
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: Alignment.centerLeft,
+                              child: Text(
+                                number.isEmpty
+                                    ? 'ثبت نشده'
+                                    : formatBankIdentifier(number, locale),
+                                style:
+                                    ParadiseTypography.body(palette).copyWith(
+                                  color: Colors.white.withValues(alpha: 0.95),
+                                  fontSize: 15.5,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                                maxLines: 1,
+                                textAlign: TextAlign.left,
+                                textDirection: TextDirection.ltr,
                               ),
-                              maxLines: 1,
-                              textAlign: TextAlign.left,
-                              textDirection: TextDirection.ltr,
                             ),
                           ),
                         ],

@@ -38,7 +38,11 @@
 //   balanced double-entry (debits equal credits).
 // - Every entry is validated BEFORE anything is written. Any invalid
 //   entry rejects the WHOLE request with 400 and nothing is applied.
-// - bank_account entries are upserted by id.
+// - bank_account entries are upserted by id. Full card/account/
+//   Sheba identifiers merge by completeness + identifiers clock
+//   (R-353): an older client that sends no identifier fields, or
+//   a device that only knows a last-four tail, can never clobber
+//   a stored full number.
 // - transaction entries are inserted with onConflict 'sms_hash'
 //   ignore, so a re-sent SMS is skipped, never duplicated. Before
 //   inserting, entries whose id or sms_hash already exists are
@@ -78,6 +82,15 @@ import {
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const LAST4_RE = /^\d{4}$/;
+/** Full bank identifier formats (R-353), mirrored by the
+ *  database checks in migration 20261214000002 and by the
+ *  client (lib/accounting/bank_identifiers.dart). Empty means
+ *  "not known on this device", never "clear the stored value".
+ *  A last-four tail is not a full identifier and is rejected
+ *  here; it belongs in account_number_last4. */
+const CARD_NUMBER_RE = /^(?:|\d{5,19})$/;
+const ACCOUNT_NUMBER_RE = /^(?:|\d{5,34})$/;
+const SHEBA_RE = /^(?:|IR\d{24})$/;
 
 /** Entries per request cap (R-341). The client batches 25
  *  (syncIngestBatchSize in lib/supabase/supabase_service.dart);
@@ -118,6 +131,12 @@ const BANK_ACCOUNT_KEYS = [
   // previous app version keeps syncing after this deploy.
   "expiry",
   "low_balance_threshold_rial",
+  // R-353 full identifiers. Optional for the same reason: an
+  // older client omits them and the stored values are kept.
+  "card_number",
+  "account_number",
+  "sheba",
+  "identifiers_updated_at",
 ] as const;
 const BANK_ACCOUNT_REQUIRED = [
   "id",
@@ -439,7 +458,118 @@ function validateBankAccount(
   ) {
     return `${where}: low_balance_threshold_rial must be an integer >= 0 or null`;
   }
+  // Full identifiers (R-353): canonical forms only. The error
+  // names the field, never the value.
+  if (
+    payload.card_number !== undefined &&
+    !(typeof payload.card_number === "string" &&
+      CARD_NUMBER_RE.test(payload.card_number))
+  ) {
+    return `${where}: card_number must be empty or 5-19 digits`;
+  }
+  if (
+    payload.account_number !== undefined &&
+    !(typeof payload.account_number === "string" &&
+      ACCOUNT_NUMBER_RE.test(payload.account_number))
+  ) {
+    return `${where}: account_number must be empty or 5-34 digits`;
+  }
+  if (
+    payload.sheba !== undefined &&
+    !(typeof payload.sheba === "string" && SHEBA_RE.test(payload.sheba))
+  ) {
+    return `${where}: sheba must be empty or IR plus 24 digits`;
+  }
+  if (
+    payload.identifiers_updated_at !== undefined &&
+    payload.identifiers_updated_at !== null &&
+    !isIsoTimestamp(payload.identifiers_updated_at)
+  ) {
+    return `${where}: identifiers_updated_at must be an ISO timestamp or null`;
+  }
   return null;
+}
+
+/** Digit count of an identifier value (letters ignored). */
+function identifierDigitCount(value: string): number {
+  return value.replace(/\D/g, "").length;
+}
+
+/**
+ * Merges one incoming bank-account row with the stored row
+ * (R-353), exported for unit tests.
+ *
+ * - expiry / low_balance_threshold_rial: an older client omits
+ *   them; the stored values are kept instead of being reset to
+ *   defaults.
+ * - card_number / account_number / sheba: absent, empty or
+ *   last-4 incoming values never replace a stored full value.
+ *   A fuller incoming value backfills even with an older clock;
+ *   between two full values the newer identifiers clock wins,
+ *   so a deliberate correction (even to a shorter number)
+ *   applies, while a stale device cannot resurrect an old one.
+ * - identifiers_updated_at only advances when an incoming full
+ *   identifier actually lands.
+ * - account_number_last4 is re-derived from the merged full
+ *   number so older clients keep showing the right tail.
+ */
+export function mergeBankAccountRow(
+  incoming: JsonObject,
+  existing: JsonObject | undefined,
+): JsonObject {
+  const merged: JsonObject = { ...incoming };
+  if (merged.expiry === undefined) {
+    merged.expiry = (existing?.expiry as string | undefined) ?? "";
+  }
+  if (merged.low_balance_threshold_rial === undefined) {
+    merged.low_balance_threshold_rial =
+      (existing?.low_balance_threshold_rial as number | null | undefined) ??
+        null;
+  }
+  const incomingClock = typeof incoming.identifiers_updated_at === "string"
+    ? Date.parse(incoming.identifiers_updated_at)
+    : null;
+  const existingClock = typeof existing?.identifiers_updated_at === "string"
+    ? Date.parse(existing.identifiers_updated_at)
+    : null;
+  let landedFullIdentifier = false;
+  for (const key of ["card_number", "account_number", "sheba"]) {
+    const stored = (existing?.[key] as string | undefined) ?? "";
+    const sent = incoming[key] as string | undefined;
+    if (sent === undefined || identifierDigitCount(sent) <= 4) {
+      merged[key] = stored;
+      continue;
+    }
+    if (
+      identifierDigitCount(stored) <= 4 ||
+      (incomingClock !== null &&
+        (existingClock === null || incomingClock >= existingClock)) ||
+      sent.length > stored.length
+    ) {
+      merged[key] = sent;
+      landedFullIdentifier = true;
+    } else {
+      merged[key] = stored;
+    }
+  }
+  if (
+    landedFullIdentifier && incomingClock !== null &&
+    (existingClock === null || incomingClock > existingClock)
+  ) {
+    merged.identifiers_updated_at = incoming.identifiers_updated_at;
+  } else if (existing !== undefined) {
+    merged.identifiers_updated_at = existing.identifiers_updated_at ?? null;
+  } else {
+    merged.identifiers_updated_at = incoming.identifiers_updated_at ?? null;
+  }
+  const fullDigits = ((merged.card_number as string) ||
+    (merged.account_number as string)).replace(/\D/g, "");
+  if (fullDigits.length > 4) {
+    merged.account_number_last4 = fullDigits.slice(-4);
+  } else if (merged.account_number_last4 === undefined) {
+    merged.account_number_last4 = existing?.account_number_last4 ?? null;
+  }
+  return merged;
 }
 
 function validateTransaction(
@@ -1158,6 +1288,42 @@ export async function handleRequest(
     });
   }
 
+  // Bank-account merge (R-353): read the stored rows first so
+  // absent/empty/last-4 identifier fields from an older or
+  // less-informed client keep the stored full numbers (and the
+  // stored expiry/threshold). Duplicates inside the batch merge
+  // sequentially, so a later stale copy cannot undo an earlier
+  // fuller one. A read failure writes nothing.
+  if (bankAccounts.length > 0) {
+    const ids = [...new Set(bankAccounts.map((row) => row.id as string))];
+    const { data, error } = await supabase
+      .from("bank_accounts")
+      .select(
+        "id, account_number_last4, expiry, low_balance_threshold_rial, " +
+          "card_number, account_number, sheba, identifiers_updated_at",
+      )
+      .in("id", ids);
+    if (error) {
+      logServerError("sync-ingest: failed to read bank accounts", error);
+      return jsonResponse(500, {
+        applied: 0,
+        skipped: 0,
+        errors: ["failed to read bank accounts"],
+      });
+    }
+    const storedById = new Map<string, JsonObject>(
+      (data ?? []).map((row: JsonObject) => [row.id as string, row]),
+    );
+    for (let i = 0; i < bankAccounts.length; i++) {
+      const merged = mergeBankAccountRow(
+        bankAccounts[i],
+        storedById.get(bankAccounts[i].id as string),
+      );
+      bankAccounts[i] = merged;
+      storedById.set(merged.id as string, merged);
+    }
+  }
+
   let applied = 0;
   let skipped = 0;
 
@@ -1194,10 +1360,6 @@ export async function handleRequest(
   }
   for (const row of personalAssets) {
     row.property_kind ??= "";
-  }
-  for (const row of bankAccounts) {
-    row.expiry ??= "";
-    row.low_balance_threshold_rial ??= null;
   }
 
   // Phase 5 entities upsert by id, in dependency order.

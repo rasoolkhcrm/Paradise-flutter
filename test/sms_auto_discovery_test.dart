@@ -160,11 +160,10 @@ void main() {
       await tester.pumpAndSettle();
 
       // Refah is gone from the review list; Mellat is still
-      // pending there, still uncreated. (The confirmation
-      // snackbar also mentions Refah, so match the exact card
-      // labels, not a substring.)
-      expect(find.text('بانک رفاه • •••• ۶۷۸۹'), findsNothing);
-      expect(find.text('بانک ملت • •••• ۲۲۲۳'), findsOneWidget);
+      // pending there, still uncreated, its complete account
+      // number shown unmasked (R-353).
+      expect(find.textContaining('۰۰۰۰ ۰۶۷۸ ۹'), findsNothing);
+      expect(find.text('بانک ملت • \u2066۰۰۰۰ ۰۰۲۲ ۲۳\u2069'), findsOneWidget);
 
       await tester.pageBack();
       await tester.pumpAndSettle();

@@ -4,7 +4,11 @@
 // The function validates every entry strictly before writing
 // anything, so these builders must produce exactly its shape:
 // - entity 'bank_account': payload {id, bank_name,
-//   account_number_last4, balance_rial}; entity_id is a uuid.
+//   account_number_last4, balance_rial, holder_name, expiry,
+//   low_balance_threshold_rial, card_number, account_number,
+//   sheba, identifiers_updated_at}; entity_id is a uuid. The
+//   full identifiers sync since R-353 (owner decision: complete
+//   parity, unmasked in the app); last4 stays for older clients.
 // - entity 'transaction': payload {id, bank_account_id, amount_rial,
 //   balance_rial, direction, sms_hash, occurred_at}; entity_id is a
 //   uuid; amount_rial is non-zero; direction is 'in'/'out'.
@@ -29,6 +33,7 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:paradise/accounting/accounting_models.dart';
+import 'package:paradise/accounting/bank_identifiers.dart';
 import 'package:paradise/accounting/ledger_store.dart';
 import 'package:paradise/sync/sync_outbox.dart';
 
@@ -73,8 +78,9 @@ String syncUuidForLocalId(String localId) {
 /// there are no four digits to show. The Edge Function accepts only
 /// null or exactly four digits for account_number_last4.
 String? last4Digits(String cardNumber, String accountNumber) {
-  final digits = (cardNumber.isNotEmpty ? cardNumber : accountNumber)
-      .replaceAll(RegExp(r'\D'), '');
+  final digits = normalizeBankIdentifier(
+    cardNumber.isNotEmpty ? cardNumber : accountNumber,
+  ).replaceAll(RegExp(r'\D'), '');
   if (digits.length < 4) {
     return null;
   }
@@ -104,15 +110,27 @@ Map<String, dynamic> bankAccountSyncPayload(BankAccount account) {
       account.accountNumber,
     ),
     'balance_rial': account.balanceRial,
-    // The holder name syncs (old R-068/R-072); card/account
-    // numbers and Sheba never leave the device — only the last
-    // four digits sync, as before.
     'holder_name': account.holderName,
     // Visible on the card/account screens, so they sync too
-    // (R-352 parity). Full card/account numbers and Sheba still
-    // never leave the device.
+    // (R-352 parity).
     'expiry': account.expiry,
     'low_balance_threshold_rial': account.lowBalanceThresholdRial,
+    // Full identifiers sync (R-353): the owner superseded the
+    // last-4-only rule so Windows shows exactly what the phone
+    // shows. Only a value more complete than a last-four tail
+    // is sent as a full identifier (see bank_identifiers.dart);
+    // identifiers_updated_at is the details-edit clock the
+    // server merge compares, so an older or less-informed
+    // client can never clobber a known full number.
+    'card_number': syncableCardNumber(account.cardNumber),
+    'account_number': syncableAccountNumber(account.accountNumber),
+    'sheba': syncableSheba(account.iban),
+    'identifiers_updated_at': account.updatedAtMillis > 0
+        ? DateTime.fromMillisecondsSinceEpoch(
+            account.updatedAtMillis,
+            isUtc: true,
+          ).toIso8601String()
+        : null,
   };
 }
 

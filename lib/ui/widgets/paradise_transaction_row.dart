@@ -194,11 +194,16 @@ class ParadiseTransactionRow extends StatelessWidget {
                       ],
                     ),
                     const SizedBox(height: ParadiseSpacing.hairline),
+                    // Two lines only when the label carries a
+                    // complete bank number (R-353): it must never
+                    // ellipsize into a partial number. Plain
+                    // bank-name labels keep the one-line row.
                     Text(
                       secondary,
                       style: ParadiseTypography.secondary(palette)
                           .copyWith(fontSize: 12),
-                      maxLines: 1,
+                      maxLines:
+                          RegExp(r'[0-9۰-۹]').hasMatch(accountLabel) ? 2 : 1,
                       overflow: TextOverflow.ellipsis,
                     ),
                     if (detailLines.isNotEmpty) ...[

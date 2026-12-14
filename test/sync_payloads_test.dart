@@ -45,19 +45,26 @@ void main() {
   });
 
   group('bankAccountSyncPayload', () {
-    test('carries the uuid, bank name, last4 and Rial balance', () {
+    test('carries uuid, bank, full identifiers, last4 and Rial balance', () {
       final account = BankAccount(
         id: 'acc-0123456789abcdef',
         bankName: 'Tejarat',
-        cardNumber: '6219861034567890',
-        accountNumber: '',
-        iban: '',
+        cardNumber: '6219 8610 3456 7890',
+        accountNumber: '۰۰۰۰۰۱۲۳۴۵',
+        iban: 'ir12 3456 7890 1234 5678 9012 34',
         balanceRial: 21775398,
+        updatedAtMillis: 1765234567000,
       );
       final payload = bankAccountSyncPayload(account);
       expect(payload['id'], syncUuidForLocalId(account.id));
       expect(payload['bank_name'], 'Tejarat');
       expect(payload['account_number_last4'], '7890');
+      // Full identifiers sync canonicalised (R-353): Latin
+      // digits, no separators, Sheba upper-cased.
+      expect(payload['card_number'], '6219861034567890');
+      expect(payload['account_number'], '0000012345');
+      expect(payload['sheba'], 'IR123456789012345678901234');
+      expect(payload['identifiers_updated_at'], isNotNull);
       // Rial is sent as-is: 21,775,398 Rial keeps its remainder.
       expect(payload['balance_rial'], 21775398);
       // Exactly the keys the function allows — no more, no fewer.
@@ -73,8 +80,31 @@ void main() {
           'holder_name',
           'expiry',
           'low_balance_threshold_rial',
+          'card_number',
+          'account_number',
+          'sheba',
+          'identifiers_updated_at',
         },
       );
+    });
+
+    test('a last-four tail never syncs as a full identifier', () {
+      // A device that only knows the tail (pulled before R-353)
+      // sends empty full-identifier fields, so it can never
+      // overwrite the real number another device uploaded.
+      final account = BankAccount(
+        id: 'acc-0123456789abcdef',
+        bankName: 'Blu',
+        cardNumber: '',
+        accountNumber: '7890',
+        iban: 'IR1234',
+        balanceRial: 0,
+      );
+      final payload = bankAccountSyncPayload(account);
+      expect(payload['card_number'], '');
+      expect(payload['account_number'], '');
+      expect(payload['sheba'], '');
+      expect(payload['account_number_last4'], '7890');
     });
 
     test('falls back to the account number last4 when there is no card', () {

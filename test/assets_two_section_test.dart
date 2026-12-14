@@ -212,11 +212,9 @@ void main() {
       final store = await _seedBankData();
       await _pumpAssets(tester, store);
 
-      // R-332 stage 4: both rows carry the short Persian bank
-      // label only («بانک تجارت») — the masked digits live on
-      // the card above, so the date always fits beside the
-      // label. Scoped to the rows: the card and the
-      // transactions header name the bank too.
+      // Both merged rows carry the short Persian bank label;
+      // the complete card number shows unmasked on the card
+      // above (R-353).
       expect(
         find.descendant(
           of: find.byType(ParadiseTransactionRow),
@@ -224,7 +222,8 @@ void main() {
         ),
         findsNWidgets(2),
       );
-      expect(find.textContaining('•••• ۲۲۳۳'), findsOneWidget);
+      expect(find.text('۵۸۵۹ ۸۳۱۱ ۱۱۲۲ ۲۲۳۳'), findsOneWidget);
+      expect(find.textContaining('••••'), findsNothing);
     });
 
     testWidgets('withdrawal and deposit show signed amounts', (tester) async {

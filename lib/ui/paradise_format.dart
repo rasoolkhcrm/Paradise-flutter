@@ -23,6 +23,11 @@
 // local clock (Tehran on the owner's devices — see the note on
 // [formatDateTimeMillis]).
 
+import 'package:paradise/accounting/bank_identifiers.dart';
+
+export 'package:paradise/accounting/bank_identifiers.dart'
+    show normalizeBankIdentifier;
+
 const String _faDigits = '۰۱۲۳۴۵۶۷۸۹';
 
 /// Latin digits 0-9 in [text] become Persian digits.
@@ -132,34 +137,43 @@ String _groupThousands(String digits) {
   return buffer.toString();
 }
 
-/// Masks a card/account number, keeping the last 4 digits:
-/// "6037991123456789" -> "•••• ۶۷۸۹".
-String maskNumber(String number, String locale) {
-  final digits = number.replaceAll(RegExp(r'\D'), '');
-  if (digits.isEmpty) {
-    return '';
-  }
-  final last4 =
-      digits.length <= 4 ? digits : digits.substring(digits.length - 4);
-  return '•••• ${isFaLocale(locale) ? toFaDigits(last4) : last4}';
-}
-
 /// Groups a number in fours for display ("1234 5678 ...", old
 /// R-071): card, account and Sheba numbers are all shown this
-/// way, at one unified size and weight (old R-074). Digits stay
-/// Latin inside the groups (the grouping is positional); the
-/// caller localizes the whole string when needed.
+/// way, at one unified size and weight (old R-074).
 String groupInFours(String number) {
-  final digits = number.replaceAll(RegExp(r'\s'), '');
-  if (digits.isEmpty) {
+  final normalized = normalizeBankIdentifier(number);
+  if (normalized.isEmpty) {
     return '';
   }
   final groups = <String>[];
-  for (var i = 0; i < digits.length; i += 4) {
-    final end = i + 4 <= digits.length ? i + 4 : digits.length;
-    groups.add(digits.substring(i, end));
+  for (var i = 0; i < normalized.length; i += 4) {
+    final end = i + 4 <= normalized.length ? i + 4 : normalized.length;
+    groups.add(normalized.substring(i, end));
   }
   return groups.join(' ');
+}
+
+/// Full bank identifier for display (R-353): a known card,
+/// account or Sheba number is shown COMPLETE — grouped in fours,
+/// Persian digits in the Persian UI, rendered LTR by the caller.
+/// Nothing known is masked. The one exception is a value that is
+/// only a known last-four tail (four digits or fewer, no
+/// letters): it is shown as the incomplete tail it is
+/// ("•••• ۶۷۸۹") so the app never invents the unknown digits or
+/// presents a tail as a complete number.
+String formatBankIdentifier(String number, String locale) {
+  final normalized = normalizeBankIdentifier(number);
+  if (normalized.isEmpty) {
+    return '';
+  }
+  final digitCount = normalized.replaceAll(RegExp(r'\D'), '').length;
+  final hasLetters = normalized.contains(RegExp(r'[A-Z]'));
+  if (!hasLetters && digitCount <= 4) {
+    final tail = isFaLocale(locale) ? toFaDigits(normalized) : normalized;
+    return '•••• $tail';
+  }
+  final grouped = groupInFours(normalized);
+  return isFaLocale(locale) ? toFaDigits(grouped) : grouped;
 }
 
 // ---------------------------------------------------------------------------

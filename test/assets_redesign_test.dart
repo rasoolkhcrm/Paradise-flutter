@@ -2,7 +2,7 @@
 // 03-assets.png; R-336 merged-list round).
 //
 // The bank tab is the swipeable card deck (Persian bank name
-// only, masked number, live balance, «مشخصات کارت» pill, peek
+// only, complete number, live balance, «مشخصات کارت» pill, peek
 // of the next card, dots under the deck) with the MERGED recent
 // transactions of ALL accounts below it (R-336: newest 30,
 // day-grouped, each row carrying its own bank, real pending
@@ -261,7 +261,7 @@ void main() {
       expect(find.text('Blu'), findsNothing);
       expect(find.text('Mellat'), findsNothing);
       expect(find.text('شمارهٔ کارت'), findsWidgets);
-      expect(find.text('•••• ۴۸۲۱'), findsOneWidget);
+      expect(find.text('۶۲۱۹ ۸۶۱۲ ۳۴۵۶ ۴۸۲۱'), findsOneWidget);
       expect(find.text('مشخصات کارت'), findsWidgets);
       // R-336 merged list: every account's transactions together,
       // with real counts in the header.

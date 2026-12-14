@@ -17,9 +17,10 @@ import {
 import { SYNC_INGEST_PATH } from "../_shared/device_auth.ts";
 
 Deno.env.set("PARADISE_EDGE_TEST_MODE", "1");
-const { handleRequest, isValidSmsHash, MAX_ENTRIES } = await import(
-  "./index.ts"
-);
+const { handleRequest, isValidSmsHash, MAX_ENTRIES, mergeBankAccountRow } =
+  await import(
+    "./index.ts"
+  );
 
 function uuid(n: number): string {
   return `00000000-0000-4000-8000-${n.toString().padStart(12, "0")}`;
@@ -440,4 +441,132 @@ Deno.test("reminder entries upsert and obligation direction promotes (R-352)", a
   const row = db.rows("obligations")[0];
   assertEquals(row.direction, "receivable", "marker promoted to column");
   assertEquals(row.notes, "note", "marker stripped from notes");
+});
+
+// R-353: full bank identifiers.
+const FULL_CARD = "6219861034567890";
+const FULL_ACCOUNT = "0000012345";
+const FULL_SHEBA = "IR123456789012345678901234";
+
+function fullBankAccountEntry(overrides: Row = {}): Row {
+  return {
+    entity: "bank_account",
+    entity_id: ACCOUNT_ID,
+    payload: {
+      id: ACCOUNT_ID,
+      bank_name: "Tejarat",
+      account_number_last4: "7890",
+      balance_rial: 5000,
+      holder_name: "",
+      expiry: "1407/01",
+      low_balance_threshold_rial: 1000,
+      card_number: FULL_CARD,
+      account_number: FULL_ACCOUNT,
+      sheba: FULL_SHEBA,
+      identifiers_updated_at: "2026-12-14T10:00:00.000Z",
+      ...overrides,
+    },
+  };
+}
+
+Deno.test("full bank identifiers are stored (R-353)", async () => {
+  const db = new FakeDb();
+  const { status, json } = await ingest(db, [fullBankAccountEntry()]);
+  assertEquals(status, 200, "batch accepted");
+  assertEquals(json.applied, 1, "account applied");
+  const row = db.rows("bank_accounts")[0];
+  assertEquals(row.card_number, FULL_CARD, "full card stored");
+  assertEquals(row.account_number, FULL_ACCOUNT, "full account stored");
+  assertEquals(row.sheba, FULL_SHEBA, "full Sheba stored");
+  assertEquals(row.account_number_last4, "7890", "last4 kept for old clients");
+});
+
+Deno.test("an older client never clobbers full identifiers (R-353)", async () => {
+  const db = new FakeDb();
+  await ingest(db, [fullBankAccountEntry()]);
+  // The previous app version: no identifier, expiry or threshold
+  // fields at all. It keeps syncing and preserves everything.
+  const legacy = bankAccountEntry();
+  (legacy.payload as Row).balance_rial = 9000;
+  const { status } = await ingest(db, [legacy]);
+  assertEquals(status, 200, "legacy payload accepted");
+  let row = db.rows("bank_accounts")[0];
+  assertEquals(row.balance_rial, 9000, "balance still updates");
+  assertEquals(row.card_number, FULL_CARD, "full card preserved");
+  assertEquals(row.account_number, FULL_ACCOUNT, "full account preserved");
+  assertEquals(row.sheba, FULL_SHEBA, "full Sheba preserved");
+  assertEquals(row.expiry, "1407/01", "expiry preserved");
+  assertEquals(row.low_balance_threshold_rial, 1000, "threshold preserved");
+  // A device that does not know the numbers yet sends empty
+  // identifiers with a newer clock: still no clobber.
+  await ingest(db, [
+    fullBankAccountEntry({
+      card_number: "",
+      account_number: "",
+      sheba: "",
+      identifiers_updated_at: "2026-12-14T12:00:00.000Z",
+    }),
+  ]);
+  row = db.rows("bank_accounts")[0];
+  assertEquals(row.card_number, FULL_CARD, "empty card does not clobber");
+  assertEquals(row.sheba, FULL_SHEBA, "empty Sheba does not clobber");
+});
+
+Deno.test("invalid identifier formats are rejected and write nothing (R-353)", async () => {
+  for (
+    const overrides of [
+      { card_number: "7890" }, // a tail is not a full card number
+      { card_number: "6219-8610-3456-7890" }, // separators not canonical
+      { account_number: "1234a" },
+      { sheba: "IR1234" },
+      { sheba: "ir123456789012345678901234" },
+      { identifiers_updated_at: "not-a-date" },
+    ]
+  ) {
+    const db = new FakeDb();
+    const { status, json } = await ingest(db, [
+      fullBankAccountEntry(overrides),
+    ]);
+    assertEquals(status, 400, "invalid identifier rejected");
+    assertEquals(db.rows("bank_accounts").length, 0, "nothing written");
+    const errors = (json.errors as string[]).join(" ");
+    assertNotIncludes(errors, FULL_CARD, "error never echoes the number");
+  }
+});
+
+Deno.test("identifier merge: newer correction wins, stale does not (R-353)", () => {
+  const stored = {
+    id: ACCOUNT_ID,
+    card_number: FULL_CARD,
+    account_number: FULL_ACCOUNT,
+    sheba: FULL_SHEBA,
+    identifiers_updated_at: "2026-12-14T10:00:00.000Z",
+    expiry: "1407/01",
+    low_balance_threshold_rial: 1000,
+    account_number_last4: "7890",
+  };
+  const corrected = mergeBankAccountRow(
+    {
+      id: ACCOUNT_ID,
+      card_number: "6037991123456789",
+      account_number: "",
+      sheba: "",
+      identifiers_updated_at: "2026-12-14T11:00:00.000Z",
+    },
+    stored,
+  );
+  assertEquals(corrected.card_number, "6037991123456789", "correction lands");
+  assertEquals(corrected.account_number, FULL_ACCOUNT, "empty keeps stored");
+  assertEquals(corrected.account_number_last4, "6789", "last4 re-derived");
+  const stale = mergeBankAccountRow(
+    {
+      id: ACCOUNT_ID,
+      card_number: "6037991123456789",
+      account_number: "",
+      sheba: "",
+      identifiers_updated_at: "2026-12-14T09:00:00.000Z",
+    },
+    stored,
+  );
+  assertEquals(stale.card_number, FULL_CARD, "stale value does not resurrect");
 });

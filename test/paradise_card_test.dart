@@ -40,10 +40,10 @@ void main() {
     expect(find.text('دارایی کل'), findsOneWidget);
   });
 
-  testWidgets('bank card masks the number and shows the balance',
+  testWidgets('bank card shows the full number and the balance',
       (tester) async {
-    // R-332 stage 4: Persian bank name only, masked number with
-    // its label, live balance, «مشخصات کارت» pill — no holder
+    // R-353: Persian bank name only, the COMPLETE card number
+    // with its label, live balance, «مشخصات کارت» pill — no holder
     // name, no Latin name, no refresh button on the card.
     final account = BankAccount(
       bankName: 'Tejarat',
@@ -63,9 +63,9 @@ void main() {
     expect(find.text('شمارهٔ کارت'), findsOneWidget);
     expect(find.text('مشخصات کارت'), findsOneWidget);
     expect(find.byIcon(Icons.refresh_outlined), findsNothing);
-    // Masked: last 4 digits only.
-    expect(find.text('•••• ۶۷۸۹'), findsOneWidget);
-    expect(find.text('۶۰۳۷ ۹۹۱۱ ۲۳۴۵ ۶۷۸۹'), findsNothing);
+    // Complete and unmasked, grouped in fours, Persian digits.
+    expect(find.text('۶۰۳۷ ۹۹۱۱ ۲۳۴۵ ۶۷۸۹'), findsOneWidget);
+    expect(find.text('•••• ۶۷۸۹'), findsNothing);
     // Balance: 21,775,398 Rial -> 2,177,539 Toman, truncated,
     // unit after the amount (rich text: the unit is smaller).
     expect(
@@ -132,9 +132,8 @@ void main() {
     await tester.tap(find.text('مشخصات کارت'));
     await tester.pump();
     expect(details, isTrue);
-    // The number stays masked on the card; the full grouped
-    // number lives on the details page the pill opens.
-    expect(find.text('6037 9911 2345 6789'), findsNothing);
-    expect(find.text('•••• ۶۷۸۹'), findsOneWidget);
+    // The complete number is on the card itself (R-353).
+    expect(find.text('۶۰۳۷ ۹۹۱۱ ۲۳۴۵ ۶۷۸۹'), findsOneWidget);
+    expect(find.text('•••• ۶۷۸۹'), findsNothing);
   });
 }

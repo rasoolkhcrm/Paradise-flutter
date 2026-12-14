@@ -11,10 +11,11 @@
 // not added", so a later re-scan never re-creates them silently
 // and never nags him — he can add one later from that section.
 //
-// Numbers are masked (old R-070/R-071): only the last four digits
-// show, grouped as in the rest of the app. No full account or card
-// number is ever displayed here. Balances are Toman, truncated
-// toward zero, like everywhere else.
+// Numbers are shown complete when known (R-353, superseding the
+// old R-070/R-071 masking): grouped in fours with Persian digits.
+// A candidate whose message stated only a tail shows that tail as
+// incomplete; digits are never invented. Balances are Toman,
+// truncated toward zero, like everywhere else.
 library;
 
 import 'package:flutter/material.dart';
@@ -23,7 +24,6 @@ import 'package:paradise/accounting/ledger_store.dart';
 import 'package:paradise/accounting/shared_preferences_store.dart';
 import 'package:paradise/sms/account_discovery.dart';
 import 'package:paradise/sms/bank_detector.dart' hide isFaLocale;
-import 'package:paradise/sms/sms_parser.dart' show toLatinDigits;
 import 'package:paradise/ui/paradise_ui.dart';
 
 /// Review list of discovered bank accounts. The owner confirms
@@ -166,29 +166,21 @@ class _AccountDiscoveryPageState extends State<AccountDiscoveryPage> {
     }
   }
 
-  /// Masked account label: bank name + last four digits only
-  /// (old R-070/R-071), exactly like the transaction rows.
+  /// Account label: bank name + the complete known number
+  /// (R-353), exactly like the transaction rows.
   String _accountLabel(DiscoveredAccount candidate) {
     final name = bankDisplayName(candidate.bankName, widget.locale);
     final number = candidate.cardNumber.isNotEmpty
         ? candidate.cardNumber
         : candidate.accountNumber;
-    final digits = toLatinDigits(number).replaceAll(RegExp(r'\D'), '');
-    final last4 = digits.isEmpty
-        ? ''
-        : digits.length <= 4
-            ? digits
-            : digits.substring(digits.length - 4);
-    final masked = last4.isEmpty
-        ? ''
-        : '•••• ${isFaLocale(widget.locale) ? toFaDigits(last4) : last4}';
+    final shown = formatBankIdentifier(number, widget.locale);
     if (name.isEmpty) {
-      return masked;
+      return shown;
     }
-    if (masked.isEmpty) {
+    if (shown.isEmpty) {
       return name;
     }
-    return '$name • $masked';
+    return '$name • \u2066$shown\u2069';
   }
 
   Widget _candidateCard(

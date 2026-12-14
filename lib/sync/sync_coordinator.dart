@@ -81,13 +81,25 @@ class SyncCoordinator {
   /// still need a parity enqueue (R-352).
   static const String parityWatermarkKey = 'parity_sync_watermark_millis';
 
+  /// SharedPreferences key for the one-time full bank-identifier
+  /// backfill (R-353). It is separate from the R-352 watermark:
+  /// a device that already ran v1.9.9 has that watermark set, so
+  /// reusing it would never re-upload existing accounts with
+  /// their full card/account/Sheba numbers.
+  static const String bankIdentifierWatermarkKey =
+      'bank_identifier_sync_watermark_millis';
+
   Future<void> _parityEnqueue() async {
     final prefs = await SharedPreferences.getInstance();
     final watermark = prefs.getInt(parityWatermarkKey) ?? 0;
+    final identifierWatermark = prefs.getInt(bankIdentifierWatermarkKey) ?? 0;
     final now = DateTime.now().millisecondsSinceEpoch;
     final ledger = LedgerStore(backend: JsonStore());
     for (final account in await ledger.loadAccounts()) {
-      if (watermark == 0 || account.updatedAtMillis > watermark) {
+      if (watermark == 0 ||
+          identifierWatermark == 0 ||
+          account.updatedAtMillis > watermark ||
+          account.updatedAtMillis > identifierWatermark) {
         try {
           outbox.upsert(bankAccountOutboxEntry(account));
         } catch (_) {}
@@ -121,6 +133,7 @@ class SyncCoordinator {
       await box.flush();
     }
     await prefs.setInt(parityWatermarkKey, now);
+    await prefs.setInt(bankIdentifierWatermarkKey, now);
   }
 
   static SyncCoordinator? _instance;
@@ -174,13 +187,16 @@ class SyncCoordinator {
     _running = true;
     var uploaded = 0;
     try {
-      // Parity enqueue (R-352): reason edits bump a document's
-      // updatedAtMillis but have no store hook of their own, so
-      // each run first enqueues every record changed since the
-      // watermark. The first run after upgrade (watermark 0)
-      // backfills all existing reason metadata, obligation and
-      // asset fields, reminders and bank accounts, so Windows
-      // catches up with everything already recorded.
+      // Parity enqueue (R-352/R-353): reason edits bump a
+      // document's updatedAtMillis but have no store hook of
+      // their own, so each run first enqueues every record
+      // changed since the watermark. The first run after upgrade
+      // (watermark 0) backfills all existing reason metadata,
+      // obligation and asset fields, reminders and bank
+      // accounts; the separate identifier watermark does the
+      // same one-time backfill for full card/account/Sheba
+      // numbers, so Windows catches up with everything already
+      // recorded.
       try {
         await _parityEnqueue();
       } catch (_) {

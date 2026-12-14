@@ -9,7 +9,7 @@
 // section at a time, never stacked).
 //
 // Bank tab: «کارت‌های بانکی», the swipeable bank-card deck (each
-// card its own bank colour, Persian name only, masked number,
+// card its own bank colour, Persian name only, complete number,
 // live balance, «مشخصات کارت» pill, a peek of the next card at
 // the edge, dots under the deck), then the MERGED recent
 // transactions of ALL accounts (R-336, newest 30, day-grouped
@@ -461,9 +461,9 @@ class _AssetsPageState extends State<AssetsPage> {
   }
 
   /// Short bank label for one merged transaction row (R-336): the
-  /// Persian bank name only («بانک بلو»). The masked digits the
-  /// row used to carry pushed the date off the row on a phone;
-  /// the cards above already show them. Empty for a deleted
+  /// Persian bank name only («بانک بلو»). The digits the row used
+  /// to carry pushed the date off the row on a phone; the cards
+  /// above show the complete number (R-353). Empty for a deleted
   /// account, so the row shows just its date.
   String _rowAccountLabel(BankAccount? account) {
     if (account == null) return '';
@@ -1391,15 +1391,17 @@ class _AssetsPageState extends State<AssetsPage> {
     );
   }
 
-  /// One candidate card: Persian bank name + masked number, the
-  /// stated balance when a message gave one, the message count,
-  /// and «افزودن حساب» / «نادیده گرفتن».
+  /// One candidate card: Persian bank name + complete number
+  /// (R-353, never masked when known), the stated balance when a
+  /// message gave one, the message count, and «افزودن حساب» /
+  /// «نادیده گرفتن».
   Widget _candidateCard(ParadisePalette palette, DiscoveredAccount candidate) {
     final name = bankDisplayName(candidate.bankName, 'fa');
     final number = candidate.cardNumber.isNotEmpty
         ? candidate.cardNumber
         : candidate.accountNumber;
-    final masked = number.isEmpty ? '' : maskNumber(number, 'fa');
+    final shownNumber =
+        number.isEmpty ? '' : formatBankIdentifier(number, 'fa');
     return ParadiseCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1435,11 +1437,19 @@ class _AssetsPageState extends State<AssetsPage> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      masked.isEmpty ? name : '$name • $masked',
+                      name,
                       style: ParadiseTypography.cardTitle(palette),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
+                    if (shownNumber.isNotEmpty)
+                      Text(
+                        shownNumber,
+                        style: ParadiseTypography.caption(palette),
+                        maxLines: 2,
+                        textDirection: TextDirection.ltr,
+                        textAlign: TextAlign.left,
+                      ),
                     Text(
                       '${toFaDigits('${candidate.messageCount}')} پیامک • آخرین پیامک ${formatJalaliDateMillis(candidate.lastSmsDateMillis)}',
                       style: ParadiseTypography.caption(palette),

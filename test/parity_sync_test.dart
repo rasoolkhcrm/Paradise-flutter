@@ -121,7 +121,7 @@ void main() {
     final bp = bankAccountSyncPayload(account);
     expect(bp['expiry'], '1407/01');
     expect(bp['low_balance_threshold_rial'], 5000);
-    expect(bp.values, isNot(contains('1234567812345678')));
+    expect(bp['card_number'], '1234567812345678');
   });
 
   test('pull merges reason metadata into an existing transaction', () async {

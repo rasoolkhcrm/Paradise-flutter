@@ -36,6 +36,9 @@
 //   pulled transaction is added when its sms_hash is unknown
 //   locally, and its reason metadata merges last-write-wins on
 //   metadata_updated_at (R-352).
+// - Bank identifiers merge by completeness + details clock
+//   (R-353): a known full card/account/Sheba is never replaced
+//   by an empty or last-4 server value.
 // - A server trash row deletes the local record too, when the trash
 //   is at least as new as the record: that is how a deletion on the
 //   other device reaches this one.
@@ -47,6 +50,7 @@
 library;
 
 import 'package:paradise/accounting/accounting_models.dart';
+import 'package:paradise/accounting/bank_identifiers.dart';
 import 'package:paradise/accounting/ledger_store.dart';
 import 'package:paradise/phase5/phase5_models.dart';
 import 'package:paradise/phase5/phase5_store.dart';
@@ -704,6 +708,14 @@ class SyncPullService {
         }
         final balance = (row['balance_rial'] as num?)?.toInt() ?? 0;
         final last4 = row['account_number_last4'] as String?;
+        // Full identifiers (R-353). Older server rows have no
+        // such columns: they read as empty and the last-4 tail
+        // remains the fallback identity, exactly as before.
+        final remoteCard = row['card_number'] as String? ?? '';
+        final remoteAccount = row['account_number'] as String? ?? '';
+        final remoteSheba = row['sheba'] as String? ?? '';
+        final identifiersMillis =
+            _millis(row['identifiers_updated_at'] as String?);
         final index = accounts.indexWhere(
           (a) => syncUuidForLocalId(a.id) == serverId || a.id == serverId,
         );
@@ -711,9 +723,15 @@ class SyncPullService {
           accounts.add(
             BankAccount(
               bankName: row['bank_name'] as String? ?? '',
-              cardNumber: '',
-              accountNumber: last4 ?? '',
-              iban: '',
+              cardNumber: remoteCard,
+              // The last-4 tail is stored as the account number
+              // only when no fuller identifier exists; once a
+              // full card/account number is known, the tail must
+              // not pose as the account number.
+              accountNumber: remoteAccount.isNotEmpty
+                  ? remoteAccount
+                  : (remoteCard.isEmpty ? (last4 ?? '') : ''),
+              iban: remoteSheba,
               balanceRial: balance,
               holderName: row['holder_name'] as String? ?? '',
               expiry: row['expiry'] as String? ?? '',
@@ -721,6 +739,7 @@ class SyncPullService {
                   (row['low_balance_threshold_rial'] as num?)?.toInt(),
               id: serverId,
               createdAtMillis: DateTime.now().millisecondsSinceEpoch,
+              updatedAtMillis: identifiersMillis,
             ),
           );
           inserted++;
@@ -732,11 +751,57 @@ class SyncPullService {
           // balance is a cached ledger sum), so rebuild the
           // account with the server balance.
           final current = accounts[index];
+          var mergedCard = mergeBankIdentifier(
+            local: current.cardNumber,
+            remote: remoteCard,
+            localUpdatedMillis: current.updatedAtMillis,
+            remoteUpdatedMillis: identifiersMillis,
+          );
+          var mergedAccount = mergeBankIdentifier(
+            local: current.accountNumber,
+            remote: remoteAccount,
+            localUpdatedMillis: current.updatedAtMillis,
+            remoteUpdatedMillis: identifiersMillis,
+          );
+          final mergedSheba = mergeBankIdentifier(
+            local: current.iban,
+            remote: remoteSheba,
+            localUpdatedMillis: current.updatedAtMillis,
+            remoteUpdatedMillis: identifiersMillis,
+          );
+          // A last-4 tail parked in one field by an older pull
+          // is not that field's number once the other field's
+          // full number (ending in the same tail) is known.
+          bool isTailOf(String tail, String full) {
+            final tailDigits =
+                normalizeBankIdentifier(tail).replaceAll(RegExp(r'\D'), '');
+            final fullDigits =
+                normalizeBankIdentifier(full).replaceAll(RegExp(r'\D'), '');
+            return tailDigits.isNotEmpty &&
+                tailDigits.length <= 4 &&
+                fullDigits.length > 4 &&
+                fullDigits.endsWith(tailDigits);
+          }
+
+          if (isTailOf(mergedAccount, mergedCard)) {
+            mergedAccount = '';
+          }
+          if (isTailOf(mergedCard, mergedAccount)) {
+            mergedCard = '';
+          }
+          final identifiersChanged = normalizeBankIdentifier(mergedCard) !=
+                  normalizeBankIdentifier(current.cardNumber) ||
+              normalizeBankIdentifier(mergedAccount) !=
+                  normalizeBankIdentifier(current.accountNumber) ||
+              normalizeBankIdentifier(mergedSheba) !=
+                  normalizeBankIdentifier(current.iban);
           accounts[index] = BankAccount(
-            bankName: current.bankName,
-            cardNumber: current.cardNumber,
-            accountNumber: current.accountNumber,
-            iban: current.iban,
+            bankName: current.bankName.isNotEmpty
+                ? current.bankName
+                : (row['bank_name'] as String? ?? ''),
+            cardNumber: mergedCard,
+            accountNumber: mergedAccount,
+            iban: mergedSheba,
             balanceRial: balance,
             holderName: current.holderName.isNotEmpty
                 ? current.holderName
@@ -750,7 +815,10 @@ class SyncPullService {
             ledgerAccountId: current.ledgerAccountId,
             createdAtMillis: current.createdAtMillis,
             lastSmsDateMillis: current.lastSmsDateMillis,
-            updatedAtMillis: current.updatedAtMillis,
+            updatedAtMillis: identifiersChanged &&
+                    identifiersMillis > current.updatedAtMillis
+                ? identifiersMillis
+                : current.updatedAtMillis,
             lowBalanceThresholdRial:
                 (row['low_balance_threshold_rial'] as num?)?.toInt() ??
                     current.lowBalanceThresholdRial,
