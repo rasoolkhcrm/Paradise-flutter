@@ -3,7 +3,7 @@
 // One reusable dark market surface for the dashboard and the
 // Assets personal tab: a dollar/gold switch that recolours the
 // whole card, the live (or clearly marked last-known) TGJU price,
-// the change against the previous recorded day, a smooth 21-day
+// the change against the previous recorded day, a smooth 30-day
 // trend the owner can scrub, and the period high/low/average.
 //
 // Data honesty rules are unchanged from R-244/R-271: prices come
@@ -112,7 +112,7 @@ class _ParadiseRateCardState extends State<ParadiseRateCard> {
 
   /// Daily points for the selected market, oldest first: the
   /// newest fetch of each calendar day, the live fetch folded
-  /// into today, capped at the last 21 days.
+  /// into today, over the trailing 30 days (R-354).
   List<_RatePoint> get _series {
     final byDay = <int, _RatePoint>{};
     void add(TgjuPrices entry) {
@@ -136,10 +136,10 @@ class _ParadiseRateCardState extends State<ParadiseRateCard> {
     if (points.isEmpty) return points;
     final latestDay = DateTime.fromMillisecondsSinceEpoch(points.last.millis);
     final cutoff = DateTime(latestDay.year, latestDay.month, latestDay.day)
-        .subtract(const Duration(days: 20))
+        .subtract(const Duration(days: 29))
         .millisecondsSinceEpoch;
     final window = points.where((p) => p.millis >= cutoff).toList();
-    return window.length > 21 ? window.sublist(window.length - 21) : window;
+    return window.length > 30 ? window.sublist(window.length - 30) : window;
   }
 
   void _select(ParadiseRateAsset asset) {

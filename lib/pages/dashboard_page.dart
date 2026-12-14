@@ -80,7 +80,8 @@ class DashboardPage extends StatefulWidget {
   State<DashboardPage> createState() => _DashboardPageState();
 }
 
-class _DashboardPageState extends State<DashboardPage> {
+class _DashboardPageState extends State<DashboardPage>
+    with WidgetsBindingObserver {
   final _ledger = LedgerStore(backend: JsonStore());
   final _scroll = ScrollController();
   List<BankAccount> _accounts = [];
@@ -106,16 +107,50 @@ class _DashboardPageState extends State<DashboardPage> {
   @override
   void initState() {
     super.initState();
-    widget.scrollToTopSignal?.addListener(_scrollToTop);
+    WidgetsBinding.instance.addObserver(this);
+    widget.scrollToTopSignal?.addListener(_onTabSignal);
     _load();
   }
 
   @override
   void dispose() {
-    widget.scrollToTopSignal?.removeListener(_scrollToTop);
+    WidgetsBinding.instance.removeObserver(this);
+    widget.scrollToTopSignal?.removeListener(_onTabSignal);
     _ratesRefresher.cancel();
     _scroll.dispose();
     super.dispose();
+  }
+
+  /// The home shell bumps this on every tab tap (R-212f). The
+  /// dashboard lives in an IndexedStack, so without a reload
+  /// here its pending-reason banner kept the launch-time count
+  /// after reasons were recorded elsewhere (R-355).
+  void _onTabSignal() {
+    _scrollToTop();
+    _load();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Reasons can be recorded from the notification deep-link
+    // while the app was backgrounded; recount on resume so the
+    // banner, the notification and the review list agree
+    // (R-355).
+    if (state == AppLifecycleState.resumed) {
+      _load();
+    }
+  }
+
+  bool _loadInFlight = false;
+
+  Future<void> _load() async {
+    if (_loadInFlight) return;
+    _loadInFlight = true;
+    try {
+      await _loadOnce();
+    } finally {
+      _loadInFlight = false;
+    }
   }
 
   /// Scrolls the page to the top (R-212f).
@@ -128,7 +163,7 @@ class _DashboardPageState extends State<DashboardPage> {
     );
   }
 
-  Future<void> _load() async {
+  Future<void> _loadOnce() async {
     // R-256: record the install moment once and prune historical
     // pending reasons BEFORE counting them. The Dashboard is the
     // first screen at every launch. Best-effort: a failure here
@@ -180,6 +215,14 @@ class _DashboardPageState extends State<DashboardPage> {
     final prices = await _ratesRefresher.fetch();
     if (prices != null) {
       await recordPriceHistory(prices);
+      // Real trailing-30-day trend (R-354): merge TGJU daily
+      // closes so the chart is not limited to the days this
+      // device happened to fetch. Best-effort; offline keeps
+      // the stored history.
+      final daily = await fetchTgjuDailyHistory();
+      if (daily.isNotEmpty) {
+        await mergeAndSaveDailyPriceHistory(daily);
+      }
     }
     final updatedHistory = await loadPriceHistory();
     if (mounted) {
@@ -327,12 +370,15 @@ class _DashboardPageState extends State<DashboardPage> {
 
   /// Opens the Bank SMS review page on the needs-review view
   /// (R-184).
-  void _openSmsReview() {
-    Navigator.of(context).push(
+  Future<void> _openSmsReview() async {
+    await Navigator.of(context).push(
       paradisePageRoute(
         (_) => BankSmsPage(phase5Store: widget.store, initialTab: 0),
       ),
     );
+    // Reasons recorded in review must clear the banner at
+    // once, not at the next launch (R-355).
+    if (mounted) _load();
   }
 
   @override

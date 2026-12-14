@@ -1,11 +1,15 @@
-// Price history (old R-005): valuations are append-only.
+// Price history (old R-005, R-354): one entry per calendar day.
 //
-// Every successful TGJU fetch is appended to a capped history
-// list in SharedPreferences (newest first, at most 30 entries).
-// Nothing is ever edited or removed by the app — a later fetch
-// only adds a newer entry. The Assets page shows the last few
-// entries under the live prices, so the owner can see how a price
-// moved. A failed fetch records nothing.
+// The history lives in SharedPreferences, newest first, one
+// entry per calendar day, kept for 90 days. It used to append
+// every successful fetch and cap the list at 30 ENTRIES: a few
+// days of opening the app filled the cap with same-day fetches
+// and evicted every older day, so the rate chart collapsed to
+// a straight two-point line (owner report 2026-12-14). Now a
+// fetch replaces its own day's entry, and the TGJU daily
+// history (fetchTgjuDailyHistory) merges real past closes in,
+// so the chart is a true trailing-30-day trend even on a fresh
+// install. A failed fetch records nothing.
 library;
 
 import 'dart:convert';
@@ -17,26 +21,95 @@ import 'package:paradise/phase5/tgju_prices.dart';
 /// SharedPreferences key holding the history as one JSON string.
 const String tgjuHistoryKey = 'tgju_price_history_v1';
 
-/// Maximum entries kept; older entries are dropped when a new one
-/// is recorded.
-const int tgjuHistoryMaxEntries = 30;
+/// Maximum daily entries kept (90 days); older days are dropped
+/// when a new one is recorded.
+const int tgjuHistoryMaxEntries = 90;
 
-/// Appends one successful fetch to the history (newest first).
-/// Never throws: a storage failure must not break the price
-/// refresh that just succeeded.
+int _dayOf(int millis) {
+  final at = DateTime.fromMillisecondsSinceEpoch(millis);
+  return DateTime(at.year, at.month, at.day).millisecondsSinceEpoch;
+}
+
+/// One entry per calendar day, newest first: within a day the
+/// newest fetch wins. Pure, so it is unit-tested.
+List<TgjuPrices> dedupePriceHistoryByDay(List<TgjuPrices> entries) {
+  final byDay = <int, TgjuPrices>{};
+  for (final entry in entries) {
+    final day = _dayOf(entry.fetchedAtMillis);
+    final existing = byDay[day];
+    if (existing == null || entry.fetchedAtMillis >= existing.fetchedAtMillis) {
+      byDay[day] = entry;
+    }
+  }
+  final days = byDay.values.toList()
+    ..sort((a, b) => b.fetchedAtMillis.compareTo(a.fetchedAtMillis));
+  return days.take(tgjuHistoryMaxEntries).toList();
+}
+
+/// Merges fetched daily closes into [history] (R-354): a past
+/// day takes the TGJU close (the day's real final price, better
+/// than an intraday fetch), today keeps the live/local fetch,
+/// and days only one side knows are kept. Pure.
+List<TgjuPrices> mergeDailyPriceHistory(
+  List<TgjuPrices> history,
+  List<TgjuPrices> daily, {
+  int? nowMillis,
+}) {
+  final today = _dayOf(nowMillis ?? DateTime.now().millisecondsSinceEpoch);
+  final byDay = <int, TgjuPrices>{};
+  for (final entry in daily) {
+    byDay[_dayOf(entry.fetchedAtMillis)] = entry;
+  }
+  for (final entry in history) {
+    final day = _dayOf(entry.fetchedAtMillis);
+    if (day >= today || !byDay.containsKey(day)) {
+      byDay[day] = entry;
+    }
+  }
+  return dedupePriceHistoryByDay(byDay.values.toList());
+}
+
+Future<void> _savePriceHistory(
+  SharedPreferences prefs,
+  List<TgjuPrices> history,
+) {
+  return prefs.setString(
+    tgjuHistoryKey,
+    jsonEncode(history.map(_priceEntryToJson).toList()),
+  );
+}
+
+/// Records one successful fetch: it becomes its calendar day's
+/// entry, replacing any earlier fetch of the same day instead
+/// of pushing older days out (R-354). Never throws: a storage
+/// failure must not break the price refresh that just succeeded.
 Future<void> recordPriceHistory(TgjuPrices prices) async {
   try {
     final prefs = await SharedPreferences.getInstance();
     final history = await loadPriceHistory(prefs: prefs);
-    history.insert(0, prices);
-    final trimmed = history.take(tgjuHistoryMaxEntries).toList();
-    await prefs.setString(
-        tgjuHistoryKey,
-        jsonEncode(
-          trimmed.map(_priceEntryToJson).toList(),
-        ));
+    await _savePriceHistory(
+      prefs,
+      dedupePriceHistoryByDay([prices, ...history]),
+    );
   } catch (_) {
     // History is a record, never a gate.
+  }
+}
+
+/// Merges TGJU daily closes into the stored history and returns
+/// the merged list (newest first). Never throws; on a storage
+/// failure the merged list is still returned for display.
+Future<List<TgjuPrices>> mergeAndSaveDailyPriceHistory(
+  List<TgjuPrices> daily,
+) async {
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    final history = await loadPriceHistory(prefs: prefs);
+    final merged = mergeDailyPriceHistory(history, daily);
+    await _savePriceHistory(prefs, merged);
+    return merged;
+  } catch (_) {
+    return dedupePriceHistoryByDay(daily);
   }
 }
 
@@ -58,7 +131,9 @@ Future<List<TgjuPrices>> loadPriceHistory({
       final entry = _priceEntryFromJson(item);
       if (entry != null) entries.add(entry);
     }
-    return entries;
+    // Histories stored before R-354 hold many same-day fetches;
+    // collapse them on read so the chart sees real days.
+    return dedupePriceHistoryByDay(entries);
   } catch (_) {
     return [];
   }

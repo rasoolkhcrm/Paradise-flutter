@@ -485,7 +485,14 @@ class _AssetsPageState extends State<AssetsPage> {
     final prices = await _ratesRefresher.fetch();
     if (prices != null) {
       await recordPriceHistory(prices);
+      // Real trailing-30-day trend (R-354), same merge the
+      // dashboard runs; best-effort, offline keeps the cache.
+      final daily = await fetchTgjuDailyHistory();
+      if (daily.isNotEmpty) {
+        await mergeAndSaveDailyPriceHistory(daily);
+      }
     }
+    final history = prices == null ? _priceHistory : await loadPriceHistory();
     if (!mounted) return;
     setState(() {
       // A failed refresh keeps the last known prices (old R-073):
@@ -493,9 +500,7 @@ class _AssetsPageState extends State<AssetsPage> {
       if (prices != null) {
         _prices = prices;
       }
-      _priceHistory = prices == null
-          ? _priceHistory
-          : [prices, ..._priceHistory].take(tgjuHistoryMaxEntries).toList();
+      _priceHistory = history;
       _refreshingPrices = false;
     });
   }

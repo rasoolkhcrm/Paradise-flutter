@@ -908,23 +908,52 @@ class LedgerStore {
     return _backend.saveStringList(pendingReasonsKey, pending);
   }
 
+  /// Whether [doc] still needs a reason (R-355): an SMS
+  /// transaction with no reason or classification recorded
+  /// (reason text/kind, own-transfer, deal or obligation link —
+  /// the same criteria the review page's «ثبت‌شده» view uses),
+  /// not rejected, and not historical (its SMS predates the
+  /// install moment, R-248). This is the ONE definition every
+  /// surface counts by — dashboard banner, persistent
+  /// notification, review list — so they can never disagree
+  /// (owner report 2026-12-14: banner said 1 pending while the
+  /// review list was empty).
+  static bool needsReason(LedgerDocument doc, {int? installMomentMillis}) {
+    if (doc.kind != 'transaction' || doc.source != 'sms') return false;
+    if (doc.rejected || doc.isOwnTransfer) return false;
+    if (doc.reason.trim().isNotEmpty || doc.reasonKind.isNotEmpty) {
+      return false;
+    }
+    if (doc.dealId.isNotEmpty || doc.dueId.isNotEmpty) return false;
+    if (installMomentMillis != null &&
+        (doc.smsDateMillis ?? 0) < installMomentMillis) {
+      return false;
+    }
+    return true;
+  }
+
   /// Pending SMS transactions, resolved against the ledger at
-  /// display time (R-088, D-086): only documents that still exist,
-  /// are 'transaction' documents and came from SMS, in pending
-  /// order. Ids that no longer resolve (a document deleted since)
-  /// are skipped, never shown; manual documents are never returned
-  /// even if their id somehow reached the pending list.
+  /// display time (R-088, D-086, R-355): only documents that
+  /// still exist and still [needsReason], in pending order,
+  /// each id once. A stale id — reason recorded on another
+  /// device and synced in, rejected, historical, deleted —
+  /// resolves to nothing here instead of raising a phantom
+  /// banner; manual documents are never returned even if their
+  /// id somehow reached the pending list.
   Future<List<LedgerDocument>> pendingReasonDocuments() async {
     final pending = await loadPendingReasons();
     if (pending.isEmpty) {
       return [];
     }
     final documents = await loadDocuments();
+    final installMoment = await loadInstallMoment();
     final byId = {for (final doc in documents) doc.id: doc};
     final resolved = <LedgerDocument>[];
+    final seen = <String>{};
     for (final id in pending) {
+      if (!seen.add(id)) continue;
       final doc = byId[id];
-      if (doc != null && doc.kind == 'transaction' && doc.source == 'sms') {
+      if (doc != null && needsReason(doc, installMomentMillis: installMoment)) {
         resolved.add(doc);
       }
     }

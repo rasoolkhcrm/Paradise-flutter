@@ -65,17 +65,25 @@ void main() {
   });
 
   group('price history', () {
-    test('records fetches newest-first and caps at 30', () async {
+    test('records one entry per day, newest-first, capped at 90 days',
+        () async {
       SharedPreferences.setMockInitialValues({});
       final prefs = await SharedPreferences.getInstance();
-      for (var i = 0; i < 35; i++) {
-        await recordPriceHistory(_prices(1700000000000 + i, 1000000 + i));
+      const day = Duration(days: 1);
+      final base = DateTime(2026, 12, 14, 12).millisecondsSinceEpoch;
+      for (var i = 94; i >= 0; i--) {
+        await recordPriceHistory(
+          _prices(base - day.inMilliseconds * i, 1000000 + (94 - i)),
+        );
       }
       final history = await loadPriceHistory(prefs: prefs);
       expect(history.length, tgjuHistoryMaxEntries);
-      expect(history.first.fetchedAtMillis, 1700000000000 + 34);
-      expect(history.first.priceRialFor('price_dollar_rl'), 1000034);
-      expect(history.last.fetchedAtMillis, 1700000000000 + 5);
+      expect(history.first.fetchedAtMillis, base);
+      expect(history.first.priceRialFor('price_dollar_rl'), 1000094);
+      expect(
+        history.last.fetchedAtMillis,
+        base - day.inMilliseconds * 89,
+      );
     });
 
     test('empty storage loads an empty history', () async {

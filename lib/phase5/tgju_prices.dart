@@ -148,6 +148,97 @@ Future<TgjuPrices?> fetchTgjuPrices({Iterable<String>? rateKeys}) async {
   }
 }
 
+/// TGJU daily-history endpoint for one indicator (R-354): the
+/// same summary table tgju.org itself loads. Rows are
+/// `[open, low, high, close, change, changePercent, date, date]`
+/// with comma-grouped Rial strings; the last column is the
+/// Gregorian `yyyy-MM-dd` day.
+String tgjuDailyHistoryUrl(String rateKey) =>
+    'https://api.tgju.org/v1/market/indicator/summary-table-data/'
+    '$rateKey?lang=fa&order_dir=desc&start=0&length=60';
+
+/// Parses one indicator's daily-history feed into day points
+/// (close price in Rial), newest first. Malformed rows are
+/// skipped, never defaulted. Pure, so it is unit-tested.
+List<({int millis, int priceRial})> parseTgjuDailyHistory(
+  Map<String, dynamic> feed,
+) {
+  final data = feed['data'];
+  if (data is! List) return [];
+  final points = <({int millis, int priceRial})>[];
+  for (final row in data) {
+    if (row is! List || row.length < 8) continue;
+    final close = parseTgjuPrice(row[3]?.toString());
+    final day = DateTime.tryParse(row[7].toString().replaceAll('/', '-'));
+    if (close == null || close <= 0 || day == null) continue;
+    points.add((
+      millis: DateTime(day.year, day.month, day.day).millisecondsSinceEpoch,
+      priceRial: close,
+    ));
+  }
+  points.sort((a, b) => b.millis.compareTo(a.millis));
+  return points;
+}
+
+/// Fetches the last [days] of daily closes for [rateKeys]
+/// (dollar + gold by default) and merges them into one
+/// [TgjuPrices] per calendar day, newest first (R-354). This
+/// is what makes the rate chart a real 30-day trend on a fresh
+/// install instead of only the days the app happened to fetch.
+/// Best-effort: any failure returns an empty list and the
+/// caller keeps the stored local history. Never throws.
+Future<List<TgjuPrices>> fetchTgjuDailyHistory({
+  Iterable<String>? rateKeys,
+  int days = 45,
+  Future<Map<String, dynamic>?> Function(String rateKey)? fetchFeed,
+}) async {
+  final wanted = rateKeys ?? const [dollarRateKey, goldRateKey];
+  final byDay = <int, Map<String, TgjuQuote>>{};
+  for (final key in wanted) {
+    final feed = fetchFeed != null
+        ? await fetchFeed(key)
+        : await _fetchJson(tgjuDailyHistoryUrl(key));
+    if (feed == null) continue;
+    for (final point in parseTgjuDailyHistory(feed)) {
+      byDay.putIfAbsent(point.millis, () => {})[key] = TgjuQuote(
+        rateKey: key,
+        priceRial: point.priceRial,
+      );
+    }
+  }
+  if (byDay.isEmpty) return [];
+  final entries = [
+    for (final day in byDay.entries)
+      TgjuPrices(quotes: day.value, fetchedAtMillis: day.key),
+  ]..sort((a, b) => b.fetchedAtMillis.compareTo(a.fetchedAtMillis));
+  final cutoff =
+      entries.first.fetchedAtMillis - Duration(days: days - 1).inMilliseconds;
+  return entries.where((e) => e.fetchedAtMillis >= cutoff).toList();
+}
+
+/// One best-effort JSON GET; null on any failure. Never throws.
+Future<Map<String, dynamic>?> _fetchJson(String url) async {
+  final client = HttpClient();
+  client.connectionTimeout = const Duration(seconds: 8);
+  try {
+    final request =
+        await client.getUrl(Uri.parse(url)).timeout(const Duration(seconds: 8));
+    request.headers.set('User-Agent', 'Paradise-Flutter/1.0');
+    final response = await request.close().timeout(const Duration(seconds: 8));
+    if (response.statusCode != 200) return null;
+    final body = await response
+        .transform(utf8.decoder)
+        .join()
+        .timeout(const Duration(seconds: 8));
+    final decoded = jsonDecode(body);
+    return decoded is Map<String, dynamic> ? decoded : null;
+  } catch (_) {
+    return null;
+  } finally {
+    client.close();
+  }
+}
+
 /// Retrying TGJU fetch owned by a page (R-271).
 ///
 /// One attempt is not enough on a slow mobile or VPN link, so

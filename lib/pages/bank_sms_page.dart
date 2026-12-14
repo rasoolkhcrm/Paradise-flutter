@@ -125,6 +125,7 @@ class _BankSmsPageState extends State<BankSmsPage>
           (d) =>
               !d.rejected &&
               (d.reason.isNotEmpty ||
+                  d.reasonKind.isNotEmpty ||
                   d.isOwnTransfer ||
                   d.dealId.isNotEmpty ||
                   d.dueId.isNotEmpty),
