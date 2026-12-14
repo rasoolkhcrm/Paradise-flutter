@@ -497,41 +497,38 @@ void main() {
   });
 
   group('R-196 hero chips show this Jalali month income/expense', () {
-    testWidgets('chips come from the journal, transfers excluded',
+    testWidgets('chips come from bank transactions, own transfers excluded',
         (tester) async {
       SharedPreferences.setMockInitialValues({});
       final now = DateTime.now().millisecondsSinceEpoch;
       final store = Phase5Store(JsonStore());
-      await store.saveJournal([
-        JournalEntry.income(
-          id: 'jr-in',
-          dateMillis: now,
-          description: 'کمیسیون',
-          amountRial: 540000000,
-          toAccount: 'بانک تجارت',
-        ),
-        JournalEntry.expense(
-          id: 'jr-out',
-          dateMillis: now,
-          description: 'آگهی',
-          amountRial: 50000000,
-          fromAccount: 'بانک تجارت',
-        ),
-        JournalEntry.transfer(
-          id: 'jr-tr',
-          dateMillis: now,
-          description: 'انتقال',
-          amountRial: 1000000000,
-          fromAccount: 'بانک تجارت',
-          toAccount: 'بانک ملی',
-        ),
-        JournalEntry.income(
-          id: 'jr-old',
-          dateMillis: now - 40 * 86400000,
-          description: 'کمیسیون ماه قبل',
-          amountRial: 999000000,
-          toAccount: 'بانک تجارت',
-        ),
+      // R-349: the hero cash flow reads bank transactions over
+      // the last 30 days, not the manual journal. The own
+      // transfer must not leak into either side (R-118), and
+      // the 40-days-ago income belongs to the previous window,
+      // so it only moves the comparison percent.
+      final ledger = LedgerStore(backend: JsonStore());
+      LedgerDocument tx(
+        String id,
+        int amountRial,
+        int atMillis, {
+        bool ownTransfer = false,
+      }) =>
+          LedgerDocument(
+            id: id,
+            accountId: 'acc-1',
+            kind: 'transaction',
+            amountRial: amountRial,
+            smsDateMillis: atMillis,
+            description: 'پیامک بانکی',
+            createdAtMillis: atMillis,
+            isOwnTransfer: ownTransfer,
+          );
+      await ledger.saveDocuments([
+        tx('doc-in', 540000000, now),
+        tx('doc-out', -50000000, now),
+        tx('doc-transfer', 1000000000, now, ownTransfer: true),
+        tx('doc-old', 999000000, now - 40 * 86400000),
       ]);
       await tester.pumpWidget(
         _wrap(
@@ -543,11 +540,11 @@ void main() {
       );
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
-      expect(find.text('درآمد این ماه'), findsOneWidget);
-      expect(find.text('هزینهٔ این ماه'), findsOneWidget);
+      expect(find.text('درآمد ۳۰ روز گذشته'), findsOneWidget);
+      expect(find.text('هزینهٔ ۳۰ روز گذشته'), findsOneWidget);
       // 540,000,000 Rial = 54,000,000 Toman; 50,000,000 Rial =
-      // 5,000,000 Toman. Last month's income and the transfer
-      // must not leak in.
+      // 5,000,000 Toman. The previous window's income and the
+      // own transfer must not leak into the current totals.
       expect(find.text('۵۴٬۰۰۰٬۰۰۰'), findsOneWidget);
       expect(find.text('۵٬۰۰۰٬۰۰۰'), findsWidgets);
       expect(find.text('۹۹٬۹۰۰٬۰۰۰'), findsNothing);
@@ -751,8 +748,9 @@ void main() {
     });
   });
 
-  group('R-030 total wealth includes property files, per-kind summary', () {
-    testWidgets('hero total adds available files; summary breaks out kinds',
+  group('R-348 total wealth excludes client listings, per-kind summary', () {
+    testWidgets(
+        'hero total is bank + personal assets; summary breaks out kinds',
         (tester) async {
       SharedPreferences.setMockInitialValues({});
       final ledger = LedgerStore(backend: JsonStore());
@@ -815,10 +813,11 @@ void main() {
       );
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
-      // 1,000,000,000 bank + 800,000,000 gold + 1,900,000,000 coin
-      // + 3,000,000,000 available file = 6,700,000,000 Rial
-      // = 670,000,000 Toman (the sold file's 5,000,000,000 is out).
-      expect(find.text('۶۷۰٬۰۰۰٬۰۰۰'), findsOneWidget);
+      // R-348: 1,000,000,000 bank + 800,000,000 gold +
+      // 1,900,000,000 coin = 3,700,000,000 Rial = 370,000,000
+      // Toman. Neither listing price (available 3,000,000,000,
+      // sold 5,000,000,000) enters the owner's wealth.
+      expect(find.text('۳۷۰٬۰۰۰٬۰۰۰'), findsOneWidget);
       // Scroll the summary into view (the ListView builds lazily).
       // R-329 made the page rhythm taller, so a fixed drag no
       // longer lands on the summary — scroll until it shows.
@@ -833,8 +832,10 @@ void main() {
       expect(find.text('طلا و سکه و ارز'), findsNothing);
       expect(find.text('۸۰٬۰۰۰٬۰۰۰ تومان'), findsOneWidget);
       expect(find.text('۱۹۰٬۰۰۰٬۰۰۰ تومان'), findsOneWidget);
-      expect(find.textContaining('۳۰۰٬۰۰۰٬۰۰۰ تومان'), findsOneWidget);
-      // The sold file's value must not appear anywhere.
+      // The listing row shows counts only; no summed listing
+      // value sits next to the personal-asset totals.
+      expect(find.text('۲ فایل (۱ فعال)'), findsOneWidget);
+      expect(find.textContaining('۳۰۰٬۰۰۰٬۰۰۰ تومان'), findsNothing);
       expect(find.textContaining('۵۰۰٬۰۰۰٬۰۰۰ تومان'), findsNothing);
     });
   });

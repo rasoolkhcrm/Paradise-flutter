@@ -539,34 +539,36 @@ Future<Phase5Store> _seedWorld() async {
   return (sumIn: sumIn, sumOut: sumOut, countIn: countIn, countOut: countOut);
 }
 
-/// Expected offline total wealth: bank balances + personal assets
-/// at purchase price + available property files.
+/// Expected offline total wealth (R-348): bank balances +
+/// personal assets at purchase price. Client property files
+/// never count — they are listings, not the owner's wealth.
 int _expectedTotalWealthRial() {
   final bankTotal = _banks.fold(0, (sum, a) => sum + a.balanceRial);
   final assetTotal = _assets.fold(
     0,
     (sum, a) => sum + (a.purchaseValueRial() ?? 0),
   );
-  final propertyTotal = _properties
-      .where((p) => p.status == 'available')
-      .fold(0, (sum, p) => sum + (p.totalPriceRial ?? 0));
-  return bankTotal + assetTotal + propertyTotal;
+  return bankTotal + assetTotal;
 }
 
 /// Expected current-Jalali-month journal flow (the dashboard split
 /// rule): income entries' amounts, expense entries' amounts.
-({int incomeRial, int expenseRial}) _expectedMonthJournal() {
-  final nowJalali = jalaliFromMillis(_now.millisecondsSinceEpoch);
-  final range = jalaliMonthRange(nowJalali.jy, nowJalali.jm);
+/// Expected hero cash flow (R-349): bank transactions over the
+/// last 30 days ending at the pinned today, own transfers out.
+({int incomeRial, int expenseRial}) _expectedLast30DaysFlow() {
+  final start =
+      DateTime(_now.year, _now.month, _now.day - 29).millisecondsSinceEpoch;
+  final end =
+      DateTime(_now.year, _now.month, _now.day + 1).millisecondsSinceEpoch;
   var income = 0, expense = 0;
-  for (final e in _journal) {
-    if (e.dateMillis < range.startMillis || e.dateMillis >= range.endMillis) {
-      continue;
-    }
-    if (e.kind == 'income') {
-      income += e.totalCredits;
-    } else if (e.kind == 'expense') {
-      expense += e.totalDebits;
+  for (final doc in _documents) {
+    if (doc.kind != 'transaction' || doc.isOwnTransfer) continue;
+    final millis = doc.smsDateMillis ?? doc.createdAtMillis;
+    if (millis < start || millis >= end) continue;
+    if (doc.amountRial > 0) {
+      income += doc.amountRial;
+    } else if (doc.amountRial < 0) {
+      expense += -doc.amountRial;
     }
   }
   return (incomeRial: income, expenseRial: expense);
@@ -640,7 +642,7 @@ void main() {
       final flow = _expectedCurrentMonthFlow();
       expect(flow.countIn, greaterThan(0));
       expect(flow.countOut, greaterThan(0));
-      // ~58.1 billion Toman of simulated wealth.
+      // ~53.7 billion Toman of simulated wealth (listings out).
       expect(_expectedTotalWealthRial(), greaterThan(400000000000));
     });
   });
@@ -831,7 +833,8 @@ void main() {
   });
 
   group('dashboard — the whole world in one number (R-337)', () {
-    testWidgets('hero total wealth and the Azar journal split', (tester) async {
+    testWidgets('hero total wealth and the 30-day transaction split',
+        (tester) async {
       final store = await _seedWorld();
       await _pump(
         tester,
@@ -850,8 +853,9 @@ void main() {
       expect(find.text(formatToman(expected)), findsOneWidget);
       expect(find.text('تومان'), findsWidgets);
 
-      // Income/expense split for Azar, recomputed from the journal.
-      final flow = _expectedMonthJournal();
+      // Income/expense split for the last 30 days, recomputed
+      // from the bank transactions.
+      final flow = _expectedLast30DaysFlow();
       expect(find.text(formatToman(flow.incomeRial)), findsOneWidget);
       expect(find.text(formatToman(flow.expenseRial)), findsOneWidget);
 

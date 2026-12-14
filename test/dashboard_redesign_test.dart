@@ -8,7 +8,6 @@ import 'package:paradise/accounting/accounting_models.dart';
 import 'package:paradise/accounting/ledger_store.dart';
 import 'package:paradise/accounting/shared_preferences_store.dart';
 import 'package:paradise/pages/dashboard_page.dart';
-import 'package:paradise/phase5/phase5_models.dart';
 import 'package:paradise/phase5/phase5_store.dart';
 import 'package:paradise/ui/paradise_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -34,53 +33,42 @@ Future<Phase5Store> _pumpDashboard(WidgetTester tester) async {
     ),
   ]);
   final pendingAt = DateTime(2026, 12, 11, 20, 58).millisecondsSinceEpoch;
-  await ledger.saveDocuments([
-    LedgerDocument(
-      id: 'doc-pending',
-      accountId: 'acc-blu',
-      kind: 'transaction',
-      amountRial: -990000,
-      smsDateMillis: pendingAt,
-      description: 'پیامک بانکی',
-      createdAtMillis: pendingAt,
-    ),
-  ]);
   await ledger.enqueuePendingReason('doc-pending');
   await ledger.recordInstallMomentIfAbsent(
     nowMillis: pendingAt - 60000,
   );
-  await store.saveJournal([
-    // Previous Jalali month (Aban): income 40M Toman, expense
-    // 25M Toman.
-    JournalEntry.income(
-      id: 'jr-prev-in',
-      dateMillis: DateTime(2026, 11, 10).millisecondsSinceEpoch,
-      description: 'کمیسیون',
-      amountRial: 400000000,
-      toAccount: 'بانک بلو',
+  // Bank transactions feed the hero cash flow (R-349): the last
+  // 30 days against the 30 days before them. Today is pinned to
+  // 2026-12-12, so the current window starts 2026-11-13 and the
+  // previous one ends 2026-11-12.
+  LedgerDocument tx(String id, int amountRial, DateTime at) => LedgerDocument(
+        id: id,
+        accountId: 'acc-blu',
+        kind: 'transaction',
+        amountRial: amountRial,
+        smsDateMillis: at.millisecondsSinceEpoch,
+        description: 'پیامک بانکی',
+        createdAtMillis: at.millisecondsSinceEpoch,
+      );
+  await ledger.saveDocuments([
+    // The pending-reason transaction seeded above (expense
+    // 900,000 Toman inside the current window).
+    LedgerDocument(
+      id: 'doc-pending',
+      accountId: 'acc-blu',
+      kind: 'transaction',
+      amountRial: -9000000,
+      smsDateMillis: pendingAt,
+      description: 'پیامک بانکی',
+      createdAtMillis: pendingAt,
     ),
-    JournalEntry.expense(
-      id: 'jr-prev-out',
-      dateMillis: DateTime(2026, 11, 12).millisecondsSinceEpoch,
-      description: 'هزینه',
-      amountRial: 250000000,
-      fromAccount: 'بانک بلو',
-    ),
-    // Current month (Azar): income 50M, expense 20M, net 30M.
-    JournalEntry.income(
-      id: 'jr-in',
-      dateMillis: DateTime(2026, 12, 2).millisecondsSinceEpoch,
-      description: 'کمیسیون',
-      amountRial: 500000000,
-      toAccount: 'بانک بلو',
-    ),
-    JournalEntry.expense(
-      id: 'jr-out',
-      dateMillis: DateTime(2026, 12, 8).millisecondsSinceEpoch,
-      description: 'هزینه',
-      amountRial: 200000000,
-      fromAccount: 'بانک بلو',
-    ),
+    // Previous 30 days: income 40M Toman, expense 25M Toman.
+    tx('doc-prev-in', 400000000, DateTime(2026, 11, 10)),
+    tx('doc-prev-out', -250000000, DateTime(2026, 11, 12)),
+    // Last 30 days: income 50M Toman; expense 19.1M here plus
+    // the pending 0.9M above = 20M; net +30M Toman.
+    tx('doc-in', 500000000, DateTime(2026, 12, 2)),
+    tx('doc-out', -191000000, DateTime(2026, 12, 8)),
   ]);
   await tester.pumpWidget(
     MaterialApp(
@@ -115,15 +103,15 @@ void main() {
     expect(find.text('مجموع دارایی'), findsOneWidget);
     expect(find.textContaining('تخمینی'), findsNothing);
     expect(find.text('۱٬۰۰۰٬۰۰۰٬۰۰۰'), findsOneWidget);
-    expect(find.textContaining('از ماه گذشته'), findsOneWidget);
-    expect(find.text('جریان نقدی آذر'), findsOneWidget);
-    expect(find.text('درآمد این ماه'), findsOneWidget);
+    expect(find.textContaining('در ۳۰ روز گذشته'), findsWidgets);
+    expect(find.text('جریان نقدی ۳۰ روز گذشته'), findsOneWidget);
+    expect(find.text('درآمد ۳۰ روز گذشته'), findsOneWidget);
     expect(find.text('۵۰٬۰۰۰٬۰۰۰'), findsOneWidget);
     expect(find.text('+۲۵٫۰٪'), findsOneWidget);
-    expect(find.text('هزینهٔ این ماه'), findsOneWidget);
+    expect(find.text('هزینهٔ ۳۰ روز گذشته'), findsOneWidget);
     expect(find.text('۲۰٬۰۰۰٬۰۰۰'), findsOneWidget);
     expect(find.text('−۲۰٫۰٪'), findsOneWidget);
-    expect(find.text('خالص جریان نقدی آذر'), findsOneWidget);
+    expect(find.text('خالص جریان نقدی ۳۰ روز گذشته'), findsOneWidget);
     expect(find.text('+۳۰٬۰۰۰٬۰۰۰'), findsOneWidget);
     // Pending-reason banner with its review action.
     expect(find.text('۱ تراکنش در انتظار ثبت دلیل'), findsOneWidget);

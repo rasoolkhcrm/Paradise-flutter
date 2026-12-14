@@ -1,7 +1,7 @@
 // Dashboard / home (R-332 stage 3, owner-approved prototype).
 //
 // Order: header (title, Jalali date, due bell), the dark total-
-// wealth hero with the cumulative monthly cash-flow chart inside
+// wealth hero with the cumulative 30-day cash-flow chart inside
 // it, soft needs-action banners, four quick-access tiles, the
 // daily-rate market card, recent activity, then the older extra
 // sections (latest deposit/withdrawal, assets summary, reminders)
@@ -19,6 +19,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:paradise/accounting/accounting_models.dart';
+import 'package:paradise/accounting/cash_flow.dart';
 import 'package:paradise/accounting/ledger_store.dart';
 import 'package:paradise/accounting/shared_preferences_store.dart';
 import 'package:paradise/notifications/due_alerts.dart';
@@ -43,9 +44,6 @@ typedef _NeedsAction = ({
   IconData icon,
   bool opensSmsReview,
 });
-
-/// Cumulative income/expense at the end of one Jalali day.
-typedef _FlowDay = ({int day, int incomeRial, int expenseRial});
 
 /// Dashboard tab of the home shell. [onOpenTab] switches the
 /// shell's bottom-navigation tab (the bell and the needs-action
@@ -92,7 +90,6 @@ class _DashboardPageState extends State<DashboardPage> {
   List<Obligation> _obligations = [];
   List<PersonalAsset> _assets = [];
   List<Reminder> _reminders = [];
-  List<JournalEntry> _journal = [];
   int _pendingReasons = 0;
   TgjuPrices? _prices;
   List<TgjuPrices> _priceHistory = [];
@@ -149,7 +146,6 @@ class _DashboardPageState extends State<DashboardPage> {
     final obligations = await widget.store.loadObligations();
     final assets = await widget.store.loadAssets();
     final reminders = await widget.store.loadReminders();
-    final journal = await widget.store.loadJournal();
     final pending = await _ledger.pendingReasonDocuments();
     final history = await loadPriceHistory();
     if (!mounted) return;
@@ -161,7 +157,6 @@ class _DashboardPageState extends State<DashboardPage> {
       _obligations = obligations;
       _assets = assets;
       _reminders = reminders;
-      _journal = journal;
       _pendingReasons = pending.length;
       _priceHistory = history;
       _loading = false;
@@ -217,13 +212,12 @@ class _DashboardPageState extends State<DashboardPage> {
     return total;
   }
 
-  int get _totalWealthRial =>
-      _bankTotalRial + _assetsTotalRial + _propertyFilesRial;
-
-  /// Value of the available property files (old R-030).
-  int get _propertyFilesRial => _properties
-      .where((p) => p.status == 'available')
-      .fold(0, (sum, p) => sum + (p.totalPriceRial ?? 0));
+  /// Total wealth is the owner's own money only (R-348): bank
+  /// balances plus personal assets, exactly as the hero subtitle
+  /// says. A client property file is a listing for sale or rent,
+  /// never the owner's wealth (R-037), so listing prices never
+  /// enter this total.
+  int get _totalWealthRial => _bankTotalRial + _assetsTotalRial;
 
   /// Total value of the personal assets of one kind (old R-030).
   int _kindTotalRial(String kind) {
@@ -342,21 +336,21 @@ class _DashboardPageState extends State<DashboardPage> {
     final needsAction = _needsAction;
     final pinnedNow = (widget.now ?? DateTime.now)();
     final nowJalali = jalaliFromMillis(pinnedNow.millisecondsSinceEpoch);
-    final monthRange = jalaliMonthRange(nowJalali.jy, nowJalali.jm);
-    final prevJy = nowJalali.jm == 1 ? nowJalali.jy - 1 : nowJalali.jy;
-    final prevJm = nowJalali.jm == 1 ? 12 : nowJalali.jm - 1;
-    final prevRange = jalaliMonthRange(prevJy, prevJm);
-    // Month cash flow from the journal — transfers excluded
-    // (they are neither income nor expense).
-    final monthFlow = cashFlowReport(
-      _journal,
-      monthRange.startMillis,
-      monthRange.endMillis,
+    // Cash flow over the last 30 days from the bank transactions
+    // themselves, historical ones included (R-349); own
+    // transfers are neither income nor expense (R-118). The
+    // comparison window is the 30 days before that.
+    final flowWindow = lastDaysWindow(pinnedNow);
+    final prevWindow = lastDaysWindow(pinnedNow, offsetDays: 30);
+    final monthFlow = transactionCashFlow(
+      _documents,
+      flowWindow.startMillis,
+      flowWindow.endMillis,
     );
-    final prevFlow = cashFlowReport(
-      _journal,
-      prevRange.startMillis,
-      prevRange.endMillis,
+    final prevFlow = transactionCashFlow(
+      _documents,
+      prevWindow.startMillis,
+      prevWindow.endMillis,
     );
     final dueCount = dueBadgeCount(
       _obligations,
@@ -384,11 +378,9 @@ class _DashboardPageState extends State<DashboardPage> {
                 ParadiseStaggeredEntrance(
                   index: 0,
                   child: _hero(
-                    monthName: jalaliMonthNamesFa[nowJalali.jm - 1],
-                    prevMonthName: jalaliMonthNamesFa[prevJm - 1],
                     flow: monthFlow,
                     prevFlow: prevFlow,
-                    days: _flowDays(nowJalali),
+                    days: cumulativeDailyCashFlow(_documents, pinnedNow),
                   ),
                 ),
                 if (needsAction.isNotEmpty) ...[
@@ -575,43 +567,18 @@ class _DashboardPageState extends State<DashboardPage> {
     );
   }
 
-  /// Cumulative income/expense for each day of the current
-  /// Jalali month up to today, from the journal (transfers
-  /// excluded). An empty month is a flat zero series — rendered
-  /// honestly, never a fake curve.
-  List<_FlowDay> _flowDays(({int jy, int jm, int jd}) nowJalali) {
-    final days = <_FlowDay>[];
-    var income = 0;
-    var expense = 0;
-    for (var day = 1; day <= nowJalali.jd; day++) {
-      final start = jalaliToMillis(nowJalali.jy, nowJalali.jm, day);
-      final end = day == jalaliMonthLength(nowJalali.jy, nowJalali.jm)
-          ? jalaliMonthRange(nowJalali.jy, nowJalali.jm).endMillis
-          : jalaliToMillis(nowJalali.jy, nowJalali.jm, day + 1);
-      for (final entry in _journal) {
-        if (entry.dateMillis < start || entry.dateMillis >= end) continue;
-        if (entry.kind == 'income') income += entry.totalCredits;
-        if (entry.kind == 'expense') expense += entry.totalDebits;
-      }
-      days.add((day: day, incomeRial: income, expenseRial: expense));
-    }
-    return days;
-  }
-
-  /// The dark total-wealth hero with the monthly cash-flow
-  /// chart, the income/expense split and the net row inside it.
+  /// The dark total-wealth hero with the 30-day cash-flow chart,
+  /// the income/expense split and the net row inside it.
   Widget _hero({
-    required String monthName,
-    required String prevMonthName,
-    required ({int incomeRial, int expenseRial, int netRial}) flow,
-    required ({int incomeRial, int expenseRial, int netRial}) prevFlow,
-    required List<_FlowDay> days,
+    required CashFlowTotals flow,
+    required CashFlowTotals prevFlow,
+    required List<CashFlowDay> days,
   }) {
     final palette = context.paradisePalette;
-    // Wealth change implied by this month's recorded cash flow:
-    // net against the wealth at the month's start. With no
-    // recorded flow (or no positive starting wealth) there is
-    // nothing honest to show, so the badge stays away.
+    // Wealth change implied by the last 30 days' cash flow: net
+    // against the wealth at the window's start. With no recorded
+    // flow (or no positive starting wealth) there is nothing
+    // honest to show, so the badge stays away.
     final startingWealth = _totalWealthRial - flow.netRial;
     final wealthPercent =
         (flow.incomeRial + flow.expenseRial) > 0 && startingWealth > 0
@@ -692,7 +659,6 @@ class _DashboardPageState extends State<DashboardPage> {
                       ),
                     ),
                     child: _CashFlowChart(
-                      monthName: monthName,
                       days: days,
                       hidden: _hideBalance,
                     ),
@@ -713,14 +679,13 @@ class _DashboardPageState extends State<DashboardPage> {
                         Expanded(
                           child: _flowSplit(
                             palette,
-                            label: 'درآمد این ماه',
+                            label: 'درآمد ۳۰ روز گذشته',
                             dot: ParadiseColors.chartIncome,
                             amountRial: flow.incomeRial,
                             percent: _percentChange(
                               flow.incomeRial,
                               prevFlow.incomeRial,
                             ),
-                            prevMonthName: prevMonthName,
                             expense: false,
                           ),
                         ),
@@ -733,14 +698,13 @@ class _DashboardPageState extends State<DashboardPage> {
                         Expanded(
                           child: _flowSplit(
                             palette,
-                            label: 'هزینهٔ این ماه',
+                            label: 'هزینهٔ ۳۰ روز گذشته',
                             dot: ParadiseColors.chartExpense,
                             amountRial: flow.expenseRial,
                             percent: _percentChange(
                               flow.expenseRial,
                               prevFlow.expenseRial,
                             ),
-                            prevMonthName: prevMonthName,
                             expense: true,
                           ),
                         ),
@@ -760,7 +724,7 @@ class _DashboardPageState extends State<DashboardPage> {
                     child: Row(
                       children: [
                         Text(
-                          'خالص جریان نقدی $monthName',
+                          'خالص جریان نقدی ۳۰ روز گذشته',
                           style: ParadiseTypography.secondary(palette)
                               .copyWith(color: ParadiseColors.mutedOnDark),
                         ),
@@ -856,7 +820,7 @@ class _DashboardPageState extends State<DashboardPage> {
           ),
           const SizedBox(width: ParadiseSpacing.xs),
           Text(
-            'از ماه گذشته',
+            'در ۳۰ روز گذشته',
             style: TextStyle(
               fontFamily: ParadiseTypography.fontFamily,
               fontSize: 12,
@@ -909,7 +873,6 @@ class _DashboardPageState extends State<DashboardPage> {
     required Color dot,
     required int amountRial,
     required double? percent,
-    required String prevMonthName,
     required bool expense,
   }) {
     // For expense, down is good; for income, up is good.
@@ -988,7 +951,7 @@ class _DashboardPageState extends State<DashboardPage> {
           )
         else if (percent == null)
           Text(
-            'بدون دادهٔ $prevMonthName',
+            'بدون دادهٔ ۳۰ روز قبل',
             style: ParadiseTypography.caption(palette).copyWith(
               color: ParadiseColors.mutedOnDark3,
             ),
@@ -1013,7 +976,7 @@ class _DashboardPageState extends State<DashboardPage> {
               const SizedBox(width: ParadiseSpacing.xs),
               Flexible(
                 child: Text(
-                  'نسبت به $prevMonthName',
+                  'نسبت به ۳۰ روز قبل',
                   style: ParadiseTypography.caption(palette).copyWith(
                     color: ParadiseColors.mutedOnDark3,
                   ),
@@ -1531,11 +1494,12 @@ class _DashboardPageState extends State<DashboardPage> {
               'نقد',
               formatTomanWithUnit(_kindTotalRial('cash')),
             ),
+          // Counts only (R-348): listings are clients' property,
+          // so no summed listing value sits next to the owner's
+          // personal-asset totals.
           phase5InfoRow(
             'فایل‌های ملکی',
-            _propertyFilesRial > 0
-                ? '${toFaDigits('${_properties.length}')} فایل (${toFaDigits('${_properties.where((p) => p.status == 'available').length}')} فعال) · ${formatTomanWithUnit(_propertyFilesRial)}'
-                : '${toFaDigits('${_properties.length}')} فایل (${toFaDigits('${_properties.where((p) => p.status == 'available').length}')} فعال)',
+            '${toFaDigits('${_properties.length}')} فایل (${toFaDigits('${_properties.where((p) => p.status == 'available').length}')} فعال)',
           ),
           phase5InfoRow(
             'معامله‌ها',
@@ -1837,19 +1801,17 @@ String _formatSignedPercent(double percent) {
   return '$sign$digits٪';
 }
 
-/// The hero's cumulative monthly cash-flow chart: smooth income
+/// The hero's cumulative 30-day cash-flow chart: smooth income
 /// and expense lines with faded fills on an LTR time axis,
 /// drag-to-scrub daily values, and legend taps that isolate one
 /// series. While [hidden], the chart blurs and shows no values.
 class _CashFlowChart extends StatefulWidget {
   const _CashFlowChart({
-    required this.monthName,
     required this.days,
     required this.hidden,
   });
 
-  final String monthName;
-  final List<_FlowDay> days;
+  final List<CashFlowDay> days;
   final bool hidden;
 
   @override
@@ -1875,7 +1837,7 @@ class _CashFlowChartState extends State<_CashFlowChart> {
           children: [
             Expanded(
               child: Text(
-                'جریان نقدی ${widget.monthName}',
+                'جریان نقدی ۳۰ روز گذشته',
                 style: ParadiseTypography.body(palette).copyWith(
                   color: const Color(0xFFE8F2EC),
                   fontWeight: FontWeight.w700,
@@ -1944,7 +1906,7 @@ class _CashFlowChartState extends State<_CashFlowChart> {
                   if (empty)
                     Center(
                       child: Text(
-                        'در این ماه جریان نقدی ثبت نشده است.',
+                        'در ۳۰ روز گذشته جریان نقدی ثبت نشده است.',
                         style: ParadiseTypography.caption(palette).copyWith(
                           color: ParadiseColors.mutedOnDark3,
                         ),
@@ -2043,7 +2005,7 @@ class _CashFlowChartState extends State<_CashFlowChart> {
     );
   }
 
-  Widget _tooltip(ParadisePalette palette, _FlowDay day) {
+  Widget _tooltip(ParadisePalette palette, CashFlowDay day) {
     Widget row(String label, Color color, int amountRial, String series) {
       final dimmed = _isolated != null && _isolated != series;
       return Opacity(
@@ -2093,7 +2055,7 @@ class _CashFlowChartState extends State<_CashFlowChart> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            '${toFaDigits('${day.day}')} ${widget.monthName} · تجمعی',
+            '${_jalaliDayLabel(day.dayStartMillis)} · تجمعی',
             style: ParadiseTypography.caption(palette).copyWith(
               color: ParadiseColors.mutedOnDark,
               fontWeight: FontWeight.w700,
@@ -2113,25 +2075,26 @@ class _CashFlowChartState extends State<_CashFlowChart> {
     );
   }
 
-  Widget _axisLabels(List<_FlowDay> days) {
+  Widget _axisLabels(List<CashFlowDay> days) {
     if (days.isEmpty) return const SizedBox.shrink();
-    final today = days.last.day;
-    final labelDays = <int>{
-      1,
-      if (today >= 7) 7,
-      if (today >= 14) 14,
-      today,
+    // Ticks across the window: first day, then every ten days,
+    // and today. LTR time axis: oldest at the left, today at
+    // the right; each tick is a Jalali day/month label.
+    final tickIndexes = <int>{
+      0,
+      if (days.length > 10) 10,
+      if (days.length > 20) 20,
+      days.length - 1,
     }.toList()
       ..sort();
-    // LTR time axis: day 1 at the left, today at the right.
     return Directionality(
       textDirection: TextDirection.ltr,
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          for (final day in labelDays)
+          for (final index in tickIndexes)
             Text(
-              '${toFaDigits('$day')} ${widget.monthName}',
+              _jalaliDayLabel(days[index].dayStartMillis),
               style: const TextStyle(
                 fontFamily: ParadiseTypography.fontFamily,
                 fontSize: 11,
@@ -2141,6 +2104,12 @@ class _CashFlowChartState extends State<_CashFlowChart> {
         ],
       ),
     );
+  }
+
+  /// «۲۳ آذر» for one day of the window.
+  String _jalaliDayLabel(int dayStartMillis) {
+    final j = jalaliFromMillis(dayStartMillis);
+    return '${toFaDigits('${j.jd}')} ${jalaliMonthNamesFa[j.jm - 1]}';
   }
 }
 
@@ -2153,7 +2122,7 @@ class _CashFlowPainter extends CustomPainter {
     required this.scrubIndex,
   });
 
-  final List<_FlowDay> days;
+  final List<CashFlowDay> days;
   final String? isolated;
   final int? scrubIndex;
 
@@ -2196,7 +2165,7 @@ class _CashFlowPainter extends CustomPainter {
 
     void series(
       String name,
-      int Function(_FlowDay day) valueOf,
+      int Function(CashFlowDay day) valueOf,
       Color color,
       double fillAlpha,
     ) {
