@@ -13,7 +13,9 @@
 // - Accepts POST { action, ... }.
 // - action 'create': { property_id, expires_at, allow_location,
 //   photo_paths }. The property must exist; expires_at must be an
-//   ISO timestamp in the future or null (no expiry); every photo
+//   ISO timestamp in the future, null (explicit never-expiring,
+//   the owner's choice), or absent (defaults to 7 days, R-357:
+//   links expire by default); every photo
 //   path must be a storage reference inside this property's
 //   folder (`property-photos/<property uuid>/...`) with no `..`
 //   or backslash anywhere in it (R-341, the same rule photo-url
@@ -44,6 +46,11 @@ import {
   readBodyWithLimit,
   serveFunction,
 } from "../_shared/http.ts";
+
+/** Default share-link lifetime when the caller gives no
+ *  expiry (R-357): links expire by default; never-expiring is
+ *  an explicit owner choice (expires_at: null), not a default. */
+export const DEFAULT_EXPIRY_DAYS = 7;
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -180,7 +187,13 @@ export async function handleRequest(
         errors: ["property_id must be a uuid"],
       });
     }
-    const expiresAt = body.expires_at;
+    // Default expiry (R-357): a link created without an expiry
+    // choice expires after 7 days — never-expiring is only the
+    // explicit null the owner picks in the UI, never a default.
+    const expiresAt = body.expires_at === undefined
+      ? new Date(Date.now() + DEFAULT_EXPIRY_DAYS * 24 * 60 * 60 * 1000)
+        .toISOString()
+      : body.expires_at;
     if (
       expiresAt !== null &&
       (typeof expiresAt !== "string" || Number.isNaN(Date.parse(expiresAt)) ||

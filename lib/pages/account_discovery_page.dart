@@ -152,6 +152,7 @@ class _AccountDiscoveryPageState extends State<AccountDiscoveryPage> {
   /// "discovered, not added", and never re-created silently.
   Future<void> _skipCandidate(DiscoveredAccount candidate) async {
     await _discovery.upsert(candidate.withStatus(DiscoveryStatus.skipped));
+    if (!mounted) return;
     setState(() {
       _selected.remove(candidate.key);
     });

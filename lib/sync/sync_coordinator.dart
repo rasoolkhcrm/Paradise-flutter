@@ -91,7 +91,11 @@ class SyncCoordinator {
 
   Future<void> _parityEnqueue() async {
     final prefs = await SharedPreferences.getInstance();
-    final watermark = prefs.getInt(parityWatermarkKey) ?? 0;
+    // A corrupt outbox document loses queued uploads; rebuild in
+    // full from the local stores, ignoring the watermark (L4).
+    final box0 = outbox;
+    final rebuildAll = box0 is PersistentOutbox && box0.recoveredFromCorruption;
+    final watermark = rebuildAll ? 0 : (prefs.getInt(parityWatermarkKey) ?? 0);
     final identifierWatermark = prefs.getInt(bankIdentifierWatermarkKey) ?? 0;
     final now = DateTime.now().millisecondsSinceEpoch;
     final ledger = LedgerStore(backend: JsonStore());
@@ -126,6 +130,24 @@ class SyncCoordinator {
     for (final reminder in await _phase5Store.loadReminders()) {
       if (watermark == 0 || reminder.updatedAtMillis > watermark) {
         outbox.upsert(reminderSyncEntry(reminder));
+      }
+    }
+    // Full rebuild (first sync or corrupt-outbox recovery) also
+    // re-enqueues the entity kinds the watermark path does not
+    // track, so a lost queue cannot silently drop them (L4).
+    // Deletes cannot rebuild — the record is already gone locally.
+    if (watermark == 0) {
+      for (final file in await _phase5Store.loadProperties()) {
+        outbox.upsert(propertySyncEntry(file));
+      }
+      for (final deal in await _phase5Store.loadDeals()) {
+        outbox.upsert(dealSyncEntry(deal));
+      }
+      for (final entry in await _phase5Store.loadJournal()) {
+        outbox.upsert(journalEntrySyncEntry(entry));
+      }
+      for (final record in await _phase5Store.loadTrash()) {
+        outbox.upsert(trashRecordSyncEntry(record));
       }
     }
     final box = outbox;

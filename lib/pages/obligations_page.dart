@@ -455,9 +455,8 @@ class _ObligationsPageState extends State<ObligationsPage> {
   /// Partial (or full) settlement dialog (old R-153), reached
   /// from the row sheet — unchanged semantics.
   Future<void> _settle(Obligation obligation) async {
-    final amountController = TextEditingController(
-      text: (obligation.remainingRial ~/ 10).toString(),
-    );
+    final seededAmountText = (obligation.remainingRial ~/ 10).toString();
+    final amountController = TextEditingController(text: seededAmountText);
     final saved = await showParadiseDialog<bool>(
       context: context,
       builder: (context) => ParadiseDialog(
@@ -509,7 +508,12 @@ class _ObligationsPageState extends State<ObligationsPage> {
     );
     if (saved != true) return;
     if (!mounted) return;
-    final amount = readTomanField(context, amountController);
+    final amount = readTomanFieldPreserving(
+      context,
+      amountController,
+      seededText: seededAmountText,
+      seededRial: obligation.remainingRial,
+    );
     if (amount == null) return;
     try {
       final settled = obligation.settle(

@@ -28,9 +28,15 @@
 //      reason is specific (not registered / server status), never
 //      a generic "try again".
 //   5. Only then delete all local business data, stop the Android
-//      foreground service (so no SMS is applied mid-wipe), delete
-//      the on-disk property photos, and clear the PIN record — so
-//      the next launch is a fresh setup that asks for a new PIN.
+//      foreground service (so no SMS is applied mid-wipe), close
+//      the background gate, empty the in-memory sync/photo queues
+//      (persisted-key deletion alone left them alive to resurrect
+//      wiped records after re-registration), delete the on-disk
+//      property photos from both the canonical and the legacy
+//      folder, and clear the PIN record — so the next launch is a
+//      fresh setup that asks for a new PIN. A local delete that
+//      cannot finish is reported as WipeOutcome.localPartial,
+//      never as clean success (F-06).
 //
 // User preferences are NOT business data and are kept: theme,
 // auto-start confirmation, Windows auto-start, and the photo
@@ -47,6 +53,7 @@ import 'package:paradise/accounting/ledger_store.dart';
 import 'package:paradise/accounting/shared_preferences_store.dart';
 import 'package:paradise/auth/pin_auth.dart';
 import 'package:paradise/auth/pin_store.dart';
+import 'package:paradise/background/background_gate.dart';
 import 'package:paradise/background/background_service.dart';
 import 'package:paradise/notifications/due_alerts.dart';
 import 'package:paradise/phase5/phase5_store.dart';
@@ -237,6 +244,16 @@ enum WipeOutcome {
 
   /// No PIN is set on this device; nothing was deleted.
   pinNotSet,
+
+  /// The server wipe completed, but the LOCAL delete did not
+  /// fully complete (F-06): for example the secure PIN record
+  /// could not be deleted, a stored key could not be removed, or
+  /// a photo folder could not be deleted. Everything that could
+  /// be deleted was deleted and the background gate was closed,
+  /// but the wipe must not be reported as a clean success — the
+  /// page says so honestly and tells the owner to close the app
+  /// and run the wipe again.
+  localPartial,
 }
 
 /// Result of one wipe attempt. For [WipeOutcome.wrongPin],
@@ -330,6 +347,7 @@ class DataWipe {
     Future<void> Function()? stopBackgroundService,
     Future<void> Function()? clearKeyMaterial,
     Future<Directory> Function()? dataDirectory,
+    Future<Directory> Function()? legacyPhotosDirectory,
   })  : _pinAuth = pinAuth,
         _invoke = invoke ?? invokeEdgeFunction,
         _isOnline = isOnline ?? isDeviceOnline,
@@ -339,7 +357,15 @@ class DataWipe {
             stopBackgroundService ?? BackgroundService.stop,
         _clearKeyMaterial =
             clearKeyMaterial ?? (() => DeviceAuth().clearAllKeyMaterial()),
-        _dataDirectory = dataDirectory ?? paradiseDataDirectory;
+        _dataDirectory = dataDirectory ?? paradiseDataDirectory,
+        _legacyPhotosDirectory = legacyPhotosDirectory ??
+            // The legacy (documents) photo folder is resolved for
+            // real only in production. When a test injects a fake
+            // data directory without a legacy override, the legacy
+            // lookup is skipped entirely, so tests never touch the
+            // path_provider channel (which has no implementation
+            // under widget tests and would never answer).
+            (dataDirectory == null ? paradiseLegacyPhotosDirectory : null);
 
   final PinAuth _pinAuth;
   final EdgeFunctionInvoker _invoke;
@@ -349,6 +375,10 @@ class DataWipe {
   final Future<void> Function() _stopBackgroundService;
   final Future<void> Function() _clearKeyMaterial;
   final Future<Directory> Function() _dataDirectory;
+
+  /// Resolves the legacy documents-based photo folder, or null
+  /// when it must not be looked up (test seam, see constructor).
+  final Future<Directory> Function()? _legacyPhotosDirectory;
 
   SharedPreferences? _cachedPrefs;
 
@@ -395,6 +425,24 @@ class DataWipe {
     syncKeyHexKey,
     syncKeyHexPrevKey,
     syncKeyRegisteredKey,
+    syncKeyMigratedKey,
+    // PIN + background gate (F-06): the legacy PIN record key, the
+    // "a PIN is set" marker the native receivers read, and the
+    // background-processing flag. These gate the data being
+    // deleted, so they are deleted with it — explicitly, in this
+    // list, not as a side effect of the PIN-record delete (whose
+    // failure path used to leave the flag and marker behind).
+    pinRecordKey,
+    pinSetMarkerKey,
+    BackgroundProcessingGate.flagKey,
+    // Sync parity watermarks (SyncCoordinator.parityWatermarkKey /
+    // bankIdentifierWatermarkKey in lib/sync/sync_coordinator.dart;
+    // literals here so the wipe does not import the coordinator).
+    // Sync state, not a preference: a surviving watermark belongs
+    // to the wiped data set and must not suppress the fresh
+    // setup's first parity enqueue.
+    'parity_sync_watermark_millis',
+    'bank_identifier_sync_watermark_millis',
   ];
 
   /// Preference keys that are NOT business data and are kept
@@ -480,10 +528,13 @@ class DataWipe {
       // Synchronous listing on purpose: this runs inside
       // [countLocalData], which the confirmation page awaits
       // during its first pump — a real async directory stream
-      // must never be what the first frame waits on.
-      final dir = await _photosDirectory();
-      if (dir.existsSync()) {
-        photoFiles = dir.listSync().whereType<File>().length;
+      // must never be what the first frame waits on. Both photo
+      // folders count: the canonical one and the legacy
+      // documents-based one older builds wrote to.
+      for (final dir in await _allPhotoDirectories()) {
+        if (dir.existsSync()) {
+          photoFiles += dir.listSync().whereType<File>().length;
+        }
       }
     } catch (_) {
       photoFiles = 0;
@@ -686,12 +737,14 @@ class DataWipe {
       );
     }
 
-    // (e) Only now delete locally.
-    await _deleteLocalData();
+    // (e) Only now delete locally. A local delete that could not
+    // finish (F-06) is reported honestly, never as clean success.
+    final localComplete = await _deleteLocalData();
 
     return WipeResult(
-      outcome: WipeOutcome.success,
+      outcome: localComplete ? WipeOutcome.success : WipeOutcome.localPartial,
       serverDeleted: serverDeleted,
+      detail: localComplete ? null : 'local-wipe-incomplete',
     );
   }
 
@@ -774,80 +827,187 @@ class DataWipe {
         detail: 'wipe-data-error',
       );
     }
-    await _deleteLocalData();
+    final localComplete = await _deleteLocalData();
     return WipeResult(
-      outcome: WipeOutcome.success,
+      outcome: localComplete ? WipeOutcome.success : WipeOutcome.localPartial,
       serverDeleted: serverDeleted,
+      detail: localComplete ? null : 'local-wipe-incomplete',
     );
   }
 
-  /// Deletes the local business data: stops the foreground service
-  /// first so no SMS is applied while the stores are emptied,
-  /// removes every business-data key, clears all key material
-  /// (secure + legacy) and the PIN record, and deletes the
-  /// on-disk photos. Shared by [wipeAll] and [resumeWipe].
-  Future<void> _deleteLocalData() async {
+  /// Deletes the local business data. Shared by [wipeAll] and
+  /// [resumeWipe]. Returns true only when every part completed;
+  /// false means the local delete is partial (F-06) and the
+  /// caller reports [WipeOutcome.localPartial] instead of a clean
+  /// success. One failed part never stops the rest: everything
+  /// that can be deleted is deleted.
+  ///
+  /// Order is the consistency contract:
+  ///   1. Stop the foreground service, so no SMS is applied
+  ///      while the stores are emptied.
+  ///   2. Close the background gate and empty the IN-MEMORY sync
+  ///      outbox + photo queue (waiting out any write already in
+  ///      flight). Deleting only the persisted queues left the
+  ///      in-memory entries alive, and after re-registration they
+  ///      re-uploaded the wiped records.
+  ///   3. Remove every business-data key — including the
+  ///      background flag, the PIN-set marker and the sync
+  ///      watermarks, explicitly, so they are deleted with the
+  ///      data they gate even if a later step fails.
+  ///   4. Clear key material and the PIN record, checking the
+  ///      result: a PIN record that survives is a partial wipe,
+  ///      never a silent success. The flag/marker are removed
+  ///      again here, independently of the PIN delete.
+  ///   5. Delete the on-disk photos (canonical + legacy folders)
+  ///      and the planned local database file.
+  ///   6. Empty the in-memory queues once more and re-remove
+  ///      their stored keys, so anything a still-running sync
+  ///      re-queued from the not-yet-deleted stores during the
+  ///      wipe is dropped too.
+  Future<bool> _deleteLocalData() async {
+    var complete = true;
     try {
       await _stopBackgroundService();
     } catch (_) {
-      // A service that cannot stop must not block the wipe.
+      // A service that cannot stop must not block the wipe. The
+      // background gate below still closes, so the receivers and
+      // the background engine refuse further work.
     }
     final prefs = await _store();
+    // Close the background gate first (F-06): from here on, no
+    // background SMS work may start, whatever fails later. The
+    // flag is also in businessDataKeys; disabling it here is the
+    // explicit, independent step the audit asked for.
+    await BackgroundProcessingGate.disable(prefs: prefs);
+    await _clearInMemoryQueues();
     for (final key in businessDataKeys) {
       try {
-        await prefs.remove(key);
+        final removed = await prefs.remove(key);
+        if (!removed && prefs.containsKey(key)) {
+          complete = false;
+        }
       } catch (_) {
-        // One failed key must not stop the rest of the wipe.
+        // One failed key must not stop the rest of the wipe, but
+        // it does make the local delete partial.
+        complete = false;
       }
     }
     try {
       await _clearKeyMaterial();
     } catch (_) {
-      // The keys are already removed from SharedPreferences
-      // above; a secure-storage failure must not fail the wipe.
+      // The legacy keys are already removed from
+      // SharedPreferences above; a secure-storage failure here
+      // still means key material may survive, so it is partial.
+      complete = false;
     }
     // The PIN record itself: the next launch is a fresh setup
-    // that asks for a new PIN.
+    // that asks for a new PIN. Its result is CHECKED (F-06): a
+    // record that could not be deleted must not be reported as a
+    // clean wipe.
+    var pinCleared = false;
     try {
-      await _pinAuth.clear();
+      pinCleared = await _pinAuth.clear();
     } catch (_) {
+      pinCleared = false;
+    }
+    if (!pinCleared) {
+      complete = false;
+    }
+    // Whatever happened to the PIN record, the marker and the
+    // background flag go: with them gone the native receivers
+    // and the Dart gate both stay closed, so a surviving PIN
+    // record can never re-enable background processing over
+    // half-deleted data.
+    for (final key in [pinRecordKey, pinSetMarkerKey]) {
       try {
-        await prefs.remove(pinRecordKey);
+        await prefs.remove(key);
       } catch (_) {
-        // The record is already gone from the key list above in
-        // the normal path; this is only a fallback.
+        complete = false;
       }
     }
-    await _deletePhotoFiles();
-  }
-
-  /// The on-disk property photos live in `paradise_photos` under
-  /// the app data directory (see lib/pages/properties_page.dart).
-  /// The whole folder goes, plus the planned local database file,
-  /// so no business file survives the wipe on disk.
-  Future<Directory> _photosDirectory() async {
-    final dir = await _dataDirectory();
-    return Directory('${dir.path}/paradise_photos');
-  }
-
-  Future<void> _deletePhotoFiles() async {
-    try {
-      // Synchronous calls on purpose: this runs at the end of a
-      // wipe the confirmation page awaits, and sync calls never
-      // depend on the event loop.
-      final dir = await _dataDirectory();
-      final photos = Directory('${dir.path}/paradise_photos');
-      if (photos.existsSync()) {
-        photos.deleteSync(recursive: true);
+    await BackgroundProcessingGate.disable(prefs: prefs);
+    if (!await _deletePhotoFiles()) {
+      complete = false;
+    }
+    // Final queue sweep (step 6 above).
+    await _clearInMemoryQueues();
+    for (final key in [
+      PersistentOutbox.storageKey,
+      PhotoUploadQueue.storageKey,
+    ]) {
+      try {
+        await prefs.remove(key);
+      } catch (_) {
+        complete = false;
       }
+    }
+    return complete;
+  }
+
+  /// Empties the shared in-memory sync outbox and photo queue
+  /// (pending uploads + uploaded registry) and drops cached
+  /// signed photo URLs. Awaited: each queue waits out a write
+  /// already in flight, so the caller's key removal afterwards
+  /// cannot be overwritten by a stale snapshot.
+  Future<void> _clearInMemoryQueues() async {
+    await PersistentOutbox.clearInstanceForWipe();
+    await PhotoUploadQueue.clearInstanceForWipe();
+    PhotoService.instance.clearSignedUrlCache();
+  }
+
+  /// Every folder that may hold on-disk property photos: the
+  /// canonical `paradise_photos` under the app data directory
+  /// (see paradisePhotosDirectory in
+  /// lib/storage/paradise_paths.dart) plus the legacy
+  /// documents-based folder older builds wrote to, when it is
+  /// resolvable (production, or an injected override).
+  Future<List<Directory>> _allPhotoDirectories() async {
+    final dir = await _dataDirectory();
+    final canonical = Directory('${dir.path}/$paradisePhotosFolderName');
+    final legacyResolver = _legacyPhotosDirectory;
+    if (legacyResolver == null) {
+      return [canonical];
+    }
+    final legacy = await legacyResolver();
+    if (legacy.path == canonical.path) {
+      return [canonical];
+    }
+    return [canonical, legacy];
+  }
+
+  /// Deletes both photo folders and the planned local database
+  /// file, so no business file survives the wipe on disk.
+  /// Returns false when a folder or file that existed could not
+  /// be deleted (a partial local wipe, F-06).
+  Future<bool> _deletePhotoFiles() async {
+    var complete = true;
+    // Synchronous calls on purpose: this runs at the end of a
+    // wipe the confirmation page awaits, and sync calls never
+    // depend on the event loop.
+    try {
+      for (final photos in await _allPhotoDirectories()) {
+        try {
+          if (photos.existsSync()) {
+            photos.deleteSync(recursive: true);
+          }
+        } catch (_) {
+          complete = false;
+        }
+      }
+    } catch (_) {
+      // The folders could not even be resolved: photos may
+      // survive, so this is partial, not success.
+      complete = false;
+    }
+    try {
+      final dir = await _dataDirectory();
       final localDb = File('${dir.path}/paradise_local.json');
       if (localDb.existsSync()) {
         localDb.deleteSync();
       }
     } catch (_) {
-      // On-disk cleanup is best-effort: the records themselves
-      // are already gone, so a leftover file cannot resurrect
-      // them, and it must not fail the wipe.
+      complete = false;
     }
+    return complete;
   }
 }

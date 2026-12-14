@@ -191,3 +191,10 @@ kotlin {
 flutter {
     source = "../.."
 }
+
+// JVM unit tests for the pure Kotlin logic (R-357): JUnit 4,
+// run in CI with ./gradlew testDebugUnitTest. No Android
+// runtime or emulator is involved.
+dependencies {
+    testImplementation("junit:junit:4.13.2")
+}

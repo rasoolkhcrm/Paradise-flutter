@@ -25,10 +25,46 @@ Future<Directory> paradiseDataDirectory() async {
   return getApplicationSupportDirectory();
 }
 
-/// The future local database file, inside [paradiseDataDirectory].
-/// (Planned: the ledger still uses SharedPreferences today; when it
-/// moves to a file, this is where that file goes.)
-Future<File> paradiseLocalDbFile() async {
+/// Name of the on-disk property-photos folder, under whichever
+/// base directory holds it.
+const String paradisePhotosFolderName = 'paradise_photos';
+
+/// The ONE canonical property-photos directory: `paradise_photos`
+/// under [paradiseDataDirectory] (the app-support directory).
+/// Every NEW photo is written here, and every reader/deleter must
+/// resolve the folder through this helper (or
+/// [paradiseAllPhotoDirectories]) — never by calling a
+/// path_provider directory getter directly. Before this helper
+/// existed, photos were written under the documents directory
+/// while the wipe deleted under the support directory, so a full
+/// wipe left the actual photo files behind.
+Future<Directory> paradisePhotosDirectory() async {
   final dir = await paradiseDataDirectory();
-  return File('${dir.path}${Platform.pathSeparator}paradise_local.json');
+  return Directory('${dir.path}/$paradisePhotosFolderName');
+}
+
+/// The legacy property-photos directory: `paradise_photos` under
+/// the documents directory, where builds before the unification
+/// wrote picked photos. Existing property records reference those
+/// files by absolute path, so they still display; cleanup scans
+/// this folder too, and the wipe / corrupt-PIN reset delete it
+/// together with the canonical folder. Nothing new is written
+/// here.
+Future<Directory> paradiseLegacyPhotosDirectory() async {
+  final dir = await getApplicationDocumentsDirectory();
+  return Directory('${dir.path}/$paradisePhotosFolderName');
+}
+
+/// Every directory that may hold property photos on this device:
+/// the canonical folder first, then the legacy one, de-duplicated
+/// by path (on a platform where both bases coincide there is one
+/// folder, listed once). Deleters and scanners use this list so a
+/// legacy photo can neither survive a wipe nor hide from cleanup.
+Future<List<Directory>> paradiseAllPhotoDirectories() async {
+  final canonical = await paradisePhotosDirectory();
+  final legacy = await paradiseLegacyPhotosDirectory();
+  if (legacy.path == canonical.path) {
+    return [canonical];
+  }
+  return [canonical, legacy];
 }

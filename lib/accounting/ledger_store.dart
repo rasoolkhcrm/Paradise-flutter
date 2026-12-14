@@ -63,6 +63,7 @@ import 'package:paradise/sms/bank_detector.dart';
 import 'package:paradise/sms/sms_parser.dart';
 import 'package:paradise/accounting/accounting_models.dart';
 import 'package:paradise/accounting/storage.dart';
+import 'package:paradise/accounting/store_write_lock.dart';
 
 /// One ledger document for a bank account. The balance shown on a card
 /// is always the sum of its account's documents (R-032, R-039); there
@@ -433,6 +434,25 @@ class LedgerStore {
 
   final LedgerBackend _backend;
 
+  /// Fired after a document metadata edit lands (reason, link,
+  /// rejection, link clearing) so the edit uploads promptly
+  /// instead of waiting for the next connectivity event: the
+  /// parity enqueue in the sync coordinator picks the bumped
+  /// document up, but only a trigger starts that run. Wired in
+  /// main() to the upload scheduler's notifyLocalChange; null in
+  /// tests and the background isolate (the next foreground sync
+  /// run's parity enqueue still carries the edit). A static hook
+  /// keeps this file pure Dart — no scheduler/plugin import.
+  static void Function()? onMetadataChanged;
+
+  static void _notifyMetadataChanged() {
+    try {
+      onMetadataChanged?.call();
+    } catch (_) {
+      // A sync trigger failure must never fail the local edit.
+    }
+  }
+
   static const String accountsKey = 'bank_accounts';
   static const String documentsKey = 'ledger_documents';
   static const String processedSmsKey = 'processed_sms';
@@ -576,9 +596,7 @@ class LedgerStore {
   /// that only exists in the incoming edit (an id the store does not
   /// know yet) is added, so the edit can never vanish.
   Future<bool> updateAccount(BankAccount updated) {
-    final task = _applyQueue.then((_) => _updateAccountLocked(updated));
-    _applyQueue = task.then<void>((_) {}, onError: (_) {});
-    return task;
+    return StoreWriteLock.run(() => _updateAccountLocked(updated));
   }
 
   Future<bool> _updateAccountLocked(BankAccount updated) async {
@@ -659,80 +677,37 @@ class LedgerStore {
     return null;
   }
 
-  Future<List<BankAccount>> findAccountsBySender(String sender) async {
-    final accounts = await loadAccounts();
-    return accounts.where((a) => a.sender == sender).toList();
-  }
-
-  Future<BankAccount?> findAccountBySender(String sender) async {
-    final accounts = await loadAccounts();
-    for (final account in accounts) {
-      if (account.sender == sender) {
-        return account;
-      }
-    }
-    return null;
-  }
-
-  /// Routes one SMS to its account (R-036). The clue is extracted
-  /// from the message and matched by bank and clue, so one sender
-  /// with two accounts never routes every SMS to the first account.
-  /// When the message carries no clue, the single account for the
-  /// sender is used — but only when exactly one exists. A clue that
-  /// matches no known account routes nowhere: the message belongs to
-  /// an account that has not been confirmed yet, and guessing would
-  /// corrupt another account's balance.
-  /// Bank-level fallback (R-090, R-147): when the sender is unknown
-  /// — some banks never state an account or card number, so there
-  /// is no sender or clue to match on — the message still routes
-  /// when exactly ONE account exists for the bank detected from the
-  /// message body. With several accounts of that bank there is no
-  /// safe guess: null is returned and the caller creates or asks,
-  /// as before.
+  /// Routes one SMS to its account from the message BODY alone
+  /// (owner rule: the sender is never consulted — SMS sender
+  /// identity is unauthenticated, so a spoofed sender must not
+  /// book a transaction onto a real account). [sender] is accepted
+  /// only so existing call sites keep compiling; it is never read.
+  ///
+  /// The bank is detected from the body ([detectBank]) and the
+  /// account clue is extracted from the body too (R-036): bank +
+  /// clue must match a known account exactly, so one bank with two
+  /// accounts never routes every SMS to the first. A clue that
+  /// matches no known account routes nowhere: the message belongs
+  /// to an account that has not been confirmed yet, and guessing
+  /// would corrupt another account's balance.
+  ///
+  /// Clue-less fallback (R-090, R-147): some banks never state an
+  /// account or card number (Blu), so when the body carries no
+  /// clue the message still routes when exactly ONE account exists
+  /// for the bank detected from the body. With several accounts of
+  /// that bank there is no safe guess: null is returned and the
+  /// caller creates or asks, as before.
   Future<BankAccount?> findAccountForSms({
     required String sender,
     required String body,
   }) async {
-    final sameSender = await findAccountsBySender(sender);
-    if (sameSender.isEmpty) {
-      return _findSingleAccountForBank(sender, body);
+    final bank = detectBank('', body);
+    if (bank == null) {
+      return null;
     }
     final clue = extractAccountClue(body);
     if (clue != null) {
-      final byClue = await findAccountByBankAndClue(
-        sameSender.first.bankName,
-        clue,
-      );
-      if (byClue != null) {
-        return byClue;
-      }
-      // The bank name may have been edited after the account was
-      // created; a clue match within the same sender still counts.
-      for (final account in sameSender) {
-        if (account.accountClue == clue) {
-          return account;
-        }
-      }
-      return null;
-    }
-    return sameSender.length == 1 ? sameSender.first : null;
-  }
-
-  /// The single account of the bank detected from [body] (R-090,
-  /// R-147), or null when the bank cannot be detected from the
-  /// message or when the bank has zero or several accounts. The
-  /// bank comes from the message body alone ([detectBank] with the
-  /// sender as a hint only — it may be empty); the fallback never
-  /// guesses between accounts of the same bank, so it can never
-  /// create a duplicate — it only returns an account that already
-  /// exists.
-  Future<BankAccount?> _findSingleAccountForBank(
-    String sender,
-    String body,
-  ) async {
-    final bank = detectBank(sender, body);
-    if (bank == null) {
-      return null;
+      return findAccountByBankAndClue(bank.englishName, clue);
     }
     final accounts = await loadAccounts();
     final sameBank =
@@ -786,6 +761,35 @@ class LedgerStore {
     String? propertyId,
     String? dealId,
     String? dueId,
+  }) {
+    // Serialised process-wide (StoreWriteLock): a reason edit
+    // racing a sync pull must survive the pull's save, whichever
+    // of the two runs first (audit Batch 1, item 4).
+    return StoreWriteLock.run(
+      () => _setDocumentReasonLocked(
+        docId,
+        reason,
+        isOwnTransfer: isOwnTransfer,
+        reasonKind: reasonKind,
+        reasonPersonName: reasonPersonName,
+        relatedTransactionId: relatedTransactionId,
+        propertyId: propertyId,
+        dealId: dealId,
+        dueId: dueId,
+      ),
+    );
+  }
+
+  Future<bool> _setDocumentReasonLocked(
+    String docId,
+    String reason, {
+    bool isOwnTransfer = false,
+    String? reasonKind,
+    String? reasonPersonName,
+    String? relatedTransactionId,
+    String? propertyId,
+    String? dealId,
+    String? dueId,
   }) async {
     final trimmed = reason.trim();
     final capped = String.fromCharCodes(trimmed.runes.take(200));
@@ -805,7 +809,9 @@ class LedgerStore {
       dueId: dueId,
       updatedAtMillis: DateTime.now().millisecondsSinceEpoch,
     );
-    return saveDocuments(documents);
+    final saved = await saveDocuments(documents);
+    if (saved) _notifyMetadataChanged();
+    return saved;
   }
 
   /// Links one transaction document to a deal (commission, old
@@ -813,7 +819,13 @@ class LedgerStore {
   /// debt, old R-128/R-154). Pass null to leave a side unchanged,
   /// '' to clear it. Bumps updatedAtMillis so the linked copy wins
   /// the sync merge, like a reason edit.
-  Future<bool> setDocumentLink(
+  Future<bool> setDocumentLink(String docId, {String? dealId, String? dueId}) {
+    return StoreWriteLock.run(
+      () => _setDocumentLinkLocked(docId, dealId: dealId, dueId: dueId),
+    );
+  }
+
+  Future<bool> _setDocumentLinkLocked(
     String docId, {
     String? dealId,
     String? dueId,
@@ -829,13 +841,69 @@ class LedgerStore {
       dueId: dueId ?? current.dueId,
       updatedAtMillis: DateTime.now().millisecondsSinceEpoch,
     );
-    return saveDocuments(documents);
+    final saved = await saveDocuments(documents);
+    if (saved) _notifyMetadataChanged();
+    return saved;
+  }
+
+  /// Clears every transaction link pointing at a deleted entity
+  /// (property file, deal, or obligation): documents whose
+  /// [propertyId]/[dealId]/[dueId] matches get that field emptied
+  /// and their updatedAtMillis bumped, so the cleared copy wins
+  /// the sync merge and no dangling foreign key rides a sync
+  /// payload. Settlement/remaining derivations read the links, so
+  /// a cleared document no longer counts toward the deleted
+  /// entity (or resurrects its settlement if the entity is
+  /// restored on another device). Returns how many documents
+  /// changed; a save failure returns -1.
+  Future<int> clearDocumentLinks({
+    String propertyId = '',
+    String dealId = '',
+    String dueId = '',
+  }) async {
+    if (propertyId.isEmpty && dealId.isEmpty && dueId.isEmpty) {
+      return 0;
+    }
+    final documents = await loadDocuments();
+    final now = DateTime.now().millisecondsSinceEpoch;
+    var changed = 0;
+    for (var i = 0; i < documents.length; i++) {
+      final doc = documents[i];
+      final clearProperty =
+          propertyId.isNotEmpty && doc.propertyId == propertyId;
+      final clearDeal = dealId.isNotEmpty && doc.dealId == dealId;
+      final clearDue = dueId.isNotEmpty && doc.dueId == dueId;
+      if (!clearProperty && !clearDeal && !clearDue) {
+        continue;
+      }
+      documents[i] = doc.copyWith(
+        propertyId: clearProperty ? '' : doc.propertyId,
+        dealId: clearDeal ? '' : doc.dealId,
+        dueId: clearDue ? '' : doc.dueId,
+        updatedAtMillis: now,
+      );
+      changed++;
+    }
+    if (changed == 0) {
+      return 0;
+    }
+    if (!await saveDocuments(documents)) {
+      return -1;
+    }
+    _notifyMetadataChanged();
+    return changed;
   }
 
   /// Marks a transaction rejected (or un-rejects it) in SMS review
   /// (old R-179). A rejected document leaves the pending-reason
   /// list so it never raises the banner again.
-  Future<bool> setDocumentRejected(String docId, bool rejected) async {
+  Future<bool> setDocumentRejected(String docId, bool rejected) {
+    return StoreWriteLock.run(
+      () => _setDocumentRejectedLocked(docId, rejected),
+    );
+  }
+
+  Future<bool> _setDocumentRejectedLocked(String docId, bool rejected) async {
     final documents = await loadDocuments();
     final index = documents.indexWhere((d) => d.id == docId);
     if (index < 0) {
@@ -849,6 +917,7 @@ class LedgerStore {
     if (saved && rejected) {
       await removePendingReason(docId);
     }
+    if (saved) _notifyMetadataChanged();
     return saved;
   }
 
@@ -885,7 +954,11 @@ class LedgerStore {
   /// Enqueues a document id for the reason banner (R-088). An id
   /// already pending is never added twice, so a retried SMS
   /// application cannot raise the banner again.
-  Future<bool> enqueuePendingReason(String docId) async {
+  Future<bool> enqueuePendingReason(String docId) {
+    return StoreWriteLock.run(() => _enqueuePendingReasonLocked(docId));
+  }
+
+  Future<bool> _enqueuePendingReasonLocked(String docId) async {
     final pending = await loadPendingReasons();
     if (pending.contains(docId)) {
       return true;
@@ -900,7 +973,11 @@ class LedgerStore {
   /// Removes a document id from the pending list: the transaction
   /// has been handled (a reason was saved, or the owner chose no
   /// reason), so its banner must never reappear.
-  Future<bool> removePendingReason(String docId) async {
+  Future<bool> removePendingReason(String docId) {
+    return StoreWriteLock.run(() => _removePendingReasonLocked(docId));
+  }
+
+  Future<bool> _removePendingReasonLocked(String docId) async {
     final pending = await loadPendingReasons();
     if (!pending.remove(docId)) {
       return true;
@@ -925,8 +1002,15 @@ class LedgerStore {
       return false;
     }
     if (doc.dealId.isNotEmpty || doc.dueId.isNotEmpty) return false;
-    if (installMomentMillis != null &&
-        (doc.smsDateMillis ?? 0) < installMomentMillis) {
+    // Fail closed when the install moment is unknown (never
+    // recorded, or storage corrupt): without it a pre-install
+    // historical SMS cannot be told apart from a new one, and
+    // historical transactions must never ask for a reason
+    // (R-248). Callers that count pending reasons record the
+    // moment first (see [pendingReasonDocuments]), so this only
+    // suppresses the count until the moment exists.
+    if (installMomentMillis == null) return false;
+    if ((doc.smsDateMillis ?? 0) < installMomentMillis) {
       return false;
     }
     return true;
@@ -946,7 +1030,15 @@ class LedgerStore {
       return [];
     }
     final documents = await loadDocuments();
-    final installMoment = await loadInstallMoment();
+    // Record the install moment before counting: on a first run
+    // (or after storage corruption) it may not exist yet, and
+    // [needsReason] fails closed without it, which would hide
+    // genuinely new transactions instead of only historical ones.
+    // Recording derives the moment from the oldest account, or
+    // failing that the oldest queued pending transaction, so a
+    // moment recorded only now never retroactively reclassifies
+    // already-queued pending entries as historical.
+    final installMoment = await recordInstallMomentIfAbsent();
     final byId = {for (final doc in documents) doc.id: doc};
     final resolved = <LedgerDocument>[];
     final seen = <String>{};
@@ -984,7 +1076,13 @@ class LedgerStore {
   /// install moment, and every SMS dated before it is historical.
   /// Otherwise the moment is now. A recorded moment is never
   /// overwritten, so this is safe to call on every launch.
-  Future<int> recordInstallMomentIfAbsent({int? nowMillis}) async {
+  Future<int> recordInstallMomentIfAbsent({int? nowMillis}) {
+    return StoreWriteLock.run(
+      () => _recordInstallMomentIfAbsentLocked(nowMillis: nowMillis),
+    );
+  }
+
+  Future<int> _recordInstallMomentIfAbsentLocked({int? nowMillis}) async {
     final existing = await loadInstallMoment();
     if (existing != null) {
       return existing;
@@ -993,6 +1091,7 @@ class LedgerStore {
     var moment = now;
     try {
       final accounts = await loadAccounts();
+      var accountMomentKnown = false;
       if (accounts.isNotEmpty) {
         var oldest = accounts.first.createdAtMillis;
         for (final account in accounts) {
@@ -1000,8 +1099,33 @@ class LedgerStore {
             oldest = account.createdAtMillis;
           }
         }
-        if (oldest > 0 && oldest < moment) {
-          moment = oldest;
+        if (oldest > 0) {
+          accountMomentKnown = true;
+          if (oldest < moment) {
+            moment = oldest;
+          }
+        }
+      }
+      if (!accountMomentKnown && moment == now) {
+        // No usable account creation time (legacy accounts carry
+        // none): fall back to the oldest already-queued pending
+        // transaction. It entered the pending list because it was
+        // judged new when its SMS arrived, so the install moment
+        // is no later than that SMS — recording "now" instead
+        // would retroactively reclassify every queued pending
+        // transaction as historical and silently drop its reason
+        // request.
+        final pending = await loadPendingReasons();
+        if (pending.isNotEmpty) {
+          final byId = {
+            for (final doc in await loadDocuments()) doc.id: doc,
+          };
+          for (final id in pending) {
+            final smsDate = byId[id]?.smsDateMillis;
+            if (smsDate != null && smsDate > 0 && smsDate < moment) {
+              moment = smsDate;
+            }
+          }
         }
       }
     } catch (_) {
@@ -1019,7 +1143,11 @@ class LedgerStore {
   /// them here would hide a different problem. Nothing else is
   /// touched: accounts, transactions and reasons the owner already
   /// gave all stay exactly as they are.
-  Future<int> pruneHistoricalPendingReasons() async {
+  Future<int> pruneHistoricalPendingReasons() {
+    return StoreWriteLock.run(_pruneHistoricalPendingReasonsLocked);
+  }
+
+  Future<int> _pruneHistoricalPendingReasonsLocked() async {
     final moment = await loadInstallMoment();
     if (moment == null) {
       return 0;
@@ -1083,7 +1211,13 @@ class LedgerStore {
   /// Enqueues a held balance check (R-116). A check with the same id
   /// is never added twice, so a retried SMS application cannot raise
   /// the banner again.
-  Future<bool> enqueuePendingBalanceCheck(PendingBalanceCheck check) async {
+  Future<bool> enqueuePendingBalanceCheck(PendingBalanceCheck check) {
+    return StoreWriteLock.run(() => _enqueuePendingBalanceCheckLocked(check));
+  }
+
+  Future<bool> _enqueuePendingBalanceCheckLocked(
+    PendingBalanceCheck check,
+  ) async {
     final checks = await loadPendingBalanceChecks();
     if (checks.any((c) => c.id == check.id)) {
       return true;
@@ -1094,7 +1228,11 @@ class LedgerStore {
 
   /// Removes a held balance check: the owner ignored it, so the
   /// stated balance is dropped and must never reappear.
-  Future<bool> removePendingBalanceCheck(String checkId) async {
+  Future<bool> removePendingBalanceCheck(String checkId) {
+    return StoreWriteLock.run(() => _removePendingBalanceCheckLocked(checkId));
+  }
+
+  Future<bool> _removePendingBalanceCheckLocked(String checkId) async {
     final checks = await loadPendingBalanceChecks();
     final before = checks.length;
     checks.removeWhere((c) => c.id == checkId);
@@ -1126,11 +1264,7 @@ class LedgerStore {
   /// serialising queue as the SMS path, so an accepted check racing
   /// a live SMS application cannot lose the other's write.
   Future<bool> acceptPendingBalanceCheck(String checkId) {
-    final task = _applyQueue.then(
-      (_) => _acceptPendingBalanceCheckLocked(checkId),
-    );
-    _applyQueue = task.then<void>((_) {}, onError: (_) {});
-    return task;
+    return StoreWriteLock.run(() => _acceptPendingBalanceCheckLocked(checkId));
   }
 
   Future<bool> _acceptPendingBalanceCheckLocked(String checkId) async {
@@ -1217,6 +1351,28 @@ class LedgerStore {
   /// 'opening' document from the newest stated balance (R-037). Older
   /// transactions are never recorded.
   Future<BankAccount> createAccountFromSender({
+    required String sender,
+    required String bankName,
+    String? clue,
+    String? cardNumber,
+    String? accountNumber,
+    required int openingBalance,
+    required int smsDateMillis,
+  }) {
+    return StoreWriteLock.run(
+      () => _createAccountFromSenderLocked(
+        sender: sender,
+        bankName: bankName,
+        clue: clue,
+        cardNumber: cardNumber,
+        accountNumber: accountNumber,
+        openingBalance: openingBalance,
+        smsDateMillis: smsDateMillis,
+      ),
+    );
+  }
+
+  Future<BankAccount> _createAccountFromSenderLocked({
     required String sender,
     required String bankName,
     String? clue,
@@ -1421,8 +1577,12 @@ class LedgerStore {
   /// arriving together) could each read the same documents and one
   /// of them would overwrite — and lose — the other's transaction.
   /// Calls are queued in arrival order; a failed application never
-  /// blocks the queue.
-  Future<void> _applyQueue = Future<void>.value();
+  /// blocks the queue. The queue is the process-wide
+  /// [StoreWriteLock], not a per-instance one: the sync pull, the
+  /// reason sheet and the SMS listener each hold their own
+  /// [LedgerStore] over the same backend, and a per-instance
+  /// queue let a pull save its stale lists over a concurrent
+  /// reason edit or live SMS (audit Batch 1, item 4).
 
   Future<BankAccount> applyBankSms({
     required BankAccount account,
@@ -1432,8 +1592,8 @@ class LedgerStore {
     int? parsedAmount,
     int? statedBalance,
   }) {
-    final task = _applyQueue.then(
-      (_) => _applyBankSmsLocked(
+    return StoreWriteLock.run(
+      () => _applyBankSmsLocked(
         account: account,
         sender: sender,
         body: body,
@@ -1442,8 +1602,6 @@ class LedgerStore {
         statedBalance: statedBalance,
       ),
     );
-    _applyQueue = task.then<void>((_) {}, onError: (_) {});
-    return task;
   }
 
   Future<BankAccount> _applyBankSmsLocked({
@@ -1681,8 +1839,8 @@ class LedgerStore {
     required int smsDateMillis,
     required int statedBalance,
   }) {
-    final task = _applyQueue.then(
-      (_) => _reconcileBalanceToStatedLocked(
+    return StoreWriteLock.run(
+      () => _reconcileBalanceToStatedLocked(
         account: account,
         sender: sender,
         body: body,
@@ -1690,8 +1848,6 @@ class LedgerStore {
         statedBalance: statedBalance,
       ),
     );
-    _applyQueue = task.then<void>((_) {}, onError: (_) {});
-    return task;
   }
 
   Future<BankAccount> _reconcileBalanceToStatedLocked({
@@ -1778,22 +1934,26 @@ class LedgerStore {
   /// path, so a manual entry racing a live SMS application cannot
   /// lose the other one's transaction. A zero amount is rejected: a
   /// zero document would be a history row that changes nothing.
+  ///
+  /// Kept deliberately (R-357): no UI calls this today, but it is
+  /// the documented manual-entry capability (R-089) with its own
+  /// doc-id form the server validates (doc-manual-...). Removing
+  /// a documented capability is an owner product decision, not
+  /// dead-code cleanup.
   Future<BankAccount> addManualTransaction({
     required BankAccount account,
     required int amountRial,
     required String reason,
     bool isOwnTransfer = false,
   }) {
-    final task = _applyQueue.then(
-      (_) => _addManualTransactionLocked(
+    return StoreWriteLock.run(
+      () => _addManualTransactionLocked(
         account: account,
         amountRial: amountRial,
         reason: reason,
         isOwnTransfer: isOwnTransfer,
       ),
     );
-    _applyQueue = task.then<void>((_) {}, onError: (_) {});
-    return task;
   }
 
   Future<BankAccount> _addManualTransactionLocked({

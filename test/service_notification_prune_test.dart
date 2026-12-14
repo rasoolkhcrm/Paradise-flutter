@@ -76,14 +76,15 @@ void main() {
     final ledger = LedgerStore(backend: MemoryLedgerBackend());
     final account = await _seedAccount(ledger);
     await _applySms(ledger, account, smsDateMillis: 1000);
+    // Counting pending reasons records the install moment first
+    // (audit Batch 1, item 13d; derived from the account's
+    // creation time here), so the historical entry is never
+    // counted even before any explicit prune runs.
     expect(
       (await ledger.pendingReasonDocuments()).length,
-      1,
-      reason: 'the historical entry really is pending before the fix',
+      0,
+      reason: 'the historical entry is never counted',
     );
-
-    // The install moment is now recorded (v1.2.0): 2000.
-    await ledger.recordInstallMomentIfAbsent(nowMillis: 2000);
 
     String? pushedTitle;
     String? pushedBody;

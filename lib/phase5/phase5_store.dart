@@ -18,9 +18,12 @@
 // [restore] puts a trashed record back into its list.
 library;
 
+import 'package:paradise/accounting/ledger_store.dart';
 import 'package:paradise/accounting/storage.dart';
+import 'package:paradise/accounting/store_write_lock.dart';
 import 'package:paradise/phase5/phase5_models.dart';
 import 'package:paradise/sync/phase5_sync.dart';
+import 'package:paradise/sync/sync_payloads.dart';
 import 'package:paradise/sync/sync_outbox.dart';
 
 class Phase5Store {
@@ -34,6 +37,15 @@ class Phase5Store {
   /// hook is swallowed, so a sync problem can never lose a local
   /// write (the next snapshot re-enqueue rebuilds the queue).
   Phase5Store(this.backend, {this.onSyncEnqueue});
+
+  // Every mutator below runs through the process-wide
+  // StoreWriteLock: each list is one whole JSON value, so a
+  // read-modify-write here racing the sync pull's save (or a
+  // second store instance's edit) would otherwise clobber the
+  // other write (audit Batch 1, item 4). The raw load*/save*
+  // list methods stay unlocked: they are the building blocks
+  // the locked passes (and the pull, which holds the lock for
+  // its whole merge) compose.
 
   final LedgerBackend backend;
   final void Function(OutboxEntry entry)? onSyncEnqueue;
@@ -92,7 +104,11 @@ class Phase5Store {
     return _save(propertiesKey, files.map((f) => f.toJson()).toList());
   }
 
-  Future<bool> upsertProperty(PropertyFile file) async {
+  Future<bool> upsertProperty(PropertyFile file) {
+    return StoreWriteLock.run(() => _upsertPropertyLocked(file));
+  }
+
+  Future<bool> _upsertPropertyLocked(PropertyFile file) async {
     final files = await loadProperties();
     final index = files.indexWhere((f) => f.id == file.id);
     if (index >= 0) {
@@ -115,7 +131,11 @@ class Phase5Store {
     return _save(dealsKey, deals.map((d) => d.toJson()).toList());
   }
 
-  Future<bool> upsertDeal(Deal deal) async {
+  Future<bool> upsertDeal(Deal deal) {
+    return StoreWriteLock.run(() => _upsertDealLocked(deal));
+  }
+
+  Future<bool> _upsertDealLocked(Deal deal) async {
     final deals = await loadDeals();
     final index = deals.indexWhere((d) => d.id == deal.id);
     if (index >= 0) {
@@ -138,6 +158,24 @@ class Phase5Store {
   /// which the Deals page then asks for). Returns the created deal,
   /// or null when it could not be saved.
   Future<Deal?> createDraftDealFromSms({
+    required String propertyId,
+    required String propertyCode,
+    required int amountRial,
+    required int dateMillis,
+    required String transactionId,
+  }) {
+    return StoreWriteLock.run(
+      () => _createDraftDealFromSmsLocked(
+        propertyId: propertyId,
+        propertyCode: propertyCode,
+        amountRial: amountRial,
+        dateMillis: dateMillis,
+        transactionId: transactionId,
+      ),
+    );
+  }
+
+  Future<Deal?> _createDraftDealFromSmsLocked({
     required String propertyId,
     required String propertyCode,
     required int amountRial,
@@ -180,13 +218,14 @@ class Phase5Store {
   }
 
   Future<bool> saveObligations(List<Obligation> obligations) async {
-    return _save(
-      obligationsKey,
-      obligations.map((o) => o.toJson()).toList(),
-    );
+    return _save(obligationsKey, obligations.map((o) => o.toJson()).toList());
   }
 
-  Future<bool> upsertObligation(Obligation obligation) async {
+  Future<bool> upsertObligation(Obligation obligation) {
+    return StoreWriteLock.run(() => _upsertObligationLocked(obligation));
+  }
+
+  Future<bool> _upsertObligationLocked(Obligation obligation) async {
     final obligations = await loadObligations();
     final index = obligations.indexWhere((o) => o.id == obligation.id);
     if (index >= 0) {
@@ -209,7 +248,11 @@ class Phase5Store {
     return _save(assetsKey, assets.map((a) => a.toJson()).toList());
   }
 
-  Future<bool> upsertAsset(PersonalAsset asset) async {
+  Future<bool> upsertAsset(PersonalAsset asset) {
+    return StoreWriteLock.run(() => _upsertAssetLocked(asset));
+  }
+
+  Future<bool> _upsertAssetLocked(PersonalAsset asset) async {
     final assets = await loadAssets();
     final index = assets.indexWhere((a) => a.id == asset.id);
     if (index >= 0) {
@@ -234,7 +277,11 @@ class Phase5Store {
 
   /// Adds a journal entry only when it is balanced; an unbalanced
   /// entry is refused and nothing is saved.
-  Future<bool> addJournalEntry(JournalEntry entry) async {
+  Future<bool> addJournalEntry(JournalEntry entry) {
+    return StoreWriteLock.run(() => _addJournalEntryLocked(entry));
+  }
+
+  Future<bool> _addJournalEntryLocked(JournalEntry entry) async {
     if (!entry.isBalanced) return false;
     final entries = await loadJournal();
     entries.add(entry);
@@ -253,7 +300,11 @@ class Phase5Store {
     return _save(remindersKey, reminders.map((r) => r.toJson()).toList());
   }
 
-  Future<bool> upsertReminder(Reminder reminder) async {
+  Future<bool> upsertReminder(Reminder reminder) {
+    return StoreWriteLock.run(() => _upsertReminderLocked(reminder));
+  }
+
+  Future<bool> _upsertReminderLocked(Reminder reminder) async {
     // Stamp the modification time here (R-352): callers build a
     // fresh Reminder without one, and the sync merge needs a
     // real last-write-wins clock. Reminders sync like every
@@ -290,6 +341,17 @@ class Phase5Store {
     String entityId,
     Map<String, dynamic> data,
     String reason,
+  ) {
+    return StoreWriteLock.run(
+      () => _moveToTrashLocked(kind, entityId, data, reason),
+    );
+  }
+
+  Future<TrashRecord?> _moveToTrashLocked(
+    String kind,
+    String entityId,
+    Map<String, dynamic> data,
+    String reason,
   ) async {
     final trash = await loadTrash();
     final record = TrashRecord(
@@ -305,10 +367,122 @@ class Phase5Store {
     return record;
   }
 
+  /// Clears transaction links to a just-deleted entity so no
+  /// ledger document keeps a dangling propertyId/dealId/dueId
+  /// (settlement and remaining derivations read those links).
+  /// Best-effort like the sync hook: the record is already in
+  /// trash, so a ledger write failure must not report the delete
+  /// itself as failed — but it is never silently skipped when
+  /// the ledger is readable.
+  Future<void> _clearTransactionLinks({
+    String propertyId = '',
+    String dealId = '',
+    String dueId = '',
+  }) async {
+    try {
+      await LedgerStore(backend: backend).clearDocumentLinks(
+        propertyId: propertyId,
+        dealId: dealId,
+        dueId: dueId,
+      );
+    } catch (_) {
+      // A corrupt ledger must not block the delete; the dangling
+      // link is inert until the ledger reads again.
+    }
+  }
+
+  /// True when a stored cross-entity reference names [id], in
+  /// either id form (local id or its sync uuid, D-029).
+  bool _references(String reference, String id) {
+    return reference.isNotEmpty &&
+        (reference == id ||
+            syncUuidForLocalId(reference) == syncUuidForLocalId(id));
+  }
+
+  /// Clears deal→file references after a property file is
+  /// deleted (R-357): no deal keeps pointing at a trashed file.
+  /// The cleared deal syncs like any other edit. Best-effort
+  /// like [_clearTransactionLinks]: the delete itself already
+  /// succeeded and must not be reported failed.
+  Future<void> _clearDealFileReferences(String propertyId) async {
+    try {
+      final deals = await loadDeals();
+      final cleared = <Deal>[];
+      final now = DateTime.now().millisecondsSinceEpoch;
+      for (var i = 0; i < deals.length; i++) {
+        if (_references(deals[i].propertyId, propertyId)) {
+          deals[i] = deals[i].copyWith(
+            propertyId: '',
+            propertyCode: '',
+            updatedAtMillis: now,
+          );
+          cleared.add(deals[i]);
+        }
+      }
+      if (cleared.isEmpty) return;
+      if (await saveDeals(deals)) {
+        for (final deal in cleared) {
+          _enqueue(dealSyncEntry(deal));
+        }
+      }
+    } catch (_) {
+      // A corrupt deals list must not block the delete.
+    }
+  }
+
+  /// Clears obligation→deal and journal→deal references after
+  /// a deal is deleted (R-357), recomputing each cleared
+  /// obligation's settlement state from its records. The
+  /// cleared records sync like any other edit. Best-effort,
+  /// like [_clearDealFileReferences].
+  Future<void> _clearDealReferences(String dealId) async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    try {
+      final obligations = await loadObligations();
+      final cleared = <Obligation>[];
+      for (var i = 0; i < obligations.length; i++) {
+        if (_references(obligations[i].dealId, dealId)) {
+          obligations[i] = recomputeObligationSettlement(
+            obligations[i].copyWith(dealId: ''),
+          ).copyWith(updatedAtMillis: now);
+          cleared.add(obligations[i]);
+        }
+      }
+      if (cleared.isNotEmpty && await saveObligations(obligations)) {
+        for (final obligation in cleared) {
+          _enqueue(obligationSyncEntry(obligation));
+        }
+      }
+    } catch (_) {
+      // A corrupt obligations list must not block the delete.
+    }
+    try {
+      final journal = await loadJournal();
+      final cleared = <JournalEntry>[];
+      for (var i = 0; i < journal.length; i++) {
+        if (_references(journal[i].dealId, dealId)) {
+          journal[i] = journal[i].copyWith(dealId: '');
+          cleared.add(journal[i]);
+        }
+      }
+      if (cleared.isNotEmpty && await saveJournal(journal)) {
+        for (final entry in cleared) {
+          _enqueue(journalEntrySyncEntry(entry));
+        }
+      }
+    } catch (_) {
+      // A corrupt journal must not block the delete.
+    }
+  }
+
   /// Deletes a property by moving it to trash (never outright).
   /// The deletion syncs as two outbox entries: the trash audit row
   /// and the removal of the server row (D-029).
-  Future<bool> deleteProperty(PropertyFile file, String reason) async {
+  Future<bool> deleteProperty(PropertyFile file, String reason) {
+    return StoreWriteLock.run(() => _deletePropertyLocked(file, reason));
+  }
+
+  Future<bool> _deletePropertyLocked(PropertyFile file, String reason) async {
     final files = await loadProperties();
     files.removeWhere((f) => f.id == file.id);
     if (!await saveProperties(files)) return false;
@@ -319,21 +493,38 @@ class Phase5Store {
       reason,
     );
     if (record == null) return false;
+    await _clearTransactionLinks(propertyId: file.id);
+    await _clearDealFileReferences(file.id);
     _enqueueAll(deleteEntriesForTrash(record));
     return true;
   }
 
-  Future<bool> deleteDeal(Deal deal, String reason) async {
+  Future<bool> deleteDeal(Deal deal, String reason) {
+    return StoreWriteLock.run(() => _deleteDealLocked(deal, reason));
+  }
+
+  Future<bool> _deleteDealLocked(Deal deal, String reason) async {
     final deals = await loadDeals();
     deals.removeWhere((d) => d.id == deal.id);
     if (!await saveDeals(deals)) return false;
     final record = await moveToTrash('deal', deal.id, deal.toJson(), reason);
     if (record == null) return false;
+    await _clearTransactionLinks(dealId: deal.id);
+    await _clearDealReferences(deal.id);
     _enqueueAll(deleteEntriesForTrash(record));
     return true;
   }
 
-  Future<bool> deleteObligation(Obligation obligation, String reason) async {
+  Future<bool> deleteObligation(Obligation obligation, String reason) {
+    return StoreWriteLock.run(
+      () => _deleteObligationLocked(obligation, reason),
+    );
+  }
+
+  Future<bool> _deleteObligationLocked(
+    Obligation obligation,
+    String reason,
+  ) async {
     final obligations = await loadObligations();
     obligations.removeWhere((o) => o.id == obligation.id);
     if (!await saveObligations(obligations)) return false;
@@ -344,26 +535,33 @@ class Phase5Store {
       reason,
     );
     if (record == null) return false;
+    await _clearTransactionLinks(dueId: obligation.id);
     _enqueueAll(deleteEntriesForTrash(record));
     return true;
   }
 
-  Future<bool> deleteAsset(PersonalAsset asset, String reason) async {
+  Future<bool> deleteAsset(PersonalAsset asset, String reason) {
+    return StoreWriteLock.run(() => _deleteAssetLocked(asset, reason));
+  }
+
+  Future<bool> _deleteAssetLocked(PersonalAsset asset, String reason) async {
     final assets = await loadAssets();
     assets.removeWhere((a) => a.id == asset.id);
     if (!await saveAssets(assets)) return false;
-    final record = await moveToTrash(
-      'asset',
-      asset.id,
-      asset.toJson(),
-      reason,
-    );
+    final record = await moveToTrash('asset', asset.id, asset.toJson(), reason);
     if (record == null) return false;
     _enqueueAll(deleteEntriesForTrash(record));
     return true;
   }
 
-  Future<bool> deleteJournalEntry(JournalEntry entry, String reason) async {
+  Future<bool> deleteJournalEntry(JournalEntry entry, String reason) {
+    return StoreWriteLock.run(() => _deleteJournalEntryLocked(entry, reason));
+  }
+
+  Future<bool> _deleteJournalEntryLocked(
+    JournalEntry entry,
+    String reason,
+  ) async {
     final entries = await loadJournal();
     entries.removeWhere((e) => e.id == entry.id);
     if (!await saveJournal(entries)) return false;
@@ -381,7 +579,11 @@ class Phase5Store {
   /// Restores a trashed record into its list and removes it from
   /// trash. Returns false when the record is unknown or the restore
   /// cannot be saved.
-  Future<bool> restoreTrash(String trashId) async {
+  Future<bool> restoreTrash(String trashId) {
+    return StoreWriteLock.run(() => _restoreTrashLocked(trashId));
+  }
+
+  Future<bool> _restoreTrashLocked(String trashId) async {
     final trash = await loadTrash();
     final index = trash.indexWhere((t) => t.id == trashId);
     if (index < 0) return false;
@@ -427,7 +629,11 @@ class Phase5Store {
   /// Permanently purges trash older than one month (old R-047).
   /// Returns how many records were purged. Purged rows also leave
   /// the server trash table, through delete entries (D-029).
-  Future<int> purgeExpired({int? nowMillis}) async {
+  Future<int> purgeExpired({int? nowMillis}) {
+    return StoreWriteLock.run(() => _purgeExpiredLocked(nowMillis: nowMillis));
+  }
+
+  Future<int> _purgeExpiredLocked({int? nowMillis}) async {
     final now = nowMillis ?? DateTime.now().millisecondsSinceEpoch;
     final trash = await loadTrash();
     final kept =

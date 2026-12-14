@@ -284,6 +284,15 @@ Future<SharedPreferences> _seedData() async {
   await prefs.setString('sync_key_hex', 'aabbcc');
   await prefs.setString('sync_key_hex_prev', 'ddeeff');
   await prefs.setBool('sync_key_registered', true);
+  await prefs.setBool('sync_key_migrated', true);
+  // PIN marker + background flag (set after a real unlock) and
+  // the sync parity watermarks: all business/sync state the wipe
+  // must delete with the data they gate (F-06).
+  await prefs.setString('pin_auth_v1', '{"legacy":true}');
+  await prefs.setBool('pin_auth_set', true);
+  await prefs.setBool('background_processing_enabled', true);
+  await prefs.setInt('parity_sync_watermark_millis', now);
+  await prefs.setInt('bank_identifier_sync_watermark_millis', now);
   await prefs.setString(
     'install_moment_millis',
     jsonEncode(['$now']),

@@ -48,15 +48,26 @@
 //   inserting, entries whose id or sms_hash already exists are
 //   skipped: onConflict alone is not enough, because a re-sent entry
 //   carries the same id and would violate the primary key first.
-// - Returns JSON { applied, skipped, errors }. The counts are
-//   honest on partial failure too (R-341): the writes are
-//   separate requests, so when a later step fails the response
-//   still reports the rows the earlier steps really applied or
-//   skipped — never applied:0/skipped:0 after partial writes.
-//   The client retries (batch, then one by one) and relies on
-//   id/sms_hash uniqueness, so a retry of an applied entry is
-//   skipped, never duplicated. Duplicate entries inside one
-//   batch are deduplicated the same way and counted skipped.
+// - Returns JSON { applied, skipped, errors, server_time }.
+//   The batch applies ATOMICALLY through the sync_ingest_apply
+//   RPC (R-357, migration 20261215000001): all-or-nothing, so
+//   a failed batch applied nothing and the client retries it
+//   whole. Before that migration is applied the RPC is missing
+//   and the function falls back to the previous sequential
+//   writes, whose counts stay honest on partial failure
+//   (R-341): earlier steps' rows are reported as applied,
+//   never applied:0/skipped:0 after partial writes. Either way
+//   a retry is safe — upserts by id and transaction
+//   id/sms_hash uniqueness skip re-sent entries instead of
+//   duplicating them. Duplicate entries inside one batch are
+//   deduplicated the same way and counted skipped.
+// - Server reference time (R-357): client conflict timestamps
+//   (updated_at, metadata_updated_at, identifiers_updated_at)
+//   further than the proof window ahead of server time are
+//   clamped to server time, and every written row is stamped
+//   server_updated_at, so a skewed device clock cannot win or
+//   lose edits wrongly. server_time lets the client anchor
+//   its clock. v1.9.11 clients are unaffected (additive).
 // - sms_hash is validated (R-341): the real values are the
 //   document ids the app mints — `doc-<64 hex>` for an SMS
 //   transaction and `doc-manual-<16 hex>` for a manual one
@@ -392,7 +403,12 @@ function isTextArray(value: unknown): value is string[] {
 
 function jsonResponse(
   status: number,
-  body: { applied: number; skipped: number; errors: string[] },
+  body: {
+    applied: number;
+    skipped: number;
+    errors: string[];
+    server_time?: string;
+  },
 ): Response {
   return new Response(JSON.stringify(body), {
     status,
@@ -516,6 +532,7 @@ function identifierDigitCount(value: string): number {
 export function mergeBankAccountRow(
   incoming: JsonObject,
   existing: JsonObject | undefined,
+  serverNowMs: number = Date.now(),
 ): JsonObject {
   const merged: JsonObject = { ...incoming };
   if (merged.expiry === undefined) {
@@ -526,12 +543,14 @@ export function mergeBankAccountRow(
       (existing?.low_balance_threshold_rial as number | null | undefined) ??
         null;
   }
-  const incomingClock = typeof incoming.identifiers_updated_at === "string"
-    ? Date.parse(incoming.identifiers_updated_at)
-    : null;
-  const existingClock = typeof existing?.identifiers_updated_at === "string"
-    ? Date.parse(existing.identifiers_updated_at)
-    : null;
+  // Both clocks are clamped to server time (R-357): a skewed
+  // device clock set ahead must not make its identifiers win
+  // forever, and a stored future clock must not block every
+  // later correction.
+  const clampClock = (value: unknown): number | null =>
+    typeof value === "string" ? Math.min(Date.parse(value), serverNowMs) : null;
+  const incomingClock = clampClock(incoming.identifiers_updated_at);
+  const existingClock = clampClock(existing?.identifiers_updated_at);
   let landedFullIdentifier = false;
   for (const key of ["card_number", "account_number", "sheba"]) {
     const stored = (existing?.[key] as string | undefined) ?? "";
@@ -556,7 +575,10 @@ export function mergeBankAccountRow(
     landedFullIdentifier && incomingClock !== null &&
     (existingClock === null || incomingClock > existingClock)
   ) {
-    merged.identifiers_updated_at = incoming.identifiers_updated_at;
+    merged.identifiers_updated_at = clampFutureTimestamp(
+      incoming.identifiers_updated_at as string,
+      serverNowMs,
+    );
   } else if (existing !== undefined) {
     merged.identifiers_updated_at = existing.identifiers_updated_at ?? null;
   } else {
@@ -1013,6 +1035,49 @@ function dedupeById(
 }
 
 /**
+ * How far ahead of server time a client conflict timestamp may
+ * lie before it is clamped (R-357). Matches the device-proof
+ * window: a correctly set clock never exceeds it, a skewed one
+ * is pulled back to server time instead of winning forever.
+ */
+export const MAX_FUTURE_SKEW_MS = 300_000;
+
+/**
+ * Clamps a client conflict timestamp to server time when it
+ * lies further in the future than [MAX_FUTURE_SKEW_MS]
+ * (R-357). Past timestamps pass through unchanged: an old edit
+ * arriving late still loses to a newer stored one, exactly as
+ * before. Exported for unit tests.
+ */
+export function clampFutureTimestamp(
+  value: string,
+  serverNowMs: number,
+): string {
+  const parsed = Date.parse(value);
+  if (Number.isNaN(parsed) || parsed <= serverNowMs + MAX_FUTURE_SKEW_MS) {
+    return value;
+  }
+  return new Date(serverNowMs).toISOString();
+}
+
+/**
+ * True when the sync_ingest_apply RPC does not exist yet
+ * (migration 20261215000001 not applied): PostgREST reports
+ * PGRST202, Postgres 42883. Only then may ingest fall back to
+ * sequential writes; any other RPC error is a real failure and
+ * the batch applied nothing.
+ */
+export function isMissingRpcError(error: unknown): boolean {
+  if (!isRecord(error)) return false;
+  if (error.code === "PGRST202" || error.code === "42883") return true;
+  const message = typeof error.message === "string" ? error.message : "";
+  return message.includes("sync_ingest_apply") &&
+    (message.includes("does not exist") ||
+      message.includes("not find") ||
+      message.includes("schema cache"));
+}
+
+/**
  * The sync-ingest handler, exported for unit tests with a
  * mocked Supabase client (R-341). [supabase] is the
  * service_role client, or null when the server is not
@@ -1324,17 +1389,70 @@ export async function handleRequest(
     }
   }
 
+  // --- Server reference time (R-357) ---------------------------
+  // Conflict timestamps come from device clocks, which can be
+  // skewed. A timestamp further in the future than the proof
+  // window is clamped down to server time, so a device with its
+  // clock set ahead cannot win every future edit; every written
+  // row is also stamped with server_updated_at, and sync-pull
+  // merges on that stamp when present. The response carries
+  // server_time so the client can anchor its own clock.
+  const serverNow = new Date();
+  const serverNowMs = serverNow.getTime();
+  const serverNowIso = serverNow.toISOString();
+  const clampRow = (row: JsonObject, key: string) => {
+    const value = row[key];
+    if (typeof value === "string") {
+      row[key] = clampFutureTimestamp(value, serverNowMs);
+    }
+  };
+  for (
+    const rows of [
+      properties,
+      deals,
+      obligations,
+      personalAssets,
+      reminders,
+    ]
+  ) {
+    for (const row of rows) {
+      clampRow(row, "updated_at");
+      row.server_updated_at = serverNowIso;
+    }
+  }
+  for (const row of bankAccounts) {
+    clampRow(row, "identifiers_updated_at");
+    row.server_updated_at = serverNowIso;
+    // Complete row for the atomic plan (jsonb_populate_recordset
+    // fills missing keys with NULL): created_at is excluded
+    // from the RPC's conflict update, updated_at is the server
+    // stamp. The sequential fallback strips created_at again so
+    // it can never rewrite a stored creation time.
+    row.created_at ??= serverNowIso;
+    row.updated_at = serverNowIso;
+  }
+  for (const tx of transactions) {
+    clampRow(tx, "metadata_updated_at");
+  }
+
   let applied = 0;
   let skipped = 0;
 
   // Every failure from here on reports the REAL applied/skipped
-  // counts so far (R-341): earlier steps may already have
-  // written rows, and claiming applied:0/skipped:0 would lie to
-  // the retrying client. A retry is safe — upserts by id and
-  // transaction id/sms_hash uniqueness make re-sent entries
-  // skip instead of duplicating.
+  // counts (R-341). With the atomic RPC a failed batch applied
+  // nothing and says so; in the sequential fallback earlier
+  // steps may already have written rows, and claiming
+  // applied:0/skipped:0 would lie to the retrying client. A
+  // retry is safe either way — upserts by id and transaction
+  // id/sms_hash uniqueness make re-sent entries skip instead of
+  // duplicating.
   const failWrite = (message: string): Response =>
-    jsonResponse(500, { applied, skipped, errors: [message] });
+    jsonResponse(500, {
+      applied,
+      skipped,
+      errors: [message],
+      server_time: serverNowIso,
+    });
 
   // Normalize optional R-352 fields (older clients omit them):
   // fill column defaults so a mixed batch upserts cleanly, and
@@ -1362,44 +1480,30 @@ export async function handleRequest(
     row.property_kind ??= "";
   }
 
-  // Phase 5 entities upsert by id, in dependency order.
-  const upserts: Array<{ table: string; rows: JsonObject[] }> = [
-    { table: "properties", rows: properties },
-    { table: "deals", rows: deals },
-    { table: "obligations", rows: obligations },
-    { table: "personal_assets", rows: personalAssets },
-    { table: "journal_entries", rows: journalEntries },
-    { table: "phase5_trash", rows: trashRecords },
-    { table: "reminders", rows: reminders },
-    { table: "bank_accounts", rows: bankAccounts },
-  ];
-  for (const { table, rows: batchRows } of upserts) {
+  // Build the whole write plan BEFORE writing anything (R-357):
+  // deduplicated upserts in dependency order, deduplicated
+  // deletes, transaction metadata updates and fresh transaction
+  // inserts. The plan then applies either atomically through
+  // the sync_ingest_apply RPC (one transaction, all-or-nothing)
+  // or, before migration 20261215000001 is applied, through
+  // the previous sequential writes with honest partial counts.
+  const upsertPlan: Array<{ table: string; rows: JsonObject[] }> = [];
+  for (
+    const { table, rows: batchRows } of [
+      { table: "properties", rows: properties },
+      { table: "deals", rows: deals },
+      { table: "obligations", rows: obligations },
+      { table: "personal_assets", rows: personalAssets },
+      { table: "journal_entries", rows: journalEntries },
+      { table: "phase5_trash", rows: trashRecords },
+      { table: "reminders", rows: reminders },
+      { table: "bank_accounts", rows: bankAccounts },
+    ]
+  ) {
     if (batchRows.length === 0) continue;
     const { rows, duplicates } = dedupeById(batchRows);
     skipped += duplicates;
-    const { data, error } = await supabase
-      .from(table)
-      .upsert(rows, { onConflict: "id" })
-      .select("id");
-    if (error) {
-      logServerError(`sync-ingest: failed to upsert ${table}`, error);
-      return failWrite(`failed to upsert ${table}`);
-    }
-    if (data === null) {
-      // No error but no confirmation either: do not claim the
-      // rows applied. The client retries; the upsert is
-      // idempotent, so the retry confirms them honestly.
-      logServerError(
-        `sync-ingest: upsert ${table} returned no rows`,
-        "empty response",
-      );
-      return failWrite(`failed to upsert ${table}`);
-    }
-    applied += data.length;
-    // Rows the upsert did not confirm are not silently dropped
-    // from the accounting: they count as skipped, so
-    // applied + skipped still covers the batch.
-    skipped += rows.length - data.length;
+    upsertPlan.push({ table, rows });
   }
 
   // Deletes run after the upserts: a batch that upserts and
@@ -1407,6 +1511,7 @@ export async function handleRequest(
   // Deleting a missing row is not an error (the row is already
   // gone), so it still counts as applied. A duplicate delete
   // in the same batch counts as skipped.
+  const deletePlan: JsonObject[] = [];
   const seenDeletes = new Set<string>();
   for (const row of deletes) {
     const key = `${row.table as string}:${row.id as string}`;
@@ -1415,20 +1520,11 @@ export async function handleRequest(
       continue;
     }
     seenDeletes.add(key);
-    const { error } = await supabase
-      .from(row.table as string)
-      .delete()
-      .eq("id", row.id as string);
-    if (error) {
-      logServerError(
-        `sync-ingest: failed to delete ${row.table as string}`,
-        error,
-      );
-      return failWrite(`failed to delete ${row.table as string}`);
-    }
-    applied += 1;
+    deletePlan.push(row);
   }
 
+  const fresh: JsonObject[] = [];
+  const metadataUpdates: Array<{ id: string; fields: JsonObject }> = [];
   if (transactions.length > 0) {
     // Deduplicate inside the batch first (R-341): the same id
     // or the same sms_hash twice in one upsert statement would
@@ -1498,8 +1594,6 @@ export async function handleRequest(
         existingByHash.set(row.sms_hash, row);
       }
     }
-    const fresh: JsonObject[] = [];
-    const metadataUpdates: Array<{ id: string; fields: JsonObject }> = [];
     for (const tx of uniqueTransactions) {
       const hash = tx.sms_hash as string | null;
       const existing = existingById.get(tx.id as string) ??
@@ -1512,13 +1606,19 @@ export async function handleRequest(
       // but reason metadata updates last-write-wins on
       // metadata_updated_at. A payload without metadata (older
       // client) or with an older clock never overwrites what
-      // is stored; an identical re-send counts as skipped.
+      // is stored; an identical re-send counts as skipped. Both
+      // clocks are clamped to server time first (R-357): a
+      // stored future clock from a skewed device must not block
+      // every later edit forever.
       const incomingClock = typeof tx.metadata_updated_at === "string"
         ? Date.parse(tx.metadata_updated_at)
         : NaN;
-      const storedClock = typeof existing.metadata_updated_at === "string"
+      const storedRaw = typeof existing.metadata_updated_at === "string"
         ? Date.parse(existing.metadata_updated_at)
         : NaN;
+      const storedClock = Number.isNaN(storedRaw)
+        ? NaN
+        : Math.min(storedRaw, serverNowMs);
       if (
         Number.isNaN(incomingClock) ||
         (!Number.isNaN(storedClock) && incomingClock < storedClock)
@@ -1537,25 +1637,14 @@ export async function handleRequest(
         skipped += 1;
         continue;
       }
+      fields.server_updated_at = serverNowIso;
       metadataUpdates.push({ id: existing.id as string, fields });
-    }
-    for (const update of metadataUpdates) {
-      const { error } = await supabase
-        .from("transactions")
-        .update(update.fields)
-        .eq("id", update.id);
-      if (error) {
-        logServerError(
-          "sync-ingest: failed to update transaction metadata",
-          error,
-        );
-        return failWrite("failed to update transaction metadata");
-      }
-      applied += 1;
     }
     for (const tx of fresh) {
       // Column defaults for payloads from older clients, so a
-      // mixed batch inserts with one consistent shape.
+      // mixed batch inserts with one consistent shape, plus the
+      // server stamps (R-357). created_at is server time: the
+      // row's arrival, not a device claim.
       tx.reason ??= "";
       tx.reason_kind ??= "";
       tx.reason_person_name ??= "";
@@ -1568,40 +1657,159 @@ export async function handleRequest(
       tx.source ??= "sms";
       tx.description ??= "";
       tx.metadata_updated_at ??= null;
-    }
-    if (fresh.length > 0) {
-      const { data, error } = await supabase
-        .from("transactions")
-        // upsert, not insert: supabase-js 2.120.0 types .insert() without
-        // onConflict, while .upsert() accepts it. With ignoreDuplicates
-        // a conflicting row is skipped, never updated, so this behaves
-        // exactly like the previous insert-on-conflict-ignore.
-        .upsert(fresh, {
-          onConflict: "sms_hash",
-          ignoreDuplicates: true,
-        })
-        .select("id");
-      if (error) {
-        logServerError("sync-ingest: failed to insert transactions", error);
-        return failWrite("failed to insert transactions");
-      }
-      if (data === null) {
-        logServerError(
-          "sync-ingest: insert transactions returned no rows",
-          "empty response",
-        );
-        return failWrite("failed to insert transactions");
-      }
-      const inserted = data.length;
-      applied += inserted;
-      // Rows ignored by onConflict were re-sent SMS messages that
-      // arrived between the check above and the upsert: skipped,
-      // never duplicated.
-      skipped += fresh.length - inserted;
+      tx.created_at = serverNowIso;
+      tx.server_updated_at = serverNowIso;
     }
   }
 
-  return jsonResponse(200, { applied, skipped, errors: [] });
+  // Atomic path (R-357): one RPC, one transaction. A failure
+  // applies NOTHING and reports applied:0 with the intra-batch
+  // duplicates already counted as skipped; the client retries
+  // the whole batch. Only a MISSING RPC (migration not applied
+  // yet) falls back to the sequential writes below, so deploy
+  // order can never break sync.
+  const plan = {
+    upserts: Object.fromEntries(
+      upsertPlan.map(({ table, rows }) => [table, rows]),
+    ),
+    deletes: deletePlan,
+    tx_metadata_updates: metadataUpdates,
+    tx_inserts: fresh,
+  };
+  const rpcResult = await supabase.rpc("sync_ingest_apply", {
+    p_plan: plan,
+  });
+  if (!rpcResult.error) {
+    const result = isRecord(rpcResult.data) ? rpcResult.data : {};
+    const rpcApplied = typeof result.applied === "number" ? result.applied : 0;
+    const txInserted = typeof result.tx_inserted === "number"
+      ? result.tx_inserted
+      : 0;
+    applied += rpcApplied;
+    // Fresh rows the insert ignored were re-sent SMS messages
+    // that arrived between the check above and the apply:
+    // skipped, never duplicated.
+    skipped += fresh.length - txInserted;
+    return jsonResponse(200, {
+      applied,
+      skipped,
+      errors: [],
+      server_time: serverNowIso,
+    });
+  }
+  if (!isMissingRpcError(rpcResult.error)) {
+    logServerError("sync-ingest: atomic apply failed", rpcResult.error);
+    return failWrite("failed to apply batch");
+  }
+  logServerError(
+    "sync-ingest: sync_ingest_apply missing, sequential fallback",
+    rpcResult.error,
+  );
+
+  // Sequential fallback (pre-migration server): the previous
+  // write path. server_updated_at does not exist there yet, so
+  // the stamp is stripped; bank-account created_at is stripped
+  // so an upsert can never rewrite it. Partial failures report
+  // the real counts (R-341).
+  const stripForFallback = (rows: JsonObject[]): JsonObject[] =>
+    rows.map((row) => {
+      const copy = { ...row };
+      delete copy.server_updated_at;
+      return copy;
+    });
+  for (const { table, rows } of upsertPlan) {
+    const fallbackRows = stripForFallback(rows).map((row) => {
+      if (table === "bank_accounts") delete row.created_at;
+      return row;
+    });
+    const { data, error } = await supabase
+      .from(table)
+      .upsert(fallbackRows, { onConflict: "id" })
+      .select("id");
+    if (error) {
+      logServerError(`sync-ingest: failed to upsert ${table}`, error);
+      return failWrite(`failed to upsert ${table}`);
+    }
+    if (data === null) {
+      // No error but no confirmation either: do not claim the
+      // rows applied. The client retries; the upsert is
+      // idempotent, so the retry confirms them honestly.
+      logServerError(
+        `sync-ingest: upsert ${table} returned no rows`,
+        "empty response",
+      );
+      return failWrite(`failed to upsert ${table}`);
+    }
+    applied += data.length;
+    // Rows the upsert did not confirm are not silently dropped
+    // from the accounting: they count as skipped, so
+    // applied + skipped still covers the batch.
+    skipped += rows.length - data.length;
+  }
+  for (const row of deletePlan) {
+    const { error } = await supabase
+      .from(row.table as string)
+      .delete()
+      .eq("id", row.id as string);
+    if (error) {
+      logServerError(
+        `sync-ingest: failed to delete ${row.table as string}`,
+        error,
+      );
+      return failWrite(`failed to delete ${row.table as string}`);
+    }
+    applied += 1;
+  }
+  for (const update of metadataUpdates) {
+    const fields = { ...update.fields };
+    delete fields.server_updated_at;
+    const { error } = await supabase
+      .from("transactions")
+      .update(fields)
+      .eq("id", update.id);
+    if (error) {
+      logServerError(
+        "sync-ingest: failed to update transaction metadata",
+        error,
+      );
+      return failWrite("failed to update transaction metadata");
+    }
+    applied += 1;
+  }
+  if (fresh.length > 0) {
+    const { data, error } = await supabase
+      .from("transactions")
+      // upsert, not insert: supabase-js 2.120.0 types .insert() without
+      // onConflict, while .upsert() accepts it. With ignoreDuplicates
+      // a conflicting row is skipped, never updated, so this behaves
+      // exactly like the previous insert-on-conflict-ignore.
+      .upsert(stripForFallback(fresh), {
+        onConflict: "sms_hash",
+        ignoreDuplicates: true,
+      })
+      .select("id");
+    if (error) {
+      logServerError("sync-ingest: failed to insert transactions", error);
+      return failWrite("failed to insert transactions");
+    }
+    if (data === null) {
+      logServerError(
+        "sync-ingest: insert transactions returned no rows",
+        "empty response",
+      );
+      return failWrite("failed to insert transactions");
+    }
+    const inserted = data.length;
+    applied += inserted;
+    skipped += fresh.length - inserted;
+  }
+
+  return jsonResponse(200, {
+    applied,
+    skipped,
+    errors: [],
+    server_time: serverNowIso,
+  });
 }
 
 serveFunction((req: Request) => handleRequest(req, deviceAuthClient()));

@@ -8,8 +8,10 @@
 // underneath, newest first, only kind == 'transaction' documents
 // (R-149); on Android with SMS
 // permission the inbox is re-scanned when the page opens
-// (`_rescanAndListen`) so SMS received while the app was closed are
-// picked up, live listening is started best-effort, and
+// (`_rescanInbox`) so SMS received while the app was closed are
+// picked up, live listening is app-wide (started after the
+// PIN unlock, see lib/sms/foreground_sms_listener.dart — this
+// page only observes its change signal and reloads), and
 // `_reconcileBalances` (R-144) corrects stale stored balances from
 // each account's newest balance-stating SMS, re-parsed with the
 // current parser; tapping a transaction row opens the reason sheet
@@ -92,16 +94,16 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:paradise/notifications/paradise_notifications.dart';
 import 'package:paradise/notifications/service_notification_refresher.dart';
 import 'package:paradise/sync/persistent_outbox.dart';
+import 'package:paradise/sync/sms_sync_enqueue.dart';
 import 'package:paradise/sync/sync_payloads.dart';
-import 'package:paradise/sync/sync_scheduler.dart';
 
 import 'package:paradise/accounting/accounting_models.dart';
 import 'package:paradise/accounting/ledger_store.dart';
 import 'package:paradise/accounting/shared_preferences_store.dart';
 import 'package:paradise/sms/account_discovery.dart';
+import 'package:paradise/sms/foreground_sms_listener.dart';
 import 'package:paradise/sms/bank_detector.dart' hide isFaLocale;
 import 'package:paradise/sms/sms_checkpoint.dart';
 import 'package:paradise/sms/sms_models.dart';
@@ -197,7 +199,6 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
   late final PageController _pageController = PageController(
     viewportFraction: 1.0,
   );
-  bool _listeningStarted = false;
   bool _loading = true;
   bool _scanning = false;
   bool _permissionGranted = false;
@@ -319,14 +320,50 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
   @override
   void initState() {
     super.initState();
+    // Live SMS are handled app-wide (audit Batch 1, item 3);
+    // this page only reloads what it shows when one lands.
+    ForegroundSmsListener.instance.changeSignal.addListener(
+      _onForegroundSmsChange,
+    );
     _load();
   }
 
   @override
   void dispose() {
+    ForegroundSmsListener.instance.changeSignal.removeListener(
+      _onForegroundSmsChange,
+    );
     _pageController.dispose();
     _pageIndex.dispose();
     super.dispose();
+  }
+
+  /// A live (or swept) SMS changed the ledger while this page
+  /// exists: reload the cards, transactions, pending reasons
+  /// and discovery counts. No re-scan here — the app-wide
+  /// listener already applied the message.
+  void _onForegroundSmsChange() {
+    if (!mounted) {
+      return;
+    }
+    unawaited(_reloadAfterLiveSms());
+  }
+
+  Future<void> _reloadAfterLiveSms() async {
+    try {
+      final accounts = await _ledger.loadAccounts();
+      if (mounted) {
+        setState(() {
+          _accounts = accounts;
+        });
+      }
+      await _loadTransactions();
+      await _loadPendingReasons();
+      await _loadDiscoveryCount();
+    } catch (_) {
+      // The reload failed; the SMS itself was already applied
+      // (or safely skipped), so there is nothing to show.
+    }
   }
 
   /// Loads the pending-candidate count for the discovery banner.
@@ -376,7 +413,7 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
       // accounts are shown as-is and the re-scan is retried on
       // the next page open.
       try {
-        await _rescanAndListen().timeout(const Duration(seconds: 8));
+        await _rescanInbox().timeout(const Duration(seconds: 8));
       } on TimeoutException {
         // Show the stored accounts; the re-scan stays pending.
       }
@@ -419,7 +456,7 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
       // native SMS channel must not leave the refresh indicator
       // spinning forever.
       try {
-        await _rescanAndListen().timeout(const Duration(seconds: 8));
+        await _rescanInbox().timeout(const Duration(seconds: 8));
       } on TimeoutException {
         // Keep the stored accounts; the re-scan stays pending.
       }
@@ -449,14 +486,17 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
     }
   }
 
-  /// Re-scans the inbox and starts incoming-SMS listening. Runs only
-  /// on Android with permission granted. The inbox is swept in pages
+  /// Re-scans the inbox. Runs only on Android with permission
+  /// granted. Live listening is NOT started here any more: the
+  /// app-wide listener (started after the PIN unlock) owns it,
+  /// so a bank SMS is handled on every page, not only this one
+  /// (audit Batch 1, item 3). The inbox is swept in pages
   /// until the durable checkpoint (R-123, D-016): the sender is never
   /// a filter, so a message is never skipped because its sender is
   /// not on a list, and a message past the newest 500 is reached
   /// because the sweep pages until the checkpoint instead of
   /// stopping after one page.
-  Future<void> _rescanAndListen() async {
+  Future<void> _rescanInbox() async {
     if (!_sms.supportsSms) {
       return;
     }
@@ -468,10 +508,6 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
     }
     if (!granted) {
       return;
-    }
-    if (!_listeningStarted) {
-      _listeningStarted = true;
-      _sms.startListening(onMessage: _onIncomingSms);
     }
     // Checkpoint-driven sweep (R-123): only messages newer than
     // the last scan are returned, oldest first below; the sweep
@@ -560,56 +596,6 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
     }
   }
 
-  /// Handles one incoming SMS from a monitored sender, in the
-  /// foreground. OTP/ad messages are ignored by the ledger.
-  /// This is a fire-and-forget listener, so a failure (a corrupt
-  /// ledger throws inside the apply) must be caught here.
-  Future<void> _onIncomingSms(SmsRecord message) async {
-    bool changed;
-    try {
-      changed = await _applyMessage(message);
-    } catch (_) {
-      return;
-    }
-    // A live SMS for an unknown account only became a discovered
-    // candidate (R-246): no transaction was booked and nothing
-    // notifies, but the discovery banner must refresh so the owner
-    // sees the new candidate.
-    await _loadDiscoveryCount();
-    if (!changed || !mounted) {
-      return;
-    }
-    // A new live bank transaction (R-020, D-020): tell the owner —
-    // bank name and direction only, never an amount — and trigger an
-    // upload now when online (the scheduler skips the attempt while
-    // offline, and the connectivity-regain event uploads later).
-    // Re-scanned old messages never notify: only live arrivals do.
-    final parsed = parseTransaction(message.body);
-    final bank = detectBank(message.sender, message.body);
-    if (parsed != null && bank != null) {
-      unawaited(
-        ParadiseNotifications.instance.showTransaction(
-          bankName: bankDisplayName(bank.englishName, widget.locale),
-          moneyIn: parsed.amount > 0,
-        ),
-      );
-    }
-    SyncUploadScheduler.instanceOrNull?.notifyLocalChange();
-    try {
-      final accounts = await _ledger.loadAccounts();
-      if (mounted) {
-        setState(() {
-          _accounts = accounts;
-        });
-      }
-      await _loadTransactions();
-      await _loadPendingReasons();
-    } catch (_) {
-      // The balance reload failed; the SMS itself was already
-      // applied (or safely skipped), so there is nothing to show.
-    }
-  }
-
   /// Applies one SMS through the shared confirm-first path
   /// ([applyOrDiscover], R-246). Returns true when an existing
   /// account's balance may have changed. The SMS is routed by its
@@ -642,8 +628,8 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
       message: message,
     );
     // The transaction notification for a live SMS is raised by
-    // _onIncomingSms, not here: the re-scan also applies messages,
-    // and old messages must never notify (R-020, D-020).
+    // the app-wide listener, not here: the re-scan also applies
+    // messages, and old messages must never notify (R-020).
     final changed =
         result.outcome == SmsApplyOutcome.applied && result.balanceChanged;
     if (changed && enqueueSync && result.account != null) {
@@ -653,44 +639,19 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
   }
 
   /// Enqueues one applied SMS into the persistent sync outbox
-  /// (R-019, D-019): the account (newest balance) and, when this SMS
-  /// booked a transaction document, that document. Upsert keeps one
-  /// entry per record, so a re-applied SMS never duplicates. Never
-  /// throws: enqueueing must never break the apply that already
-  /// landed — the snapshot after the next re-scan rebuilds anything
-  /// missed here.
+  /// through the shared helper (see lib/sync/sms_sync_enqueue.dart):
+  /// the account (newest balance) and, when this SMS booked a
+  /// transaction document, that document. Never throws.
   Future<void> _enqueueSyncFor({
     required BankAccount account,
     required SmsRecord message,
-  }) async {
-    final outbox = PersistentOutbox.instance;
-    try {
-      outbox.upsert(bankAccountOutboxEntry(account));
-    } catch (_) {
-      // A bad account payload is never queued; the transaction below
-      // can still queue.
-    }
-    try {
-      final docId = _ledger.transactionDocId(
-        message.sender,
-        message.dateMillis,
-        message.body,
-      );
-      final docs = await _ledger.loadDocuments();
-      LedgerDocument? doc;
-      for (final candidate in docs) {
-        if (candidate.id == docId && candidate.kind == 'transaction') {
-          doc = candidate;
-          break;
-        }
-      }
-      if (doc != null) {
-        outbox.upsert(transactionOutboxEntry(doc));
-      }
-    } catch (_) {
-      // The account entry above is already queued; the snapshot
-      // after the next re-scan picks up the transaction.
-    }
+  }) {
+    return enqueueSmsSync(
+      ledger: _ledger,
+      outbox: PersistentOutbox.instance,
+      account: account,
+      message: message,
+    );
   }
 
   /// Enqueues the whole ledger snapshot into the persistent sync
@@ -732,9 +693,8 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
   /// which discovered accounts to add. Reloads afterwards, so a
   /// confirmed account's card appears at once.
   Future<void> _openDiscoveryReview() async {
-    await Navigator.of(context).push(
-      paradisePageRoute((_) => const AccountDiscoveryPage()),
-    );
+    await Navigator.of(context)
+        .push(paradisePageRoute((_) => const AccountDiscoveryPage()));
     if (!mounted) {
       return;
     }

@@ -17,10 +17,16 @@ import {
 import { SYNC_INGEST_PATH } from "../_shared/device_auth.ts";
 
 Deno.env.set("PARADISE_EDGE_TEST_MODE", "1");
-const { handleRequest, isValidSmsHash, MAX_ENTRIES, mergeBankAccountRow } =
-  await import(
-    "./index.ts"
-  );
+const {
+  clampFutureTimestamp,
+  handleRequest,
+  isMissingRpcError,
+  isValidSmsHash,
+  MAX_ENTRIES,
+  mergeBankAccountRow,
+} = await import(
+  "./index.ts"
+);
 
 function uuid(n: number): string {
   return `00000000-0000-4000-8000-${n.toString().padStart(12, "0")}`;
@@ -238,8 +244,11 @@ Deno.test("duplicate entries inside one batch deduplicate honestly", async () =>
   );
 });
 
-Deno.test("a mid-batch failure reports the real applied/skipped counts", async () => {
+Deno.test("fallback: a mid-batch failure reports the real applied/skipped counts", async () => {
+  // Pre-migration server (no sync_ingest_apply RPC): the
+  // sequential fallback keeps R-341 honest partial counts.
   const db = new FakeDb();
+  db.ingestRpcMode = "missing";
   const existingHash = `doc-${"12".repeat(32)}`;
   await ingest(db, [
     bankAccountEntry(),
@@ -282,8 +291,9 @@ Deno.test("a mid-batch failure reports the real applied/skipped counts", async (
   assertEquals(db.rows("transactions").length, 2, "no duplication on retry");
 });
 
-Deno.test("a bank-account upsert failure still reports earlier applied rows", async () => {
+Deno.test("fallback: a bank-account upsert failure still reports earlier applied rows", async () => {
   const db = new FakeDb();
+  db.ingestRpcMode = "missing";
   db.failNext({
     table: "bank_accounts",
     op: "upsert",
@@ -569,4 +579,115 @@ Deno.test("identifier merge: newer correction wins, stale does not (R-353)", () 
     stored,
   );
   assertEquals(stale.card_number, FULL_CARD, "stale value does not resurrect");
+});
+
+Deno.test("atomic apply: a mid-batch failure applies NOTHING (R-357)", async () => {
+  const db = new FakeDb();
+  await ingest(db, [bankAccountEntry()]);
+  db.failNext({
+    rpc: "sync_ingest_apply",
+    message: "apply failed: transactions_pkey detail",
+  });
+  const { status, json } = await ingest(db, [
+    propertyEntry("must not land"),
+    transactionEntry(uuid(20), "doc-manual-0123456789abcdef"),
+  ]);
+  assertEquals(status, 500, "atomic failure is 500");
+  assertEquals(json.applied, 0, "all-or-nothing: nothing applied");
+  assertEquals(db.rows("properties").length, 0, "property rolled back");
+  assertEquals(db.rows("transactions").length, 0, "transaction rolled back");
+  assertNotIncludes(
+    JSON.stringify(json),
+    "transactions_pkey",
+    "raw database error text never reaches the client",
+  );
+  // The client retries the whole batch: it lands exactly once.
+  const retry = await ingest(db, [
+    propertyEntry("must not land"),
+    transactionEntry(uuid(20), "doc-manual-0123456789abcdef"),
+  ]);
+  assertEquals(retry.status, 200, "retry succeeds");
+  assertEquals(retry.json.applied, 2, "both entries applied on retry");
+  assertEquals(db.rows("properties").length, 1, "property landed once");
+  assertEquals(db.rows("transactions").length, 1, "transaction landed once");
+});
+
+Deno.test("atomic apply stamps server_updated_at and returns server_time (R-357)", async () => {
+  const db = new FakeDb();
+  const before = Date.now();
+  const { status, json } = await ingest(db, [
+    bankAccountEntry(),
+    propertyEntry("stamped"),
+    transactionEntry(uuid(21), "doc-manual-0123456789abcde0"),
+  ]);
+  assertEquals(status, 200, "batch applies");
+  assertEquals(json.applied, 3, "all three applied");
+  const serverTime = Date.parse(json.server_time as string);
+  assertTrue(
+    serverTime >= before && serverTime <= Date.now(),
+    "server_time is the server clock",
+  );
+  for (const table of ["bank_accounts", "properties", "transactions"]) {
+    const row = db.rows(table)[0];
+    assertEquals(
+      row.server_updated_at,
+      json.server_time,
+      `${table} row carries the server stamp`,
+    );
+  }
+});
+
+Deno.test("a future updated_at is clamped to server time (R-357)", async () => {
+  const db = new FakeDb();
+  const entry = propertyEntry("skewed");
+  (entry.payload as Row).updated_at = "2999-01-01T00:00:00.000Z";
+  const { status, json } = await ingest(db, [entry]);
+  assertEquals(status, 200, "skewed entry still applies");
+  const row = db.rows("properties")[0];
+  assertEquals(
+    row.updated_at,
+    json.server_time,
+    "future conflict timestamp clamped to server time",
+  );
+});
+
+Deno.test("clampFutureTimestamp only clamps beyond the skew window", () => {
+  const now = Date.parse("2026-12-15T00:00:00.000Z");
+  assertEquals(
+    clampFutureTimestamp("2026-12-14T00:00:00.000Z", now),
+    "2026-12-14T00:00:00.000Z",
+    "past timestamps pass through",
+  );
+  assertEquals(
+    clampFutureTimestamp("2026-12-15T00:04:00.000Z", now),
+    "2026-12-15T00:04:00.000Z",
+    "inside the 300s window passes through",
+  );
+  assertEquals(
+    clampFutureTimestamp("2026-12-16T00:00:00.000Z", now),
+    "2026-12-15T00:00:00.000Z",
+    "a day ahead clamps to server time",
+  );
+});
+
+Deno.test("isMissingRpcError recognises only the missing-RPC shapes", () => {
+  assertTrue(isMissingRpcError({ code: "PGRST202" }), "PostgREST missing");
+  assertTrue(isMissingRpcError({ code: "42883" }), "Postgres missing");
+  assertTrue(
+    !isMissingRpcError({ code: "23505", message: "duplicate key" }),
+    "a real failure is not a missing RPC",
+  );
+  assertTrue(!isMissingRpcError(null), "null is not a missing RPC");
+});
+
+Deno.test("path-bound proof is accepted by sync-ingest (R-357 transition)", async () => {
+  const db = new FakeDb();
+  const body = JSON.stringify({ entries: [bankAccountEntry()] });
+  const headers = await proofHeaders(SYNC_INGEST_PATH, body);
+  const response = await handleRequest(
+    postRequest(SYNC_INGEST_PATH, body, headers),
+    db,
+  );
+  assertEquals(response.status, 200, "new client form applies");
+  assertEquals(db.rows("bank_accounts").length, 1, "row landed");
 });

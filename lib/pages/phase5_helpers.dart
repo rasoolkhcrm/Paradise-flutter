@@ -61,6 +61,41 @@ int? readTomanField(
   return rial;
 }
 
+/// True when a money field still shows exactly the Toman text it
+/// was seeded with (digit-for-digit, ignoring separators and
+/// Persian/Latin digit choice): the owner did not edit it.
+bool moneyFieldUnchanged(String currentText, String seededText) {
+  String digits(String text) =>
+      normalizeDigits(text.trim()).replaceAll(RegExp(r'[,\s٬]'), '');
+  return digits(currentText) == digits(seededText);
+}
+
+/// Reads a Toman money field into Rial, preserving the exact
+/// stored Rial value when the field is untouched.
+///
+/// Edit forms seed the field with the stored Rial truncated to
+/// Toman for display; re-saving that text would multiply the
+/// truncated value by 10 and silently drop the Rial remainder
+/// (up to 9 Rial). Display values must never feed calculations,
+/// so when the text is unchanged since seeding, [seededRial] —
+/// the exact stored value — is returned as-is. Any real edit
+/// parses normally through [readTomanField].
+int? readTomanFieldPreserving(
+  BuildContext context,
+  TextEditingController controller, {
+  required String seededText,
+  required int? seededRial,
+  bool required = true,
+}) {
+  if (moneyFieldUnchanged(controller.text, seededText)) {
+    if (required && seededRial == null) {
+      showParadiseSnackBar(context, 'مبلغ را وارد کنید.', isError: true);
+    }
+    return seededRial;
+  }
+  return readTomanField(context, controller, required: required);
+}
+
 /// Asks "are you sure?" before a delete. Deletion always goes to
 /// trash (old R-047); this dialog only confirms the move.
 Future<bool> confirmDelete(BuildContext context, String title) async {

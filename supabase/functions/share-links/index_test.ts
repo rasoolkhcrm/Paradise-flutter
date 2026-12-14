@@ -185,3 +185,38 @@ Deno.test("photo-url rejects traversal refs and signs plain refs", async () => {
   const rows: Row[] = db.rows("properties");
   assertEquals(rows.length, 1, "seed untouched");
 });
+
+Deno.test("share-links create without expires_at defaults to 7 days (R-357)", async () => {
+  const db = seededDb();
+  const before = Date.now();
+  const body = JSON.stringify({
+    action: "create",
+    property_id: PROPERTY_ID,
+    allow_location: false,
+    photo_paths: [],
+  });
+  const headers = await proofHeaders(SHARE_LINKS_PATH, body);
+  const response = await shareLinks.handleRequest(
+    postRequest(SHARE_LINKS_PATH, body, headers),
+    db,
+  );
+  assertEquals(response.status, 200, "create succeeds");
+  const row = db.rows("share_links")[0];
+  const expires = Date.parse(row.expires_at as string);
+  const sevenDays = 7 * 24 * 60 * 60 * 1000;
+  assertTrue(
+    expires >= before + sevenDays && expires <= Date.now() + sevenDays,
+    "absent expiry defaults to 7 days, never never-expiring",
+  );
+});
+
+Deno.test("share-links explicit null expiry stays never-expiring (owner choice)", async () => {
+  const db = seededDb();
+  const { status } = await createLink(db, [GOOD_PATH]);
+  assertEquals(status, 200, "create succeeds");
+  assertEquals(
+    db.rows("share_links")[0].expires_at,
+    null,
+    "explicit null is the owner's never-expiring choice",
+  );
+});

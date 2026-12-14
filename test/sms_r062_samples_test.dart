@@ -156,7 +156,7 @@ void main() {
         'بلو\nگل در دقیقه ۹۰\nمیلاد عزیز، فقط ۳ روز تا پایان مسابقه سوپرلیگ مانده است. با دعوت دوستان به بلو یا بلومجونیور به جز دریافت ۳۰۰ هزار تومان برای هر دعوت برنده کارت آل‌بالویی شوید.\nhttps://campaign.blubank.com/super-league';
     const welcome = 'بلو\nمیلاد عزیز خوش آمدید.\n21:41:48\n1405.08.28';
 
-    test('detects Blu from the sender', () {
+    test('detects Blu from the body header, sender irrelevant', () {
       expect(detectBank('Blu', withdrawal)!.englishName, 'Blu');
       expect(detectBank('blubank', withdrawal)!.englishName, 'Blu');
     });
@@ -261,18 +261,18 @@ void main() {
   });
 
   group('Mellat old format (R-062)', () {
-    // The older Mellat format states no bank name at all: only the
-    // sender (Mellat's 300033 short code) identifies the bank.
+    // The older Mellat format states no bank name at all: its
+    // bare body shape identifies the bank (never the sender).
     const body =
         'حساب 0000003000\nبرداشت 1,000,000\nمانده 100,000,000\n03/05/29-18:31';
 
-    test('detects Mellat from the 300033 short-code sender', () {
+    test('detects Mellat from the bare body shape (sender 300033)', () {
       final bank = detectBank('300033', body);
       expect(bank, isNotNull);
       expect(bank!.englishName, 'Mellat');
     });
 
-    test('detects Mellat from the Mellat sender too', () {
+    test('detects Mellat from the bare body shape (any sender)', () {
       expect(detectBank('Mellat', body)!.englishName, 'Mellat');
     });
 

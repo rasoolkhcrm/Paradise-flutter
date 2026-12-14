@@ -543,6 +543,11 @@ export class FakeDb {
    *  and emits null cursor values (pre-R-341 server); "new"
    *  accepts/emits '-infinity' (the new migration). */
   pullRpcMode: "old" | "new" = "new";
+  /** sync_ingest_apply behaviour (R-357): "atomic" applies the
+   *  whole plan or nothing; "missing" simulates the server
+   *  before migration 20261215000001 (PGRST202), which makes
+   *  sync-ingest fall back to sequential writes. */
+  ingestRpcMode: "atomic" | "missing" = "atomic";
 
   constructor(withDevice = true) {
     if (withDevice) {
@@ -645,6 +650,20 @@ export class FakeDb {
       return Promise.resolve({ data: counts, error: null });
     }
 
+    if (name === "sync_ingest_apply") {
+      if (this.ingestRpcMode === "missing") {
+        return Promise.resolve({
+          data: null,
+          error: {
+            code: "PGRST202",
+            message: "Could not find the function public.sync_ingest_apply " +
+              "in the schema cache",
+          },
+        });
+      }
+      return Promise.resolve(this.#syncIngestApply(args));
+    }
+
     if (name === "sync_pull_page") {
       return Promise.resolve(this.#syncPullPage(args));
     }
@@ -653,6 +672,92 @@ export class FakeDb {
       data: null,
       error: { message: `unknown rpc ${name}` },
     });
+  }
+
+  /** Simulates the sync_ingest_apply RPC (R-357): the whole
+   *  plan applies to copies of the tables and commits only
+   *  when every step succeeds — all-or-nothing, like the real
+   *  transaction. An injected rpc failure is handled by the
+   *  caller before this runs, so nothing is applied then. */
+  #syncIngestApply(
+    args: Row,
+  ): { data: unknown; error: FakeError | null } {
+    const plan = args.p_plan as Row;
+    const working = new Map<string, Row[]>();
+    const table = (name: string): Row[] => {
+      let rows = working.get(name);
+      if (rows === undefined) {
+        rows = this.tableRows(name).map((row) => ({ ...row }));
+        working.set(name, rows);
+      }
+      return rows;
+    };
+    let applied = 0;
+    let txInserted = 0;
+    const upserts = (plan.upserts ?? {}) as Record<string, Row[]>;
+    for (
+      const name of [
+        "properties",
+        "deals",
+        "obligations",
+        "personal_assets",
+        "journal_entries",
+        "phase5_trash",
+        "reminders",
+        "bank_accounts",
+      ]
+    ) {
+      for (const input of upserts[name] ?? []) {
+        const rows = table(name);
+        const index = rows.findIndex((row) => row.id === input.id);
+        if (index >= 0) {
+          const createdAt = rows[index].created_at;
+          rows[index] = { ...rows[index], ...input };
+          if (createdAt !== undefined) rows[index].created_at = createdAt;
+        } else {
+          rows.push({ ...input });
+        }
+        applied += 1;
+      }
+    }
+    for (const del of (plan.deletes ?? []) as Row[]) {
+      const rows = table(del.table as string);
+      const kept = rows.filter((row) => row.id !== del.id);
+      working.set(del.table as string, kept);
+      applied += 1;
+    }
+    for (const update of (plan.tx_metadata_updates ?? []) as Row[]) {
+      const row = table("transactions").find((r) => r.id === update.id);
+      if (row !== undefined) {
+        Object.assign(row, update.fields as Row);
+        applied += 1;
+      }
+    }
+    for (const input of (plan.tx_inserts ?? []) as Row[]) {
+      const rows = table("transactions");
+      const hash = input.sms_hash as string | null;
+      if (
+        hash !== null && rows.some((row) => row.sms_hash === hash)
+      ) {
+        continue; // on conflict (sms_hash) do nothing
+      }
+      if (rows.some((row) => row.id === input.id)) {
+        return {
+          data: null,
+          error: { code: "23505", message: "duplicate key value" },
+        };
+      }
+      rows.push({ ...input });
+      txInserted += 1;
+      applied += 1;
+    }
+    for (const [name, rows] of working) {
+      this.replaceTable(name, rows);
+    }
+    return {
+      data: { applied, tx_inserted: txInserted },
+      error: null,
+    };
   }
 
   #syncPullPage(

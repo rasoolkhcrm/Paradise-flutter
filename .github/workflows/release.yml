@@ -13,6 +13,9 @@
 # 2026-12-13 update (empty-secret guard, top-level read-only
 # permissions, secrets scoped to the steps that need them) was
 # ordered by the owner on 2026-12-13 (five-audit fix round, R-342).
+# The 2026-12-15 update (verify job also runs the Deno Edge
+# Function tests and the history-aware secret scan) was ordered
+# by the owner on 2026-12-15 (audit Batch 2, R-357).
 #
 # Supabase values come from the SUPABASE_URL and SUPABASE_ANON_KEY
 # Actions secrets and are passed as --dart-define values. The secrets
@@ -115,6 +118,25 @@ jobs:
 
       - name: Run tests
         run: flutter test
+
+      - name: Secret scan (git history)
+        # R-357: a release must never ship from a history that
+        # contains a committed secret (public repo, D-011).
+        # Same script as CI; values are never printed. The
+        # checkout above already fetches full history.
+        run: bash .github/scripts/secret-history-scan.sh
+
+      - name: Set up Deno
+        uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2
+        with:
+          deno-version: 2.9.9
+
+      - name: Run Edge Function tests (Deno)
+        # R-357: the release verify job runs the same Deno suite
+        # as CI, so a release cannot ship Edge Function code
+        # whose tests fail on the tagged commit.
+        working-directory: supabase/functions
+        run: deno test --allow-all .
 
   build-windows:
     needs: verify

@@ -160,29 +160,13 @@ object ParadiseBackgroundChannel {
                         } else {
                             ParadiseForegroundService.updateNotification(
                                 context,
-                                ServiceNotificationData(
-                                    title = call.argument<String>("title")
-                                        ?: "پارادایس",
-                                    body = call.argument<String>("body")
-                                        ?: "",
-                                    status = call.argument<String>("status")
-                                        ?: call.argument<String>("body")
-                                        ?: "",
-                                    warning = call.argument<String>(
-                                        "warning"
-                                    ),
-                                    dollarChip = call.argument<String>(
-                                        "dollar"
-                                    ),
-                                    goldChip = call.argument<String>(
-                                        "gold"
-                                    ),
-                                    connected = call.argument<Boolean>(
-                                        "connected"
-                                    ) ?: false,
-                                    pendingCount = call.argument<Int>(
-                                        "pending"
-                                    ) ?: 0
+                                ServiceNotificationLogic.fromArguments(
+                                    (call.arguments as? Map<*, *>)
+                                        ?.entries
+                                        ?.associate {
+                                            it.key.toString() to it.value
+                                        }
+                                        ?: emptyMap()
                                 )
                             )
                             result.success(true)

@@ -33,6 +33,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:paradise/accounting/accounting_models.dart';
 import 'package:paradise/accounting/ledger_store.dart';
+import 'package:paradise/accounting/store_write_lock.dart';
 import 'package:paradise/sms/bank_detector.dart' hide isFaLocale;
 import 'package:paradise/sms/sms_models.dart';
 import 'package:paradise/sms/sms_parser.dart';
@@ -55,8 +56,9 @@ class DiscoveredAccount {
     required this.messages,
   });
 
-  /// Stable identity: bank + clue (or sender when the message
-  /// states no clue). Two messages for the same account always
+  /// Stable identity: bank + clue (bank alone when the message
+  /// states no clue — the sender is never part of the identity,
+  /// owner rule). Two messages for the same account always
   /// produce the same key.
   final String key;
 
@@ -109,8 +111,15 @@ class DiscoveredAccount {
         }
       }
     }
+    // The key is recomputed from bank + clue, never trusted from
+    // storage: candidates saved by older versions keyed clue-less
+    // accounts by sender, and recomputing heals them into the
+    // body-only identity instead of duplicating the candidate.
     return DiscoveredAccount(
-      key: json['key'] as String? ?? '',
+      key: discoveryKey(
+        bankName: json['bankName'] as String? ?? '',
+        clue: json['clue'] as String? ?? '',
+      ),
       bankName: json['bankName'] as String? ?? '',
       clue: json['clue'] as String? ?? '',
       cardNumber: json['cardNumber'] as String? ?? '',
@@ -214,16 +223,16 @@ class DiscoveredAccount {
 /// listed under "discovered, not added" until he adds it.
 enum DiscoveryStatus { pending, skipped }
 
-/// Stable candidate identity: bank + clue, falling back to the
-/// sender when the body states no clue. The sender is only an
-/// identity fallback here, never a filter.
+/// Stable candidate identity: bank + clue, or the bank alone when
+/// the body states no clue. The sender is never part of the
+/// identity (owner rule: bank and account come from the body
+/// alone), so clue-less messages of one bank merge into a single
+/// candidate whatever sender they arrived from.
 String discoveryKey({
   required String bankName,
   String? clue,
-  required String sender,
 }) {
-  final identity = (clue != null && clue.isNotEmpty) ? clue : sender;
-  return '$bankName|$identity';
+  return '$bankName|${clue ?? ''}';
 }
 
 /// Builds the candidate for one message, or null when the message
@@ -252,7 +261,6 @@ DiscoveredAccount? candidateFromMessage(SmsRecord message) {
     key: discoveryKey(
       bankName: bank.englishName,
       clue: clue,
-      sender: message.sender,
     ),
     bankName: bank.englishName,
     clue: clue ?? '',
@@ -341,7 +349,11 @@ class AccountDiscoveryStore {
   /// a skipped candidate, but the review page marks a skip by
   /// upserting the same candidate with [DiscoveryStatus.skipped],
   /// and that decision must stick.
-  Future<DiscoveredAccount> upsert(DiscoveredAccount candidate) async {
+  Future<DiscoveredAccount> upsert(DiscoveredAccount candidate) {
+    return StoreWriteLock.run(() => _upsertLocked(candidate));
+  }
+
+  Future<DiscoveredAccount> _upsertLocked(DiscoveredAccount candidate) async {
     final stored = await load();
     final index = stored.indexWhere((c) => c.key == candidate.key);
     if (index < 0) {
@@ -366,7 +378,11 @@ class AccountDiscoveryStore {
   }
 
   /// Removes one candidate by key (after it was confirmed).
-  Future<void> remove(String key) async {
+  Future<void> remove(String key) {
+    return StoreWriteLock.run(() => _removeLocked(key));
+  }
+
+  Future<void> _removeLocked(String key) async {
     final stored = await load();
     stored.removeWhere((c) => c.key == key);
     await save(stored);
@@ -376,7 +392,11 @@ class AccountDiscoveryStore {
   /// account (created on another device and synced in, for
   /// example): their messages route to that account now, so the
   /// candidate must never be offered again.
-  Future<void> removeForAccounts(List<BankAccount> accounts) async {
+  Future<void> removeForAccounts(List<BankAccount> accounts) {
+    return StoreWriteLock.run(() => _removeForAccountsLocked(accounts));
+  }
+
+  Future<void> _removeForAccountsLocked(List<BankAccount> accounts) async {
     final stored = await load();
     final before = stored.length;
     stored.removeWhere((candidate) {
@@ -388,10 +408,17 @@ class AccountDiscoveryStore {
           return true;
         }
         // A clue-less candidate matches a clue-less account of the
-        // same bank only when the senders agree too.
+        // same bank (the sender never decides identity). With
+        // several clue-less accounts of that bank the candidate is
+        // ambiguous and stays listed rather than vanishing.
         if (candidate.clue.isEmpty &&
             account.accountClue.isEmpty &&
-            account.sender == candidate.sender) {
+            accounts
+                    .where((a) =>
+                        a.bankName == candidate.bankName &&
+                        a.accountClue.isEmpty)
+                    .length ==
+                1) {
           return true;
         }
       }
@@ -451,6 +478,27 @@ class SmsApplyResult {
 /// Never throws for a single bad message: callers treat a throw as
 /// "ignored" and continue with the rest of the inbox.
 Future<SmsApplyResult> applyOrDiscover({
+  required LedgerStore ledger,
+  required AccountDiscoveryStore discovery,
+  required SmsRecord message,
+}) {
+  // One serialised pass (StoreWriteLock): the foreground
+  // listener, the bank-page re-scan and a sync pull can all be
+  // in flight together, and the same SMS must never be applied
+  // twice or clobber a concurrent write. The ledger's processed
+  // hash / deterministic document id dedupe a re-delivered
+  // message; the lock makes that check-and-apply atomic in
+  // this isolate (audit Batch 1, items 3 and 4).
+  return StoreWriteLock.run(
+    () => _applyOrDiscoverLocked(
+      ledger: ledger,
+      discovery: discovery,
+      message: message,
+    ),
+  );
+}
+
+Future<SmsApplyResult> _applyOrDiscoverLocked({
   required LedgerStore ledger,
   required AccountDiscoveryStore discovery,
   required SmsRecord message,
@@ -518,6 +566,20 @@ Future<SmsApplyResult> applyOrDiscover({
 /// their transactions — they only skip the reason banner, which
 /// the ledger itself enforces.
 Future<BankAccount> confirmDiscoveredAccount({
+  required LedgerStore ledger,
+  required AccountDiscoveryStore discovery,
+  required DiscoveredAccount candidate,
+}) {
+  return StoreWriteLock.run(
+    () => _confirmDiscoveredAccountLocked(
+      ledger: ledger,
+      discovery: discovery,
+      candidate: candidate,
+    ),
+  );
+}
+
+Future<BankAccount> _confirmDiscoveredAccountLocked({
   required LedgerStore ledger,
   required AccountDiscoveryStore discovery,
   required DiscoveredAccount candidate,

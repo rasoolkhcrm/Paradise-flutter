@@ -22,11 +22,11 @@ library;
 import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:paradise/phase5/phase5_models.dart';
 import 'package:paradise/phase5/phase5_store.dart';
+import 'package:paradise/storage/paradise_paths.dart';
 import 'package:paradise/storage/photo_cleanup.dart';
 import 'package:paradise/ui/paradise_ui.dart';
 
@@ -73,12 +73,17 @@ class _PhotoCleanupPageState extends State<PhotoCleanupPage> {
     final prefs = await SharedPreferences.getInstance();
     final retentionDays = prefs.getInt(photoRetentionDaysKey) ?? 0;
     final referenced = properties.expand((p) => p.photoPaths);
-    final dir = await getApplicationDocumentsDirectory();
-    final photosDir = Directory('${dir.path}/paradise_photos');
-    var files = <File>[];
-    if (await photosDir.exists()) {
-      files =
-          await photosDir.list().where((e) => e is File).cast<File>().toList();
+    // Scan BOTH photo folders: the canonical one new photos are
+    // written to, and the legacy documents-based one older
+    // builds used, so a legacy photo is neither invisible to
+    // cleanup nor mistaken for an orphan of the other folder.
+    final files = <File>[];
+    for (final photosDir in await paradiseAllPhotoDirectories()) {
+      if (await photosDir.exists()) {
+        files.addAll(
+          await photosDir.list().where((e) => e is File).cast<File>().toList(),
+        );
+      }
     }
     final orphans = findOrphanPhotoPaths(
       referencedPaths: referenced,

@@ -14,10 +14,11 @@
 //                     `<nonce>\n<sha256 hex of the raw body>`
 //
 // The proof binds to the endpoint, the moment, the nonce and the
-// exact body. The one exception is sync-ingest, whose call site
-// signs without knowing the endpoint name: it sends the pathless
-// form `POST\n<timestamp>\n<nonce>\n<sha256(body)>`, which the
-// server accepts only on the sync-ingest path.
+// exact body — every endpoint, sync-ingest included (R-357
+// transition: this client no longer sends the pathless form or
+// the legacy no-nonce rotation proof; the server still accepts
+// both from v1.9.11 clients in the field until the transition
+// release is installed everywhere, then they are removed).
 //
 // The sync key is a RANDOM 32-byte key per device (F-08), stored
 // in secure storage (flutter_secure_storage), never in
@@ -362,18 +363,43 @@ class DeviceAuth {
   /// Deletes all key material (secure + legacy) after a wipe.
   /// The device id is KEPT: the wiped device re-registers under
   /// the same id (open first registration, D-106).
+  ///
+  /// Every delete is attempted even when an earlier one fails,
+  /// and failures are AGGREGATED and thrown (R-357): a wipe
+  /// that could not delete key material must report honestly
+  /// instead of claiming success while a usable sync key
+  /// survives on the device.
   Future<void> clearAllKeyMaterial() async {
-    try {
-      await _secureStore.delete(secureActiveKeyKey);
-    } catch (_) {}
-    try {
-      await _secureStore.delete(securePendingKeyKey);
-    } catch (_) {}
+    final failures = <String>[];
+    Future<void> attempt(String what, Future<void> Function() delete) async {
+      try {
+        await delete();
+      } catch (e) {
+        failures.add('$what: $e');
+      }
+    }
+
+    await attempt(
+      'active key',
+      () => _secureStore.delete(secureActiveKeyKey),
+    );
+    await attempt(
+      'pending key',
+      () => _secureStore.delete(securePendingKeyKey),
+    );
     final prefs = await _store;
-    await prefs.remove(syncKeyHexKey);
-    await prefs.remove(syncKeyHexPrevKey);
-    await prefs.remove(syncKeyRegisteredKey);
-    await prefs.remove(syncKeyMigratedKey);
+    await attempt('legacy key', () => prefs.remove(syncKeyHexKey));
+    await attempt('previous key', () => prefs.remove(syncKeyHexPrevKey));
+    await attempt(
+      'registered flag',
+      () => prefs.remove(syncKeyRegisteredKey),
+    );
+    await attempt('migrated flag', () => prefs.remove(syncKeyMigratedKey));
+    if (failures.isNotEmpty) {
+      throw StateError(
+        'could not delete all key material (${failures.join('; ')})',
+      );
+    }
   }
 
   String _hmacHex(String keyHex, String message) {
@@ -441,25 +467,18 @@ class DeviceAuth {
     }
     final keyHex = await loadKeyHex();
     if (keyHex == null) {
-      // No current key to hash into the v2 message: fall back to
-      // the legacy rotation proof, bound to the exact body
-      // (prefix + timestamp + body hash, P-02). Without the body
-      // there is nothing to bind, so no proof is issued: the
-      // caller sends no proof and the server refuses the
-      // rotation, instead of sending a proof an attacker could
-      // replay with a different body.
+      // No current key readable: the v2 rotation proof is keyed
+      // by the PREVIOUS key over the exact body, so it needs no
+      // current key (R-357 transition — the legacy no-nonce
+      // form is no longer issued by this client; the server
+      // still accepts it from v1.9.11 in the field). Without
+      // the body there is nothing to bind, so no proof is
+      // issued: the caller sends no proof and the server
+      // refuses the rotation.
       if (bodyJson == null) {
         return {'X-Sync-Device': id};
       }
-      final timestamp = '${ClockSkew.nowSeconds()}';
-      return {
-        'X-Sync-Device': id,
-        'X-Sync-Timestamp': timestamp,
-        'X-Sync-Proof': _hmacHex(
-          prevHex,
-          '$rotationMessagePrefix$timestamp\n${_sha256Hex(bodyJson)}',
-        ),
-      };
+      return rotationHeadersForOldKey(prevHex, bodyJson);
     }
     return rotationHeadersForOldKey(
       prevHex,

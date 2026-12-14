@@ -124,12 +124,17 @@ class ShareLinkService {
     return '$paradiseSupabaseUrl/functions/v1/public-share?token=$token';
   }
 
-  /// Creates a share link for a property. [expiresInDays] null
-  /// means no expiry. Returns the created link, including its
-  /// public URL.
+  /// Default share-link lifetime in days (R-357): links expire
+  /// by default; never-expiring is only an explicit choice.
+  static const int defaultExpiryDays = 7;
+
+  /// Creates a share link for a property. [expiresInDays]
+  /// defaults to [defaultExpiryDays]; an explicit null means no
+  /// expiry (the owner's deliberate choice in the UI). Returns
+  /// the created link, including its public URL.
   Future<ShareLink> createLink({
     required String propertyId,
-    int? expiresInDays,
+    int? expiresInDays = defaultExpiryDays,
     required bool allowLocation,
     required List<String> photoRefs,
   }) async {

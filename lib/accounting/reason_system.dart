@@ -282,7 +282,12 @@ bool _isRoundToman(int toman) => toman > 0 && toman % 5000 == 0;
 /// The larger same-account transaction a small debit is most
 /// likely the fee of: shortly before it (SMS timestamps are
 /// minute-resolution, so same-minute counts), at least ten
-/// times larger. Null when there is no plausible parent.
+/// times larger. The parent must itself be money OUT (a fee
+/// accompanies a withdrawal/transfer, never a deposit — a large
+/// salary deposit just before a small unrelated debit is not
+/// its parent), must not itself be a fee, and must not already
+/// have a fee child recorded. Null when there is no plausible
+/// parent.
 LedgerDocument? feeParentCandidate(
   LedgerDocument doc,
   List<LedgerDocument> documents,
@@ -291,11 +296,24 @@ LedgerDocument? feeParentCandidate(
   final feeToman = _absToman(doc.amountRial);
   if (feeToman >= 50000) return null;
   final when = doc.smsDateMillis ?? doc.createdAtMillis;
+  final claimedParentIds = documents
+      .where((d) =>
+          d.id != doc.id &&
+          d.reasonKind == ReasonKind.fee.id &&
+          d.relatedTransactionId.isNotEmpty)
+      .map((d) => d.relatedTransactionId)
+      .toSet();
   LedgerDocument? best;
   var bestWhen = -1;
   for (final other in documents) {
     if (other.id == doc.id || other.accountId != doc.accountId) continue;
     if (other.kind != 'transaction' || other.rejected) continue;
+    if (other.amountRial >= 0) continue;
+    if (other.reasonKind == ReasonKind.fee.id ||
+        other.reasonKind == ReasonKind.feeRefund.id) {
+      continue;
+    }
+    if (claimedParentIds.contains(other.id)) continue;
     if (other.amountRial.abs() < doc.amountRial.abs() * 10) continue;
     final otherWhen = other.smsDateMillis ?? other.createdAtMillis;
     final gap = when - otherWhen;

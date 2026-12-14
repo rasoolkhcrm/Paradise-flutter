@@ -82,6 +82,29 @@ class ParadiseSmsReceiver : BroadcastReceiver() {
                 false
             }
         }
+
+        /** True only when BOTH SMS permissions are granted right
+         * now: RECEIVE_SMS (live delivery) and READ_SMS (inbox
+         * re-scan). Monitoring needs both; with either one
+         * revoked the app cannot honestly claim it is checking
+         * bank SMS, so the boot/restart receivers and the
+         * foreground service use this to show the honest
+         * stopped state instead of restoring the stored live
+         * card (audit Batch 1, item 10). Fail-closed on error. */
+        fun hasSmsPermissions(context: Context): Boolean {
+            return try {
+                ContextCompat.checkSelfPermission(
+                    context,
+                    android.Manifest.permission.RECEIVE_SMS
+                ) == PackageManager.PERMISSION_GRANTED &&
+                    ContextCompat.checkSelfPermission(
+                        context,
+                        android.Manifest.permission.READ_SMS
+                    ) == PackageManager.PERMISSION_GRANTED
+            } catch (_: Exception) {
+                false
+            }
+        }
     }
 
     override fun onReceive(context: Context, intent: Intent) {

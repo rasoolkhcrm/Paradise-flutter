@@ -15,6 +15,8 @@
 // without a Supabase connection.
 library;
 
+import 'dart:async';
+
 import 'package:paradise/supabase/device_auth.dart';
 import 'package:paradise/supabase/supabase_service.dart';
 
@@ -77,11 +79,15 @@ Future<Map<String, dynamic>> invokeEdgeFunction(
   );
   late final FunctionResponse response;
   try {
-    response = await SupabaseService.instance.client.functions.invoke(
-      name,
-      body: signed.bodyJson,
-      headers: signed.headers,
-    );
+    // Explicit timeout (audit L7): every other network path in the
+    // app is time-bounded; a hung invoke must not spin forever.
+    response = await SupabaseService.instance.client.functions
+        .invoke(
+          name,
+          body: signed.bodyJson,
+          headers: signed.headers,
+        )
+        .timeout(const Duration(seconds: 30));
   } on FunctionException catch (e) {
     // functions_client 2.7+ throws on every non-2xx status instead
     // of returning it (D-109): the HTTP status and the parsed error
@@ -93,6 +99,11 @@ Future<Map<String, dynamic>> invokeEdgeFunction(
       'Edge Function $name returned status ${e.status}',
       status: e.status == 0 ? null : e.status,
       body: details is Map<String, dynamic> ? details : null,
+    );
+  } on TimeoutException {
+    throw EdgeFunctionException(
+      'Edge Function $name timed out',
+      status: null,
     );
   }
   final data = response.data;

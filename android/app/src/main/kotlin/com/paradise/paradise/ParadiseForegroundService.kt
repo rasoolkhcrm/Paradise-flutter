@@ -95,24 +95,6 @@ import android.view.View
 import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
 
-/** The structured persistent-notification content Dart
- * pushes (R-345): headline, plain fallback body, live
- * status line, optional warning row and rate chips, and
- * the state behind the tap targets. Built in pure Dart
- * (buildServiceNotificationContent) so no amount or
- * account identifier can appear; the technical service
- * name never appears either (owner order 2026-12-13). */
-data class ServiceNotificationData(
-    val title: String,
-    val body: String,
-    val status: String,
-    val warning: String?,
-    val dollarChip: String?,
-    val goldChip: String?,
-    val connected: Boolean,
-    val pendingCount: Int
-)
-
 /** Foreground service that keeps Paradise alive in the background. */
 class ParadiseForegroundService : Service() {
 
@@ -158,12 +140,13 @@ class ParadiseForegroundService : Service() {
 
         /** Deep-link target: open the Bank SMS review page
          * (the transactions view, «مشاهده»). */
-        const val TARGET_BANK_SMS = "bank_sms"
+        const val TARGET_BANK_SMS = ServiceNotificationLogic.TARGET_BANK_SMS
 
         /** Deep-link target (R-345): open the Bank SMS review
          * page with the reason sheet for the newest pending
          * transaction already up (card body / «ثبت دلیل»). */
-        const val TARGET_ADD_REASON = "add_reason"
+        const val TARGET_ADD_REASON =
+            ServiceNotificationLogic.TARGET_ADD_REASON
 
         /** Stored persistent-notification content (R-244,
          * R-345): the last card Dart pushed, so a service
@@ -194,6 +177,12 @@ class ParadiseForegroundService : Service() {
         const val PAUSED_TITLE = "پایش پیامک متوقف شده"
         const val PAUSED_BODY = "برای ادامهٔ پایش، پارادایس را باز کنید"
 
+        /** Honest stopped body when the SMS permission is gone
+         * (audit Batch 1, item 10): says why monitoring stopped
+         * and how to resume it. No amount, no account number. */
+        const val SMS_PERMISSION_STOPPED_BODY =
+            "دسترسی پیامک قطع شده است؛ برای ادامهٔ پایش، پارادایس را باز کنید"
+
         /** First alarm retry after a timeout stop, and the
          * interval for later retries while starts keep being
          * refused (R-338). Inexact alarms: no exact-alarm
@@ -206,8 +195,8 @@ class ParadiseForegroundService : Service() {
          * line. The old "running" text is gone by owner order
          * (R-244) and must never come back. The title is the
          * status headline (R-250), not a repeated app name. */
-        const val DEFAULT_TITLE = "آفلاین"
-        const val DEFAULT_BODY = "به‌محض اتصال همگام می‌شود"
+        const val DEFAULT_TITLE = ServiceNotificationLogic.DEFAULT_TITLE
+        const val DEFAULT_BODY = ServiceNotificationLogic.DEFAULT_BODY
 
         /** The live service instance, so updateNotification can
          * re-post through startForeground. Null when stopped. */
@@ -217,16 +206,7 @@ class ParadiseForegroundService : Service() {
         /** Default content before any Dart update: the honest
          * offline card. The old "running" text is gone by owner
          * order (R-244) and must never come back. */
-        val DEFAULT_DATA = ServiceNotificationData(
-            title = DEFAULT_TITLE,
-            body = "$DEFAULT_TITLE — $DEFAULT_BODY",
-            status = "$DEFAULT_TITLE — $DEFAULT_BODY",
-            warning = null,
-            dollarChip = null,
-            goldChip = null,
-            connected = false,
-            pendingCount = 0
-        )
+        val DEFAULT_DATA = ServiceNotificationLogic.DEFAULT_DATA
 
         /** Tap target opening MainActivity with a deep-link
          * [target] (R-244, R-345). Each target gets its own
@@ -349,11 +329,8 @@ class ParadiseForegroundService : Service() {
             context: Context,
             data: ServiceNotificationData
         ): Notification {
-            val bodyTarget = if (data.pendingCount > 0) {
-                TARGET_ADD_REASON
-            } else {
-                TARGET_BANK_SMS
-            }
+            val bodyTarget =
+                ServiceNotificationLogic.bodyTarget(data.pendingCount)
             val builder = NotificationCompat.Builder(
                 context,
                 CHANNEL_ID_BACKGROUND
@@ -418,19 +395,10 @@ class ParadiseForegroundService : Service() {
                 PREFS_NAME,
                 Context.MODE_PRIVATE
             )
-            val title = prefs.getString(PREF_TITLE, null) ?: return DEFAULT_DATA
-            val body = prefs.getString(PREF_BODY, DEFAULT_BODY) ?: DEFAULT_BODY
-            // A card stored by an older version can carry the
-            // technical service name the owner banned from the
-            // notification (R-345); never restore it — Dart
-            // pushes the real card right after unlock.
-            if (title.contains("سوپابیس") || body.contains("سوپابیس")) {
-                return DEFAULT_DATA
-            }
-            return ServiceNotificationData(
-                title = title,
-                body = body,
-                status = prefs.getString(PREF_STATUS, null) ?: body,
+            return ServiceNotificationLogic.restoreData(
+                title = prefs.getString(PREF_TITLE, null),
+                body = prefs.getString(PREF_BODY, null),
+                status = prefs.getString(PREF_STATUS, null),
                 warning = prefs.getString(PREF_WARNING, null),
                 dollarChip = prefs.getString(PREF_DOLLAR, null),
                 goldChip = prefs.getString(PREF_GOLD, null),
@@ -598,6 +566,23 @@ class ParadiseForegroundService : Service() {
          * status. The stored live text is NOT overwritten, so
          * the restart restores it. Tapping opens the app. */
         fun showPausedNotification(context: Context) {
+            showStoppedNotification(context, PAUSED_BODY)
+        }
+
+        /** Posts the honest stopped notification for a revoked
+         * SMS permission (audit Batch 1, item 10), replacing any
+         * live card on the persistent notification's id. The
+         * stored live text is NOT overwritten, so re-granting
+         * the permission and unlocking restores it. Tapping
+         * opens the app, whose permission gate re-asks. */
+        fun showSmsPermissionStoppedNotification(context: Context) {
+            showStoppedNotification(context, SMS_PERMISSION_STOPPED_BODY)
+        }
+
+        private fun showStoppedNotification(
+            context: Context,
+            body: String
+        ) {
             try {
                 createChannels(context)
                 val manager = context.getSystemService(
@@ -605,10 +590,11 @@ class ParadiseForegroundService : Service() {
                 ) as? NotificationManager ?: return
                 manager.notify(
                     NOTIFICATION_ID_SERVICE,
-                    buildPlainServiceNotification(context, PAUSED_TITLE, PAUSED_BODY)
+                    buildPlainServiceNotification(context, PAUSED_TITLE, body)
                 )
             } catch (_: Exception) {
-                // Best-effort: the restart flag and alarm remain.
+                // Best-effort: opening the app still resumes
+                // monitoring through the permission gate.
             }
         }
 
@@ -750,6 +736,39 @@ class ParadiseForegroundService : Service() {
         flags: Int,
         startId: Int
     ): Int {
+        // SMS permission gone (audit Batch 1, item 10): never
+        // restore the stored live card claiming SMS are being
+        // checked when none can be received or read. This
+        // covers every start path (boot, restart alarm, sticky
+        // restart after a revoke killed the process, a Dart
+        // start that somehow raced a revoke). The foreground
+        // obligation is honoured first with the honest stopped
+        // notification, then the service stops itself and the
+        // same stopped text stays up as a plain notification.
+        // START_NOT_STICKY: only the owner re-granting the
+        // permission and unlocking should bring monitoring back.
+        if (!ParadiseSmsReceiver.hasSmsPermissions(this)) {
+            try {
+                startForeground(
+                    NOTIFICATION_ID_SERVICE,
+                    buildPlainServiceNotification(
+                        this,
+                        PAUSED_TITLE,
+                        SMS_PERMISSION_STOPPED_BODY
+                    )
+                )
+            } catch (_: Exception) {
+                // The plain stopped notification below still posts.
+            }
+            try {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+            } catch (_: Exception) {
+                // Already not foreground; stopSelf() still applies.
+            }
+            showSmsPermissionStoppedNotification(this)
+            stopSelf()
+            return START_NOT_STICKY
+        }
         // Running again: any pending timeout restart is done
         // (R-338) — clear the flag and the retry alarm. The
         // notification below restores the stored live text,

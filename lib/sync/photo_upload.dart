@@ -47,6 +47,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
+import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:paradise/phase5/phase5_models.dart';
@@ -157,6 +158,40 @@ class PhotoUploadQueue {
   static Future<void> init() async {
     final prefs = await SharedPreferences.getInstance();
     _instance = PhotoUploadQueue(prefs: prefs);
+  }
+
+  /// Test-only: drops the shared instance, mirroring
+  /// PersistentOutbox.resetForTest, so entries queued by earlier
+  /// tests in the same file cannot leak into later ones.
+  @visibleForTesting
+  static void resetForTest() {
+    _instance = null;
+  }
+
+  /// Empties the shared queue for the full data wipe (and the
+  /// corrupt-PIN reset): pending uploads AND the uploaded-photo
+  /// registry are dropped in place — long-lived holders such as
+  /// the sync coordinator keep this exact instance — any
+  /// queued-but-unwritten snapshot is discarded, and the returned
+  /// Future completes once a write already in flight has landed.
+  /// The caller removes [storageKey] from SharedPreferences AFTER
+  /// awaiting this, so no stale snapshot can rewrite the queue
+  /// behind the wipe. Without this, a wiped photo stayed queued
+  /// in memory and re-uploaded after re-registration.
+  static Future<void> clearInstanceForWipe() async {
+    final instance = _instance;
+    if (instance == null) {
+      return;
+    }
+    await instance.clearForWipe();
+  }
+
+  /// Instance form of [clearInstanceForWipe].
+  Future<void> clearForWipe() async {
+    _pending.clear();
+    _uploaded.clear();
+    _writer.discardQueued();
+    await _writer.flush();
   }
 
   final SharedPreferences? _prefs;
@@ -361,6 +396,14 @@ class PhotoService {
 
   /// The shared photo service (one in-memory signed-URL cache).
   static final PhotoService instance = PhotoService();
+
+  /// Drops every cached signed URL. The full data wipe calls
+  /// this: a cached URL for a deleted photo would otherwise keep
+  /// resolving (until it expires) for a record that no longer
+  /// exists.
+  void clearSignedUrlCache() {
+    _signedUrlCache.clear();
+  }
 
   /// True when [value] is a storage reference (bucket + object
   /// path), as opposed to a local file path or an http(s) URL.

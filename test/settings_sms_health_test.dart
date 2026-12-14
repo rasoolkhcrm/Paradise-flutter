@@ -51,6 +51,7 @@ void main() {
           kind: 'transaction',
           amountRial: 100000,
           description: 'test',
+          smsDateMillis: now,
           createdAtMillis: now,
           source: 'sms',
         ),

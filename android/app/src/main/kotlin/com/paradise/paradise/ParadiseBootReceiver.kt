@@ -40,6 +40,20 @@ class ParadiseBootReceiver : BroadcastReceiver() {
         if (!ParadiseSmsReceiver.isBackgroundProcessingEnabled(context)) {
             return
         }
+        // SMS permission revoked while the phone was off (audit
+        // Batch 1, item 10): starting the service would restore
+        // the stored live card claiming SMS are being checked,
+        // when no SMS can be received or read. Show the honest
+        // stopped state instead and start nothing; opening the
+        // app runs the permission gate again, and the unlock
+        // after re-granting restarts monitoring.
+        if (!ParadiseSmsReceiver.hasSmsPermissions(context)) {
+            ParadiseForegroundService
+                .showSmsPermissionStoppedNotification(
+                    context.applicationContext
+                )
+            return
+        }
         // The service's own start() catches a refused start, so this
         // never throws into the receiver.
         ParadiseForegroundService.start(context.applicationContext)

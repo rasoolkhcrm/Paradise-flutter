@@ -141,6 +141,8 @@ class _DataWipePageState extends State<DataWipePage> {
         WipeOutcome.invalidPin => 'رمز باید ۴ تا ۸ رقم باشد.',
         WipeOutcome.pinNotSet =>
           'روی این دستگاه رمزی تنظیم نشده است؛ چیزی برای پاک کردن نیست.',
+        WipeOutcome.localPartial =>
+          'اطلاعات از سرور پاک شد، ولی پاک کردن کامل از این دستگاه ممکن نشد. برنامه را ببندید و دوباره باز کنید، بعد پاک کردن را دوباره انجام دهید.',
         WipeOutcome.success => null,
         WipeOutcome.partial => null,
       };
@@ -179,6 +181,10 @@ class _DataWipePageState extends State<DataWipePage> {
       if (result.isPartial) {
         _partial = result;
         _error = null;
+      } else if (result.outcome == WipeOutcome.localPartial) {
+        _partial = null;
+        _error =
+            'اطلاعات از سرور پاک شد، ولی پاک کردن کامل از این دستگاه ممکن نشد. برنامه را ببندید و دوباره باز کنید، بعد پاک کردن را دوباره انجام دهید.';
       } else {
         _partial = null;
         _error = 'ادامهٔ پاک کردن ممکن نشد؛ دوباره تلاش کنید.';

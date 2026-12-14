@@ -32,6 +32,8 @@ import 'package:paradise/sms/sms_service.dart';
 import 'package:paradise/sms/sms_sweep.dart';
 import 'package:paradise/supabase/supabase_service.dart';
 import 'package:paradise/sync/persistent_outbox.dart';
+import 'package:paradise/sync/sms_sync_enqueue.dart';
+import 'package:paradise/sync/sync_outbox.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// Applies the whole inbox to the ledger from a background engine.
@@ -53,10 +55,7 @@ Future<int> backgroundSmsMain({
   PinAuth? auth,
 }) async {
   try {
-    if (!await BackgroundProcessingGate.isEnabled(
-      prefs: prefs,
-      auth: auth,
-    )) {
+    if (!await BackgroundProcessingGate.isEnabled(prefs: prefs, auth: auth)) {
       return 0;
     }
     final sms = smsService ?? SmsService();
@@ -87,14 +86,31 @@ Future<int> backgroundSmsMain({
           sms.readInbox(limit: limit, beforeDateMillis: beforeDateMillis),
       store: SharedPreferencesSmsCheckpointStore(),
     );
+    // Load the durable outbox in THIS isolate before applying
+    // (audit Batch 1, item 11): transactions captured here are
+    // enqueued for sync below, and enqueueing into a
+    // never-initialised in-memory queue would lose them when
+    // the engine is destroyed. Loading first also means the
+    // queue this isolate writes back still contains every
+    // entry queued before it started. Best-effort: if the load
+    // fails the SMS still applies to the ledger (the source of
+    // truth) and the next foreground snapshot re-enqueues it.
+    try {
+      await PersistentOutbox.init();
+    } catch (_) {
+      // Apply anyway; the foreground snapshot rebuilds the queue.
+    }
     final inbox = await sweep.run();
-    final changed = await applyInboxToLedger(inbox);
-    // F-09: the engine must not report done until any queued
-    // outbox write is durable. The background path itself
-    // enqueues nothing today (the foreground re-scan re-enqueues
-    // the ledger snapshot), so this is a durability barrier for
-    // any write a parallel path queued — the engine never exits
-    // with a save still in flight.
+    final changed = await applyInboxToLedger(
+      inbox,
+      outbox: PersistentOutbox.instance,
+    );
+    // F-09: the engine must not report done until the queued
+    // outbox writes are durable — the entries enqueued above
+    // included. The engine never exits with a save still in
+    // flight, so a captured transaction's sync entry survives
+    // the engine's destruction and uploads on the next sync
+    // run (connect, connectivity regain, or app open).
     await PersistentOutbox.instance.flush();
     if (changed > 0) {
       // New transactions landed while the app was closed (R-244):
@@ -118,9 +134,9 @@ Future<int> backgroundSmsMain({
       // read offline. A dead network still fails fast through
       // the probe inside initialize().
       try {
-        await SupabaseService.instance
-            .initialize()
-            .timeout(const Duration(seconds: 20));
+        await SupabaseService.instance.initialize().timeout(
+              const Duration(seconds: 20),
+            );
       } catch (_) {
         // Offline: the refresh below reports offline honestly.
       }
@@ -139,15 +155,29 @@ Future<int> backgroundSmsMain({
 /// account is recorded as a discovered candidate instead of
 /// creating the account. The same shared path as the in-app
 /// re-scan in BankAccountsPage, so both paths behave the same.
-/// Returns how many messages changed an account.
-Future<int> applyInboxToLedger(List<SmsRecord> inbox) async {
-  final ledger = LedgerStore(backend: JsonStore());
+/// When [outbox] is given, every message that changed an
+/// account is also enqueued for sync (audit Batch 1, item 11)
+/// through the shared helper the foreground paths use.
+/// Returns how many messages changed an account. [ledger] and
+/// [discovery] are injectable for tests.
+Future<int> applyInboxToLedger(
+  List<SmsRecord> inbox, {
+  LedgerStore? ledger,
+  AccountDiscoveryStore? discovery,
+  SyncOutbox? outbox,
+}) async {
+  final store = ledger ?? LedgerStore(backend: JsonStore());
   var changed = 0;
   final sorted = List<SmsRecord>.from(inbox)
     ..sort((a, b) => a.dateMillis.compareTo(b.dateMillis));
   for (final message in sorted) {
     try {
-      if (await applySmsToLedger(ledger, message)) {
+      if (await applySmsToLedger(
+        store,
+        message,
+        discovery: discovery,
+        outbox: outbox,
+      )) {
         changed++;
       }
     } catch (_) {
@@ -166,12 +196,28 @@ Future<int> applyInboxToLedger(List<SmsRecord> inbox) async {
 /// transaction nor a balance statement changes nothing.
 Future<bool> applySmsToLedger(
   LedgerStore ledger,
-  SmsRecord message,
-) async {
+  SmsRecord message, {
+  AccountDiscoveryStore? discovery,
+  SyncOutbox? outbox,
+}) async {
   final result = await applyOrDiscover(
     ledger: ledger,
-    discovery: AccountDiscoveryStore(),
+    discovery: discovery ?? AccountDiscoveryStore(),
     message: message,
   );
-  return result.outcome == SmsApplyOutcome.applied && result.balanceChanged;
+  final changed =
+      result.outcome == SmsApplyOutcome.applied && result.balanceChanged;
+  if (changed && outbox != null && result.account != null) {
+    // Queue the captured transaction (and the account's newest
+    // balance) for upload, exactly like a live foreground SMS.
+    // Without this the transaction reached the server only
+    // after the next foreground re-scan snapshot.
+    await enqueueSmsSync(
+      ledger: ledger,
+      outbox: outbox,
+      account: result.account!,
+      message: message,
+    );
+  }
+  return changed;
 }

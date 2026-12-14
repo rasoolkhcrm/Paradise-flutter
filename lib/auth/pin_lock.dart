@@ -72,7 +72,6 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:paradise/auth/biometric_auth.dart';
@@ -80,7 +79,11 @@ import 'package:paradise/auth/pin_auth.dart';
 import 'package:paradise/auth/pin_store.dart';
 import 'package:paradise/background/background_gate.dart';
 import 'package:paradise/background/background_service.dart';
+import 'package:paradise/sms/foreground_sms_listener.dart';
+import 'package:paradise/storage/paradise_paths.dart';
 import 'package:paradise/supabase/device_auth.dart';
+import 'package:paradise/sync/persistent_outbox.dart';
+import 'package:paradise/sync/photo_upload.dart';
 import 'package:paradise/ui/paradise_ui.dart';
 
 /// How long after an unlock the app may come back from the
@@ -117,6 +120,7 @@ class PinLock extends StatefulWidget {
     this.lockTimeout = defaultPinLockTimeout,
     this.now,
     this.onUnlocked,
+    this.startSmsListener,
   });
 
   /// The app, shown after unlock.
@@ -139,6 +143,15 @@ class PinLock extends StatefulWidget {
 
   /// Called once per unlock (setup and unlock alike).
   final VoidCallback? onUnlocked;
+
+  /// Starts the app-wide foreground SMS listener after an
+  /// unlock (audit Batch 1, item 3). Defaults to
+  /// [ForegroundSmsListener.instance.start]; injectable so
+  /// tests can prove the unlock wiring without a native SMS
+  /// channel. The permission gate is this widget's parent, so
+  /// by the time this runs every permission has passed — and
+  /// it never runs before the first unlock.
+  final Future<void> Function()? startSmsListener;
 
   @override
   State<PinLock> createState() => _PinLockState();
@@ -369,6 +382,18 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
     _lastUnlockedAt = _now();
     await _enableBackgroundProcessing();
     await _startBackground();
+    // App-wide SMS listening starts here, after the unlock
+    // (audit Batch 1, item 3): the manifest receiver exits
+    // while the UI is alive, so without this registration a
+    // bank SMS arriving on any non-bank page was ignored until
+    // the bank page next opened. Fire-and-forget: the start
+    // registers the listener, then sweeps anything received
+    // while locked, and the unlock must never wait on that
+    // sweep. Idempotent across unlocks and re-locks.
+    unawaited(
+      (widget.startSmsListener ?? ForegroundSmsListener.instance.start)()
+          .catchError((Object _) {}),
+    );
     if (!mounted) {
       return;
     }
@@ -1403,6 +1428,14 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
     });
     var failed = false;
     try {
+      // Empty the in-memory sync/photo queues first (waiting out
+      // any write in flight): prefs.clear() alone left the
+      // in-memory entries alive, and after the fresh setup
+      // re-registered they would re-upload the reset records —
+      // the same resurrection the full wipe had.
+      await PersistentOutbox.clearInstanceForWipe();
+      await PhotoUploadQueue.clearInstanceForWipe();
+      PhotoService.instance.clearSignedUrlCache();
       final prefs = await SharedPreferences.getInstance();
       await prefs.clear();
       // The PIN record is not in SharedPreferences anymore
@@ -1445,17 +1478,25 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
   }
 
   /// Deletes the on-disk local files after a corrupt-PIN reset:
-  /// the property photos folder and the planned local database
-  /// file under the app-data directory. Best-effort: a failure
-  /// here never blocks the reset (the data is already gone from
+  /// BOTH property-photo folders — the canonical one under the
+  /// app-data directory and the legacy documents-based one older
+  /// builds actually wrote photos to (deleting only the support
+  /// folder left the real photo files behind) — plus the planned
+  /// local database file. Best-effort: a failure here never
+  /// blocks the reset (the data is already gone from
   /// SharedPreferences, and the files are orphaned without it).
   Future<void> _deleteLocalFilesAfterCorruptReset() async {
     try {
-      final dir = await getApplicationSupportDirectory();
-      final photos = Directory('${dir.path}/paradise_photos');
-      if (photos.existsSync()) {
-        photos.deleteSync(recursive: true);
+      for (final photos in await paradiseAllPhotoDirectories()) {
+        try {
+          if (photos.existsSync()) {
+            photos.deleteSync(recursive: true);
+          }
+        } catch (_) {
+          // One folder failing must not spare the other.
+        }
       }
+      final dir = await paradiseDataDirectory();
       final localDb = File('${dir.path}/paradise_local.json');
       if (localDb.existsSync()) {
         localDb.deleteSync();

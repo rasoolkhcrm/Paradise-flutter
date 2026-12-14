@@ -810,6 +810,8 @@ class Deal {
   bool get canComplete => status == 'active' && remainingCommissionRial == 0;
 
   Deal copyWith({
+    String? propertyId,
+    String? propertyCode,
     String? kind,
     int? finalPriceRial,
     int? totalCommissionRial,
@@ -824,8 +826,8 @@ class Deal {
   }) {
     return Deal(
       id: id,
-      propertyId: propertyId,
-      propertyCode: propertyCode,
+      propertyId: propertyId ?? this.propertyId,
+      propertyCode: propertyCode ?? this.propertyCode,
       kind: kind ?? this.kind,
       finalPriceRial: finalPriceRial ?? this.finalPriceRial,
       totalCommissionRial: totalCommissionRial ?? this.totalCommissionRial,
@@ -1108,6 +1110,27 @@ class Obligation {
   }
 }
 
+/// Recomputes an obligation's paid/status from its stored
+/// settlement history (R-357), preserving a legacy paid base
+/// that has no settlement records. Used when a cross-entity
+/// link is cleared on delete, so the derived settlement state
+/// is re-derived from the records instead of trusting a stale
+/// cached total. Pure: same input, same output.
+Obligation recomputeObligationSettlement(Obligation obligation) {
+  final recorded =
+      obligation.settlements.fold(0, (sum, record) => sum + record.amountRial);
+  var paid = obligation.paidRial > recorded ? obligation.paidRial : recorded;
+  if (paid > obligation.amountRial) paid = obligation.amountRial;
+  final status = paid >= obligation.amountRial && obligation.amountRial > 0
+      ? 'settled'
+      : paid > 0
+          ? 'partial'
+          : obligation.status == 'bounced'
+              ? 'bounced'
+              : 'pending';
+  return obligation.copyWith(paidRial: paid, status: status);
+}
+
 /// Upcoming dues, soonest first, for the Obligations page overview
 /// (old R-165, R-178): all unpaid dues sorted by date.
 List<Obligation> upcomingDues(List<Obligation> obligations, int nowMillis) {
@@ -1327,6 +1350,18 @@ class JournalEntry {
       if (!oneSided) return false;
     }
     return true;
+  }
+
+  JournalEntry copyWith({String? dealId, String? description}) {
+    return JournalEntry(
+      id: id,
+      dateMillis: dateMillis,
+      description: description ?? this.description,
+      kind: kind,
+      lines: lines,
+      dealId: dealId ?? this.dealId,
+      createdAtMillis: createdAtMillis,
+    );
   }
 
   /// Income: debit the bank/cash account, credit the income account.
@@ -1612,13 +1647,13 @@ class PersonalAsset {
   int? currentValueRial(int? liveUnitPriceRial) {
     final unitPrice = liveUnitPriceRial ?? purchasePriceRial;
     if (unitPrice == null) return null;
-    return (amount * unitPrice).round();
+    return (amount * unitPrice).truncate();
   }
 
   /// Purchase value in Rial, null when the purchase price is unknown.
   int? purchaseValueRial() {
     if (purchasePriceRial == null) return null;
-    return (amount * purchasePriceRial!).round();
+    return (amount * purchasePriceRial!).truncate();
   }
 
   PersonalAsset copyWith({

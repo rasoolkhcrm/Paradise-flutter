@@ -62,38 +62,28 @@ String toLatinDigits(String input) {
   return buffer.toString();
 }
 
-/// True when the message explicitly states amounts in Rial (ریال) and
-/// nowhere states Toman (تومان). Iranian bank messages use one unit per
-/// message; the ledger stores Rial, so Toman-denominated values must be
-/// multiplied by 10. When both unit words appear (ambiguous), the message
-/// is treated as Toman and no conversion is applied — a wrong 10x
-/// balance is worse than an unchanged value, and real statements do not
-/// mix units.
+/// Whole-message unit fallback, used only for a number with no
+/// unit word immediately after it (the per-number unit in
+/// [_unitAfterNumber] always wins). True means Rial: the value
+/// passes through unchanged; false means Toman: it is multiplied
+/// by 10.
 ///
-/// NOTE (2026-12-07, Rial/Toman mix-up): that whole-message rule is
-/// only the FALLBACK now. Real bank messages DO mix the words: a
-/// balance stated in Rial can sit next to a Toman fee line or an
-/// "equivalent in Toman" line, and the old rule then stored the Rial
-/// value undivided — 10x too large. [parseBalance] and
-/// [parseTransaction] decide the unit per number from the unit word
-/// that follows that number ([_unitAfterNumber]); this function is
-/// used only when no unit follows the number.
-///
-/// NOTE (2026-12-09, R-151): when the message states NO unit word at
-/// all — neither ریال nor تومان — it is Rial. Iranian banks state bare
-/// amounts in Rial by convention; Mellat states no unit at all
-/// ("مانده 20,221,016,250" with nothing after it), and treating that
-/// as Toman stored the balance 10x too large.
+/// The message is Toman ONLY when it states تومان and nowhere
+/// states ریال. Every other case is Rial:
+/// - ریال stated (with or without تومان elsewhere): a mixed-unit
+///   message — e.g. a bare balance next to a Toman fee line —
+///   must never multiply the bare amount by 10; Iranian banks
+///   state bare amounts in Rial by convention (R-151).
+/// - No unit word at all: Rial (R-151; Mellat states no unit,
+///   "مانده 20,221,016,250" with nothing after it, and treating
+///   that as Toman stored the balance 10x too large).
 bool isRialDenominated(String body) {
   final lower = body.toLowerCase();
   final hasRial = body.contains('ریال') || lower.contains('rial');
   final hasToman = body.contains('تومان') ||
       body.contains('تومن') ||
       lower.contains('toman');
-  if (!hasRial && !hasToman) {
-    return true;
-  }
-  return hasRial && !hasToman;
+  return hasRial || !hasToman;
 }
 
 /// The unit of one parsed number, from the unit word that follows it

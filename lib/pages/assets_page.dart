@@ -755,16 +755,34 @@ class _AssetsPageState extends State<AssetsPage> {
       );
       return;
     }
+    // An untouched money field re-saves the exact stored Rial:
+    // the field shows Toman truncated for display, and parsing
+    // that text back would multiply by 10 and drop the Rial
+    // remainder. Only a real edit parses the typed Toman.
     final purchasePrice = kind == 'cash'
         // Cash is entered in Toman: one unit is one Toman, worth
         // 10 Rial, so the value is amount x 10 Rial.
         ? 10
         : priceController.text.trim().isEmpty
             ? null
-            : parseTomanInput(priceController.text);
+            : moneyFieldUnchanged(
+                priceController.text,
+                existing?.purchasePriceRial == null
+                    ? ''
+                    : (existing!.purchasePriceRial! ~/ 10).toString(),
+              )
+                ? existing!.purchasePriceRial
+                : parseTomanInput(priceController.text);
     final estimatedSalePrice =
         kind == 'other' && salePriceController.text.trim().isNotEmpty
-            ? parseTomanInput(salePriceController.text)
+            ? moneyFieldUnchanged(
+                salePriceController.text,
+                existing?.estimatedSalePriceRial == null
+                    ? ''
+                    : (existing!.estimatedSalePriceRial! ~/ 10).toString(),
+              )
+                ? existing!.estimatedSalePriceRial
+                : parseTomanInput(salePriceController.text)
             : existing?.estimatedSalePriceRial;
     // Cash is entered in Toman and stored as Rial per unit of 1.
     final now = DateTime.now().millisecondsSinceEpoch;
@@ -1853,12 +1871,24 @@ class _AssetsPageState extends State<AssetsPage> {
                 // The value sits under the name, not beside it
                 // (F-015: side by side wrapped the name letter by
                 // letter on a 360 px phone).
-                ParadiseBalanceText(
-                  amountRial: asset.currentValueRial(
-                          _prices?.priceRialFor(asset.rateKey)) ??
-                      asset.purchaseValueRial() ??
-                      0,
-                ),
+                // An asset with neither a live price nor a purchase
+                // price is unpriced, not worth zero (audit L9): say
+                // so instead of silently showing 0.
+                if (asset.currentValueRial(
+                            _prices?.priceRialFor(asset.rateKey)) ==
+                        null &&
+                    asset.purchaseValueRial() == null)
+                  Text(
+                    'بدون قیمت',
+                    style: ParadiseTypography.caption(palette),
+                  )
+                else
+                  ParadiseBalanceText(
+                    amountRial: asset.currentValueRial(
+                            _prices?.priceRialFor(asset.rateKey)) ??
+                        asset.purchaseValueRial() ??
+                        0,
+                  ),
               ],
             ),
           ),

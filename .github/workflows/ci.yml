@@ -47,6 +47,10 @@ jobs:
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # Full history: the history-aware secret scan below
+          # reads every commit's diff (R-357).
+          fetch-depth: 0
 
       - name: Set up Flutter
         uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
@@ -97,6 +101,15 @@ jobs:
             exit 1
           fi
           echo 'Secret scan clean.'
+
+      - name: Secret scan (git history)
+        # R-357: the grep above only sees the current tree. A
+        # secret committed and later removed still lives in
+        # history — and this repo is public (D-011), so it is
+        # public forever. Scan every commit's diff for the same
+        # patterns (incl. sbp_/sb_secret_/JWT); the script names
+        # only the pattern and commit, never the value.
+        run: bash .github/scripts/secret-history-scan.sh
 
       - name: Check for outdated dependencies (advisory only)
         # Report-only: never fails the build. Outdated packages are
@@ -196,6 +209,14 @@ jobs:
 
       - name: Install dependencies
         run: flutter pub get
+
+      - name: Run Kotlin JVM unit tests
+        # R-357: pure-Kotlin logic tests (notification card
+        # rules) on the JVM, no emulator. Runs before the APK
+        # smoke build so a logic failure reports fast.
+        if: matrix.target == 'android'
+        working-directory: android
+        run: ./gradlew testDebugUnitTest
 
       - name: Build Android APK (debug smoke)
         if: matrix.target == 'android'

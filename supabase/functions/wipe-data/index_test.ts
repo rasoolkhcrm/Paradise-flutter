@@ -185,3 +185,35 @@ Deno.test("an oversize wipe body is rejected with 413 before any proof work", as
   assertEquals(response.status, 413, "oversize body is 413");
   assertEquals(db.rows("transactions").length, 2, "nothing was deleted");
 });
+
+Deno.test("completed resume still requires the token (audit L8)", async () => {
+  const db = seededDb();
+  db.seed("wipe_operations", [{
+    id: "op-done",
+    device_id: DEVICE_ID,
+    state: "completed",
+    deleted: { transactions: 42 },
+    storage_remaining: [],
+    storage_deleted: 0,
+    storage_done: true,
+    resume_token_hash: "0".repeat(64),
+  }]);
+  const body = JSON.stringify({
+    resume: true,
+    operation_id: "op-done",
+    resume_token: "wrong-token",
+  });
+  const response = await handleRequest(
+    postRequest(WIPE_DATA_PATH, body, {
+      Authorization: "Bearer test-anon-key",
+    }),
+    db,
+  );
+  assertEquals(response.status, 401, "operation_id alone reveals nothing");
+  const json = await responseJson(response);
+  assertNotIncludes(
+    JSON.stringify(json),
+    "42",
+    "deleted counts are not leaked without the token",
+  );
+});

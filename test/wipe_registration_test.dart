@@ -96,6 +96,10 @@ Future<
     },
     prefs: prefs,
     stopBackgroundService: () async {},
+    // Secure storage has no test implementation, and
+    // clearAllKeyMaterial now reports delete failures honestly
+    // (R-357) instead of swallowing them — inject the seam.
+    clearKeyMaterial: () async {},
     dataDirectory: () async => dataDir,
   );
   return (wipe: wipe, prefs: prefs, dataDir: dataDir, calls: calls);

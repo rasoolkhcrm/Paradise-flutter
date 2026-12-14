@@ -14,6 +14,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
+import 'package:paradise/accounting/ledger_store.dart';
 import 'package:paradise/accounting/shared_preferences_store.dart';
 import 'package:paradise/auth/pbkdf2_native.dart';
 import 'package:paradise/auth/pin_lock.dart';
@@ -26,6 +27,7 @@ import 'package:paradise/notifications/service_notification_refresher.dart';
 import 'package:paradise/pages/home_shell.dart';
 import 'package:paradise/permissions/permission_gate.dart';
 import 'package:paradise/phase5/phase5_store.dart';
+import 'package:paradise/storage/photo_migration.dart';
 import 'package:paradise/supabase/supabase_bootstrap.dart';
 import 'package:paradise/supabase/supabase_service.dart';
 import 'package:paradise/sync/online_check.dart';
@@ -140,12 +142,26 @@ Future<void> main() async {
     // stuck on that wrong answer.
     verifyOnline: probeRealInternet,
   );
+  // Reason/link metadata edits trigger an upload run right away
+  // (the coordinator's parity enqueue carries the bumped
+  // document); without this a typed reason on an online device
+  // waited for the next connectivity event to reach Windows.
+  LedgerStore.onMetadataChanged =
+      () => SyncUploadScheduler.instanceOrNull?.notifyLocalChange();
   // The 30-day trash purge (old R-047): expired trash is purged at
   // every launch, not only when the owner opens the trash page, so
   // old trashed records never linger just because the page was
   // never opened. Best-effort and fire-and-forget: a failing purge
   // never blocks startup, and purged rows leave the server trash
   // table through the same sync hook the home shell uses.
+  // Legacy photo folder migration (R-357): photos written by
+  // old builds under the documents directory move into the
+  // canonical app-support folder and records are repointed.
+  // Idempotent and best-effort; both folders stay covered by
+  // the wipe and cleanup either way.
+  unawaited(
+    migrateLegacyPhotosAtStartup(Phase5Store(JsonStore())),
+  );
   unawaited(
     purgeExpiredTrashAtStartup(
       Phase5Store(

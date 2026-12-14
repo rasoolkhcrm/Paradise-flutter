@@ -52,7 +52,11 @@ class _SharePageState extends State<SharePage> {
   bool _loading = true;
   bool _creating = false;
   String? _error;
-  int? _expiryDays;
+
+  /// Link expiry choice: 7 days by default (R-357 — links
+  /// expire by default); null (never) only when the owner
+  /// explicitly picks it.
+  int? _expiryDays = ShareLinkService.defaultExpiryDays;
   bool _allowLocation = false;
   final Set<String> _chosenPhotos = {};
 
@@ -272,9 +276,9 @@ class _SharePageState extends State<SharePage> {
                           ParadiseChipRow(
                             children: [
                               for (final expiry in const <(int?, String)>[
-                                (null, 'بدون انقضا'),
                                 (7, '۷ روز'),
                                 (30, '۳۰ روز'),
+                                (null, 'بدون انقضا'),
                               ])
                                 ParadiseChip(
                                   label: expiry.$2,

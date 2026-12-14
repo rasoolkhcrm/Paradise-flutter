@@ -640,7 +640,7 @@ Future<bool> showTransactionReasonSheet({
                 );
                 await ledger.setDocumentReason(
                   doc.id,
-                  doc.reason,
+                  '',
                   reasonKind: '',
                   reasonPersonName: '',
                   relatedTransactionId: '',

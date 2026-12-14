@@ -386,14 +386,15 @@ void main() {
     });
   });
 
-  group('SMS Pack regressions — sender-based detection still works', () {
-    test('Mellat bare format is still detected from its sender 300033', () {
+  group('SMS Pack regressions — body-only detection (sender ignored)', () {
+    test('Mellat bare format is detected from its body, sender 300033 or not',
+        () {
       const body =
           'حساب 0000003014\nبرداشت 1,250,000\nمانده 103,777,322\n03/05/29-18:31';
       expect(detectBank('300033', body)?.englishName, 'Mellat');
     });
 
-    test('a named sender still wins over the body', () {
+    test('the body bank wins whatever the sender says', () {
       const body =
           '*بانک تجارت*\nحساب: 0000000009484\nواریز: 10,000,000 ریال\nاز طریق: همراه بانک\nمانده: 10,154,839 ریال\n1405/07/07\n19:27';
       expect(detectBank('Tejarat', body)?.englishName, 'Tejarat');

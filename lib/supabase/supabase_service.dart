@@ -60,10 +60,24 @@ const int syncIngestBatchSize = 25;
 /// same way. Null when the call failed before any HTTP response
 /// arrived.
 class SyncIngestException implements Exception {
-  const SyncIngestException(this.message, {this.status});
+  const SyncIngestException(
+    this.message, {
+    this.status,
+    this.entrySpecific = false,
+  });
 
   final String message;
   final int? status;
+
+  /// True when the failure is about the sent entry's own
+  /// payload (a 400 validation rejection, or a response that
+  /// does not confirm that single entry), not about the
+  /// connection, the device proof or the server as a whole.
+  /// Only entry-specific failures count toward outbox
+  /// quarantine (see OutboxEntry.quarantineThreshold); a 401,
+  /// a 500 or a network failure must never quarantine an
+  /// innocent entry (audit Batch 1, item 6).
+  final bool entrySpecific;
 
   @override
   String toString() => 'sync-ingest failed (status $status): $message';
@@ -248,9 +262,7 @@ class SupabaseService {
   /// connected but the owner's phone never did). The lookups are
   /// now CONST declarations, which the compiler evaluates at
   /// compile time and bakes into the snapshot.
-  static const String _urlDefine = String.fromEnvironment(
-    'SUPABASE_URL',
-  );
+  static const String _urlDefine = String.fromEnvironment('SUPABASE_URL');
   static const String _anonKeyDefine = String.fromEnvironment(
     'SUPABASE_ANON_KEY',
   );
@@ -331,8 +343,10 @@ class SupabaseService {
       return false;
     }
     try {
-      await Supabase.initialize(url: url, anonKey: anonKey)
-          .timeout(const Duration(seconds: 30));
+      await Supabase.initialize(
+        url: url,
+        anonKey: anonKey,
+      ).timeout(const Duration(seconds: 30));
     } on TimeoutException {
       lastErrorKind = 'timeout';
       _noteDiagnostics();
@@ -368,8 +382,9 @@ class SupabaseService {
       final request = await client
           .getUrl(Uri.parse('$paradiseSupabaseUrl/auth/v1/health'))
           .timeout(const Duration(seconds: 10));
-      final response =
-          await request.close().timeout(const Duration(seconds: 10));
+      final response = await request.close().timeout(
+            const Duration(seconds: 10),
+          );
       final dateHeader = response.headers.value(HttpHeaders.dateHeader);
       if (dateHeader != null) {
         try {
@@ -411,10 +426,17 @@ class SupabaseService {
   /// with 400 and nothing is applied — so a 400 (or a response
   /// whose applied+skipped does not cover the batch) falls back
   /// to sending the batch one entry at a time: the valid entries
-  /// apply, the bad one stays queued, and the run stops there.
-  /// A 401, 500 or network failure does NOT fall back: singles
-  /// would fail the same way, so only the head entry takes a
-  /// failed attempt and the run stops. Re-sending is safe either
+  /// apply and the bad one stays queued. An entry-specific
+  /// rejection (400) no longer stops the run (audit Batch 1,
+  /// item 6): later entries still upload in the same run, the
+  /// bad entry is retried on later runs, and after
+  /// [OutboxEntry.quarantineThreshold] entry-specific failures
+  /// it is quarantined — skipped for a day, kept stored and
+  /// still counted as pending, never silently dropped — so one
+  /// permanently-failing entry cannot block the queue forever.
+  /// A 401, 500 or network failure does NOT fall back and DOES
+  /// stop the run: singles would fail the same way, so only the
+  /// head entry takes a failed attempt. Re-sending is safe either
   /// way: entries upsert by id and transactions ignore on
   /// sms_hash conflict, so an already-applied entry comes back
   /// as skipped, never duplicated.
@@ -472,15 +494,35 @@ class SupabaseService {
     final ingest = ingestEntries ?? _ingestBatch;
     var confirmed = 0;
     var newlyRepeated = 0;
+    // Entries that already failed entry-specifically in THIS
+    // run: they stay queued for a later run and must not be
+    // re-batched (and re-failed) again here, or the loop would
+    // spin on them while later entries wait.
+    final attemptedThisRun = <String>{};
     while (outbox.pendingCount > 0) {
       // A legacy entry enqueued while this run is already going
       // is dropped the same way, never uploaded (R-269).
       _dropLegacyEntries(outbox);
-      if (outbox.pendingCount == 0) {
+      final nowMillis = DateTime.now().millisecondsSinceEpoch;
+      final batch = outbox.entries
+          .where(
+            (entry) =>
+                !attemptedThisRun.contains(entry.id) &&
+                !entry.isQuarantinedAt(nowMillis),
+          )
+          .take(syncIngestBatchSize)
+          .toList();
+      if (batch.isEmpty) {
+        // Everything left is quarantined or already failed in
+        // this run: kept stored, retried on a later run.
         break;
       }
-      final batch = outbox.entries.take(syncIngestBatchSize).toList();
-      final result = await _uploadBatch(outbox, batch, ingest);
+      final result = await _uploadBatch(
+        outbox,
+        batch,
+        ingest,
+        attemptedThisRun,
+      );
       confirmed += result.confirmed;
       newlyRepeated += result.newlyRepeated;
       if (result.stopped) {
@@ -511,6 +553,7 @@ class SupabaseService {
     SyncOutbox outbox,
     List<OutboxEntry> batch,
     Future<Map<String, dynamic>> Function(List<OutboxEntry> entries) ingest,
+    Set<String> attemptedThisRun,
   ) async {
     try {
       final data = await ingest(batch);
@@ -522,59 +565,56 @@ class SupabaseService {
         for (final entry in batch) {
           outbox.removeConfirmed(entry.id);
         }
-        return (
-          confirmed: batch.length,
-          newlyRepeated: 0,
-          stopped: false,
-        );
+        return (confirmed: batch.length, newlyRepeated: 0, stopped: false);
       }
       // A partial (or malformed) confirmation: the server
       // applies a batch all-or-nothing, so this response cannot
       // be trusted as a whole — re-send one by one to isolate
       // which entries actually applied.
-      return await _uploadSingles(outbox, batch, ingest);
+      return await _uploadSingles(outbox, batch, ingest, attemptedThisRun);
     } on SyncIngestException catch (e) {
       if (e.status == 400) {
         // One bad entry rejected the whole batch: isolate it
         // with single sends.
-        return await _uploadSingles(outbox, batch, ingest);
+        return await _uploadSingles(outbox, batch, ingest, attemptedThisRun);
       }
       // 401, 500 or any other rejection: singles would fail the
       // same way, so only the head entry takes a failed attempt
       // and the run stops. A 401 while the clock skew is beyond
       // the proof window is recorded as a clock problem (P-11).
       _noteClockSkewIf401(e);
-      outbox.markFailed(batch.first.id, e.toString());
-      final repeated = reachesRepeatedFailureThreshold(
-        batch.first.attempts,
-      )
-          ? 1
-          : 0;
+      await outbox.markFailed(batch.first.id, e.toString());
+      final repeated =
+          reachesRepeatedFailureThreshold(batch.first.attempts) ? 1 : 0;
       return (confirmed: 0, newlyRepeated: repeated, stopped: true);
     } catch (e) {
       // Offline or any other failure before a response: same as
       // above — the head entry takes the failed attempt and the
       // run stops.
-      outbox.markFailed(batch.first.id, e.toString());
-      final repeated = reachesRepeatedFailureThreshold(
-        batch.first.attempts,
-      )
-          ? 1
-          : 0;
+      await outbox.markFailed(batch.first.id, e.toString());
+      final repeated =
+          reachesRepeatedFailureThreshold(batch.first.attempts) ? 1 : 0;
       return (confirmed: 0, newlyRepeated: repeated, stopped: true);
     }
   }
 
-  /// Uploads [batch] one entry at a time, in order, and stops at
-  /// the first failure (its entry stays queued). Used after a
+  /// Uploads [batch] one entry at a time, in order. Used after a
   /// batch 400, so one bad entry can be isolated, and after a
-  /// partial batch response. Returns how many entries were
-  /// confirmed, how many just hit the repeated-failure
-  /// threshold, and whether the run stopped early.
+  /// partial batch response. An entry-specific rejection (400,
+  /// or a response that does not confirm that entry) keeps the
+  /// entry queued, records it in [attemptedThisRun] so this run
+  /// does not retry it, and CONTINUES with the later entries —
+  /// one permanently-failing entry must not block the queue
+  /// (audit Batch 1, item 6). Any other failure (401, 500,
+  /// network) stops the run: later entries would fail the same
+  /// way. Returns how many entries were confirmed, how many
+  /// just hit the repeated-failure threshold or quarantine,
+  /// and whether the run stopped early.
   Future<({int confirmed, int newlyRepeated, bool stopped})> _uploadSingles(
     SyncOutbox outbox,
     List<OutboxEntry> batch,
     Future<Map<String, dynamic>> Function(List<OutboxEntry> entries) ingest,
+    Set<String> attemptedThisRun,
   ) async {
     var confirmed = 0;
     var newlyRepeated = 0;
@@ -589,20 +629,42 @@ class SupabaseService {
         if (applied is! int || skipped is! int || applied + skipped < 1) {
           throw const SyncIngestException(
             'sync-ingest did not confirm the entry',
+            entrySpecific: true,
           );
         }
         outbox.removeConfirmed(entry.id);
         confirmed++;
       } catch (e) {
-        // Offline, function rejection (400/401/500), or any other
-        // failure: keep the entry queued for a later retry. Never
-        // delete on failure.
+        // Keep the entry queued for a later retry. Never delete
+        // on failure.
         if (e is SyncIngestException) {
           _noteClockSkewIf401(e);
         }
-        outbox.markFailed(entry.id, e.toString());
-        if (reachesRepeatedFailureThreshold(entry.attempts)) {
+        final entrySpecific =
+            e is SyncIngestException && (e.entrySpecific || e.status == 400);
+        final quarantined = await outbox.markFailed(
+          entry.id,
+          e.toString(),
+          entrySpecific: entrySpecific,
+        );
+        if (reachesRepeatedFailureThreshold(entry.attempts) || quarantined) {
           newlyRepeated++;
+        }
+        if (quarantined) {
+          // Surfaced, never silent: the entry stays stored and
+          // pending, the owner gets the sync-problem
+          // notification through the repeated-failure hook, and
+          // this log line names the entry (never its payload).
+          debugPrint(
+            'SupabaseService: outbox entry ${entry.id} '
+            '(${entry.entity}) quarantined after '
+            '${entry.attempts + 1} failed attempts; kept queued '
+            'and retried after the quarantine expires.',
+          );
+        }
+        if (entrySpecific) {
+          attemptedThisRun.add(entry.id);
+          continue;
         }
         return (
           confirmed: confirmed,
@@ -611,11 +673,7 @@ class SupabaseService {
         );
       }
     }
-    return (
-      confirmed: confirmed,
-      newlyRepeated: newlyRepeated,
-      stopped: false,
-    );
+    return (confirmed: confirmed, newlyRepeated: newlyRepeated, stopped: false);
   }
 
   /// Records a 'clock_skew' diagnostic when [error] is a 401
@@ -638,19 +696,23 @@ class SupabaseService {
   /// [SyncIngestException] (with the HTTP status) on a non-200
   /// status or a non-object response, so the caller keeps the
   /// entries queued.
-  Future<Map<String, dynamic>> _ingestBatch(
-    List<OutboxEntry> entries,
-  ) async {
-    final signed = await DeviceAuth().signedCall({
-      'entries': [
-        for (final entry in entries)
-          {
-            'entity': entry.entity,
-            'entity_id': entry.entityId,
-            'payload': jsonDecode(entry.payloadJson),
-          },
-      ],
-    });
+  Future<Map<String, dynamic>> _ingestBatch(List<OutboxEntry> entries) async {
+    // Path-bound proof (R-357 transition): sync-ingest is signed
+    // like every other endpoint now; the server still accepts
+    // the old pathless form from v1.9.11 clients in the field.
+    final signed = await DeviceAuth().signedCall(
+      {
+        'entries': [
+          for (final entry in entries)
+            {
+              'entity': entry.entity,
+              'entity_id': entry.entityId,
+              'payload': jsonDecode(entry.payloadJson),
+            },
+        ],
+      },
+      functionName: 'sync-ingest',
+    );
     late final FunctionResponse response;
     try {
       response = await client.functions.invoke(
@@ -684,6 +746,12 @@ class SupabaseService {
         'sync-ingest returned a non-object response',
         status: response.status,
       );
+    }
+    // Anchor the device clock to server time (R-357).
+    final serverTime = data['server_time'];
+    if (serverTime is String) {
+      final parsed = DateTime.tryParse(serverTime);
+      if (parsed != null) ClockSkew.recordServerDate(parsed);
     }
     return data;
   }
@@ -724,10 +792,7 @@ class SupabaseService {
       final response = await client.functions.invoke(
         'pin-register',
         body: {'syncKeyHex': keyHex},
-        headers: {
-          'Content-Type': 'application/json',
-          ...rotation,
-        },
+        headers: {'Content-Type': 'application/json', ...rotation},
       );
       final data = response.data;
       final ok = response.status == 200 &&
@@ -762,10 +827,7 @@ class SupabaseService {
       final pending = await auth.beginKeyMigration();
       if (pending == null) return;
       final bodyJson = jsonEncode({'syncKeyHex': pending});
-      final headers = await auth.rotationHeadersForOldKey(
-        legacyKey,
-        bodyJson,
-      );
+      final headers = await auth.rotationHeadersForOldKey(legacyKey, bodyJson);
       final response = await client.functions.invoke(
         'pin-register',
         body: bodyJson,

@@ -60,6 +60,17 @@ class ParadiseServiceRestartReceiver : BroadcastReceiver() {
             ParadiseForegroundService.setRestartNeeded(appContext, false)
             return
         }
+        // SMS permission revoked in the gap (audit Batch 1,
+        // item 10): a restart would restore the live card
+        // claiming monitoring that cannot happen. Keep the
+        // honest stopped notification up; the pending flag
+        // stays set, and opening the app (permission gate, then
+        // unlock) is what resumes monitoring.
+        if (!ParadiseSmsReceiver.hasSmsPermissions(appContext)) {
+            ParadiseForegroundService
+                .showSmsPermissionStoppedNotification(appContext)
+            return
+        }
         val started = ParadiseForegroundService.start(appContext)
         if (!started) {
             // Still refused: stay honest (paused notification)

@@ -117,6 +117,24 @@ class SerialPrefsWriter {
     return waiter.future;
   }
 
+  /// Drops the queued (not yet started) snapshot, if any, and
+  /// completes its waiters. The full data wipe calls this before
+  /// removing the stored key: a queued stale snapshot must never
+  /// land after the removal and resurrect the wiped queue. A
+  /// write already in flight cannot be cancelled — the caller
+  /// awaits [flush] and only then removes the key, so the stale
+  /// write lands first and the removal still wins.
+  void discardQueued() {
+    _queued = null;
+    final waiters = List<Completer<void>>.of(_queuedWaiters);
+    _queuedWaiters.clear();
+    for (final waiter in waiters) {
+      if (!waiter.isCompleted) {
+        waiter.complete();
+      }
+    }
+  }
+
   /// Completes when every write started so far — and any snapshot
   /// queued behind it — is done. A durability barrier for callers
   /// that enqueued through a path they cannot await directly (the
@@ -175,11 +193,11 @@ class SerialPrefsWriter {
         _lastError = null;
       } else {
         _lastError = 'SharedPreferences.setString returned false for $_key';
-        debugPrint('SerialPrefsWriter: $_lastError');
+        if (kDebugMode) debugPrint('SerialPrefsWriter: $_lastError');
       }
     } catch (e) {
       _lastError = 'SerialPrefsWriter: save failed for $_key: $e';
-      debugPrint(_lastError);
+      if (kDebugMode) debugPrint(_lastError);
     }
   }
 }
@@ -195,6 +213,15 @@ class PersistentOutbox extends SyncOutbox {
         _writer = SerialPrefsWriter(prefs: prefs, key: storageKey) {
     _load();
   }
+
+  bool _recoveredFromCorruption = false;
+
+  /// True when a stored queue document existed but could not be
+  /// read (corrupt JSON, wrong shape, unknown version), so queued
+  /// uploads were lost. The sync coordinator answers by rebuilding
+  /// the queue from the local stores in full (audit L4) instead of
+  /// trusting the parity watermark.
+  bool get recoveredFromCorruption => _recoveredFromCorruption;
 
   /// SharedPreferences key holding the whole queue as one JSON string.
   static const String storageKey = 'sync_outbox_v1';
@@ -228,6 +255,32 @@ class PersistentOutbox extends SyncOutbox {
     _instance = null;
   }
 
+  /// Empties the shared outbox for the full data wipe (and the
+  /// corrupt-PIN reset): every in-memory entry is dropped in
+  /// place — long-lived holders such as the sync coordinator keep
+  /// this exact instance, so replacing it would leave their copy
+  /// full — any queued-but-unwritten snapshot is discarded, and
+  /// the returned Future completes once a write already in flight
+  /// has landed. The caller removes [storageKey] from
+  /// SharedPreferences AFTER awaiting this, so no stale snapshot
+  /// can rewrite the queue behind the wipe. Without this, wiped
+  /// entries survived in memory and re-uploaded after the device
+  /// re-registered, resurrecting deleted records.
+  static Future<void> clearInstanceForWipe() async {
+    final instance = _instance;
+    if (instance == null) {
+      return;
+    }
+    await instance.clearForWipe();
+  }
+
+  /// Instance form of [clearInstanceForWipe].
+  Future<void> clearForWipe() async {
+    super.clear();
+    _writer.discardQueued();
+    await _writer.flush();
+  }
+
   final SharedPreferences? _prefs;
 
   /// The serial writer for this queue (F-09).
@@ -255,13 +308,16 @@ class PersistentOutbox extends SyncOutbox {
       }
       final decoded = jsonDecode(raw);
       if (decoded is! Map<String, dynamic>) {
+        _recoveredFromCorruption = true;
         return;
       }
       if (decoded['version'] != storageVersion) {
+        _recoveredFromCorruption = true;
         return;
       }
       final entriesJson = decoded['entries'];
       if (entriesJson is! List) {
+        _recoveredFromCorruption = true;
         return;
       }
       for (final item in entriesJson) {
@@ -277,6 +333,7 @@ class PersistentOutbox extends SyncOutbox {
       }
     } catch (_) {
       // A corrupt store must never stop the app from starting.
+      _recoveredFromCorruption = true;
       return;
     }
   }
@@ -335,8 +392,28 @@ class PersistentOutbox extends SyncOutbox {
   }
 
   @override
-  Future<void> markFailed(String id, String error) {
-    super.markFailed(id, error);
-    return _save();
+  Future<bool> markFailed(
+    String id,
+    String error, {
+    bool entrySpecific = false,
+    int? nowMillis,
+  }) async {
+    final quarantined = super.markFailed(
+      id,
+      error,
+      entrySpecific: entrySpecific,
+      nowMillis: nowMillis,
+    );
+    await _save();
+    return quarantined;
+  }
+
+  /// Drops every entry and any queued snapshot. Synchronous
+  /// form for callers that cannot await; the wipe uses
+  /// [clearForWipe], which also waits out an in-flight write.
+  @override
+  void clear() {
+    super.clear();
+    _writer.discardQueued();
   }
 }

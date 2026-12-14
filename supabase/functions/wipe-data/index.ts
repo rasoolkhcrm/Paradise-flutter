@@ -239,6 +239,13 @@ export async function handleRequest(
     if (error || data === null) {
       return jsonResponse(401, { errors: ["unknown wipe operation"] });
     }
+    // The resume token is verified BEFORE the completed branch
+    // (audit L8): knowing an operation_id alone must never
+    // reveal the deleted-row counts, completed or not.
+    const tokenHash = await sha256Hex(resumeToken);
+    if (data.resume_token_hash !== tokenHash) {
+      return jsonResponse(401, { errors: ["invalid resume token"] });
+    }
     if (data.state === "completed") {
       return jsonResponse(200, {
         deleted: data.deleted ?? {},
@@ -246,10 +253,6 @@ export async function handleRequest(
         wipe_state: "completed",
         errors: [],
       });
-    }
-    const tokenHash = await sha256Hex(resumeToken);
-    if (data.resume_token_hash !== tokenHash) {
-      return jsonResponse(401, { errors: ["invalid resume token"] });
     }
     operation = data;
     deviceId = data.device_id as string;

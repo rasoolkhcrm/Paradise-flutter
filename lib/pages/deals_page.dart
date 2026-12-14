@@ -581,6 +581,16 @@ class _DealFormPageState extends State<DealFormPage> {
   String _kind = 'sell';
   final _finalPrice = TextEditingController();
   final _commission = TextEditingController();
+
+  // Exact Rial seeds behind the money fields: the fields show
+  // Toman truncated for display, and an untouched field must
+  // re-save the exact stored Rial, never truncated-Toman x 10.
+  // Picking a commission transaction re-seeds the commission
+  // field with that transaction's exact Rial amount.
+  String _finalPriceSeedText = '';
+  int? _finalPriceSeedRial;
+  String _commissionSeedText = '';
+  int? _commissionSeedRial;
   final _buyer = TextEditingController();
   final _seller = TextEditingController();
   final _notes = TextEditingController();
@@ -625,6 +635,10 @@ class _DealFormPageState extends State<DealFormPage> {
       _seller.text = existing.sellerName;
       _notes.text = existing.notes;
     }
+    _finalPriceSeedText = _finalPrice.text;
+    _finalPriceSeedRial = existing?.finalPriceRial;
+    _commissionSeedText = _commission.text;
+    _commissionSeedRial = existing?.totalCommissionRial;
   }
 
   @override
@@ -688,14 +702,26 @@ class _DealFormPageState extends State<DealFormPage> {
     setState(() {
       _linkedDoc = picked;
       _commission.text = (picked.amountRial ~/ 10).toString();
+      _commissionSeedText = _commission.text;
+      _commissionSeedRial = picked.amountRial;
     });
   }
 
   Future<void> _save() async {
     if (_saving) return;
-    final finalPrice = readTomanField(context, _finalPrice);
+    final finalPrice = readTomanFieldPreserving(
+      context,
+      _finalPrice,
+      seededText: _finalPriceSeedText,
+      seededRial: _finalPriceSeedRial,
+    );
     if (finalPrice == null) return;
-    final commission = readTomanField(context, _commission);
+    final commission = readTomanFieldPreserving(
+      context,
+      _commission,
+      seededText: _commissionSeedText,
+      seededRial: _commissionSeedRial,
+    );
     if (commission == null) return;
     final existing = widget.existing;
     final now = DateTime.now().millisecondsSinceEpoch;

@@ -27,8 +27,11 @@
 // - A record with a PENDING outbox entry is never overwritten by
 //   the pull: the local change has not reached the server yet, so
 //   the local copy wins until it uploads.
-// - Otherwise last-write-wins by updated_at: the server row applies
-//   when its updated_at is at least the local one; a missing local
+// - Otherwise last-write-wins on the server stamp
+//   (server_updated_at, R-357; updated_at before that migration):
+//   the server row applies when its stamp is at least the local
+//   one, so a skewed device clock cannot block a newer server
+//   edit; a missing local
 //   row is inserted with the server uuid as its local id (a uuid
 //   maps to itself in syncUuidForLocalId, D-029, so re-enqueueing
 //   it later maps back to the same server row).
@@ -44,16 +47,29 @@
 //   other device reaches this one.
 // - A pulled property keeps the local photoPaths (files on this
 //   device); only the server photoUrls (storage paths) are taken.
+// - The whole merge runs under the process-wide StoreWriteLock,
+//   so a local edit (reason, live SMS, Phase 5 upsert) that
+//   lands during a pull queues behind it and then applies on
+//   top of the pulled state instead of being clobbered by the
+//   pull's whole-list saves (audit Batch 1, item 4). The lock
+//   is per-isolate, so the ledger save additionally re-reads
+//   the fresh lists and three-way-merges them (see
+//   [_preserveConcurrent]): a background-engine SMS applied
+//   from its own isolate during the pull survives too.
 //
 // Pure Dart apart from the Edge Function invoker, which is
 // injectable so tests can fake the server (test/phase6_sync_test.dart).
 library;
 
+import 'dart:convert';
+
 import 'package:paradise/accounting/accounting_models.dart';
+import 'package:paradise/accounting/store_write_lock.dart';
 import 'package:paradise/accounting/bank_identifiers.dart';
 import 'package:paradise/accounting/ledger_store.dart';
 import 'package:paradise/phase5/phase5_models.dart';
 import 'package:paradise/phase5/phase5_store.dart';
+import 'package:paradise/supabase/clock_skew.dart';
 import 'package:paradise/supabase/edge_functions.dart';
 import 'package:paradise/sync/phase5_payloads.dart';
 import 'package:paradise/sync/sync_outbox.dart';
@@ -81,6 +97,17 @@ class PullApplyResult {
 int _millis(String? iso) {
   if (iso == null) return 0;
   return DateTime.tryParse(iso)?.millisecondsSinceEpoch ?? 0;
+}
+
+/// The last-write-wins clock of a server row (R-357): the
+/// server's own stamp when the row carries one, so merges
+/// compare server time and a skewed device clock cannot win or
+/// lose an edit wrongly. Rows from a pre-R-357 server have no
+/// stamp and fall back to the (server-clamped) updated_at.
+int _conflictMillis(Map<String, dynamic> row) {
+  final serverStamp = row['server_updated_at'] as String?;
+  if (serverStamp != null) return _millis(serverStamp);
+  return _millis(row['updated_at'] as String?);
 }
 
 int? _millisOrNull(String? iso) {
@@ -124,7 +151,7 @@ PropertyFile propertyFromServerRow(Map<String, dynamic> row) {
     status: row['status'] as String? ?? 'available',
     photoUrls: _stringList(row['photo_urls']),
     createdAtMillis: _millis(row['created_at'] as String?),
-    updatedAtMillis: _millis(row['updated_at'] as String?),
+    updatedAtMillis: _conflictMillis(row),
   );
 }
 
@@ -142,14 +169,13 @@ Deal dealFromServerRow(Map<String, dynamic> row) {
     status: row['status'] as String? ?? 'active',
     receipts: ((row['receipts'] as List?) ?? const [])
         .map(
-          (e) => CommissionReceipt.fromJson(
-            Map<String, dynamic>.from(e as Map),
-          ),
+          (e) =>
+              CommissionReceipt.fromJson(Map<String, dynamic>.from(e as Map)),
         )
         .toList(),
     completedAtMillis: _millisOrNull(row['completed_at'] as String?),
     createdAtMillis: _millis(row['created_at'] as String?),
-    updatedAtMillis: _millis(row['updated_at'] as String?),
+    updatedAtMillis: _conflictMillis(row),
   );
 }
 
@@ -183,14 +209,12 @@ Obligation obligationFromServerRow(Map<String, dynamic> row) {
     installmentCount: (row['installment_count'] as num?)?.toInt() ?? 0,
     settlements: ((row['settlements'] as List?) ?? const [])
         .map(
-          (e) => SettlementRecord.fromJson(
-            Map<String, dynamic>.from(e as Map),
-          ),
+          (e) => SettlementRecord.fromJson(Map<String, dynamic>.from(e as Map)),
         )
         .toList(),
     direction: direction,
     createdAtMillis: _millis(row['created_at'] as String?),
-    updatedAtMillis: _millis(row['updated_at'] as String?),
+    updatedAtMillis: _conflictMillis(row),
   );
 }
 
@@ -210,7 +234,7 @@ PersonalAsset personalAssetFromServerRow(Map<String, dynamic> row) {
     estimatedSalePriceRial: (row['estimated_sale_price_rial'] as num?)?.toInt(),
     propertyKind: row['property_kind'] as String? ?? '',
     createdAtMillis: _millis(row['created_at'] as String?),
-    updatedAtMillis: _millis(row['updated_at'] as String?),
+    updatedAtMillis: _conflictMillis(row),
   );
 }
 
@@ -221,11 +245,7 @@ JournalEntry journalEntryFromServerRow(Map<String, dynamic> row) {
     description: row['description'] as String? ?? '',
     kind: row['kind'] as String? ?? 'expense',
     lines: ((row['lines'] as List?) ?? const [])
-        .map(
-          (e) => JournalLine.fromJson(
-            Map<String, dynamic>.from(e as Map),
-          ),
-        )
+        .map((e) => JournalLine.fromJson(Map<String, dynamic>.from(e as Map)))
         .toList(),
     dealId: row['deal_id'] as String? ?? '',
     createdAtMillis: _millis(row['created_at'] as String?),
@@ -239,7 +259,7 @@ Reminder reminderFromServerRow(Map<String, dynamic> row) {
     dueDateMillis: _millis(row['due_date'] as String?),
     done: row['done'] as bool? ?? false,
     createdAtMillis: _millis(row['created_at'] as String?),
-    updatedAtMillis: _millis(row['updated_at'] as String?),
+    updatedAtMillis: _conflictMillis(row),
   );
 }
 
@@ -336,6 +356,14 @@ class SyncPullService {
     var cursors = <String, Map<String, dynamic>?>{};
     for (var page = 0; page < maxPages; page++) {
       final raw = await fetchSnapshot(cursors: cursors);
+      // Anchor the device clock to server time (R-357): proof
+      // timestamps and conflict stamps then use server time
+      // even when this device's clock is skewed.
+      final serverTime = raw['server_time'];
+      if (serverTime is String) {
+        final parsed = DateTime.tryParse(serverTime);
+        if (parsed != null) ClockSkew.recordServerDate(parsed);
+      }
       var anyHasMore = false;
       final next = <String, Map<String, dynamic>?>{};
       for (final table in pageTables) {
@@ -372,7 +400,11 @@ class SyncPullService {
   /// Merges one fetched snapshot into the local stores, following
   /// the rules in the file header. Returns what was applied.
   /// Never throws: a bad row is skipped, never crashes the app.
-  Future<PullApplyResult> applySnapshot(
+  Future<PullApplyResult> applySnapshot(Map<String, dynamic> snapshot) {
+    return StoreWriteLock.run(() => _applySnapshotLocked(snapshot));
+  }
+
+  Future<PullApplyResult> _applySnapshotLocked(
     Map<String, dynamic> snapshot,
   ) async {
     var inserted = 0;
@@ -397,8 +429,9 @@ class SyncPullService {
             skipped++;
             continue;
           }
-          final index =
-              properties.indexWhere((p) => _sameRecord(p.id, server.id));
+          final index = properties.indexWhere(
+            (p) => _sameRecord(p.id, server.id),
+          );
           if (index < 0) {
             properties.add(server);
             inserted++;
@@ -450,8 +483,9 @@ class SyncPullService {
             skipped++;
             continue;
           }
-          final index =
-              obligations.indexWhere((o) => _sameRecord(o.id, server.id));
+          final index = obligations.indexWhere(
+            (o) => _sameRecord(o.id, server.id),
+          );
           if (index < 0) {
             obligations.add(server);
             inserted++;
@@ -522,8 +556,9 @@ class SyncPullService {
             skipped++;
             continue;
           }
-          final index =
-              reminders.indexWhere((r) => _sameRecord(r.id, server.id));
+          final index = reminders.indexWhere(
+            (r) => _sameRecord(r.id, server.id),
+          );
           if (index < 0) {
             reminders.add(server);
             inserted++;
@@ -562,11 +597,29 @@ class SyncPullService {
           skipped++;
         }
       }
+      // A local trash entry the full server snapshot no longer
+      // carries was restored or purged on another device; drop it
+      // locally too (audit L2). Entries still pending upload are
+      // kept — the server has not seen them yet.
+      trash.removeWhere(
+        (t) =>
+            !serverTrash.any((server) => _sameRecord(t.id, server.id)) &&
+            !_hasPending(t.id) &&
+            !_hasPending(syncUuidForLocalId(t.id)),
+      );
       await phase5.saveTrash(trash);
       // Apply the deletions, latest trash first, using the live
       // lists (they may have changed above).
       for (final record in serverTrash) {
-        if (_hasPending(record.entityId)) {
+        // Both id forms (audit Batch 1, item 7): the trash row
+        // carries the ORIGINAL local id ('prop-...'), while an
+        // outbox entry's entityId is that id's server uuid
+        // (syncUuidForLocalId). Checking only the local form
+        // never matched a pending entry, so a server trash row
+        // could delete a record whose local edit had not
+        // uploaded yet.
+        if (_hasPending(record.entityId) ||
+            _hasPending(syncUuidForLocalId(record.entityId))) {
           skipped++;
           continue;
         }
@@ -594,10 +647,7 @@ class SyncPullService {
   /// Applies one server trash row: removes the referenced local
   /// record when the trash is at least as new as the record.
   /// Returns true when a record was removed.
-  Future<bool> _applyServerTrash(
-    Phase5Store phase5,
-    TrashRecord record,
-  ) async {
+  Future<bool> _applyServerTrash(Phase5Store phase5, TrashRecord record) async {
     // The entity id in a trash row is the ORIGINAL local id
     // ('prop-...'), not the server uuid, so match it directly and
     // also through the uuid mapping (a pulled record keeps the
@@ -681,6 +731,12 @@ class SyncPullService {
 
     final accounts = await ledger.loadAccounts();
     final documents = await ledger.loadDocuments();
+    // The state the merge started from, for the three-way
+    // fresh merge at save time (see [_preserveConcurrent]).
+    // Elements are immutable values replaced in the lists, so a
+    // shallow copy is a faithful base snapshot.
+    final baseAccounts = List<BankAccount>.of(accounts);
+    final baseDocuments = List<LedgerDocument>.of(documents);
 
     // Local account id for a server bank_account id: the account
     // whose stable uuid matches, or the server uuid itself (a
@@ -714,8 +770,9 @@ class SyncPullService {
         final remoteCard = row['card_number'] as String? ?? '';
         final remoteAccount = row['account_number'] as String? ?? '';
         final remoteSheba = row['sheba'] as String? ?? '';
-        final identifiersMillis =
-            _millis(row['identifiers_updated_at'] as String?);
+        final identifiersMillis = _millis(
+          row['identifiers_updated_at'] as String?,
+        );
         final index = accounts.indexWhere(
           (a) => syncUuidForLocalId(a.id) == serverId || a.id == serverId,
         );
@@ -928,9 +985,113 @@ class SyncPullService {
       }
     }
 
-    await ledger.saveAccounts(accounts);
-    await ledger.saveDocuments(documents);
+    // Never save the stale lists unconditionally (audit Batch
+    // 1, item 4): re-read what is stored NOW and preserve any
+    // write that landed while this merge ran — in this isolate
+    // the StoreWriteLock already serialises those writes behind
+    // the pull, but the background SMS engine is a separate
+    // isolate and cannot take the lock, so its transaction (and
+    // the account balance it moved) is preserved here instead
+    // of being overwritten by the pull's older copy.
+    // Each list is re-read immediately before its own save, so
+    // the window a cross-isolate write could still slip
+    // through is only the save call itself — whole-list
+    // storage offers no cross-isolate atomicity beyond that.
+    await ledger.saveAccounts(
+      _preserveConcurrent<BankAccount>(
+        base: baseAccounts,
+        merged: accounts,
+        fresh: await ledger.loadAccounts(),
+        idOf: (a) => a.id,
+        updatedOf: (a) => a.updatedAtMillis,
+        jsonOf: (a) => a.toJson(),
+      ),
+    );
+    await ledger.saveDocuments(
+      _preserveConcurrent<LedgerDocument>(
+        base: baseDocuments,
+        merged: documents,
+        fresh: await ledger.loadDocuments(),
+        idOf: (d) => d.id,
+        updatedOf: (d) => d.updatedAtMillis,
+        jsonOf: (d) => d.toJson(),
+      ),
+    );
     return (inserted: inserted, updated: updated, skipped: skipped);
+  }
+
+  /// Three-way merge of one pulled list with the list stored
+  /// right now: [base] is what the pull loaded, [merged] is
+  /// base + the server rows, [fresh] is what a concurrent
+  /// writer (the background SMS engine's isolate, which cannot
+  /// take the StoreWriteLock) may have saved in between.
+  ///
+  /// - A record only in [fresh] is a concurrent addition: kept.
+  /// - A record changed only in [fresh] keeps the fresh copy;
+  ///   changed only in [merged] keeps the pulled copy.
+  /// - A record changed in both keeps the newer
+  ///   [updatedOf] copy, ties to the fresh (local) copy: a
+  ///   reason recorded during the pull, or a balance a
+  ///   background SMS just moved, is never silently reverted
+  ///   by the pull's older view.
+  /// - A record deleted in [fresh] and unchanged by the pull
+  ///   stays deleted; a record the pull inserted or changed is
+  ///   kept even when [fresh] does not have it.
+  static List<T> _preserveConcurrent<T>({
+    required List<T> base,
+    required List<T> merged,
+    required List<T> fresh,
+    required String Function(T) idOf,
+    required int Function(T) updatedOf,
+    required Map<String, dynamic> Function(T) jsonOf,
+  }) {
+    String signature(T value) => jsonEncode(jsonOf(value));
+    final baseById = {for (final v in base) idOf(v): v};
+    final mergedIds = {for (final v in merged) idOf(v)};
+    final freshById = {for (final v in fresh) idOf(v): v};
+    final result = <T>[];
+    for (final pulled in merged) {
+      final id = idOf(pulled);
+      final baseValue = baseById[id];
+      final freshValue = freshById[id];
+      if (freshValue == null) {
+        if (baseValue != null && signature(pulled) == signature(baseValue)) {
+          // Deleted concurrently and the pull did not change
+          // it: respect the deletion.
+          continue;
+        }
+        result.add(pulled);
+        continue;
+      }
+      if (baseValue == null) {
+        // Inserted by the pull and also present fresh (the same
+        // record created concurrently): newer copy wins.
+        result.add(
+          updatedOf(freshValue) > updatedOf(pulled) ? freshValue : pulled,
+        );
+        continue;
+      }
+      final freshChanged = signature(freshValue) != signature(baseValue);
+      final pulledChanged = signature(pulled) != signature(baseValue);
+      if (!freshChanged) {
+        result.add(pulled);
+      } else if (!pulledChanged) {
+        result.add(freshValue);
+      } else {
+        result.add(
+          updatedOf(freshValue) >= updatedOf(pulled) ? freshValue : pulled,
+        );
+      }
+    }
+    for (final freshValue in fresh) {
+      final id = idOf(freshValue);
+      if (mergedIds.contains(id) || baseById.containsKey(id)) {
+        continue;
+      }
+      // A concurrent addition the pull never saw: keep it.
+      result.add(freshValue);
+    }
+    return result;
   }
 
   /// Pulls once: fetches every page and applies the merged

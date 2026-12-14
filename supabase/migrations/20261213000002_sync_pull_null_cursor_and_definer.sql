@@ -1,10 +1,10 @@
 -- Sync-pull NULL cursor fix + SECURITY DEFINER regression fix
 -- (R-341, audit findings verified against main 22254a79).
 --
--- *** NOT APPLIED. This file was written locally only and must
--- be applied on the owner's explicit say-so, together with the
--- redeploy of the Edge Functions. Until then the live project
--- keeps the old function definitions. ***
+-- APPLIED to the live Paradise-Flutter project on 2026-12-13
+-- (owner order, v1.9.3 round), together with the redeploy of all
+-- eight Edge Functions. (Header corrected 2026-12-15: the old
+-- "NOT APPLIED" text was stale and misled external audits.)
 --
 -- Applies on the Paradise-Flutter project ONLY
 -- (rswkfachflzbpzzhhesg). Never run this on the old Paradise

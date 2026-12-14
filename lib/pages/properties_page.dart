@@ -50,7 +50,7 @@ import 'package:paradise/sync/photo_upload.dart';
 import 'package:paradise/sync/share_links.dart';
 import 'package:paradise/ui/paradise_ui.dart';
 import 'package:paradise/pages/phase5_helpers.dart';
-import 'package:path_provider/path_provider.dart';
+import 'package:paradise/storage/paradise_paths.dart';
 
 const Map<String, String> _typeLabels = {
   'apartment': 'آپارتمان',
@@ -1175,6 +1175,21 @@ class _PropertyFormPageState extends State<PropertyFormPage> {
   final _totalPrice = TextEditingController();
   final _deposit = TextEditingController();
   final _monthlyRent = TextEditingController();
+
+  // Exact Rial seeds behind the money fields: the fields show
+  // Toman truncated for display, and an untouched field must
+  // re-save the exact stored Rial, never truncated-Toman x 10
+  // (the Rial remainder would be lost). The two-way pricing
+  // recompute updates the derived field's seed to the exact
+  // computed Rial for the same reason.
+  String _perMetreSeedText = '';
+  int? _perMetreSeedRial;
+  String _totalPriceSeedText = '';
+  int? _totalPriceSeedRial;
+  String _depositSeedText = '';
+  int? _depositSeedRial;
+  String _monthlyRentSeedText = '';
+  int? _monthlyRentSeedRial;
   // Coordinates come only from the map picker (R-085): plain
   // doubles, never text fields — there is no manual coordinate
   // input in this form.
@@ -1229,6 +1244,14 @@ class _PropertyFormPageState extends State<PropertyFormPage> {
       _description.text = existing.description;
       _photoPaths = List.of(existing.photoPaths);
     }
+    _perMetreSeedText = _perMetre.text;
+    _perMetreSeedRial = existing?.pricePerMetreRial;
+    _totalPriceSeedText = _totalPrice.text;
+    _totalPriceSeedRial = existing?.totalPriceRial;
+    _depositSeedText = _deposit.text;
+    _depositSeedRial = existing?.rentDepositRial;
+    _monthlyRentSeedText = _monthlyRent.text;
+    _monthlyRentSeedRial = existing?.monthlyRentRial;
     _refreshMapOnline();
   }
 
@@ -1286,6 +1309,8 @@ class _PropertyFormPageState extends State<PropertyFormPage> {
     final total = PropertyFile.totalFromPerMetre(perMetre, area);
     if (total != null) {
       _totalPrice.text = (total ~/ 10).toString();
+      _totalPriceSeedText = _totalPrice.text;
+      _totalPriceSeedRial = total;
     }
   }
 
@@ -1295,6 +1320,8 @@ class _PropertyFormPageState extends State<PropertyFormPage> {
     final perMetre = PropertyFile.perMetreFromTotal(total, area);
     if (perMetre != null) {
       _perMetre.text = (perMetre ~/ 10).toString();
+      _perMetreSeedText = _perMetre.text;
+      _perMetreSeedRial = perMetre;
     }
   }
 
@@ -1302,8 +1329,11 @@ class _PropertyFormPageState extends State<PropertyFormPage> {
     final picker = ImagePicker();
     final picked = await picker.pickMultiImage();
     if (picked.isEmpty) return;
-    final dir = await getApplicationDocumentsDirectory();
-    final photosDir = Directory('${dir.path}/paradise_photos');
+    // The one canonical photo folder (support directory). Older
+    // builds wrote under documents; those files are still shown
+    // by absolute path and are deleted by the wipe / corrupt-PIN
+    // reset via paradiseAllPhotoDirectories.
+    final photosDir = await paradisePhotosDirectory();
     await photosDir.create(recursive: true);
     final added = <String>[];
     for (final image in picked) {
@@ -1350,10 +1380,34 @@ class _PropertyFormPageState extends State<PropertyFormPage> {
       deedStatus: _deedStatus.text.trim(),
       landKind: _type == 'land' ? _landKind : '',
       apartmentScope: _type == 'apartment' ? _apartmentScope : '',
-      pricePerMetreRial: readTomanField(context, _perMetre, required: false),
-      totalPriceRial: readTomanField(context, _totalPrice, required: false),
-      rentDepositRial: readTomanField(context, _deposit, required: false),
-      monthlyRentRial: readTomanField(context, _monthlyRent, required: false),
+      pricePerMetreRial: readTomanFieldPreserving(
+        context,
+        _perMetre,
+        seededText: _perMetreSeedText,
+        seededRial: _perMetreSeedRial,
+        required: false,
+      ),
+      totalPriceRial: readTomanFieldPreserving(
+        context,
+        _totalPrice,
+        seededText: _totalPriceSeedText,
+        seededRial: _totalPriceSeedRial,
+        required: false,
+      ),
+      rentDepositRial: readTomanFieldPreserving(
+        context,
+        _deposit,
+        seededText: _depositSeedText,
+        seededRial: _depositSeedRial,
+        required: false,
+      ),
+      monthlyRentRial: readTomanFieldPreserving(
+        context,
+        _monthlyRent,
+        seededText: _monthlyRentSeedText,
+        seededRial: _monthlyRentSeedRial,
+        required: false,
+      ),
       latitude: _latitude,
       longitude: _longitude,
       ownerName: _ownerName.text.trim(),

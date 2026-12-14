@@ -14,6 +14,8 @@
 // an app restart; the upload worker is
 // [SupabaseService.uploadOutbox]. Do not add network calls to this file.
 
+import 'dart:async';
+
 /// One local change waiting to be uploaded.
 class OutboxEntry {
   const OutboxEntry({
@@ -24,7 +26,27 @@ class OutboxEntry {
     required this.createdAtMillis,
     this.attempts = 0,
     this.lastError,
+    this.quarantinedUntilMillis = 0,
   });
+
+  /// Entry-specific failures (a server validation rejection of
+  /// THIS entry, not a network/auth/server outage) after which
+  /// the entry is quarantined: skipped by the uploader for
+  /// [quarantineDuration] so one permanently-failing entry can
+  /// no longer block every later entry forever (audit Batch 1,
+  /// item 6). The entry is never dropped by quarantine: it
+  /// stays stored, still counts as pending, and is retried
+  /// when the quarantine expires — or at once when its payload
+  /// changes, because [SyncOutbox.upsert] replaces it with a
+  /// fresh entry (attempts and quarantine reset).
+  static const int quarantineThreshold = 5;
+
+  /// How long a quarantined entry is skipped before one more
+  /// retry. A day is long enough that a bad entry stops
+  /// poisoning every sync run (each run otherwise re-sends the
+  /// whole batch one by one to isolate it), and short enough
+  /// that a server-side fix is picked up without an app update.
+  static const Duration quarantineDuration = Duration(hours: 24);
 
   /// Unique id of the entry inside the local queue (for example
   /// 'sync-tx-doc-`<hash>`'). Never sent to Supabase.
@@ -59,15 +81,40 @@ class OutboxEntry {
   /// The last upload error, if any.
   final String? lastError;
 
-  OutboxEntry withFailedAttempt(String error) {
+  /// Epoch millis until which the uploader skips this entry
+  /// (see [quarantineThreshold]). 0 means not quarantined.
+  /// Stored with the entry, so quarantine survives a restart.
+  final int quarantinedUntilMillis;
+
+  /// True while this entry is quarantined at [nowMillis].
+  bool isQuarantinedAt(int nowMillis) => quarantinedUntilMillis > nowMillis;
+
+  /// This entry after one more failed attempt. Only an
+  /// [entrySpecific] failure (the server rejected this entry's
+  /// payload) can quarantine it, and only once the attempts
+  /// reach [quarantineThreshold]: a network outage or an auth
+  /// failure must never quarantine an innocent head entry. A
+  /// retry after quarantine expiry that fails entry-specifically
+  /// again re-quarantines for another [quarantineDuration].
+  OutboxEntry withFailedAttempt(
+    String error, {
+    bool entrySpecific = false,
+    int? nowMillis,
+  }) {
+    final nextAttempts = attempts + 1;
+    final quarantine = entrySpecific && nextAttempts >= quarantineThreshold;
     return OutboxEntry(
       id: id,
       entity: entity,
       entityId: entityId,
       payloadJson: payloadJson,
       createdAtMillis: createdAtMillis,
-      attempts: attempts + 1,
+      attempts: nextAttempts,
       lastError: error,
+      quarantinedUntilMillis: quarantine
+          ? (nowMillis ?? DateTime.now().millisecondsSinceEpoch) +
+              quarantineDuration.inMilliseconds
+          : quarantinedUntilMillis,
     );
   }
 
@@ -82,6 +129,8 @@ class OutboxEntry {
       'createdAtMillis': createdAtMillis,
       'attempts': attempts,
       if (lastError != null) 'lastError': lastError,
+      if (quarantinedUntilMillis != 0)
+        'quarantinedUntilMillis': quarantinedUntilMillis,
     };
   }
 
@@ -96,13 +145,15 @@ class OutboxEntry {
     final createdAtMillis = json['createdAtMillis'];
     final attempts = json['attempts'];
     final lastError = json['lastError'];
+    final quarantinedUntilMillis = json['quarantinedUntilMillis'];
     if (id is! String ||
         entity is! String ||
         entityId is! String ||
         payloadJson is! String ||
         createdAtMillis is! int ||
         (attempts != null && attempts is! int) ||
-        (lastError != null && lastError is! String)) {
+        (lastError != null && lastError is! String) ||
+        (quarantinedUntilMillis != null && quarantinedUntilMillis is! int)) {
       throw const FormatException('Invalid outbox entry JSON');
     }
     return OutboxEntry(
@@ -113,6 +164,7 @@ class OutboxEntry {
       createdAtMillis: createdAtMillis,
       attempts: attempts ?? 0,
       lastError: lastError,
+      quarantinedUntilMillis: quarantinedUntilMillis ?? 0,
     );
   }
 }
@@ -146,8 +198,8 @@ class SyncOutbox {
   /// carrying the newest balance — otherwise the queue would grow one
   /// entry per SMS and upload stale balances first. A replace keeps the
   /// original queue position and creation time, but resets the attempt
-  /// count: the new payload deserves a fresh retry, and the old
-  /// failures belonged to the old payload.
+  /// count and any quarantine: the new payload deserves a fresh
+  /// retry, and the old failures belonged to the old payload.
   ///
   /// Returns true when the queue changed (a new entry, or a replaced
   /// payload). Returns false when an entry for the same record with
@@ -186,12 +238,46 @@ class SyncOutbox {
     _entries.removeWhere((e) => e.id == id);
   }
 
-  /// Marks an entry as failed. It stays in the queue for a later retry.
-  void markFailed(String id, String error) {
+  /// Drops every queued entry at once, in place. The full data
+  /// wipe uses this on the shared instance: deleting only the
+  /// persisted queue would leave the in-memory entries alive, and
+  /// after re-registration the uploader would resurrect the wiped
+  /// records on the server. In place (not a fresh instance)
+  /// because long-lived holders — the sync coordinator — keep a
+  /// reference to this exact queue.
+  void clear() {
+    _entries.clear();
+  }
+
+  /// How many entries are quarantined right now (see
+  /// [OutboxEntry.quarantineThreshold]). They still count in
+  /// [pendingCount]: quarantine skips an entry, it never hides
+  /// or drops it.
+  int quarantinedCountAt(int nowMillis) =>
+      _entries.where((e) => e.isQuarantinedAt(nowMillis)).length;
+
+  /// Marks an entry as failed. It stays in the queue for a later
+  /// retry. Returns true when this failure quarantined the
+  /// entry, so the uploader can log and surface it honestly
+  /// instead of silently skipping it from then on.
+  FutureOr<bool> markFailed(
+    String id,
+    String error, {
+    bool entrySpecific = false,
+    int? nowMillis,
+  }) {
     final index = _entries.indexWhere((e) => e.id == id);
     if (index == -1) {
-      return;
+      return false;
     }
-    _entries[index] = _entries[index].withFailedAttempt(error);
+    final before = _entries[index];
+    final after = before.withFailedAttempt(
+      error,
+      entrySpecific: entrySpecific,
+      nowMillis: nowMillis,
+    );
+    _entries[index] = after;
+    final now = nowMillis ?? DateTime.now().millisecondsSinceEpoch;
+    return after.isQuarantinedAt(now) && !before.isQuarantinedAt(now);
   }
 }

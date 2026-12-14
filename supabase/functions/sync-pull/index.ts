@@ -232,6 +232,11 @@ export async function handleRequest(
     snapshot[table] = data ?? { rows: [], has_more: false, next_cursor: null };
   }
 
+  // Server reference time (R-357): the client anchors its clock
+  // to this, so proof timestamps and conflict stamps use server
+  // time even on a skewed device. Rows already carry the
+  // server_updated_at stamp through the whole-row RPC.
+  snapshot.server_time = new Date().toISOString();
   return jsonResponse(200, snapshot);
 }
 

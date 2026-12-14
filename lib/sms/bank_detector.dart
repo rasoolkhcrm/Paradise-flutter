@@ -1,4 +1,6 @@
-// Iranian bank detection from an SMS sender or body.
+// Iranian bank detection from an SMS body only. The sender is
+// NEVER consulted (owner rule): SMS sender identity is
+// unauthenticated, so a spoofed sender must not decide the bank.
 //
 // SOURCE: Locket SMS Engine v0.15.0, logic preserved verbatim. The only
 // change is the isFaLocale helper (see the note at the top of the file):
@@ -13,7 +15,7 @@ import 'package:paradise/sms/sms_parser.dart';
 /// True when [locale] is Persian (starts with 'fa').
 bool isFaLocale(String locale) => locale.toLowerCase().startsWith('fa');
 
-/// One Iranian bank that the app can recognise in an SMS sender or body.
+/// One Iranian bank that the app can recognise in an SMS body.
 /// To add a bank, add one entry here with its English name, Persian name
 /// and Latin/brand keywords; no other code changes are needed.
 class BankEntry {
@@ -37,10 +39,10 @@ const List<BankEntry> iranianBanks = [
   BankEntry(
     englishName: 'Mellat',
     persianName: 'ملت',
-    // 300033 is Mellat's SMS short code: the older Mellat format was
-    // sent from it with no bank name in the body at all, so sender
-    // matching is the only way to recognise those messages (R-062).
-    keywords: ['mellat', 'ملت', 'bankmellat', '300033'],
+    // Mellat's older format names no bank in the body; it is
+    // recognised by its bare body shape alone (see
+    // [_isMellatBareFormat]), never by the 300033 sender short code.
+    keywords: ['mellat', 'ملت', 'bankmellat'],
   ),
   BankEntry(
     englishName: 'Saderat',
@@ -149,8 +151,8 @@ const List<BankEntry> iranianBanks = [
     // Blu (BluBank, Saman's digital bank) heads its messages with the
     // bare name "بلو" and never writes the word "بانک", and its
     // transaction messages carry no card or account number at all —
-    // detection relies on the sender or the first-line header, and
-    // routing relies on the single account for the sender (R-062).
+    // detection relies on the first-line header alone, and routing
+    // on the single account for the bank (R-062).
     keywords: ['blu', 'بلو', 'blubank'],
   ),
 ];
@@ -180,17 +182,9 @@ bool _containsPersianWord(String text, String keyword) {
   }
 }
 
-bool _mentionsBank(String text, BankEntry bank, {bool isSender = false}) {
+bool _mentionsBank(String text, BankEntry bank) {
   final lower = text.toLowerCase();
   return bank.keywords.any((keyword) {
-    // S-S4: a bare digit short code (Mellat '300033') matched as a
-    // substring would let any sender containing those digits pose as
-    // the bank. In sender text a digit-only keyword must equal the
-    // whole sender; SMS sender identity is unauthenticated either
-    // way, and the owner-confirmation gate remains the real defence.
-    if (isSender && RegExp(r'^\d+$').hasMatch(keyword)) {
-      return lower.trim() == keyword;
-    }
     if (keyword.contains(RegExp(r'[a-z]'))) {
       return lower.contains(keyword.toLowerCase());
     }
@@ -209,7 +203,7 @@ bool _mentionsBank(String text, BankEntry bank, {bool isSender = false}) {
 /// "bank" in front, for example "بانک تجارت" for a stored "Tejarat";
 /// in English mode the stored English name is shown. The stored name
 /// is never changed — this is display only, and it never affects SMS
-/// sender matching or parsing (R-060, D-038). A name that matches no
+/// bank detection or parsing (R-060, D-038). A name that matches no
 /// registry entry (a hand-edited name, or a name already in Persian)
 /// is shown unchanged.
 String bankDisplayName(String storedName, String locale) {
@@ -255,24 +249,25 @@ bool _isBankHeader(String body, BankEntry bank) {
   return firstLine.toLowerCase() == bank.englishName.toLowerCase();
 }
 
-/// Detects the bank behind one SMS. A match needs a bank name or keyword
-/// in the sender, or بانک plus a bank name in the body, or the bank's
-/// name as the first line of the body (a bank header), AND a transaction
-/// keyword (مانده، موجودی، برداشت، واریز، مبلغ، تراکنش) in the body.
-/// Messages without a transaction keyword — OTP codes, ads — never
-/// detect a bank. Returns null when no bank matches.
+/// Detects the bank behind one SMS from the BODY alone (owner
+/// rule: never the sender — SMS sender identity is
+/// unauthenticated, so a misleading sender is ignored entirely).
+/// A match needs بانک plus a bank name in the body, or the bank's
+/// name as the first line of the body (a bank header), AND a
+/// transaction keyword (مانده، موجودی، برداشت، واریز، مبلغ،
+/// تراکنش) in the body. Messages without a transaction keyword —
+/// OTP codes, ads — never detect a bank. Returns null when no
+/// bank matches. [sender] is accepted only so existing call sites
+/// keep compiling; it is never read.
 ///
 /// When no rule above matches, the Mellat bare-format fallback
-/// ([_isMellatBareFormat]) runs last: it can only add a Mellat match,
-/// never override a sender or body match found earlier.
+/// ([_isMellatBareFormat]) runs last: it can only add a Mellat
+/// match, never override a body match found earlier.
 BankEntry? detectBank(String sender, String body) {
   if (!transactionKeywords.any(body.contains)) {
     return null;
   }
   for (final bank in iranianBanks) {
-    if (_mentionsBank(sender, bank, isSender: true)) {
-      return bank;
-    }
     if (body.contains('بانک') && _mentionsBank(body, bank)) {
       return bank;
     }
@@ -294,8 +289,9 @@ BankEntry? detectBank(String sender, String body) {
 /// anywhere in the message. SMS-PACK (2026-12-09): two messages for
 /// account …3014 and the Mellat message sent in chat (account …2223)
 /// all have this shape, and with the sender hidden there is no other
-/// way to recognise them — Locket (R-062) relied on the sender short
-/// code 300033 for these. Only Mellat is known to send this shape,
+/// way to recognise them — Locket (R-062) relied on the sender
+/// short code 300033 for these, which the owner rule forbids.
+/// Only Mellat is known to send this shape,
 /// and the fallback runs only after every other rule has failed, so
 /// it cannot steal a message that names another bank.
 bool _isMellatBareFormat(String body) {

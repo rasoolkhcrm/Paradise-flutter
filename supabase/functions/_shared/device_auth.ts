@@ -217,6 +217,13 @@ async function recordFailure(
     // A failed counter update must never turn a rejected proof
     // into a 500: the rejection itself is the safe answer.
   }
+  // Housekeeping also runs on failed-proof paths (audit L10):
+  // nonce/failure pruning used to happen only inside a
+  // successful proof, so an attacker-only traffic pattern grew
+  // both tables without bound. Pruning only deletes day-old
+  // rows, so it is safe on every path; fire-and-forget.
+  pruneNonces(supabase).catch(() => {});
+  pruneProofFailures(supabase).catch(() => {});
 }
 
 async function resetFailures(
