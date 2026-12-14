@@ -32,6 +32,12 @@ void main() {
       expect(formatToman(99999999), '۹٬۹۹۹٬۹۹۹');
     });
 
+    test('formatWholeNumberFa groups whole display equivalents', () {
+      expect(formatWholeNumberFa(3821), '۳٬۸۲۱');
+      expect(formatWholeNumberFa(0), '۰');
+      expect(formatWholeNumberFa(-1234567), '\u200e−۱٬۲۳۴٬۵۶۷');
+    });
+
     test('formatRial groups with the same separator', () {
       expect(formatRial(1234567), '۱٬۲۳۴٬۵۶۷ ریال');
       expect(formatRial(-1234567), '\u200e−۱٬۲۳۴٬۵۶۷ ریال');

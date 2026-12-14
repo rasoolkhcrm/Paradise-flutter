@@ -219,6 +219,30 @@ class _DashboardPageState extends State<DashboardPage> {
   /// enter this total.
   int get _totalWealthRial => _bankTotalRial + _assetsTotalRial;
 
+  /// TGJU dollar rate for the hero's one small USD equivalent
+  /// (R-350): the live quote when fetched, otherwise the newest
+  /// stored history entry, matching the daily-rate card's
+  /// last-known fallback. Null means no rate has ever loaded, so
+  /// the equivalent stays hidden instead of inventing a value.
+  int? get _dollarRateRial {
+    final live = _prices?.priceRialFor(dollarRateKey);
+    if (live != null && live > 0) return live;
+    for (final entry in _priceHistory) {
+      final past = entry.priceRialFor(dollarRateKey);
+      if (past != null && past > 0) return past;
+    }
+    return null;
+  }
+
+  /// Approximate whole-dollar equivalent of total wealth for
+  /// display only (R-350). Truncated toward zero like every other
+  /// money display; it never feeds back into a calculation.
+  int? get _totalWealthUsd {
+    final rate = _dollarRateRial;
+    if (rate == null) return null;
+    return _totalWealthRial ~/ rate;
+  }
+
   /// Total value of the personal assets of one kind (old R-030).
   int _kindTotalRial(String kind) {
     var total = 0;
@@ -338,19 +362,12 @@ class _DashboardPageState extends State<DashboardPage> {
     final nowJalali = jalaliFromMillis(pinnedNow.millisecondsSinceEpoch);
     // Cash flow over the last 30 days from the bank transactions
     // themselves, historical ones included (R-349); own
-    // transfers are neither income nor expense (R-118). The
-    // comparison window is the 30 days before that.
+    // transfers are neither income nor expense (R-118).
     final flowWindow = lastDaysWindow(pinnedNow);
-    final prevWindow = lastDaysWindow(pinnedNow, offsetDays: 30);
     final monthFlow = transactionCashFlow(
       _documents,
       flowWindow.startMillis,
       flowWindow.endMillis,
-    );
-    final prevFlow = transactionCashFlow(
-      _documents,
-      prevWindow.startMillis,
-      prevWindow.endMillis,
     );
     final dueCount = dueBadgeCount(
       _obligations,
@@ -379,7 +396,6 @@ class _DashboardPageState extends State<DashboardPage> {
                   index: 0,
                   child: _hero(
                     flow: monthFlow,
-                    prevFlow: prevFlow,
                     days: cumulativeDailyCashFlow(_documents, pinnedNow),
                   ),
                 ),
@@ -571,19 +587,10 @@ class _DashboardPageState extends State<DashboardPage> {
   /// the income/expense split and the net row inside it.
   Widget _hero({
     required CashFlowTotals flow,
-    required CashFlowTotals prevFlow,
     required List<CashFlowDay> days,
   }) {
     final palette = context.paradisePalette;
-    // Wealth change implied by the last 30 days' cash flow: net
-    // against the wealth at the window's start. With no recorded
-    // flow (or no positive starting wealth) there is nothing
-    // honest to show, so the badge stays away.
-    final startingWealth = _totalWealthRial - flow.netRial;
-    final wealthPercent =
-        (flow.incomeRial + flow.expenseRial) > 0 && startingWealth > 0
-            ? flow.netRial / startingWealth * 100
-            : null;
+    final totalWealthUsd = _hideBalance ? null : _totalWealthUsd;
     return Container(
       decoration: BoxDecoration(
         gradient: ParadiseColors.paradiseHeroGradient,
@@ -634,19 +641,39 @@ class _DashboardPageState extends State<DashboardPage> {
                         ),
                       ),
                       _eyeButton(),
-                      const Spacer(),
-                      if (wealthPercent != null && !_hideBalance)
-                        _wealthDeltaPill(wealthPercent),
                     ],
                   ),
                   const SizedBox(height: ParadiseSpacing.sm),
                   _heroAmount(palette),
                   const SizedBox(height: 3),
-                  Text(
-                    'حساب‌های بانکی و دارایی‌های شخصی · به‌روزرسانی لحظه‌ای',
-                    style: ParadiseTypography.caption(palette).copyWith(
-                      color: ParadiseColors.mutedOnDark3,
-                    ),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.baseline,
+                    textBaseline: TextBaseline.alphabetic,
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'حساب‌های بانکی و دارایی‌های شخصی',
+                          style: ParadiseTypography.caption(palette).copyWith(
+                            color: ParadiseColors.mutedOnDark3,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      if (totalWealthUsd != null) ...[
+                        const SizedBox(width: ParadiseSpacing.md),
+                        Text(
+                          '≈ ${formatWholeNumberFa(totalWealthUsd)} دلار',
+                          key: const ValueKey('dashboard-wealth-usd'),
+                          style: ParadiseTypography.caption(palette).copyWith(
+                            color: ParadiseColors.mutedOnDark2,
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                          maxLines: 1,
+                        ),
+                      ],
+                    ],
                   ),
                   const SizedBox(height: 13),
                   Container(
@@ -682,16 +709,11 @@ class _DashboardPageState extends State<DashboardPage> {
                             label: 'درآمد ۳۰ روز گذشته',
                             dot: ParadiseColors.chartIncome,
                             amountRial: flow.incomeRial,
-                            percent: _percentChange(
-                              flow.incomeRial,
-                              prevFlow.incomeRial,
-                            ),
-                            expense: false,
                           ),
                         ),
                         Container(
                           width: 1,
-                          height: 74,
+                          height: 52,
                           margin: const EdgeInsets.symmetric(horizontal: 16),
                           color: Colors.white.withValues(alpha: 0.08),
                         ),
@@ -701,11 +723,6 @@ class _DashboardPageState extends State<DashboardPage> {
                             label: 'هزینهٔ ۳۰ روز گذشته',
                             dot: ParadiseColors.chartExpense,
                             amountRial: flow.expenseRial,
-                            percent: _percentChange(
-                              flow.expenseRial,
-                              prevFlow.expenseRial,
-                            ),
-                            expense: true,
                           ),
                         ),
                       ],
@@ -785,54 +802,6 @@ class _DashboardPageState extends State<DashboardPage> {
     );
   }
 
-  Widget _wealthDeltaPill(double percent) {
-    final up = percent >= 0;
-    final color = up ? ParadiseColors.brightOnDark : const Color(0xFFF5A08D);
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-      decoration: BoxDecoration(
-        color: (up ? ParadiseColors.chartIncome : ParadiseColors.chartExpense)
-            .withValues(alpha: 0.14),
-        borderRadius: const BorderRadius.all(
-          Radius.circular(ParadiseRadii.full),
-        ),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(
-            up ? Icons.arrow_upward_rounded : Icons.arrow_downward_rounded,
-            size: 13,
-            color: color,
-          ),
-          const SizedBox(width: ParadiseSpacing.xs),
-          Directionality(
-            textDirection: TextDirection.ltr,
-            child: Text(
-              _formatSignedPercent(percent),
-              style: TextStyle(
-                fontFamily: ParadiseTypography.fontFamily,
-                fontSize: 12,
-                fontWeight: FontWeight.w700,
-                color: color,
-              ),
-            ),
-          ),
-          const SizedBox(width: ParadiseSpacing.xs),
-          Text(
-            'در ۳۰ روز گذشته',
-            style: TextStyle(
-              fontFamily: ParadiseTypography.fontFamily,
-              fontSize: 12,
-              fontWeight: FontWeight.w700,
-              color: color,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
   Widget _heroAmount(ParadisePalette palette) {
     final numberStyle = ParadiseTypography.heroNumber(palette).copyWith(
       color: Colors.white,
@@ -872,15 +841,7 @@ class _DashboardPageState extends State<DashboardPage> {
     required String label,
     required Color dot,
     required int amountRial,
-    required double? percent,
-    required bool expense,
   }) {
-    // For expense, down is good; for income, up is good.
-    final good = percent == null
-        ? null
-        : expense
-            ? percent <= 0
-            : percent >= 0;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -941,51 +902,6 @@ class _DashboardPageState extends State<DashboardPage> {
               ],
             ),
           ),
-        const SizedBox(height: ParadiseSpacing.xs),
-        if (_hideBalance)
-          Text(
-            '•••',
-            style: ParadiseTypography.caption(palette).copyWith(
-              color: ParadiseColors.mutedOnDark3,
-            ),
-          )
-        else if (percent == null)
-          Text(
-            'بدون دادهٔ ۳۰ روز قبل',
-            style: ParadiseTypography.caption(palette).copyWith(
-              color: ParadiseColors.mutedOnDark3,
-            ),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          )
-        else
-          Row(
-            children: [
-              Directionality(
-                textDirection: TextDirection.ltr,
-                child: Text(
-                  _formatSignedPercent(percent),
-                  style: ParadiseTypography.caption(palette).copyWith(
-                    color: good!
-                        ? ParadiseColors.brightOnDark
-                        : const Color(0xFFF5A08D),
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-              const SizedBox(width: ParadiseSpacing.xs),
-              Flexible(
-                child: Text(
-                  'نسبت به ۳۰ روز قبل',
-                  style: ParadiseTypography.caption(palette).copyWith(
-                    color: ParadiseColors.mutedOnDark3,
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-            ],
-          ),
       ],
     );
   }
@@ -1030,13 +946,6 @@ class _DashboardPageState extends State<DashboardPage> {
         ],
       ),
     );
-  }
-
-  /// Percent change of [current] against [previous]; null when
-  /// there is no previous base to compare against.
-  double? _percentChange(int current, int previous) {
-    if (previous == 0) return current == 0 ? 0 : null;
-    return (current - previous) / previous * 100;
   }
 
   /// One soft needs-action banner: white surface, warm hairline,
@@ -1786,19 +1695,6 @@ class _DashboardPageState extends State<DashboardPage> {
     );
     await _load();
   }
-}
-
-/// Signed one-decimal percent with Persian digits and the ٫
-/// decimal separator: «+۱۲٫۴٪», «−۳٫۱٪».
-String _formatSignedPercent(double percent) {
-  final sign = percent > 0
-      ? '+'
-      : percent < 0
-          ? '−'
-          : '';
-  final digits =
-      toFaDigits(percent.abs().toStringAsFixed(1)).replaceAll('.', '٫');
-  return '$sign$digits٪';
 }
 
 /// The hero's cumulative 30-day cash-flow chart: smooth income

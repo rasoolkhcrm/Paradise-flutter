@@ -1,6 +1,8 @@
 // Dashboard redesign tests (R-332 stage 3): the hero cash-flow
 // chart scrub + legend isolation, the eye privacy toggle, the
 // exact four quick tiles, and the reminder time-picker sheet.
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -9,13 +11,26 @@ import 'package:paradise/accounting/ledger_store.dart';
 import 'package:paradise/accounting/shared_preferences_store.dart';
 import 'package:paradise/pages/dashboard_page.dart';
 import 'package:paradise/phase5/phase5_store.dart';
+import 'package:paradise/phase5/price_history.dart';
+import 'package:paradise/phase5/tgju_prices.dart';
 import 'package:paradise/ui/paradise_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 final DateTime _today = DateTime(2026, 12, 12, 12);
 
-Future<Phase5Store> _pumpDashboard(WidgetTester tester) async {
-  SharedPreferences.setMockInitialValues({});
+Future<Phase5Store> _pumpDashboard(
+  WidgetTester tester, {
+  int? dollarRateRial,
+}) async {
+  SharedPreferences.setMockInitialValues({
+    if (dollarRateRial != null)
+      tgjuHistoryKey: jsonEncode([
+        {
+          'fetchedAtMillis': _today.millisecondsSinceEpoch,
+          'quotes': {dollarRateKey: dollarRateRial},
+        },
+      ]),
+  });
   tester.view.devicePixelRatio = 1.0;
   tester.view.physicalSize = const Size(412, 915);
   addTearDown(tester.view.reset);
@@ -103,14 +118,16 @@ void main() {
     expect(find.text('مجموع دارایی'), findsOneWidget);
     expect(find.textContaining('تخمینی'), findsNothing);
     expect(find.text('۱٬۰۰۰٬۰۰۰٬۰۰۰'), findsOneWidget);
-    expect(find.textContaining('در ۳۰ روز گذشته'), findsWidgets);
     expect(find.text('جریان نقدی ۳۰ روز گذشته'), findsOneWidget);
     expect(find.text('درآمد ۳۰ روز گذشته'), findsOneWidget);
     expect(find.text('۵۰٬۰۰۰٬۰۰۰'), findsOneWidget);
-    expect(find.text('+۲۵٫۰٪'), findsOneWidget);
     expect(find.text('هزینهٔ ۳۰ روز گذشته'), findsOneWidget);
     expect(find.text('۲۰٬۰۰۰٬۰۰۰'), findsOneWidget);
-    expect(find.text('−۲۰٫۰٪'), findsOneWidget);
+    // R-350: the noisy percent comparisons are gone, and with no
+    // dollar rate ever loaded the USD equivalent stays hidden.
+    expect(find.textContaining('٪'), findsNothing);
+    expect(find.textContaining('نسبت به ۳۰ روز قبل'), findsNothing);
+    expect(find.byKey(const ValueKey('dashboard-wealth-usd')), findsNothing);
     expect(find.text('خالص جریان نقدی ۳۰ روز گذشته'), findsOneWidget);
     expect(find.text('+۳۰٬۰۰۰٬۰۰۰'), findsOneWidget);
     // Pending-reason banner with its review action.
@@ -130,6 +147,23 @@ void main() {
     expect(find.text('چک جدید'), findsOneWidget);
     expect(find.text('یادآوری جدید'), findsOneWidget);
     expect(find.textContaining('اسکن پیامک'), findsNothing);
+  });
+
+  testWidgets('one small USD wealth equivalent with a known rate',
+      (tester) async {
+    // Wealth is 10,000,000,000 Rial; at 2,500,000 Rial per dollar
+    // the display-only equivalent is exactly 4,000 dollars.
+    await _pumpDashboard(tester, dollarRateRial: 2500000);
+    expect(
+      find.byKey(const ValueKey('dashboard-wealth-usd')),
+      findsOneWidget,
+    );
+    expect(find.text('≈ ۴٬۰۰۰ دلار'), findsOneWidget);
+    // The eye toggle hides it with every other hero amount.
+    await tester.tap(find.byKey(const ValueKey('dashboard-eye-toggle')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('dashboard-wealth-usd')), findsNothing);
+    expect(find.text('≈ ۴٬۰۰۰ دلار'), findsNothing);
   });
 
   testWidgets('chart drag shows values, legend tap isolates a series',

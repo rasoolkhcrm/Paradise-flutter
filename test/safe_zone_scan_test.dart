@@ -271,6 +271,13 @@ Future<void> _scanCurrentView(
   if (nav.evaluate().isNotEmpty) {
     navRect = tester.getRect(nav);
   }
+  // The Scaffold body ends above the bottom nav, but a ListView's
+  // cache extent can build the next item below that edge. Such an
+  // item is not visible yet, even when its rect still fits inside
+  // the physical screen; scrolling must bring it above the nav
+  // before it is checked (R-350 exposed this when the shorter
+  // dashboard hero pulled a quick tile into the cache area).
+  final visibleBottom = navRect?.top ?? size.height;
   final checked = <Element>{};
   var checkedRealCount = 0;
   var everScrolled = false;
@@ -286,7 +293,7 @@ Future<void> _scanCurrentView(
       final rect = _rectOf(tester, element);
       // Not fully in view vertically yet: the scroll below brings
       // it into view; never check a half-visible centre.
-      if (rect.top < -0.5 || rect.bottom > size.height + 0.5) {
+      if (rect.top < -0.5 || rect.bottom > visibleBottom + 0.5) {
         continue;
       }
       final center = rect.center;
@@ -347,7 +354,7 @@ Future<void> _scanCurrentView(
     // control exactly on a step boundary — half-visible at every
     // pass. If it CAN be scrolled fully into view, do that and
     // check it now, instead of failing on the step granularity.
-    if (rect.top >= -0.5 && rect.bottom > size.height + 0.5) {
+    if (rect.top >= -0.5 && rect.bottom > visibleBottom + 0.5) {
       try {
         await Scrollable.ensureVisible(
           element,
@@ -363,7 +370,7 @@ Future<void> _scanCurrentView(
     }
     final center = rect.center;
     final inViewVertically =
-        rect.top >= -0.5 && rect.bottom <= size.height + 0.5;
+        rect.top >= -0.5 && rect.bottom <= visibleBottom + 0.5;
     final centreOnScreen = center.dx >= 0 && center.dx <= size.width;
     // Below the fold while nothing ever scrolled: the scan never
     // reached this button at all — fail instead of skipping it.

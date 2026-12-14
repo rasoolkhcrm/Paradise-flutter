@@ -51,6 +51,14 @@ String formatToman(int rial) {
   return digits;
 }
 
+/// Whole number with Persian digits and ٬ thousands separators.
+/// Used for display-only equivalents (for example whole dollars);
+/// the caller owns any conversion/truncation before formatting.
+String formatWholeNumberFa(int value) {
+  final sign = value < 0 ? '\u200e−' : '';
+  return '$sign${toFaDigits(_groupThousands(value.abs().toString()))}';
+}
+
 /// Rial amount with Persian digits, separators and the unit word.
 String formatRial(int rial) {
   final sign = rial < 0 ? '\u200e−' : '';
