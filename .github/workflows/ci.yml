@@ -116,7 +116,7 @@ jobs:
             -e 'sbp_[A-Za-z0-9]{20,}' \
             -e 'sb_secret_[A-Za-z0-9_-]{20,}' \
             -e 'sb_publishable_[A-Za-z0-9_-]{20,}' \
-            -e '^[[:space:]]*(storePassword|keyPassword)=[^[:space:]"'($][^[:space:]]*' \
+            -e '^[[:space:]]*(storePassword|keyPassword)=[^[:space:]($][^[:space:]]*' \
             -e 'ANDROID_KEYSTORE_BASE64[[:space:]]*[:=][[:space:]]*[A-Za-z0-9+/=]{40,}' \
             -e 'eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+' \
             -e '-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----' \
@@ -260,7 +260,7 @@ jobs:
         # smoke build so a logic failure reports fast.
         if: matrix.target == 'android'
         working-directory: android
-        run: ./gradlew testDebugUnitTest
+        run: ./gradlew :app:testDebugUnitTest
 
       - name: Build Android APK (debug smoke, release ABI)
         # Release-ABI smoke (audit Low, batch 11): the release

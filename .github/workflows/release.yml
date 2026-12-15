@@ -209,7 +209,7 @@ jobs:
 
       - name: Run Kotlin JVM unit tests
         working-directory: android
-        run: ./gradlew testDebugUnitTest
+        run: ./gradlew :app:testDebugUnitTest
 
       - name: Build Android APK (debug smoke, release ABI)
         run: flutter build apk --debug --target-platform android-arm64
@@ -296,7 +296,6 @@ jobs:
   build-android:
     needs: verify
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
     timeout-minutes: 40
     steps:
       - name: Fail if any required secret is empty

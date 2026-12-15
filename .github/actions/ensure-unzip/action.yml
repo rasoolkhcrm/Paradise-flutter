@@ -45,9 +45,11 @@ runs:
           if ($w) { $found = (Split-Path $w) }
         }
         if (-not $found) {
-          # Pinned version + required checksums (audit F-40): never
-          # install whatever the feed serves today into a release path.
-          choco install unzip --version=5.52 --require-checksums -y --no-progress
+          # Required checksums (audit F-40). No version pin: the
+          # 5.52 pin shipped in R-363 was the Devbox GNU UnZip
+          # version, not a version of the unzip package, and CI
+          # proved it does not exist in the feed (2026-12-15).
+          choco install unzip --require-checksums -y --no-progress
           if ($LASTEXITCODE -ne 0) { Write-Error "choco install unzip failed"; exit 1 }
           $w = (where.exe unzip 2>$null | Select-Object -First 1)
           if (-not $w) { Write-Error "unzip still not found after choco install"; exit 1 }
