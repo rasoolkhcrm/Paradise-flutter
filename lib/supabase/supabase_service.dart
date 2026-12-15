@@ -897,10 +897,14 @@ class SupabaseService {
     try {
       final auth = DeviceAuth();
       if (await auth.isRegistered) {
-        // Already registered: rotate a legacy PIN-derived key to
-        // a random one in the background of this call (F-08).
-        // Best-effort: a failed migration keeps the old key
-        // signing, so sync is never blocked by it.
+        // Already registered: finish any staged rotation
+        // (legacy migration, PIN change, 180-day age — F-37)
+        // in the background of this call. Best-effort: a failed
+        // rotation keeps the old key signing.
+        if (await auth.keyRotationDue &&
+            await auth.loadPendingKeyHex() == null) {
+          await auth.rotateKeyForPinChange();
+        }
         await _tryMigrateSyncKey();
         return true;
       }
@@ -910,12 +914,15 @@ class SupabaseService {
       }
       // The body is passed so the legacy rotation fallback (if
       // it runs) can bind its proof to this exact body (P-02).
-      final rotation = await auth.rotationHeaders(
-        bodyJson: jsonEncode({'syncKeyHex': keyHex}),
-      );
+      final bodyJson = jsonEncode({
+        'syncKeyHex': keyHex,
+        'label': Platform.isWindows ? 'ویندوز' : 'گوشی',
+        'platform': Platform.operatingSystem,
+      });
+      final rotation = await auth.rotationHeaders(bodyJson: bodyJson);
       final response = await client.functions.invoke(
         'pin-register',
-        body: {'syncKeyHex': keyHex},
+        body: bodyJson,
         headers: {'Content-Type': 'application/json', ...rotation},
       );
       final data = response.data;
@@ -946,7 +953,7 @@ class SupabaseService {
     try {
       final auth = DeviceAuth();
       if (!await auth.needsKeyMigration) return;
-      final legacyKey = await auth.loadKeyHex();
+      final legacyKey = await auth.loadPrevKeyHex() ?? await auth.loadKeyHex();
       if (legacyKey == null) return;
       final pending = await auth.beginKeyMigration();
       if (pending == null) return;

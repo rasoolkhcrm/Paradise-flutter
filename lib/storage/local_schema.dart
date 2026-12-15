@@ -21,6 +21,27 @@
 /// The local schema version this build understands and writes.
 const int currentLocalSchemaVersion = 2;
 
+/// SharedPreferences key carrying the stored schema version
+/// (F-43: actually stored, actually read at startup). A stamp
+/// newer than [currentLocalSchemaVersion] means a newer build
+/// wrote this data: this build must not overwrite it (the
+/// downgrade guard in JsonStore.saveList).
+const String localSchemaVersionKey = 'local_schema_version';
+
+/// Startup caller (F-43): migrates the stamp document forward
+/// and re-stamps it. Returns false when the stored stamp is
+/// from a newer build (downgrade: leave data untouched).
+bool stampLocalSchemaVersion(
+  int? storedVersion,
+  void Function(int version) write,
+) {
+  final from = storedVersion ?? 0;
+  if (from > currentLocalSchemaVersion) return false;
+  final migrated = migrateLocalData({'schemaVersion': from});
+  write(migrated['schemaVersion'] as int);
+  return true;
+}
+
 /// Reads the stored schema version from a stored document. Documents
 /// written before versioning existed have no version key and count
 /// as version 0.

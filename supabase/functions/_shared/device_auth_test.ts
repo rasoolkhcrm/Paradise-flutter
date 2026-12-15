@@ -45,15 +45,6 @@ function assertEquals(
   }
 }
 
-function assertIncludes(actual: string, part: string, message: string): void {
-  if (!actual.includes(part)) {
-    throw new Error(
-      `assert failed: ${message} (expected ${
-        JSON.stringify(actual)
-      } to include ${JSON.stringify(part)})`,
-    );
-  }
-}
 
 // --- crypto helpers (WebCrypto, like the implementation) --------
 
@@ -245,10 +236,16 @@ class FakeDb {
     return new FakeQuery(this, table);
   }
 
-  // deno-lint-ignore no-explicit-any
-  rpc(name: string, args: any): Promise<{ data: null; error: null }> {
+  rpc(
+    name: string,
+    // deno-lint-ignore no-explicit-any
+    args: any,
+  ): Promise<{ data: boolean | null; error: null }> {
     this.rpcCalls.push({ name, args });
-    return Promise.resolve({ data: null, error: null });
+    return Promise.resolve({
+      data: name === "check_and_record_rate" ? true : null,
+      error: null,
+    });
   }
 }
 
@@ -334,10 +331,10 @@ Deno.test("v2 proof verifies, then the same nonce is rejected as a replay", asyn
     SYNC_PULL_PATH,
   );
   assertEquals(replay.ok, false, "replayed nonce is rejected");
-  assertIncludes(
-    replay.error ?? "",
-    "nonce has already been used",
-    "replay error names the used nonce",
+  assertEquals(
+    replay.error,
+    "device authentication failed",
+    "uniform error (no enumeration oracle)",
   );
 });
 
@@ -360,10 +357,10 @@ Deno.test("a pathless sync-ingest proof replayed elsewhere is a cross-endpoint r
     SYNC_PULL_PATH,
   );
   assertEquals(atPull.ok, false, "same proof at sync-pull is rejected");
-  assertIncludes(
-    atPull.error ?? "",
-    "cross-endpoint replay",
-    "error names the cross-endpoint replay",
+  assertEquals(
+    atPull.error,
+    "device authentication failed",
+    "uniform error (no enumeration oracle)",
   );
 });
 
@@ -380,7 +377,7 @@ Deno.test("a path-bound sync-pull proof does not verify at wipe-data", async () 
   assertEquals(result.ok, false, "sync-pull proof is rejected at wipe-data");
   assertEquals(
     result.error,
-    "proof does not match",
+    "device authentication failed",
     "wrong-endpoint proof fails the HMAC, not the nonce claim",
   );
 });
@@ -398,11 +395,8 @@ Deno.test("a timestamp outside the 300-second window is rejected", async () => {
     SYNC_PULL_PATH,
   );
   assertEquals(result.ok, false, "stale proof is rejected");
-  assertIncludes(
-    result.error ?? "",
-    "outside the allowed window",
-    "error names the window",
-  );
+  assertEquals(result.code, "clock", "clock code, uniform error");
+  assertEquals(result.error, "device authentication failed", "uniform");
 });
 
 Deno.test("a successful proof prunes stale proof_failures rows", async () => {
@@ -449,7 +443,7 @@ Deno.test("legacy rotation proof WITHOUT the body hash is rejected", async () =>
   assertEquals(result.ok, false, "unbound legacy proof is rejected");
   assertEquals(
     result.error,
-    "proof does not match",
+    "device authentication failed",
     "unbound legacy proof fails the HMAC",
   );
 });
@@ -541,16 +535,16 @@ Deno.test("v2 rotation proof verifies, then its nonce cannot be replayed", async
     DEVICE_ID,
   );
   assertEquals(replay.ok, false, "replayed v2 rotation nonce is rejected");
-  assertIncludes(
-    replay.error ?? "",
-    "nonce has already been used",
-    "replay error names the used nonce",
+  assertEquals(
+    replay.error,
+    "device authentication failed",
+    "uniform error (no enumeration oracle)",
   );
 });
 
 // --- clientSourceKey (P-07) -------------------------------------
 
-Deno.test("clientSourceKey trusts cf-connecting-ip, then x-real-ip, then the last XFF entry", () => {
+Deno.test("clientSourceKey trusts only cf-connecting-ip by default (F-38)", () => {
   const withCf = new Request("https://example.com/", {
     headers: {
       "cf-connecting-ip": "203.0.113.7",
@@ -569,17 +563,21 @@ Deno.test("clientSourceKey trusts cf-connecting-ip, then x-real-ip, then the las
       "x-forwarded-for": "192.0.2.1, 198.51.100.9",
     },
   });
-  assertEquals(clientSourceKey(withReal), "198.51.100.9", "x-real-ip is next");
+  assertEquals(
+    clientSourceKey(withReal),
+    "unknown",
+    "x-real-ip is not trusted by default",
+  );
   const withXff = new Request("https://example.com/", {
     headers: { "x-forwarded-for": "192.0.2.1, 198.51.100.9" },
   });
   assertEquals(
     clientSourceKey(withXff),
-    "198.51.100.9",
-    "last XFF entry is used, not the spoofable first one",
+    "unknown",
+    "x-forwarded-for is not trusted by default",
   );
   const long = new Request("https://example.com/", {
-    headers: { "x-forwarded-for": "x".repeat(100) },
+    headers: { "cf-connecting-ip": "x".repeat(100) },
   });
   assertEquals(
     clientSourceKey(long).length,

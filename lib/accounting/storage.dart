@@ -83,7 +83,9 @@ class MemoryLedgerBackend implements LedgerBackend {
 
   @override
   Future<bool> saveList(String key, List<Map<String, dynamic>> value) async {
-    _lists[key] = value.map((row) => Map<String, dynamic>.of(row)).toList();
+    _lists[key] = preserveUnknownFields(key, _lists[key] ?? const [], value)
+        .map((row) => Map<String, dynamic>.of(row))
+        .toList();
     return true;
   }
 
@@ -189,6 +191,203 @@ List<T> mergeConcurrentList<T>({
     if (removedIds.contains(id) || seen.contains(id)) continue;
     seen.add(id);
     result.add(freshValue);
+  }
+  return result;
+}
+
+/// Row quarantine + unknown-field preservation (audit F-43).
+///
+/// A structurally bad row (written by a newer build, or
+/// damaged) must not kill its whole entity list until wipe:
+/// [parseRowsQuarantining] skips it, records it here, and the
+/// next whole-list save re-appends it verbatim — a future
+/// build that understands it repairs it simply by parsing it,
+/// and no save silently deletes it meanwhile. Likewise a row
+/// written by a newer build carries fields this build does
+/// not know: [preserveUnknownFields] merges those keys back
+/// into the outgoing row on save, so an older build's
+/// whole-list save cannot strip them (downgrade guard).
+class RowQuarantine {
+  static final Map<String, List<Map<String, dynamic>>> _bad = {};
+
+  static void record(String key, Map<String, dynamic> row) {
+    final rows = _bad.putIfAbsent(key, () => []);
+    final id = row['id'];
+    rows.removeWhere((r) => r['id'] == id && id != null);
+    rows.add(Map<String, dynamic>.of(row));
+  }
+
+  static List<Map<String, dynamic>> rowsFor(String key) =>
+      List.unmodifiable(_bad[key] ?? const []);
+
+  static void clearForTest() => _bad.clear();
+}
+
+/// Parses [rows] one by one; a row whose [fromJson] throws is
+/// quarantined under [key] instead of failing the whole list.
+List<T> parseRowsQuarantining<T>(
+  String key,
+  List<Map<String, dynamic>> rows,
+  T Function(Map<String, dynamic>) fromJson,
+) {
+  final parsed = <T>[];
+  for (final row in rows) {
+    try {
+      parsed.add(fromJson(row));
+    } catch (_) {
+      RowQuarantine.record(key, row);
+    }
+  }
+  return parsed;
+}
+
+/// Every key any current model serializes (union across
+/// entities). Conditional serialization omits known keys at
+/// their default (e.g. a cleared link), so preservation must
+/// never resurrect those: only keys outside this set are
+/// "unknown" (written by a newer build). A future field whose
+/// name collides with another model's key would not be
+/// preserved — the safe direction.
+const Set<String> knownRowKeys = {
+  'id',
+  'accountId',
+  'kind',
+  'amountRial',
+  'statedBalanceRial',
+  'smsDateMillis',
+  'description',
+  'createdAtMillis',
+  'updatedAtMillis',
+  'reason',
+  'source',
+  'isOwnTransfer',
+  'dueId',
+  'dealId',
+  'rejected',
+  'reasonKind',
+  'reasonPersonName',
+  'reasonPersonId',
+  'relatedTransactionId',
+  'propertyId',
+  'reasonRequested',
+  'bankName',
+  'balanceRial',
+  'balanceUpdatedAtMillis',
+  'holderName',
+  'cardNumber',
+  'accountNumber',
+  'iban',
+  'expiry',
+  'lowBalanceThresholdRial',
+  'accountClue',
+  'sender',
+  'ledgerAccountId',
+  'lastSmsDateMillis',
+  'code',
+  'type',
+  'purpose',
+  'title',
+  'province',
+  'city',
+  'address',
+  'areaSqm',
+  'rooms',
+  'floor',
+  'totalFloors',
+  'unitsPerFloor',
+  'yearBuilt',
+  'deedStatus',
+  'landKind',
+  'apartmentScope',
+  'pricePerMetreRial',
+  'totalPriceRial',
+  'rentDepositRial',
+  'monthlyRentRial',
+  'ownerName',
+  'ownerPhone',
+  'ownerPersonId',
+  'status',
+  'photoUrls',
+  'latitude',
+  'longitude',
+  'notes',
+  'propertyCode',
+  'finalPriceRial',
+  'totalCommissionRial',
+  'buyerName',
+  'sellerName',
+  'buyerPersonId',
+  'sellerPersonId',
+  'receipts',
+  'completedAtMillis',
+  'amount',
+  'paidRial',
+  'dueDateMillis',
+  'personName',
+  'personId',
+  'chequeNumber',
+  'installmentCount',
+  'settlements',
+  'direction',
+  'name',
+  'unit',
+  'purchasePriceRial',
+  'purchaseAtMillis',
+  'rateKey',
+  'lastQuantityChangeReason',
+  'estimatedSalePriceRial',
+  'propertyKind',
+  'dateMillis',
+  'lines',
+  'entityId',
+  'data',
+  'deletedAtMillis',
+  'done',
+  'note',
+  'sourceTransactionId',
+  'transactionId',
+  'creditRial',
+  'debitRial',
+  'account',
+  'month',
+};
+
+/// Merges stored rows' unknown keys into [outgoing] rows with
+/// the same id, and re-appends quarantined rows for [key]
+/// that are not in [outgoing]. Known keys always take the
+/// outgoing value; only keys absent from the outgoing row
+/// are carried over.
+List<Map<String, dynamic>> preserveUnknownFields(
+  String key,
+  List<Map<String, dynamic>> stored,
+  List<Map<String, dynamic>> outgoing,
+) {
+  final storedById = <Object, Map<String, dynamic>>{
+    for (final row in stored)
+      if (row['id'] != null) row['id'] as Object: row,
+  };
+  final result = <Map<String, dynamic>>[];
+  final outgoingIds = <Object>{};
+  for (final row in outgoing) {
+    final merged = Map<String, dynamic>.of(row);
+    final id = row['id'];
+    if (id != null) {
+      outgoingIds.add(id as Object);
+      final old = storedById[id];
+      if (old != null) {
+        for (final entry in old.entries) {
+          if (knownRowKeys.contains(entry.key)) continue;
+          merged.putIfAbsent(entry.key, () => entry.value);
+        }
+      }
+    }
+    result.add(merged);
+  }
+  for (final bad in RowQuarantine.rowsFor(key)) {
+    final id = bad['id'];
+    if (id == null || !outgoingIds.contains(id)) {
+      result.add(Map<String, dynamic>.of(bad));
+    }
   }
   return result;
 }

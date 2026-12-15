@@ -25,6 +25,7 @@ import 'package:paradise/supabase/supabase_service.dart';
 import 'package:paradise/background/windows_autostart.dart';
 import 'package:paradise/pages/photo_cleanup_page.dart';
 import 'package:paradise/phase5/phase5_store.dart';
+import 'package:paradise/sync/device_list.dart';
 import 'package:paradise/sync/persistent_outbox.dart';
 import 'package:paradise/ui/paradise_ui.dart';
 
@@ -242,7 +243,6 @@ class _SettingsPageState extends State<SettingsPage> {
     setState(() => _busy = false);
     switch (result) {
       case PinChangeResult.ok:
-        final newPin = _newPinController.text;
         _oldPinController.clear();
         _newPinController.clear();
         _confirmController.clear();
@@ -254,7 +254,9 @@ class _SettingsPageState extends State<SettingsPage> {
         // old-key proof, best-effort, and the next upload attempt
         // retries a failed re-registration.
         try {
-          await DeviceAuth().storeDerivedKey(newPin);
+          // F-37: a PIN change rotates the device key (staged
+          // random key, old key proves the rotation online).
+          await DeviceAuth().rotateKeyForPinChange();
           await SupabaseService.instance.ensureDeviceRegistered();
         } catch (_) {
           // The PIN itself already changed; sync re-registers
@@ -542,14 +544,21 @@ class _SettingsPageState extends State<SettingsPage> {
                     style: ParadiseTypography.cardTitle(palette),
                   ),
                   subtitle: Text(
-                    'برنامه با روشن‌شدن ویندوز در پس‌زمینه اجرا می‌شود.',
+                    'با روشن‌شدن ویندوز، پنجرهٔ برنامه باز می‌شود و رمز می‌خواهد؛ در پس‌زمینه اجرا نمی‌شود.',
                     style: ParadiseTypography.caption(palette),
                   ),
                   value: _autostartEnabled,
                   onChanged: (value) async {
-                    await WindowsAutostart().setEnabled(value);
+                    final result = await WindowsAutostart().setEnabled(value);
                     if (!mounted) return;
-                    setState(() => _autostartEnabled = value);
+                    setState(() {
+                      _autostartEnabled = result.enabled;
+                      if (!result.ok) {
+                        _message =
+                            'تغییر اجرای خودکار در ویندوز ناموفق بود؛ وضعیت فعلی همان است که می‌بینید.';
+                        _isError = true;
+                      }
+                    });
                   },
                 ),
               ),
@@ -604,11 +613,107 @@ class _SettingsPageState extends State<SettingsPage> {
                     loading: _retrying,
                     onPressed: _retrying ? null : _retryConnection,
                   ),
+                  const SizedBox(height: ParadiseSpacing.md),
+                  ParadiseButton(
+                    label: 'دستگاه‌های ثبت‌شده',
+                    variant: ParadiseButtonVariant.secondary,
+                    fullWidth: true,
+                    onPressed: _showDevices,
+                  ),
                 ],
               ),
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  /// Registered devices (F-37): list + revoke a lost device.
+  /// Registration stays open (owner's accepted decision); this
+  /// is how a lost phone/Windows key is killed.
+  Future<void> _showDevices() async {
+    List<RegisteredDevice> devices;
+    try {
+      devices = await DeviceListService().listDevices();
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _message = 'فهرست دستگاه‌ها گرفته نشد؛ اتصال را بررسی کنید.';
+        _isError = true;
+      });
+      return;
+    }
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('دستگاه‌های ثبت‌شده'),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: devices.isEmpty
+              ? const Text('دستگاهی ثبت نشده است.')
+              : ListView(
+                  shrinkWrap: true,
+                  children: [
+                    for (final device in devices)
+                      ListTile(
+                        title: Text(
+                          device.label.isEmpty
+                              ? 'دستگاه بدون نام'
+                              : device.label,
+                        ),
+                        subtitle: Text(
+                          device.revoked
+                              ? 'دسترسی قطع شده است'
+                              : device.current
+                                  ? 'همین دستگاه'
+                                  : 'فعال',
+                        ),
+                        trailing: device.current || device.revoked
+                            ? null
+                            : TextButton(
+                                onPressed: () async {
+                                  try {
+                                    await DeviceListService()
+                                        .revokeDevice(device.id);
+                                  } catch (_) {
+                                    // Dialog closes; settings shows
+                                    // the failure below.
+                                    if (dialogContext.mounted) {
+                                      Navigator.of(dialogContext).pop();
+                                    }
+                                    if (mounted) {
+                                      setState(() {
+                                        _message =
+                                            'قطع دسترسی دستگاه ناموفق بود.';
+                                        _isError = true;
+                                      });
+                                    }
+                                    return;
+                                  }
+                                  if (dialogContext.mounted) {
+                                    Navigator.of(dialogContext).pop();
+                                  }
+                                  if (mounted) {
+                                    setState(() {
+                                      _message = 'دسترسی آن دستگاه قطع شد.';
+                                      _isError = false;
+                                    });
+                                  }
+                                },
+                                child: const Text('قطع دسترسی'),
+                              ),
+                      ),
+                  ],
+                ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('بستن'),
+          ),
+        ],
       ),
     );
   }

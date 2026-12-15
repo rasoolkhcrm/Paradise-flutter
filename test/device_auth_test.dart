@@ -10,6 +10,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:paradise/supabase/clock_skew.dart';
 import 'package:paradise/supabase/device_auth.dart';
 
+import 'memory_secure_store.dart';
+
 List<int> _hexToBytes(String hex) {
   final bytes = <int>[];
   for (var i = 0; i < hex.length; i += 2) {
@@ -45,7 +47,7 @@ void main() {
     test('signs the exact body with the stored key', () async {
       SharedPreferences.setMockInitialValues({});
       final prefs = await SharedPreferences.getInstance();
-      final auth = DeviceAuth(prefs: prefs);
+      final auth = DeviceAuth(prefs: prefs, secureStore: MemorySecureKeyStore());
       await auth.storeDerivedKey('1234');
       final signed = await auth.signedCall({'entries': []});
       expect(signed.bodyJson, '{"entries":[]}');
@@ -58,7 +60,7 @@ void main() {
       expect(headers['X-Sync-Device'], isNotNull);
       // Independent recomputation of the v2 pathless HMAC
       // (sync-ingest form: no endpoint name at signing time).
-      final keyHex = await deriveSyncKeyHex('1234');
+      final keyHex = (await auth.loadKeyHex())!;
       final bodyHash = sha256.convert(utf8.encode('{"entries":[]}')).toString();
       final expected = Hmac(sha256, _hexToBytes(keyHex))
           .convert(utf8.encode('POST\n$timestamp\n$nonce\n$bodyHash'))
@@ -69,7 +71,7 @@ void main() {
     test('signs a named endpoint with the path-bound form', () async {
       SharedPreferences.setMockInitialValues({});
       final prefs = await SharedPreferences.getInstance();
-      final auth = DeviceAuth(prefs: prefs);
+      final auth = DeviceAuth(prefs: prefs, secureStore: MemorySecureKeyStore());
       await auth.storeDerivedKey('1234');
       final signed = await auth.signedCall(
         {},
@@ -79,7 +81,7 @@ void main() {
       final timestamp = headers['X-Sync-Timestamp']!;
       final nonce = headers['X-Sync-Nonce']!;
       final proof = headers['X-Sync-Proof']!;
-      final keyHex = await deriveSyncKeyHex('1234');
+      final keyHex = (await auth.loadKeyHex())!;
       final bodyHash = sha256.convert(utf8.encode('{}')).toString();
       final expected = Hmac(sha256, _hexToBytes(keyHex))
           .convert(
@@ -94,7 +96,7 @@ void main() {
     test('wipe-data call also carries the wipe confirmation', () async {
       SharedPreferences.setMockInitialValues({});
       final prefs = await SharedPreferences.getInstance();
-      final auth = DeviceAuth(prefs: prefs);
+      final auth = DeviceAuth(prefs: prefs, secureStore: MemorySecureKeyStore());
       await auth.storeDerivedKey('1234');
       final signed = await auth.signedCall(
         {},
@@ -105,7 +107,7 @@ void main() {
       final timestamp = headers['X-Sync-Timestamp']!;
       final nonce = headers['X-Sync-Nonce']!;
       final confirm = headers['X-Wipe-Confirm']!;
-      final keyHex = await deriveSyncKeyHex('1234');
+      final keyHex = (await auth.loadKeyHex())!;
       final expected = Hmac(sha256, _hexToBytes(keyHex))
           .convert(utf8.encode('wipe-confirm\n$timestamp\n$nonce'))
           .toString();
@@ -117,44 +119,34 @@ void main() {
     test('unsigned when no key is stored', () async {
       SharedPreferences.setMockInitialValues({});
       final prefs = await SharedPreferences.getInstance();
-      final auth = DeviceAuth(prefs: prefs);
+      final auth = DeviceAuth(prefs: prefs, secureStore: MemorySecureKeyStore());
       final signed = await auth.signedCall({'entries': []});
       expect(signed.headers.containsKey('X-Sync-Proof'), isFalse);
     });
 
-    test('PIN change keeps the old key for rotation', () async {
+    test('PIN change rotates the device key (F-37)', () async {
       SharedPreferences.setMockInitialValues({});
       final prefs = await SharedPreferences.getInstance();
-      final auth = DeviceAuth(prefs: prefs);
+      final auth = DeviceAuth(prefs: prefs, secureStore: MemorySecureKeyStore());
       final first = await auth.storeDerivedKey('1234');
+      // New device: random secure key, never PIN-derived/plaintext.
+      expect(first, isNot(await deriveSyncKeyHex('1234')));
+      expect(prefs.getString(syncKeyHexKey), isNull);
       await auth.markRegistered(true);
-      final second = await auth.storeDerivedKey('5678');
-      expect(second, isNot(first));
+      expect(await auth.rotateKeyForPinChange(), isTrue);
       expect(await auth.loadPrevKeyHex(), first);
       expect(await auth.isRegistered, isFalse);
-      // The rotation proof is keyed by the old key over the v2
-      // rotation message (endpoint, timestamp, nonce, body hash).
-      final rotation = await auth.rotationHeaders();
-      final timestamp = rotation['X-Sync-Timestamp']!;
-      final nonce = rotation['X-Sync-Nonce']!;
-      final bodyJson = jsonEncode({'syncKeyHex': second});
-      final bodyHash = sha256.convert(utf8.encode(bodyJson)).toString();
-      final expected = Hmac(sha256, _hexToBytes(first))
-          .convert(
-            utf8.encode(
-              'pin-register\nPOST\n/functions/v1/pin-register\n'
-              '$timestamp\n$nonce\n$bodyHash',
-            ),
-          )
-          .toString();
-      expect(rotation['X-Sync-Proof'], expected);
-      expect(rotation['X-Sync-Device'], isNotNull);
+      final pending = await auth.loadPendingKeyHex();
+      expect(pending, isNotNull);
+      expect(pending, isNot(first));
+      // Old key still signs until the server confirms rotation.
+      expect(await auth.loadKeyHex(), first);
     });
 
     test('same PIN again changes nothing', () async {
       SharedPreferences.setMockInitialValues({});
       final prefs = await SharedPreferences.getInstance();
-      final auth = DeviceAuth(prefs: prefs);
+      final auth = DeviceAuth(prefs: prefs, secureStore: MemorySecureKeyStore());
       await auth.storeDerivedKey('1234');
       await auth.markRegistered(true);
       await auth.storeDerivedKey('1234');
@@ -165,7 +157,7 @@ void main() {
     test('proof timestamps use the skew-corrected clock (P-11)', () async {
       SharedPreferences.setMockInitialValues({});
       final prefs = await SharedPreferences.getInstance();
-      final auth = DeviceAuth(prefs: prefs);
+      final auth = DeviceAuth(prefs: prefs, secureStore: MemorySecureKeyStore());
       await auth.storeDerivedKey('1234');
       // The phone clock is one hour behind the server: the
       // proof timestamp must be the server time, not the phone

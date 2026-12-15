@@ -115,6 +115,7 @@ import {
   verifyDeviceAuth,
 } from "../_shared/device_auth.ts";
 import {
+  hasValidAuthorization,
   logServerError,
   readBodyWithLimit,
   serveFunction,
@@ -600,6 +601,7 @@ function jsonResponse(
     applied: number;
     skipped: number;
     errors: string[];
+    code?: string;
     server_time?: string;
     fallback_used?: boolean;
   },
@@ -1665,8 +1667,7 @@ async function handleRequestInner(
     });
   }
 
-  const auth = req.headers.get("Authorization");
-  if (auth === null || !auth.startsWith("Bearer ") || auth.length < 10) {
+  if (!hasValidAuthorization(req)) {
     return jsonResponse(401, {
       applied: 0,
       skipped: 0,
@@ -1704,6 +1705,7 @@ async function handleRequestInner(
       applied: 0,
       skipped: 0,
       errors: [deviceCheck.error ?? "device authentication failed"],
+      code: deviceCheck.code ?? "auth",
     });
   }
 

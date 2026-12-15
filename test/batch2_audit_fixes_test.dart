@@ -347,9 +347,9 @@ void main() {
         auth.clearAllKeyMaterial(),
         throwsA(isA<StateError>()),
       );
-      // Both secure deletes were attempted despite the failure,
+      // All secure deletes were attempted despite the failure,
       // and the legacy prefs keys were still removed.
-      expect(store.deleted.length, 2);
+      expect(store.deleted.length, 3);
       expect(prefs.getString(syncKeyHexKey), isNull);
       expect(prefs.getBool(syncKeyRegisteredKey), isNull);
     });

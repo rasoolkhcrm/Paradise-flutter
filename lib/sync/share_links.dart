@@ -23,6 +23,10 @@
 // prove the forbidden fields never appear.
 library;
 
+import 'dart:convert';
+
+import 'package:shared_preferences/shared_preferences.dart';
+
 import 'package:paradise/phase5/phase5_models.dart';
 import 'package:paradise/supabase/edge_functions.dart';
 import 'package:paradise/supabase/supabase_service.dart';
@@ -113,10 +117,57 @@ Map<String, dynamic> publicSharePayload(
 /// Creates, lists and revokes share links through the `share-links`
 /// Edge Function.
 class ShareLinkService {
-  ShareLinkService({EdgeFunctionInvoker? invoke})
-      : _invoke = invoke ?? invokeEdgeFunction;
+  ShareLinkService({EdgeFunctionInvoker? invoke, SharedPreferences? prefs})
+      : _invoke = invoke ?? invokeEdgeFunction,
+        _prefs = prefs;
 
   final EdgeFunctionInvoker _invoke;
+  final SharedPreferences? _prefs;
+
+  /// Local cache of tokens this device created (F-37): the
+  /// server stores only the token hash, so the plaintext URL
+  /// can be shown again only on the creating device. Other
+  /// devices list the link (and can revoke it) without the URL.
+  static const String tokenCacheKey = 'share_link_tokens_v1';
+
+  Future<Map<String, dynamic>> _cache() async {
+    try {
+      final prefs = _prefs ?? await SharedPreferences.getInstance();
+      final raw = prefs.getString(tokenCacheKey);
+      if (raw == null) return {};
+      final decoded = jsonDecode(raw);
+      return decoded is Map<String, dynamic> ? decoded : {};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  Future<void> _cacheLink(ShareLink link) async {
+    if (link.token.isEmpty) return;
+    try {
+      final prefs = _prefs ?? await SharedPreferences.getInstance();
+      final cache = await _cache();
+      cache[link.id] = {'token': link.token, 'url': link.url};
+      await prefs.setString(tokenCacheKey, jsonEncode(cache));
+    } catch (_) {}
+  }
+
+  ShareLink _withCache(ShareLink link, Map<String, dynamic> cache) {
+    if (link.token.isNotEmpty) return link;
+    final entry = cache[link.id];
+    if (entry is! Map) return link;
+    return ShareLink(
+      id: link.id,
+      propertyId: link.propertyId,
+      token: entry['token'] as String? ?? '',
+      url: entry['url'] as String? ?? '',
+      enabled: link.enabled,
+      expiresAt: link.expiresAt,
+      allowLocation: link.allowLocation,
+      photoRefs: link.photoRefs,
+      createdAtMillis: link.createdAtMillis,
+    );
+  }
 
   /// The public page URL for a token, built with the real project
   /// origin (old R-241). The token is hex, so it needs no encoding.
@@ -155,7 +206,9 @@ class ShareLinkService {
     if (link is! Map<String, dynamic>) {
       throw Exception('share-links returned no link');
     }
-    return ShareLink.fromJson(link);
+    final created = ShareLink.fromJson(link);
+    await _cacheLink(created);
+    return created;
   }
 
   /// Lists the links of a property, newest first.
@@ -166,18 +219,23 @@ class ShareLinkService {
     });
     final links = result['links'];
     if (links is! List) return const [];
+    final cache = await _cache();
     return links
         .whereType<Map<String, dynamic>>()
         .map(ShareLink.fromJson)
+        .map((link) => _withCache(link, cache))
         .toList();
   }
 
   /// Revokes a link: it stops opening at once (the row stays, so
   /// the revoke itself is visible in the list).
-  Future<void> revokeLink(String token) async {
+  /// Revokes by link [id] (preferred; list rows carry no
+  /// token anymore) or by plaintext [token] for older callers.
+  Future<void> revokeLink(String token, {String? id}) async {
     final result = await _invoke('share-links', {
       'action': 'revoke',
-      'token': token,
+      if (id != null && id.isNotEmpty) 'id': id,
+      if (token.isNotEmpty) 'token': token,
     });
     if (result['ok'] != true) {
       throw Exception('share-links did not confirm the revoke');

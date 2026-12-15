@@ -11,6 +11,7 @@
 // from an earlier PIN unlock.
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:paradise/auth/biometric_auth.dart';
@@ -72,6 +73,39 @@ void main() {
   setUp(() {
     now = DateTime(2026, 12, 10, 12, 0, 0);
     SharedPreferences.setMockInitialValues({});
+    // F-37: a new device stores its random sync key in secure
+    // storage at first PIN unlock; mock the channel in memory.
+    final secureValues = <String, String>{};
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+      const MethodChannel('plugins.it_nomads.com/flutter_secure_storage'),
+      (MethodCall call) async {
+        final args = (call.arguments as Map?) ?? {};
+        switch (call.method) {
+          case 'write':
+            secureValues[args['key'] as String] = args['value'] as String;
+            return null;
+          case 'read':
+            return secureValues[args['key']];
+          case 'delete':
+            secureValues.remove(args['key']);
+            return null;
+          case 'containsKey':
+            return secureValues.containsKey(args['key']);
+          case 'readAll':
+            return secureValues;
+          default:
+            return null;
+        }
+      },
+    );
+    addTearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+        const MethodChannel('plugins.it_nomads.com/flutter_secure_storage'),
+        null,
+      );
+    });
   });
 
   const unlockedChild = Text('bank accounts page');

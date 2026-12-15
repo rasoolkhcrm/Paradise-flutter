@@ -418,6 +418,11 @@ class DataWipe {
     // Sync queues.
     PersistentOutbox.storageKey,
     PhotoUploadQueue.storageKey,
+    // Quarantined unknown-version queues + cached share tokens
+    // (F-43/F-37): wiped data must not survive in either.
+    '${PersistentOutbox.storageKey}_quarantine',
+    '${PhotoUploadQueue.storageKey}_quarantine',
+    'share_link_tokens_v1',
     // Discovered bank-account candidates (lib/sms/account_discovery.dart).
     AccountDiscoveryStore.storeKey,
     // Cached rates and rate history.
@@ -437,6 +442,7 @@ class DataWipe {
     syncKeyHexPrevKey,
     syncKeyRegisteredKey,
     syncKeyMigratedKey,
+    syncKeyCreatedMillisKey,
     // PIN + background gate (F-06): the legacy PIN record key, the
     // "a PIN is set" marker the native receivers read, and the
     // background-processing flag. These gate the data being
@@ -619,7 +625,7 @@ class DataWipe {
     try {
       final auth = DeviceAuth();
       if (!await auth.needsKeyMigration) return;
-      final legacyKey = await auth.loadKeyHex();
+      final legacyKey = await auth.loadPrevKeyHex() ?? await auth.loadKeyHex();
       if (legacyKey == null) return;
       final pending = await auth.beginKeyMigration();
       if (pending == null) return;

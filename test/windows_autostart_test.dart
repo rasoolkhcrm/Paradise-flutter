@@ -34,13 +34,13 @@ void main() {
     final backend = _FakeBackend();
     final autostart = WindowsAutostart(backend: backend, prefs: prefs);
     expect(await autostart.enabled, isFalse);
-    expect(await autostart.setEnabled(true), isTrue);
+    expect((await autostart.setEnabled(true)).enabled, isTrue);
     expect(prefs.getBool(windowsAutostartKey), isTrue);
     // This VM is Linux, so the OS registration is skipped here;
     // on Windows the same call enables it (see the Windows-only
     // guard in WindowsAutostart.setEnabled).
     expect(backend.enableCalls, 0);
-    expect(await autostart.setEnabled(false), isFalse);
+    expect((await autostart.setEnabled(false)).enabled, isFalse);
     expect(prefs.getBool(windowsAutostartKey), isFalse);
   });
 

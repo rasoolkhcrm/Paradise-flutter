@@ -218,6 +218,11 @@ class PhotoUploadQueue {
   }
 
   bool _recoveredFromCorruption = false;
+  bool _unknownStoredVersion = false;
+
+  /// True when the stored queue is a version this build does
+  /// not understand (quarantined; saves refuse to overwrite).
+  bool get unknownStoredVersion => _unknownStoredVersion;
 
   /// True when the stored queue document (or one row in it)
   /// could not be read, so queued uploads may have been lost
@@ -283,7 +288,14 @@ class PhotoUploadQueue {
         return;
       }
       if (decoded['version'] != storageVersion) {
+        // F-43: unknown queue version is quarantined verbatim,
+        // never silently dropped or overwritten by this build.
+        _unknownStoredVersion = true;
         _recoveredFromCorruption = true;
+        final quarantineKey = '${storageKey}_quarantine';
+        if (prefs.getString(quarantineKey) != raw) {
+          prefs.setString(quarantineKey, raw);
+        }
         return;
       }
       final items = decoded['items'];
@@ -404,6 +416,7 @@ class PhotoUploadQueue {
   Future<void> _save() {
     final run = _saveChain.then((_) async {
       await _mergeStoredBeforeSave();
+      if (_unknownStoredVersion && !_wipeInProgress) return;
       await _writer.save(_encode());
     });
     _saveChain = run.catchError((_) {});
@@ -418,8 +431,13 @@ class PhotoUploadQueue {
       final raw = prefs.getString(storageKey);
       if (raw == null || raw.isEmpty) return;
       final decoded = jsonDecode(raw);
-      if (decoded is! Map<String, dynamic> ||
-          decoded['version'] != storageVersion) {
+      if (decoded is! Map<String, dynamic>) return;
+      if (decoded['version'] != storageVersion) {
+        _unknownStoredVersion = true;
+        final quarantineKey = '${storageKey}_quarantine';
+        if (prefs.getString(quarantineKey) != raw) {
+          await prefs.setString(quarantineKey, raw);
+        }
         return;
       }
       final items = decoded['items'];

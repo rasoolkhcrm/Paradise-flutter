@@ -45,12 +45,16 @@
 //   key is never logged or returned.
 
 import {
+  AUTH_FAILED_ERROR,
   clientSourceKey,
   deviceAuthClient,
+  pairLockKey,
   PIN_REGISTER_PATH,
+  sourceLockKey,
   verifyRotationProof,
 } from "../_shared/device_auth.ts";
 import {
+  hasValidAuthorization,
   logServerError,
   readBodyWithLimit,
   serveFunction,
@@ -77,6 +81,59 @@ const UUID_RE =
  *  plus a 64-char hex key; 16 KiB is generous. */
 const MAX_BODY_BYTES = 16 * 1024;
 
+/** Successful first registrations per source per hour and
+ *  globally per day (F-37 quota flooding): generous for the
+ *  owner's reinstalls, useless for minting devices at scale.
+ *  Open registration itself is the owner's accepted decision
+ *  (D-106) and is NOT changed here. */
+export const MAX_REGISTRATIONS_PER_SOURCE_HOUR = 10;
+export const MAX_REGISTRATIONS_PER_DAY = 100;
+
+/** Key lifetime stamped at registration/rotation (F-37). The
+ *  client auto-rotates at 180 days when online; an expired
+ *  key can still prove a rotation, so offline use is safe. */
+export const KEY_LIFETIME_DAYS = 365;
+
+async function registrationQuotaOk(
+  // deno-lint-ignore no-explicit-any
+  supabase: any,
+  source: string,
+): Promise<boolean> {
+  for (
+    const [kind, key, limit, window] of [
+      ["register", source, MAX_REGISTRATIONS_PER_SOURCE_HOUR, 3600],
+      ["register_global", "all", MAX_REGISTRATIONS_PER_DAY, 86400],
+    ] as const
+  ) {
+    try {
+      const { data, error } = await supabase.rpc("check_and_record_rate", {
+        p_kind: kind,
+        p_key: key,
+        p_limit: limit,
+        p_window_seconds: window,
+      });
+      if (error) {
+        if (error.code === "PGRST202" || error.code === "42883") {
+          logServerError("pin-register: rate RPC missing", error);
+          return true; // pre-migration window; deploy order first
+        }
+        logServerError("pin-register: rate check failed", error);
+        return false;
+      }
+      if (data !== true) return false;
+    } catch (e) {
+      logServerError("pin-register: rate check threw", e);
+      return false;
+    }
+  }
+  return true;
+}
+
+function keyExpiryIso(): string {
+  return new Date(Date.now() + KEY_LIFETIME_DAYS * 24 * 60 * 60 * 1000)
+    .toISOString();
+}
+
 /**
  * The pin-register handler, exported for unit tests with a
  * mocked Supabase client (R-341). [supabase] is the
@@ -95,8 +152,7 @@ export async function handleRequest(
     return jsonResponse(405, { errors: ["only POST is allowed"] });
   }
 
-  const auth = req.headers.get("Authorization");
-  if (auth === null || !auth.startsWith("Bearer ") || auth.length < 10) {
+  if (!hasValidAuthorization(req)) {
     return jsonResponse(401, {
       errors: ["missing Authorization Bearer token"],
     });
@@ -145,44 +201,89 @@ export async function handleRequest(
 
   const source = clientSourceKey(req);
 
-  // Source lockout first: a locked source is rejected without
-  // touching the device row.
-  const { data: sourceRow } = await supabase
-    .from("proof_failures")
-    .select("locked_until")
-    .eq("source_key", source)
-    .maybeSingle();
-  if (
-    sourceRow !== null && sourceRow.locked_until !== null &&
-    new Date(sourceRow.locked_until).getTime() > Date.now()
-  ) {
-    return jsonResponse(401, {
-      errors: ["source is locked after too many failed proofs"],
-    });
+  // Pair/source lockout first (F-38); a lockout-store read
+  // error fails closed, never open.
+  for (const key of [pairLockKey(source, deviceId), sourceLockKey(source)]) {
+    const { data: lockRow, error: lockError } = await supabase
+      .from("proof_failures")
+      .select("locked_until")
+      .eq("source_key", key)
+      .maybeSingle();
+    if (lockError) {
+      logServerError("pin-register: lockout read failed", lockError);
+      return jsonResponse(503, { errors: ["authentication unavailable"] });
+    }
+    if (
+      lockRow !== null && lockRow.locked_until !== null &&
+      new Date(lockRow.locked_until).getTime() > Date.now()
+    ) {
+      return jsonResponse(401, { errors: [AUTH_FAILED_ERROR] });
+    }
   }
 
   const { data: existing, error: readError } = await supabase
     .from("device_auth")
-    .select("id")
+    .select("id, revoked_at")
     .eq("id", deviceId)
     .maybeSingle();
-  if (readError) {
+  let existingRow = existing;
+  if (
+    readError && (readError.code === "42703" || readError.code === "PGRST204")
+  ) {
+    const retry = await supabase.from("device_auth").select("id")
+      .eq("id", deviceId).maybeSingle();
+    if (retry.error) {
+      logServerError("pin-register: device lookup failed", retry.error);
+      return jsonResponse(500, { errors: ["device lookup failed"] });
+    }
+    existingRow = retry.data;
+  } else if (readError) {
     logServerError("pin-register: device lookup failed", readError);
     return jsonResponse(500, { errors: ["device lookup failed"] });
   }
+  // A revoked device id stays revoked (F-37): it cannot rotate
+  // or re-register itself back to life. The owner wipes it (new
+  // id) or uses another device; open registration of a NEW id
+  // is unchanged (D-106).
+  if (existingRow !== null && existingRow.revoked_at != null) {
+    return jsonResponse(401, { errors: [AUTH_FAILED_ERROR] });
+  }
 
-  if (existing === null) {
+  if (existingRow === null) {
     // First registration of THIS device (D-106, R-334): open — the
     // device registers itself, no code, no proof. The owner's
     // order was explicit; the removed gate and its tradeoff are
     // recorded in D-106.
-    const { error } = await supabase.from("device_auth").insert({
+    if (!await registrationQuotaOk(supabase, source)) {
+      return jsonResponse(429, {
+        errors: ["too many registrations; try again later"],
+      });
+    }
+    const label = typeof body.label === "string" ? body.label.slice(0, 64) : "";
+    const platform = typeof body.platform === "string"
+      ? body.platform.slice(0, 32)
+      : "";
+    let { error } = await supabase.from("device_auth").insert({
       id: deviceId,
       sync_key: syncKeyHex,
       failed_attempts: 0,
       failed_window_start: null,
       locked_until: null,
+      key_created_at: new Date().toISOString(),
+      key_expires_at: keyExpiryIso(),
+      label,
+      platform,
     });
+    if (error && (error.code === "42703" || error.code === "PGRST204")) {
+      // Pre-migration server: register without lifecycle fields.
+      ({ error } = await supabase.from("device_auth").insert({
+        id: deviceId,
+        sync_key: syncKeyHex,
+        failed_attempts: 0,
+        failed_window_start: null,
+        locked_until: null,
+      }));
+    }
     if (error) {
       // The insert lost a race with another registration of the
       // same device id: the caller retries as a rotation with the
@@ -205,7 +306,7 @@ export async function handleRequest(
   const nonce = req.headers.get("X-Sync-Nonce");
   if (timestamp === null || proof === null) {
     return jsonResponse(401, {
-      errors: ["device already registered: rotation needs a proof"],
+      errors: [AUTH_FAILED_ERROR],
     });
   }
   const proofCheck = await verifyRotationProof(
@@ -223,16 +324,28 @@ export async function handleRequest(
   );
   if (!proofCheck.ok) {
     return jsonResponse(401, {
-      errors: [proofCheck.error ?? "rotation proof failed"],
+      errors: [proofCheck.error ?? AUTH_FAILED_ERROR],
+      code: proofCheck.code ?? "auth",
     });
   }
-  const { error } = await supabase.from("device_auth").update({
+  let { error } = await supabase.from("device_auth").update({
     sync_key: syncKeyHex,
     failed_attempts: 0,
     failed_window_start: null,
     locked_until: null,
+    key_created_at: new Date().toISOString(),
+    key_expires_at: keyExpiryIso(),
     updated_at: new Date().toISOString(),
   }).eq("id", deviceId);
+  if (error && (error.code === "42703" || error.code === "PGRST204")) {
+    ({ error } = await supabase.from("device_auth").update({
+      sync_key: syncKeyHex,
+      failed_attempts: 0,
+      failed_window_start: null,
+      locked_until: null,
+      updated_at: new Date().toISOString(),
+    }).eq("id", deviceId));
+  }
   if (error) {
     logServerError("pin-register: rotation failed", error);
     return jsonResponse(500, { errors: ["rotation failed"] });

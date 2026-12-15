@@ -127,11 +127,28 @@ export async function handleRequest(
     });
   }
 
-  const { data: link, error: linkError } = await supabase
+  // Tokens are hashed at rest (F-37): look up by SHA-256,
+  // with a legacy plaintext fallback for rows created before
+  // the migration / by an old function in the deploy window.
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(token),
+  );
+  const hash = [...new Uint8Array(digest)]
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+  let { data: link, error: linkError } = await supabase
     .from("share_links")
     .select("*")
-    .eq("token", token)
+    .eq("token_hash", hash)
     .maybeSingle();
+  if (!link && !linkError) {
+    ({ data: link, error: linkError } = await supabase
+      .from("share_links")
+      .select("*")
+      .eq("token", token)
+      .maybeSingle());
+  }
   if (linkError || !link) {
     return notFound();
   }

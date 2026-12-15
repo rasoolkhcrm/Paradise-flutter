@@ -736,13 +736,13 @@ class LedgerStore {
 
   Future<List<BankAccount>> loadAccounts() async {
     final list = await _backend.loadList(accountsKey);
-    final accounts = list.map(BankAccount.fromJson).toList();
-    // An account with an empty id is corruption, not an empty row:
-    // the same fail-closed rule as loadDocuments (C-S05, R3-C01).
-    if (accounts.any((a) => a.id.isEmpty)) {
-      throw CorruptStoreException(accountsKey);
-    }
-    return accounts;
+    // F-43: a bad row (incl. empty id, C-S05) is quarantined
+    // and preserved on save, never fatal to the whole list.
+    return parseRowsQuarantining(accountsKey, list, (row) {
+      final account = BankAccount.fromJson(row);
+      if (account.id.isEmpty) throw const FormatException('empty id');
+      return account;
+    });
   }
 
   /// Persists the accounts and reports whether the write really reached
@@ -842,14 +842,11 @@ class LedgerStore {
 
   Future<List<LedgerDocument>> loadDocuments() async {
     final list = await _backend.loadList(documentsKey);
-    final documents = list.map(LedgerDocument.fromJson).toList();
-    // A document with an empty id is corruption, not an empty row:
-    // damaged documents would otherwise collapse onto id '' and
-    // overwrite each other by upsert (C-S05).
-    if (documents.any((d) => d.id.isEmpty)) {
-      throw CorruptStoreException(documentsKey);
-    }
-    return documents;
+    return parseRowsQuarantining(documentsKey, list, (row) {
+      final document = LedgerDocument.fromJson(row);
+      if (document.id.isEmpty) throw const FormatException('empty id');
+      return document;
+    });
   }
 
   /// Persists the documents and reports whether the write really

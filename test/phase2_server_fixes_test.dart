@@ -75,6 +75,15 @@ Future<DeviceAuth> _auth() async {
   return DeviceAuth(prefs: prefs, secureStore: FakeSecureKeyStore());
 }
 
+/// A legacy install: PIN-derived key already in SharedPreferences
+/// (F-37: new devices never create one; migration tests seed it).
+Future<DeviceAuth> _legacyAuth() async {
+  final legacy = await deriveSyncKeyHex('1234');
+  SharedPreferences.setMockInitialValues({syncKeyHexKey: legacy});
+  final prefs = await SharedPreferences.getInstance();
+  return DeviceAuth(prefs: prefs, secureStore: FakeSecureKeyStore());
+}
+
 Future<DataWipe> _wipe({
   required EdgeFunctionInvoker invoke,
   SharedPreferences? prefsOverride,
@@ -140,7 +149,7 @@ void main() {
         isNot(wipe.headers['X-Sync-Proof']),
       );
       // Independent recomputation of the path-bound proof.
-      final keyHex = await deriveSyncKeyHex('1234');
+      final keyHex = (await auth.loadKeyHex())!;
       final ts = pull.headers['X-Sync-Timestamp']!;
       final nonce = pull.headers['X-Sync-Nonce']!;
       final bodyHash = sha256.convert(utf8.encode('{}')).toString();
@@ -176,7 +185,7 @@ void main() {
       expect(confirm, isNot(proof));
       // A sync-pull proof is not a wipe confirmation: recompute
       // the confirmation independently and compare.
-      final keyHex = await deriveSyncKeyHex('1234');
+      final keyHex = (await auth.loadKeyHex())!;
       final ts = signed.headers['X-Sync-Timestamp']!;
       final nonce = signed.headers['X-Sync-Nonce']!;
       final expected = Hmac(sha256, _hexToBytes(keyHex))
@@ -611,7 +620,7 @@ void main() {
 
   group('F-08 random-key migration', () {
     test('beginKeyMigration stages a random pending key', () async {
-      final auth = await _auth();
+      final auth = await _legacyAuth();
       final legacy = await auth.storeDerivedKey('1234');
       final pending = await auth.beginKeyMigration();
       expect(pending, isNotNull);
@@ -625,8 +634,8 @@ void main() {
     });
 
     test('needsKeyMigration is true before, false after', () async {
-      final auth = await _auth();
-      expect(await auth.needsKeyMigration, isFalse);
+      final auth = await _legacyAuth();
+      expect(await auth.needsKeyMigration, isTrue);
       await auth.storeDerivedKey('1234');
       expect(await auth.needsKeyMigration, isTrue);
       await auth.beginKeyMigration();
@@ -635,7 +644,8 @@ void main() {
     });
 
     test('completeKeyMigration promotes and deletes the legacy key', () async {
-      SharedPreferences.setMockInitialValues({});
+      SharedPreferences.setMockInitialValues(
+          {syncKeyHexKey: await deriveSyncKeyHex('1234')});
       final prefs = await SharedPreferences.getInstance();
       final auth = DeviceAuth(prefs: prefs, secureStore: FakeSecureKeyStore());
       final legacy = await auth.storeDerivedKey('1234');
@@ -650,12 +660,12 @@ void main() {
     });
 
     test('completeKeyMigration is false with nothing staged', () async {
-      final auth = await _auth();
+      final auth = await _legacyAuth();
       expect(await auth.completeKeyMigration(), isFalse);
     });
 
     test('offline rotation defers safely: the old key keeps signing', () async {
-      final auth = await _auth();
+      final auth = await _legacyAuth();
       final legacy = await auth.storeDerivedKey('1234');
       // The migration stages a pending key, but the rotation
       // (network) fails, so completeKeyMigration is never
@@ -670,7 +680,8 @@ void main() {
     });
 
     test('storeDerivedKey returns the active key once migrated', () async {
-      SharedPreferences.setMockInitialValues({});
+      SharedPreferences.setMockInitialValues(
+          {syncKeyHexKey: await deriveSyncKeyHex('1234')});
       final prefs = await SharedPreferences.getInstance();
       final auth = DeviceAuth(prefs: prefs, secureStore: FakeSecureKeyStore());
       await auth.storeDerivedKey('1234');
@@ -699,7 +710,7 @@ void main() {
     });
 
     test('loadKeyHex never returns the pending key', () async {
-      final auth = await _auth();
+      final auth = await _legacyAuth();
       final legacy = await auth.storeDerivedKey('1234');
       await auth.beginKeyMigration();
       expect(await auth.loadKeyHex(), legacy);

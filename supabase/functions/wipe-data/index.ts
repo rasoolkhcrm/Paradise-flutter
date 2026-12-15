@@ -95,6 +95,7 @@ import {
   WIPE_DATA_PATH,
 } from "../_shared/device_auth.ts";
 import {
+  hasValidAuthorization,
   logServerError,
   readBodyWithLimit,
   serveFunction,
@@ -252,8 +253,7 @@ export async function handleRequest(
     return jsonResponse(405, { errors: ["only POST is allowed"] });
   }
 
-  const auth = req.headers.get("Authorization");
-  if (auth === null || !auth.startsWith("Bearer ") || auth.length < 10) {
+  if (!hasValidAuthorization(req)) {
     return jsonResponse(401, {
       errors: ["missing Authorization Bearer token"],
     });
@@ -423,6 +423,7 @@ export async function handleRequest(
     if (!deviceCheck.ok) {
       return jsonResponse(401, {
         errors: [deviceCheck.error ?? "device authentication failed"],
+        code: deviceCheck.code ?? "auth",
       });
     }
     deviceId = deviceCheck.deviceId as string;

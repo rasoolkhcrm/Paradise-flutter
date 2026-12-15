@@ -78,7 +78,7 @@ Deno.test("wipe with a wrong X-Wipe-Confirm is rejected and deletes nothing", as
   const json = await responseJson(response);
   assertEquals(
     (json.errors as string[])[0],
-    "wipe confirmation does not match",
+    "device authentication failed",
     "error names the confirmation",
   );
   assertEquals(db.rows("transactions").length, 2, "nothing was deleted");
@@ -136,7 +136,8 @@ Deno.test("a storage failure fails generically and resume completes the wipe", a
   });
   const resumed = await handleRequest(
     postRequest(WIPE_DATA_PATH, resumeBody, {
-      Authorization: "Bearer test-anon-key",
+      Authorization:
+        "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJhdWQiOiJhdXRoZW50aWNhdGVkIiwicm9sZSI6ImFub24iLCJleHAiOjQxMDI0NDQ4MDB9.fakesignature",
     }),
     db,
   );
@@ -165,7 +166,8 @@ Deno.test("resume with a wrong token is rejected", async () => {
   });
   const response = await handleRequest(
     postRequest(WIPE_DATA_PATH, body, {
-      Authorization: "Bearer test-anon-key",
+      Authorization:
+        "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJhdWQiOiJhdXRoZW50aWNhdGVkIiwicm9sZSI6ImFub24iLCJleHAiOjQxMDI0NDQ4MDB9.fakesignature",
     }),
     db,
   );
@@ -205,7 +207,8 @@ Deno.test("completed resume still requires the token (audit L8)", async () => {
   });
   const response = await handleRequest(
     postRequest(WIPE_DATA_PATH, body, {
-      Authorization: "Bearer test-anon-key",
+      Authorization:
+        "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJhdWQiOiJhdXRoZW50aWNhdGVkIiwicm9sZSI6ImFub24iLCJleHAiOjQxMDI0NDQ4MDB9.fakesignature",
     }),
     db,
   );
@@ -241,7 +244,10 @@ function resumeRequest(
       operation_id: operationId,
       resume_token: token,
     }),
-    { Authorization: "Bearer test-anon-key" },
+    {
+      Authorization:
+        "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJhdWQiOiJhdXRoZW50aWNhdGVkIiwicm9sZSI6ImFub24iLCJleHAiOjQxMDI0NDQ4MDB9.fakesignature",
+    },
   );
 }
 

@@ -27,6 +27,7 @@ import 'package:paradise/notifications/service_notification_refresher.dart';
 import 'package:paradise/pages/home_shell.dart';
 import 'package:paradise/permissions/permission_gate.dart';
 import 'package:paradise/phase5/phase5_store.dart';
+import 'package:paradise/storage/local_schema.dart';
 import 'package:paradise/storage/photo_migration.dart';
 import 'package:paradise/supabase/supabase_bootstrap.dart';
 import 'package:paradise/supabase/supabase_service.dart';
@@ -75,6 +76,18 @@ Future<void> main() async {
   // native failure falls back to pure Dart. Installed before
   // the lock screen can appear.
   installNativePbkdf2();
+  // Local schema version (F-43): stamp/migrate at startup; a
+  // stamp from a newer build (downgrade) leaves data untouched
+  // and JsonStore refuses to overwrite it.
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    stampLocalSchemaVersion(
+      prefs.getInt(localSchemaVersionKey),
+      (version) => prefs.setInt(localSchemaVersionKey, version),
+    );
+  } catch (_) {
+    // The app still opens; the stamp retries next launch.
+  }
   // The theme mode (old R-053, R-207): system / light / dark,
   // stored on the device; the app root listens to the controller.
   try {

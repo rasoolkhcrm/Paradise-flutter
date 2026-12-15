@@ -291,6 +291,10 @@ Future<SharedPreferences> _seedData() async {
   await prefs.setString('sync_key_hex_prev', 'ddeeff');
   await prefs.setBool('sync_key_registered', true);
   await prefs.setBool('sync_key_migrated', true);
+  await prefs.setInt('sync_key_created_millis', now);
+  await prefs.setString('sync_outbox_v1_quarantine', '{}');
+  await prefs.setString('photo_upload_queue_v1_quarantine', '{}');
+  await prefs.setString('share_link_tokens_v1', '{}');
   // PIN marker + background flag (set after a real unlock) and
   // the sync parity watermarks: all business/sync state the wipe
   // must delete with the data they gate (F-06).

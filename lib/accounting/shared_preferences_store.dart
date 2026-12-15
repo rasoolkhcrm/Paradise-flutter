@@ -26,6 +26,7 @@ import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:paradise/accounting/storage.dart';
+import 'package:paradise/storage/local_schema.dart';
 
 /// The production [LedgerBackend]: every ledger list lives under its
 /// key in SharedPreferences as one JSON string.
@@ -59,15 +60,19 @@ class JsonStore implements LedgerBackend {
       if (decoded is! List) {
         throw CorruptStoreException(key);
       }
-      return decoded.map<Map<String, dynamic>>((entry) {
+      // F-43: one non-object row is quarantined, not fatal to
+      // the whole list; it is re-appended verbatim on save.
+      final rows = <Map<String, dynamic>>[];
+      for (final entry in decoded) {
         if (entry is Map<String, dynamic>) {
-          return entry;
+          rows.add(entry);
+        } else if (entry is Map) {
+          rows.add(Map<String, dynamic>.from(entry));
+        } else {
+          RowQuarantine.record(key, {'__quarantined_raw': entry});
         }
-        if (entry is Map) {
-          return Map<String, dynamic>.from(entry);
-        }
-        throw CorruptStoreException(key);
-      }).toList();
+      }
+      return rows;
     } on CorruptStoreException {
       rethrow;
     } catch (_) {
@@ -78,8 +83,25 @@ class JsonStore implements LedgerBackend {
   @override
   Future<bool> saveList(String key, List<Map<String, dynamic>> value) async {
     final store = await _store();
+    // Downgrade guard (F-43): data stamped by a newer schema
+    // than this build understands is never overwritten.
+    final stamped = store.getInt(localSchemaVersionKey);
+    if (stamped != null && stamped > currentLocalSchemaVersion) {
+      return false;
+    }
     try {
-      return await store.setString(key, jsonEncode(value));
+      var stored = const <Map<String, dynamic>>[];
+      try {
+        stored = await loadList(key);
+      } catch (_) {
+        stored = const [];
+      }
+      final merged = preserveUnknownFields(key, stored, value)
+          .map((row) => row.containsKey('__quarantined_raw')
+              ? row['__quarantined_raw']
+              : row)
+          .toList();
+      return await store.setString(key, jsonEncode(merged));
     } catch (_) {
       return false;
     }

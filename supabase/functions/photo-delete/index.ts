@@ -26,6 +26,7 @@ import {
   verifyDeviceAuth,
 } from "../_shared/device_auth.ts";
 import {
+  hasValidAuthorization,
   logServerError,
   readBodyWithLimit,
   serveFunction,
@@ -44,7 +45,7 @@ function isRecord(value: unknown): value is JsonObject {
 
 function jsonResponse(
   status: number,
-  body: { deleted?: boolean; errors: string[] },
+  body: { deleted?: boolean; errors: string[]; code?: string },
 ): Response {
   return new Response(JSON.stringify(body), {
     status,
@@ -67,8 +68,7 @@ export async function handleRequest(
   if (req.method !== "POST") {
     return jsonResponse(405, { errors: ["only POST is allowed"] });
   }
-  const auth = req.headers.get("Authorization");
-  if (auth === null || !auth.startsWith("Bearer ") || auth.length < 10) {
+  if (!hasValidAuthorization(req)) {
     return jsonResponse(401, {
       errors: ["missing Authorization Bearer token"],
     });
@@ -89,6 +89,7 @@ export async function handleRequest(
   if (!deviceCheck.ok) {
     return jsonResponse(401, {
       errors: [deviceCheck.error ?? "device authentication failed"],
+      code: deviceCheck.code ?? "auth",
     });
   }
   if (await isWipeInProgress(supabase)) {

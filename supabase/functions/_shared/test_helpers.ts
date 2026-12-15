@@ -111,7 +111,10 @@ export async function sha256Hex(message: string): Promise<string> {
 export const DEVICE_ID = "11111111-1111-4111-8111-111111111111";
 export const KEY_HEX = "11".repeat(32);
 export const NEW_KEY_HEX = "22".repeat(32);
-export const AUTH_HEADERS = { Authorization: "Bearer test-anon-key" };
+export const AUTH_HEADERS = {
+  Authorization:
+    "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJhdWQiOiJhdXRoZW50aWNhdGVkIiwicm9sZSI6ImFub24iLCJleHAiOjQxMDI0NDQ4MDB9.fakesignature",
+};
 
 let nonceCounter = 0;
 
@@ -129,7 +132,12 @@ export function nowSeconds(): number {
 export async function proofHeaders(
   path: string,
   rawBody: string,
-  overrides: { timestamp?: string; nonce?: string; keyHex?: string } = {},
+  overrides: {
+    timestamp?: string;
+    nonce?: string;
+    keyHex?: string;
+    deviceId?: string;
+  } = {},
 ): Promise<Record<string, string>> {
   const timestamp = overrides.timestamp ?? `${nowSeconds()}`;
   const nonce = overrides.nonce ?? freshNonce();
@@ -140,7 +148,7 @@ export async function proofHeaders(
   );
   return {
     ...AUTH_HEADERS,
-    "X-Sync-Device": DEVICE_ID,
+    "X-Sync-Device": overrides.deviceId ?? DEVICE_ID,
     "X-Sync-Timestamp": timestamp,
     "X-Sync-Nonce": nonce,
     "X-Sync-Proof": proof,
@@ -361,14 +369,20 @@ class FakeQuery {
       const inserted: Row[] = [];
       for (const input of this.#rowsIn) {
         const row = { ...input };
-        if (row.id === undefined && this.#table === "wipe_operations") {
+        if (
+          row.id === undefined &&
+          (this.#table === "wipe_operations" ||
+            this.#table === "share_links")
+        ) {
           row.id = crypto.randomUUID();
         }
         const duplicate = table.some((existing) =>
           (row.id !== undefined && existing.id === row.id) ||
           (this.#table === "device_nonces" &&
             existing.device_id === row.device_id &&
-            existing.nonce === row.nonce)
+            existing.nonce === row.nonce) ||
+          (row.token_hash !== undefined && row.token_hash !== null &&
+            existing.token_hash === row.token_hash)
         );
         if (duplicate) {
           return {
@@ -793,6 +807,34 @@ export class FakeDb {
 
     if (name === "record_proof_failure" || name === "reset_proof_failures") {
       return Promise.resolve({ data: null, error: null });
+    }
+
+    if (name === "check_and_record_rate") {
+      // Mirrors migration 20261215000006: prune the bucket,
+      // count the window, admit + record under the limit.
+      const kind = args.p_kind as string;
+      const key = args.p_key as string;
+      const limit = args.p_limit as number;
+      const windowMs = (args.p_window_seconds as number) * 1000;
+      const now = Date.now();
+      const kept = this.tableRows("rate_events").filter((row) =>
+        !(row.kind === kind && row.rate_key === key &&
+          typeof row.created_at === "string" &&
+          Date.parse(row.created_at) < now - windowMs)
+      );
+      this.replaceTable("rate_events", kept);
+      const count = kept.filter((row) =>
+        row.kind === kind && row.rate_key === key
+      ).length;
+      if (count >= limit) {
+        return Promise.resolve({ data: false, error: null });
+      }
+      kept.push({
+        kind,
+        rate_key: key,
+        created_at: new Date(now).toISOString(),
+      });
+      return Promise.resolve({ data: true, error: null });
     }
 
     if (name === "wipe_all_tables") {

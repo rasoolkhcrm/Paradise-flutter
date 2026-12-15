@@ -87,6 +87,21 @@ const String secureActiveKeyKey = 'sync_key_active';
 /// staged by the migration, never signed with until promoted.
 const String securePendingKeyKey = 'sync_key_pending';
 
+/// Secure-storage key for the previous random sync key (hex):
+/// kept while a PIN-change / age rotation is staged, so the
+/// rotation can prove the old key. Never in SharedPreferences.
+const String securePrevKeyKey = 'sync_key_prev_secure';
+
+/// SharedPreferences key: when the active key was created
+/// (millis). Drives the 180-day auto-rotation (F-37); the
+/// server stamps a 365-day expiry and an expired key may
+/// still prove a rotation, so offline use never locks out.
+const String syncKeyCreatedMillisKey = 'sync_key_created_millis';
+
+/// Age after which the client rotates the device key when
+/// online (F-37).
+const Duration syncKeyRotationAge = Duration(days: 180);
+
 /// Fixed salt for the LEGACY sync-key derivation. Public by
 /// design: the secrecy is in the PIN, not the salt. New installs
 /// never derive a key from the PIN.
@@ -227,34 +242,91 @@ class DeviceAuth {
     return id;
   }
 
-  /// Ensures a device sync key is stored and returns its hex. On
-  /// a legacy (unmigrated) install the key is still derived from
-  /// [pin]: when it changes (PIN changed), the old key is kept as
-  /// the previous key so the rotation can prove it, and the
-  /// registered flag is cleared; when it is unchanged nothing is
-  /// reset.
+  /// Ensures a device sync key is stored and returns its hex.
   ///
-  /// On a migrated install (F-08) this never touches secure
-  /// storage on the unlock/PIN-change path: the PIN no longer
-  /// decides the key, so the active random key is returned as-is
-  /// and nothing is written.
+  /// F-37: a NEW device (no legacy key) generates a secure
+  /// random key FIRST and stores it in secure storage — a
+  /// PIN-derived key is never written to SharedPreferences and
+  /// never registered. If secure storage fails, this throws
+  /// and NO key is registered: the failure must not leave a
+  /// PIN-derived key live (4-digit PIN, known fixed salt).
+  ///
+  /// A legacy install (PIN-derived key already stored, server
+  /// row may exist) keeps signing with it until the migration
+  /// rotation succeeds; if the PIN changed, the old derived
+  /// key becomes the previous key and a random pending key is
+  /// staged instead of deriving a new PIN key.
   Future<String> storeDerivedKey(String pin) async {
     final prefs = await _store;
     if (prefs.getBool(syncKeyMigratedKey) == true) {
       final active = await _readSecure(secureActiveKeyKey);
       if (active != null) return active;
       // Flag set but no active key (broken secure storage):
-      // fall through and derive the legacy key, so the app can
-      // still try to sign instead of failing the unlock.
+      // fall through to the legacy/new handling below.
     }
-    final next = await deriveSyncKeyHex(pin);
     final current = prefs.getString(syncKeyHexKey);
-    if (current != null && current != next) {
-      await prefs.setString(syncKeyHexPrevKey, current);
+    if (current == null) {
+      // New device: secure random key first, never PIN-derived.
+      final next = _randomHex(32);
+      await _secureStore.write(secureActiveKeyKey, next);
+      await prefs.setBool(syncKeyMigratedKey, true);
       await prefs.setBool(syncKeyRegisteredKey, false);
+      await prefs.setInt(
+        syncKeyCreatedMillisKey,
+        DateTime.now().millisecondsSinceEpoch,
+      );
+      return next;
     }
-    await prefs.setString(syncKeyHexKey, next);
-    return next;
+    final derived = await deriveSyncKeyHex(pin);
+    if (derived == current) return current;
+    // PIN changed on a legacy install: stage a random rotation
+    // (old derived key proves it), never store a new derived key.
+    await prefs.setString(syncKeyHexPrevKey, current);
+    await prefs.setBool(syncKeyRegisteredKey, false);
+    await beginKeyMigration(force: true);
+    return current;
+  }
+
+  /// Stages a device-key rotation for a PIN change (F-37):
+  /// a fresh random pending key, the current key kept as the
+  /// previous key for the rotation proof, registration flag
+  /// cleared so the next online attempt rotates server-side
+  /// and promotes. Offline, the old key keeps signing — the
+  /// rotation completes on the next connection, never locking
+  /// the owner out. Returns false when no key exists yet.
+  Future<bool> rotateKeyForPinChange() async {
+    final current = await loadKeyHex();
+    if (current == null) return false;
+    final prefs = await _store;
+    if (prefs.getBool(syncKeyMigratedKey) == true) {
+      try {
+        await _secureStore.write(securePrevKeyKey, current);
+      } catch (_) {
+        return false;
+      }
+    } else {
+      await prefs.setString(syncKeyHexPrevKey, current);
+    }
+    final pending = _randomHex(32);
+    try {
+      await _secureStore.write(securePendingKeyKey, pending);
+    } catch (_) {
+      return false;
+    }
+    await prefs.setBool(syncKeyRegisteredKey, false);
+    return true;
+  }
+
+  /// True when the active key is older than
+  /// [syncKeyRotationAge] (unknown age counts as due only for
+  /// a migrated key with no stamp, so it gets one rotation).
+  Future<bool> get keyRotationDue async {
+    final prefs = await _store;
+    if (await loadPendingKeyHex() != null) return true;
+    final created = prefs.getInt(syncKeyCreatedMillisKey);
+    if (created == null) return false;
+    return DateTime.now().millisecondsSinceEpoch - created >
+        syncKeyRotationAge.inMilliseconds;
   }
 
   /// The stored key hex, or null when no PIN has been entered yet.
@@ -278,6 +350,8 @@ class DeviceAuth {
 
   /// The previous key hex (for rotation proofs), or null.
   Future<String?> loadPrevKeyHex() async {
+    final secure = await _readSecure(securePrevKeyKey);
+    if (secure != null) return secure;
     final prefs = await _store;
     return prefs.getString(syncKeyHexPrevKey);
   }
@@ -306,6 +380,7 @@ class DeviceAuth {
   /// key and has no random key yet. Reads the migrated flag only,
   /// never the secure store (see [loadKeyHex]).
   Future<bool> get needsKeyMigration async {
+    if (await loadPendingKeyHex() != null) return true;
     final prefs = await _store;
     if (prefs.getBool(syncKeyMigratedKey) == true) return false;
     return prefs.getString(syncKeyHexKey) != null;
@@ -317,11 +392,11 @@ class DeviceAuth {
   /// migration. Idempotent: a staged pending key is returned
   /// again instead of generating a new one. The pending key is
   /// never signed with until [completeKeyMigration] promotes it.
-  Future<String?> beginKeyMigration() async {
+  Future<String?> beginKeyMigration({bool force = false}) async {
     final prefs = await _store;
-    if (prefs.getBool(syncKeyMigratedKey) == true) return null;
     final pending = await _readSecure(securePendingKeyKey);
-    if (pending != null) return pending;
+    if (pending != null && !force) return pending;
+    if (prefs.getBool(syncKeyMigratedKey) == true && !force) return null;
     if (prefs.getString(syncKeyHexKey) == null) return null;
     final next = _randomHex(32);
     try {
@@ -357,6 +432,14 @@ class DeviceAuth {
     }
     await prefs.remove(syncKeyHexKey);
     await prefs.remove(syncKeyHexPrevKey);
+    try {
+      await _secureStore.delete(securePrevKeyKey);
+    } catch (_) {}
+    await prefs.setInt(
+      syncKeyCreatedMillisKey,
+      DateTime.now().millisecondsSinceEpoch,
+    );
+    await prefs.setBool(syncKeyRegisteredKey, true);
     return true;
   }
 
@@ -387,6 +470,10 @@ class DeviceAuth {
       'pending key',
       () => _secureStore.delete(securePendingKeyKey),
     );
+    await attempt(
+      'previous secure key',
+      () => _secureStore.delete(securePrevKeyKey),
+    );
     final prefs = await _store;
     await attempt('legacy key', () => prefs.remove(syncKeyHexKey));
     await attempt('previous key', () => prefs.remove(syncKeyHexPrevKey));
@@ -395,6 +482,10 @@ class DeviceAuth {
       () => prefs.remove(syncKeyRegisteredKey),
     );
     await attempt('migrated flag', () => prefs.remove(syncKeyMigratedKey));
+    await attempt(
+      'key created stamp',
+      () => prefs.remove(syncKeyCreatedMillisKey),
+    );
     if (failures.isNotEmpty) {
       throw StateError(
         'could not delete all key material (${failures.join('; ')})',

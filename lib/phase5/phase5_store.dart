@@ -90,10 +90,12 @@ class Phase5Store {
       backend.saveList(key, rows);
 
   static List<T> _parse<T>(
+    String key,
     List<Map<String, dynamic>> rows,
     T Function(Map<String, dynamic>) fromJson,
   ) {
-    return rows.map(fromJson).toList();
+    // F-43: one bad row is quarantined, never fatal to the list.
+    return parseRowsQuarantining(key, rows, fromJson);
   }
 
   /// Merge-on-save for whole Phase 5 lists (audit F-15): the
@@ -151,7 +153,8 @@ class Phase5Store {
   // -- properties ------------------------------------------------------
 
   Future<List<PropertyFile>> loadProperties() async {
-    return _parse(await _load(propertiesKey), PropertyFile.fromJson);
+    return _parse(
+        propertiesKey, await _load(propertiesKey), PropertyFile.fromJson);
   }
 
   Future<bool> saveProperties(
@@ -193,7 +196,7 @@ class Phase5Store {
   // -- deals -----------------------------------------------------------
 
   Future<List<Deal>> loadDeals() async {
-    return _parse(await _load(dealsKey), Deal.fromJson);
+    return _parse(dealsKey, await _load(dealsKey), Deal.fromJson);
   }
 
   Future<bool> saveDeals(
@@ -298,7 +301,8 @@ class Phase5Store {
   // -- obligations ------------------------------------------------------
 
   Future<List<Obligation>> loadObligations() async {
-    return _parse(await _load(obligationsKey), Obligation.fromJson);
+    return _parse(
+        obligationsKey, await _load(obligationsKey), Obligation.fromJson);
   }
 
   Future<bool> saveObligations(
@@ -340,7 +344,7 @@ class Phase5Store {
   // -- personal assets --------------------------------------------------
 
   Future<List<PersonalAsset>> loadAssets() async {
-    return _parse(await _load(assetsKey), PersonalAsset.fromJson);
+    return _parse(assetsKey, await _load(assetsKey), PersonalAsset.fromJson);
   }
 
   Future<bool> saveAssets(
@@ -382,7 +386,7 @@ class Phase5Store {
   // -- journal ----------------------------------------------------------
 
   Future<List<JournalEntry>> loadJournal() async {
-    return _parse(await _load(journalKey), JournalEntry.fromJson);
+    return _parse(journalKey, await _load(journalKey), JournalEntry.fromJson);
   }
 
   Future<bool> saveJournal(
@@ -422,7 +426,7 @@ class Phase5Store {
   // -- reminders --------------------------------------------------------
 
   Future<List<Reminder>> loadReminders() async {
-    return _parse(await _load(remindersKey), Reminder.fromJson);
+    return _parse(remindersKey, await _load(remindersKey), Reminder.fromJson);
   }
 
   Future<bool> saveReminders(
@@ -471,7 +475,7 @@ class Phase5Store {
   // -- trash (old R-047) -------------------------------------------------
 
   Future<List<TrashRecord>> loadTrash() async {
-    return _parse(await _load(trashKey), TrashRecord.fromJson);
+    return _parse(trashKey, await _load(trashKey), TrashRecord.fromJson);
   }
 
   Future<bool> saveTrash(

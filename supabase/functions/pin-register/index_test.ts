@@ -156,7 +156,7 @@ Deno.test("an invalid syncKeyHex is a 400 and registers nothing", async () => {
 Deno.test("a locked source is rejected before the device row is touched", async () => {
   const db = new FakeDb(false);
   db.seed("proof_failures", [{
-    source_key: "unknown",
+    source_key: "pair|unknown|" + DEVICE_ID,
     failures: 5,
     locked_until: new Date(Date.now() + 60_000).toISOString(),
   }]);

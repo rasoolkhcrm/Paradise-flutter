@@ -127,3 +127,51 @@ export function serveFunction(
     Deno.serve(handler);
   }
 }
+
+/**
+ * Stronger Authorization check (F-39): the gateway's JWT
+ * verification is config-dependent, so handlers verify the
+ * credential SHAPE themselves instead of "Bearer + length".
+ * Accepted: a Supabase anon/authenticated JWT (three
+ * base64url parts, alg HS256, role anon|authenticated, exp
+ * in the future when present) or a new-style publishable key
+ * (sb_publishable_...). The signature itself is still the
+ * gateway's job (verify_jwt) — this layer only refuses
+ * credentials that cannot be a project key at all, and a
+ * service_role JWT is refused outright: it must never arrive
+ * from a client.
+ */
+export function hasValidAuthorization(req: Request): boolean {
+  const auth = req.headers.get("Authorization");
+  if (auth === null || !auth.startsWith("Bearer ")) return false;
+  const token = auth.slice("Bearer ".length).trim();
+  if (/^sb_publishable_[A-Za-z0-9_-]{16,}$/.test(token)) return true;
+  const parts = token.split(".");
+  if (parts.length !== 3) return false;
+  const decode = (part: string): Record<string, unknown> | null => {
+    try {
+      const base64 = part.replace(/-/g, "+").replace(/_/g, "/");
+      const padded = base64 + "=".repeat((4 - base64.length % 4) % 4);
+      const parsed: unknown = JSON.parse(atob(padded));
+      return typeof parsed === "object" && parsed !== null
+        ? parsed as Record<string, unknown>
+        : null;
+    } catch (_) {
+      return null;
+    }
+  };
+  const header = decode(parts[0]);
+  const payload = decode(parts[1]);
+  if (header === null || payload === null) return false;
+  if (header.alg !== "HS256") return false;
+  if (payload.role !== "anon" && payload.role !== "authenticated") {
+    return false;
+  }
+  if (
+    typeof payload.exp === "number" &&
+    payload.exp * 1000 <= Date.now()
+  ) {
+    return false;
+  }
+  return /^[A-Za-z0-9_-]+$/.test(parts[2]) && parts[2].length >= 8;
+}

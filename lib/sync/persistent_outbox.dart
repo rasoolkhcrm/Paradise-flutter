@@ -215,6 +215,11 @@ class PersistentOutbox extends SyncOutbox {
   }
 
   bool _recoveredFromCorruption = false;
+  bool _unknownStoredVersion = false;
+
+  /// True when the stored queue is a version this build does
+  /// not understand (quarantined; saves refuse to overwrite).
+  bool get unknownStoredVersion => _unknownStoredVersion;
 
   /// True when a stored queue document existed but could not be
   /// read (corrupt JSON, wrong shape, unknown version), so queued
@@ -336,7 +341,14 @@ class PersistentOutbox extends SyncOutbox {
         return;
       }
       if (decoded['version'] != storageVersion) {
+        // F-43: unknown queue version is quarantined verbatim,
+        // never silently dropped or overwritten by this build.
+        _unknownStoredVersion = true;
         _recoveredFromCorruption = true;
+        final quarantineKey = '${storageKey}_quarantine';
+        if (prefs.getString(quarantineKey) != raw) {
+          prefs.setString(quarantineKey, raw);
+        }
         return;
       }
       final entriesJson = decoded['entries'];
@@ -397,6 +409,7 @@ class PersistentOutbox extends SyncOutbox {
     // snapshot could be queued behind a newer one.
     final run = _saveChain.then((_) async {
       await _mergeStoredBeforeSave();
+      if (_unknownStoredVersion && !_wipeInProgress) return;
       await _writer.save(_encode());
     });
     _saveChain = run.catchError((_) {});
@@ -424,8 +437,13 @@ class PersistentOutbox extends SyncOutbox {
       final raw = prefs.getString(storageKey);
       if (raw == null || raw.isEmpty) return;
       final decoded = jsonDecode(raw);
-      if (decoded is! Map<String, dynamic> ||
-          decoded['version'] != storageVersion) {
+      if (decoded is! Map<String, dynamic>) return;
+      if (decoded['version'] != storageVersion) {
+        _unknownStoredVersion = true;
+        final quarantineKey = '${storageKey}_quarantine';
+        if (prefs.getString(quarantineKey) != raw) {
+          await prefs.setString(quarantineKey, raw);
+        }
         return;
       }
       final confirmed = decoded['confirmed'];

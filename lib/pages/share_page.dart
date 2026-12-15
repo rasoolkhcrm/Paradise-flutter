@@ -181,12 +181,12 @@ class _SharePageState extends State<SharePage> {
 
   Future<void> _revoke(ShareLink link) async {
     try {
-      await _service.revokeLink(link.token);
+      await _service.revokeLink(link.token, id: link.id);
       if (!mounted) return;
       setState(() {
         _links = _links
             .map(
-              (l) => l.token == link.token
+              (l) => l.id == link.id
                   ? ShareLink(
                       id: l.id,
                       propertyId: l.propertyId,
@@ -383,7 +383,9 @@ class _SharePageState extends State<SharePage> {
                                     ),
                                     Expanded(
                                       child: Text(
-                                        _links[i].url,
+                                        _links[i].url.isEmpty
+                                            ? 'لینک روی دستگاه سازنده در دسترس است'
+                                            : _links[i].url,
                                         textDirection: TextDirection.ltr,
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
@@ -392,7 +394,9 @@ class _SharePageState extends State<SharePage> {
                                     ParadiseIconButton(
                                       icon: Icons.copy_outlined,
                                       tooltip: 'کپی لینک',
-                                      onPressed: () => _copy(_links[i].url),
+                                      onPressed: _links[i].url.isEmpty
+                                          ? null
+                                          : () => _copy(_links[i].url),
                                     ),
                                   ],
                                 ),

@@ -41,6 +41,7 @@ import {
   verifyDeviceAuth,
 } from "../_shared/device_auth.ts";
 import {
+  hasValidAuthorization,
   logServerError,
   readBodyWithLimit,
   serveFunction,
@@ -90,12 +91,28 @@ function publicUrl(token: string): string {
   return `${SHARE_PAGE_URL}?token=${token}`;
 }
 
-function linkJson(row: JsonObject): JsonObject {
+/// SHA-256 hex of a share token (F-37): only the hash is
+/// stored; the plaintext exists once, in the create response
+/// (and the creating device's local cache).
+export async function tokenHash(token: string): Promise<string> {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(token),
+  );
+  return [...new Uint8Array(digest)]
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+/// [plainToken] is present only in the create response. List
+/// rows carry no token/url (hash at rest); the client merges
+/// its locally cached token for links it created.
+function linkJson(row: JsonObject, plainToken?: string): JsonObject {
   return {
     id: row.id,
     property_id: row.property_id,
-    token: row.token,
-    url: publicUrl(row.token as string),
+    token: plainToken ?? null,
+    url: plainToken ? publicUrl(plainToken) : null,
     enabled: row.enabled,
     expires_at: row.expires_at,
     allow_location: row.allow_location,
@@ -120,8 +137,7 @@ export async function handleRequest(
     return jsonResponse(405, { ok: false, errors: ["only POST is allowed"] });
   }
 
-  const auth = req.headers.get("Authorization");
-  if (auth === null || !auth.startsWith("Bearer ") || auth.length < 10) {
+  if (!hasValidAuthorization(req)) {
     return jsonResponse(401, {
       ok: false,
       errors: ["missing Authorization Bearer token"],
@@ -155,6 +171,7 @@ export async function handleRequest(
     return jsonResponse(401, {
       ok: false,
       errors: [deviceCheck.error ?? "device authentication failed"],
+      code: deviceCheck.code ?? "auth",
     });
   }
 
@@ -253,11 +270,13 @@ export async function handleRequest(
         errors: ["photo_paths must be photos of this property"],
       });
     }
-    const { data, error } = await supabase
+    const plainToken = randomToken();
+    let { data, error } = await supabase
       .from("share_links")
       .insert({
         property_id: propertyId,
-        token: randomToken(),
+        token: null,
+        token_hash: await tokenHash(plainToken),
         enabled: true,
         expires_at: expiresAt,
         allow_location: body.allow_location,
@@ -265,6 +284,21 @@ export async function handleRequest(
       })
       .select()
       .single();
+    if (error && (error.code === "42703" || error.code === "PGRST204")) {
+      // Pre-migration server: plaintext column only.
+      ({ data, error } = await supabase
+        .from("share_links")
+        .insert({
+          property_id: propertyId,
+          token: plainToken,
+          enabled: true,
+          expires_at: expiresAt,
+          allow_location: body.allow_location,
+          photo_paths: photoPaths,
+        })
+        .select()
+        .single());
+    }
     if (error || !data) {
       if (error) logServerError("share-links: failed to create link", error);
       return jsonResponse(500, {
@@ -272,7 +306,7 @@ export async function handleRequest(
         errors: ["failed to create link"],
       });
     }
-    return jsonResponse(200, { ok: true, link: linkJson(data) });
+    return jsonResponse(200, { ok: true, link: linkJson(data, plainToken) });
   }
 
   if (action === "list") {
@@ -302,18 +336,36 @@ export async function handleRequest(
   }
 
   if (action === "revoke") {
+    // Revoke by link id (the list no longer carries tokens) or
+    // by the plaintext token (older clients / cached links).
+    const id = body.id;
     const token = body.token;
-    if (typeof token !== "string" || token.length === 0 || token.length > 128) {
+    let query = supabase.from("share_links")
+      .update({ enabled: false, updated_at: new Date().toISOString() });
+    if (typeof id === "string" && UUID_RE.test(id)) {
+      query = query.eq("id", id);
+    } else if (
+      typeof token === "string" && token.length > 0 && token.length <= 128
+    ) {
+      query = query.eq("token_hash", await tokenHash(token));
+    } else {
       return jsonResponse(400, {
         ok: false,
-        errors: ["token must be non-empty text"],
+        errors: ["revoke needs a link id or token"],
       });
     }
-    const { data, error } = await supabase
-      .from("share_links")
-      .update({ enabled: false })
-      .eq("token", token)
-      .select("id");
+    let { data, error } = await query.select("id");
+    if (
+      (!data || data.length === 0) && !error &&
+      typeof token === "string" && token.length > 0
+    ) {
+      // Legacy plaintext row (created before the hash migration
+      // or by an old function in the deploy window).
+      ({ data, error } = await supabase.from("share_links")
+        .update({ enabled: false })
+        .eq("token", token)
+        .select("id"));
+    }
     if (error) {
       logServerError("share-links: failed to revoke link", error);
       return jsonResponse(500, {
