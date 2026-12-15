@@ -217,3 +217,241 @@ Deno.test("completed resume still requires the token (audit L8)", async () => {
     "deleted counts are not leaked without the token",
   );
 });
+
+// --- F-24: phase resume, token lifecycle, residual verify ---
+
+async function failedWipe(db: FakeDb): Promise<Record<string, unknown>> {
+  db.failNext({ storage: "remove", message: "storage down" });
+  const headers = await withWipeConfirm(
+    await proofHeaders(WIPE_DATA_PATH, BODY),
+  );
+  const failed = await handleRequest(wipeRequest(headers), db);
+  assertEquals(failed.status, 500, "storage failure is partial");
+  return await responseJson(failed);
+}
+
+function resumeRequest(
+  operationId: unknown,
+  token: unknown,
+): Request {
+  return postRequest(
+    WIPE_DATA_PATH,
+    JSON.stringify({
+      resume: true,
+      operation_id: operationId,
+      resume_token: token,
+    }),
+    { Authorization: "Bearer test-anon-key" },
+  );
+}
+
+Deno.test("resume after a post-DB failure preserves data created since and original counts (F-24)", async () => {
+  const db = seededDb();
+  const failedJson = await failedWipe(db);
+  const op = db.rows("wipe_operations")[0];
+  assertEquals(op.phase, "storage", "phase survives the failure");
+  assertEquals(op.state, "failed", "state flips to failed");
+  // The owner re-registers and creates new data before resuming.
+  const future = new Date(Date.now() + 60_000).toISOString();
+  db.seed("transactions", [{
+    id: "tx-new",
+    server_updated_at: future,
+    created_at: future,
+  }]);
+  db.seed("device_auth", [{
+    id: "new-device",
+    sync_key: "22".repeat(32),
+    created_at: future,
+    updated_at: future,
+  }]);
+  const resumed = await handleRequest(
+    resumeRequest(failedJson.operation_id, failedJson.resume_token),
+    db,
+  );
+  assertEquals(resumed.status, 200, "resume completes");
+  const json = await responseJson(resumed);
+  const deleted = json.deleted as Record<string, number>;
+  assertEquals(deleted.transactions, 2, "original DB counts preserved");
+  assertEquals(
+    db.rows("transactions").map((r) => r.id),
+    ["tx-new"],
+    "post-failure data is not re-wiped",
+  );
+  assertEquals(db.rows("device_auth").length, 1, "new device survives");
+  assertEquals(
+    db.rpcCalls.filter((c) => c.name === "wipe_all_tables").length,
+    1,
+    "database wipe ran exactly once",
+  );
+});
+
+Deno.test("residual rows stamped during the wipe window are deleted at verify (F-24)", async () => {
+  const db = seededDb();
+  const failedJson = await failedWipe(db);
+  // A write that landed during the wipe window (stamp before
+  // the failure released the guard) is residue, not new data.
+  const past = new Date(Date.now() - 60_000).toISOString();
+  db.seed("transactions", [{
+    id: "tx-residue",
+    server_updated_at: past,
+    created_at: past,
+  }]);
+  const resumed = await handleRequest(
+    resumeRequest(failedJson.operation_id, failedJson.resume_token),
+    db,
+  );
+  assertEquals(resumed.status, 200, "resume completes");
+  assertEquals(db.rows("transactions").length, 0, "residue deleted");
+  const json = await responseJson(resumed);
+  const deleted = json.deleted as Record<string, number>;
+  assertEquals(deleted.transactions, 3, "residue added to the counts");
+});
+
+Deno.test("resume token rotates on claim and the old token is single-use (F-24)", async () => {
+  const db = seededDb();
+  const failedJson = await failedWipe(db);
+  db.failNext({ storage: "remove", message: "storage down again" });
+  const again = await handleRequest(
+    resumeRequest(failedJson.operation_id, failedJson.resume_token),
+    db,
+  );
+  assertEquals(again.status, 500, "second storage failure is partial");
+  const againJson = await responseJson(again);
+  assertTrue(
+    againJson.resume_token !== failedJson.resume_token,
+    "token rotated on claim",
+  );
+  const replay = await handleRequest(
+    resumeRequest(failedJson.operation_id, failedJson.resume_token),
+    db,
+  );
+  assertEquals(replay.status, 401, "old token cannot resume again");
+  const resumed = await handleRequest(
+    resumeRequest(againJson.operation_id, againJson.resume_token),
+    db,
+  );
+  assertEquals(resumed.status, 200, "rotated token resumes");
+});
+
+Deno.test("concurrent resumes with one token: exactly one claims (F-24 CAS)", async () => {
+  const db = seededDb();
+  const failedJson = await failedWipe(db);
+  const [a, b] = await Promise.all([
+    handleRequest(
+      resumeRequest(failedJson.operation_id, failedJson.resume_token),
+      db,
+    ),
+    handleRequest(
+      resumeRequest(failedJson.operation_id, failedJson.resume_token),
+      db,
+    ),
+  ]);
+  const statuses = [a.status, b.status].sort();
+  assertTrue(
+    statuses[0] === 200 && (statuses[1] === 401 || statuses[1] === 409),
+    `one resume wins, the other is refused (got ${statuses})`,
+  );
+});
+
+Deno.test("expired resume token is refused (F-24)", async () => {
+  const db = seededDb();
+  const token = "ab".repeat(32);
+  const { sha256Hex } = await import("../_shared/test_helpers.ts");
+  db.seed("wipe_operations", [{
+    id: "op-expired",
+    device_id: DEVICE_ID,
+    state: "failed",
+    phase: "storage",
+    deleted: { transactions: 1 },
+    storage_remaining: [],
+    storage_deleted: 0,
+    storage_done: false,
+    resume_token_hash: await sha256Hex(token),
+    resume_expires_at: new Date(Date.now() - 1000).toISOString(),
+  }]);
+  const response = await handleRequest(
+    resumeRequest("op-expired", token),
+    db,
+  );
+  assertEquals(response.status, 401, "expired token is 401");
+});
+
+Deno.test("wrong resume tokens are rate-limited (F-24)", async () => {
+  const db = seededDb();
+  const failedJson = await failedWipe(db);
+  for (let i = 0; i < 5; i++) {
+    const wrong = await handleRequest(
+      resumeRequest(failedJson.operation_id, "ff".repeat(32)),
+      db,
+    );
+    assertEquals(wrong.status, 401, "wrong token is 401");
+  }
+  const locked = await handleRequest(
+    resumeRequest(failedJson.operation_id, failedJson.resume_token),
+    db,
+  );
+  assertEquals(locked.status, 429, "resume locks after 5 failures");
+});
+
+Deno.test("completed wipe scrubs device id/error and wipes bookkeeping (F-24)", async () => {
+  const db = seededDb();
+  db.seed("device_nonces", [{
+    device_id: DEVICE_ID,
+    nonce: "n1",
+    endpoint: "/wipe-data",
+    used_at: new Date().toISOString(),
+  }]);
+  db.seed("proof_failures", [{
+    source_key: "203.0.113.7",
+    failures: 3,
+    locked_until: null,
+    updated_at: new Date().toISOString(),
+  }]);
+  const headers = await withWipeConfirm(
+    await proofHeaders(WIPE_DATA_PATH, BODY),
+  );
+  const response = await handleRequest(wipeRequest(headers), db);
+  assertEquals(response.status, 200, "wipe completes");
+  assertEquals(db.rows("device_nonces").length, 0, "nonces wiped");
+  assertEquals(db.rows("proof_failures").length, 0, "proof failures wiped");
+  const op = db.rows("wipe_operations")[0];
+  assertEquals(op.device_id, "", "device id scrubbed at completion");
+  assertEquals(op.error, null, "error detail scrubbed at completion");
+  assertEquals(op.phase, "done", "phase done");
+  assertTrue(
+    typeof op.resume_expires_at === "string" &&
+      Date.parse(op.resume_expires_at as string) <=
+        Date.now() + 61 * 60 * 1000,
+    "tombstone expires within the hour",
+  );
+});
+
+Deno.test("bookkeeping prune expires old operations and nonces (F-24)", async () => {
+  const db = seededDb();
+  const old = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
+  db.seed("wipe_operations", [{
+    id: "op-old",
+    device_id: DEVICE_ID,
+    state: "completed",
+    deleted: { transactions: 9 },
+    resume_token_hash: "0".repeat(64),
+    resume_expires_at: old,
+    created_at: old,
+    updated_at: old,
+  }]);
+  db.seed("device_nonces", [{
+    device_id: DEVICE_ID,
+    nonce: "old",
+    endpoint: "/sync-pull",
+    used_at: old,
+  }]);
+  // Any wipe-data request prunes first; a rejected one is fine.
+  const headers = await proofHeaders(WIPE_DATA_PATH, BODY);
+  await handleRequest(wipeRequest(headers), db);
+  assertEquals(db.rows("wipe_operations").length, 0, "old operation pruned");
+  assertEquals(
+    db.rows("device_nonces").some((r) => r.nonce === "old"),
+    false,
+    "old nonce pruned",
+  );
+});

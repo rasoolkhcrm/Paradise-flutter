@@ -37,6 +37,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:paradise/supabase/clock_skew.dart';
 import 'package:paradise/supabase/device_auth.dart';
 import 'package:paradise/supabase/paradise_supabase_url.dart';
+import 'package:paradise/sync/data_epoch.dart';
 import 'package:paradise/sync/sync_outbox.dart';
 
 // The project URL moved to paradise_supabase_url.dart (R-328) and is
@@ -132,6 +133,23 @@ class SupabaseService {
   /// Also resets the initialized flag, so a test that marked the
   /// service initialized (see [markInitializedForTest]) never
   /// leaks that state into another test.
+  /// Clears the connected flag and connection diagnostics for
+  /// a wipe/reset (audit F-31): the device registration is
+  /// deleted by the wipe, so post-wipe UI must not claim
+  /// «متصل» for a deregistered device or keep the old
+  /// registration's diagnostics. The initialized client itself
+  /// stays (it holds no user data); the next real connect
+  /// re-records everything. Clock skew is cleared separately
+  /// by the wipe (ClockSkew.reset).
+  static void resetConnectionStateForWipe() {
+    lastAttemptAt = null;
+    lastSuccessfulConnectAt = null;
+    lastErrorKind = null;
+    connectAttempts = 0;
+    isConnected.value = false;
+    _noteDiagnostics();
+  }
+
   @visibleForTesting
   static void resetDiagnosticsForTest() {
     SupabaseService.instance._initialized = false;
@@ -480,9 +498,11 @@ class SupabaseService {
     // runs first so a queue of only legacy entries is cleaned
     // even when the uploader is otherwise idle.
     _dropLegacyEntries(outbox);
-    if (!_initialized) {
+    if (!_initialized || DataEpoch.isQuiesced) {
+      // F-14: no upload starts during a wipe quiesce.
       return 0;
     }
+    final epoch = DataEpoch.capture();
     // Device authentication (D-033): no signed call succeeds
     // before the key is registered. A failure here only delays
     // the upload: the entries stay queued, with no attempt
@@ -500,6 +520,10 @@ class SupabaseService {
     // spin on them while later entries wait.
     final attemptedThisRun = <String>{};
     while (outbox.pendingCount > 0) {
+      // F-14: a wipe began mid-run; send nothing more from the
+      // wiped data set. Batches already in flight are rejected
+      // by the server wipe guard or deleted by the wipe.
+      if (!DataEpoch.isCurrent(epoch)) break;
       // A legacy entry enqueued while this run is already going
       // is dropped the same way, never uploaded (R-269).
       _dropLegacyEntries(outbox);
@@ -522,6 +546,7 @@ class SupabaseService {
         batch,
         ingest,
         attemptedThisRun,
+        epoch,
       );
       confirmed += result.confirmed;
       newlyRepeated += result.newlyRepeated;
@@ -554,6 +579,7 @@ class SupabaseService {
     List<OutboxEntry> batch,
     Future<Map<String, dynamic>> Function(List<OutboxEntry> entries) ingest,
     Set<String> attemptedThisRun,
+    int epoch,
   ) async {
     try {
       final data = await ingest(batch);
@@ -562,6 +588,11 @@ class SupabaseService {
       if (applied is int &&
           skipped is int &&
           applied + skipped >= batch.length) {
+        // F-14: a wipe began during the flight; the queue was
+        // cleared and must not be rewritten by this completion.
+        if (!DataEpoch.isCurrent(epoch)) {
+          return (confirmed: 0, newlyRepeated: 0, stopped: true);
+        }
         for (final entry in batch) {
           // Exact-payload confirmation (audit F-11): an edit
           // made during the flight stays queued.
@@ -573,18 +604,23 @@ class SupabaseService {
       // applies a batch all-or-nothing, so this response cannot
       // be trusted as a whole — re-send one by one to isolate
       // which entries actually applied.
-      return await _uploadSingles(outbox, batch, ingest, attemptedThisRun);
+      return await _uploadSingles(
+          outbox, batch, ingest, attemptedThisRun, epoch);
     } on SyncIngestException catch (e) {
       if (e.status == 400) {
         // One bad entry rejected the whole batch: isolate it
         // with single sends.
-        return await _uploadSingles(outbox, batch, ingest, attemptedThisRun);
+        return await _uploadSingles(
+            outbox, batch, ingest, attemptedThisRun, epoch);
       }
       // 401, 500 or any other rejection: singles would fail the
       // same way, so only the head entry takes a failed attempt
       // and the run stops. A 401 while the clock skew is beyond
       // the proof window is recorded as a clock problem (P-11).
       _noteClockSkewIf401(e);
+      if (!DataEpoch.isCurrent(epoch)) {
+        return (confirmed: 0, newlyRepeated: 0, stopped: true);
+      }
       await outbox.markFailed(
         batch.first.id,
         e.toString(),
@@ -596,7 +632,11 @@ class SupabaseService {
     } catch (e) {
       // Offline or any other failure before a response: same as
       // above — the head entry takes the failed attempt and the
-      // run stops.
+      // run stops. A stale (pre-wipe) completion mutates
+      // nothing: the queue was cleared by the wipe (F-14).
+      if (!DataEpoch.isCurrent(epoch)) {
+        return (confirmed: 0, newlyRepeated: 0, stopped: true);
+      }
       await outbox.markFailed(
         batch.first.id,
         e.toString(),
@@ -625,10 +665,18 @@ class SupabaseService {
     List<OutboxEntry> batch,
     Future<Map<String, dynamic>> Function(List<OutboxEntry> entries) ingest,
     Set<String> attemptedThisRun,
+    int epoch,
   ) async {
     var confirmed = 0;
     var newlyRepeated = 0;
     for (final entry in batch) {
+      if (!DataEpoch.isCurrent(epoch)) {
+        return (
+          confirmed: confirmed,
+          newlyRepeated: newlyRepeated,
+          stopped: true
+        );
+      }
       if (!outbox.entries.any((e) => e.id == entry.id)) {
         continue;
       }
@@ -640,6 +688,13 @@ class SupabaseService {
           throw const SyncIngestException(
             'sync-ingest did not confirm the entry',
             entrySpecific: true,
+          );
+        }
+        if (!DataEpoch.isCurrent(epoch)) {
+          return (
+            confirmed: confirmed,
+            newlyRepeated: newlyRepeated,
+            stopped: true
           );
         }
         outbox.removeConfirmedExact(entry);

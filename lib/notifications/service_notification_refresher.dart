@@ -51,6 +51,7 @@ import 'package:paradise/phase5/phase5_store.dart';
 import 'package:paradise/phase5/price_history.dart';
 import 'package:paradise/phase5/tgju_prices.dart';
 import 'package:paradise/supabase/supabase_service.dart';
+import 'package:paradise/sync/data_epoch.dart';
 
 /// Pushes new persistent notification content to the native
 /// side. Defaults to BackgroundService.updateServiceNotification.
@@ -108,6 +109,7 @@ class ServiceNotificationRefresher {
     List<Obligation>? obligations,
     int? nowMillis,
   }) async {
+    final epoch = DataEpoch.capture();
     try {
       final int count;
       if (newTransactionCount != null) {
@@ -169,6 +171,9 @@ class ServiceNotificationRefresher {
           previous: effectivePrevious,
         ),
       );
+      // F-31: never re-store a pre-wipe card after the wipe
+      // cleared the native stored content.
+      if (!DataEpoch.isCurrent(epoch)) return;
       await _update(content);
     } catch (_) {
       // Best-effort: the notification keeps its previous content.

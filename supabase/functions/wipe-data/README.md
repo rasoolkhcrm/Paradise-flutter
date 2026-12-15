@@ -141,3 +141,35 @@ computed proofs:
   schema, it only deletes rows and Storage objects.
 - The old Paradise project (`kzdiaytylivfpuhdmueh`) is untouched. This function
   is deployed only to the new Paradise-Flutter project (`rswkfachflzbpzzhhesg`).
+
+## Wipe epoch, phase resume and pruning (audit F-24, 2026-12-15)
+
+Deploy order: apply migration `20261215000005_wipe_epoch_and_resume.sql`
+**before** deploying the new `wipe-data`, `sync-ingest`, `photo-upload` and
+`pin-register` functions. The v1.9.12 client flow is wire-compatible: same
+request, same response fields. One visible contract change: a partial response
+now carries a **rotated** resume token (the old client already reads and uses
+the returned token), and a resume token expires after 7 days — after that the
+owner re-registers and wipes fresh instead of resuming.
+
+- The operation records its **phase** (`database` → `storage` → `done`)
+  separately from its state. A resume after a post-database failure continues at
+  storage/verify and never re-runs the database wipe over data created or
+  re-registered since; the original deleted counts are preserved.
+- While a wipe is in progress, `sync-ingest`, `photo-upload` and `pin-register`
+  answer **409** (retryable), and a database trigger rejects inserts/updates to
+  user-data tables, so a concurrent write cannot land after the table wipe and
+  survive a completed wipe. A guard untouched for 30 minutes is stale and stops
+  blocking.
+- Final verify covers **tables and storage**: residual rows/objects stamped at
+  or before the last failure are deleted and added to the counts; data created
+  after a failed wipe released the guard is preserved.
+- Resume tokens are single-use (rotated on every claim, compare-and-swap so
+  concurrent resumes cannot both run), expire in 7 days, are compared in
+  constant time, and wrong tokens are rate-limited (5 failures → 5-minute lock,
+  `429`).
+- The database wipe also deletes `device_nonces` and `proof_failures`. At
+  completion the operation row is scrubbed (device id and error detail removed;
+  counts only) and expires within an hour; expired operations, nonces and
+  proof-failure rows are pruned on every wipe-data request. Nothing about the
+  wiped data is retained indefinitely.

@@ -79,6 +79,12 @@ import 'package:paradise/auth/pin_auth.dart';
 import 'package:paradise/auth/pin_store.dart';
 import 'package:paradise/background/background_gate.dart';
 import 'package:paradise/background/background_service.dart';
+import 'package:paradise/notifications/due_alerts.dart';
+import 'package:paradise/supabase/clock_skew.dart';
+import 'package:paradise/supabase/supabase_service.dart';
+import 'package:paradise/sync/data_epoch.dart';
+import 'package:paradise/sync/sync_coordinator.dart';
+import 'package:paradise/sync/sync_scheduler.dart';
 import 'package:paradise/sms/foreground_sms_listener.dart';
 import 'package:paradise/storage/paradise_paths.dart';
 import 'package:paradise/supabase/device_auth.dart';
@@ -1427,6 +1433,20 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
       _error = null;
     });
     var failed = false;
+    // F-14/F-31: same quiesce + state sweep as the full wipe.
+    // Bump the epoch and wait for sync to go idle first, so an
+    // in-flight upload/pull/photo drain cannot resurrect the
+    // reset records (locally or, after re-registration, on the
+    // server — the server copy itself is NOT wiped here, see
+    // the header comment).
+    DataEpoch.beginQuiesce();
+    ForegroundSmsListener.instance.stopForWipe();
+    try {
+      await SyncCoordinator.instanceOrNull?.waitForIdle();
+      await SyncUploadScheduler.instanceOrNull?.waitForIdle();
+    } catch (_) {
+      // The epoch checks still guard stale completions.
+    }
     try {
       // Empty the in-memory sync/photo queues first (waiting out
       // any write in flight): prefs.clear() alone left the
@@ -1436,6 +1456,12 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
       await PersistentOutbox.clearInstanceForWipe();
       await PhotoUploadQueue.clearInstanceForWipe();
       PhotoService.instance.clearSignedUrlCache();
+      SyncCoordinator.instanceOrNull?.clearPhotoCacheForWipe();
+      await DueAlertService.clearInstanceForWipe();
+      ClockSkew.reset();
+      SupabaseService.resetConnectionStateForWipe();
+      await BackgroundService.stop();
+      await BackgroundService.clearNotificationsForWipe();
       final prefs = await SharedPreferences.getInstance();
       await prefs.clear();
       // The PIN record is not in SharedPreferences anymore
@@ -1458,6 +1484,11 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
       // reset hostage. The deletion still runs on a real device.
       unawaited(_deleteLocalFilesAfterCorruptReset());
     }
+    // Fresh setup may sync its own new-generation data; every
+    // pre-reset capture stays stale. On failure the data may
+    // partly survive, but sync resuming is still correct: the
+    // owner retries the reset from the same screen.
+    DataEpoch.endQuiesce();
     if (!mounted) {
       return;
     }

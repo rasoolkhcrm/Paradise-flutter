@@ -119,6 +119,7 @@ import {
   readBodyWithLimit,
   serveFunction,
 } from "../_shared/http.ts";
+import { isWipeInProgress, wipeInProgressBody } from "../_shared/wipe_guard.ts";
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -1699,6 +1700,16 @@ async function handleRequestInner(
     });
   }
 
+  // F-24 wipe guard: no ingest lands while a wipe is in
+  // progress. 409 is retryable; the entries stay queued.
+  if (await isWipeInProgress(supabase)) {
+    return jsonResponse(409, {
+      applied: 0,
+      skipped: 0,
+      ...wipeInProgressBody(),
+    });
+  }
+
   let body: unknown;
   try {
     body = JSON.parse(rawBody);
@@ -2528,6 +2539,19 @@ async function handleRequestInner(
     });
   }
   if (!isMissingRpcError(rpcResult.error)) {
+    // F-24: the wipe guard trigger rejected the apply — a wipe
+    // started after this request authenticated. Retryable 409,
+    // never a partial apply (the RPC transaction rolled back).
+    if (
+      rpcResult.error.code === "P0001" &&
+      String(rpcResult.error.message ?? "").includes("wipe_in_progress")
+    ) {
+      return jsonResponse(409, {
+        applied: 0,
+        skipped: 0,
+        ...wipeInProgressBody(),
+      });
+    }
     logServerError("sync-ingest: atomic apply failed", rpcResult.error);
     return failWrite("failed to apply batch");
   }

@@ -55,6 +55,7 @@ import {
   readBodyWithLimit,
   serveFunction,
 } from "../_shared/http.ts";
+import { isWipeInProgress, wipeInProgressBody } from "../_shared/wipe_guard.ts";
 
 type JsonObject = Record<string, unknown>;
 
@@ -132,6 +133,14 @@ export async function handleRequest(
     return jsonResponse(400, {
       errors: ["deviceId must be a client-generated UUID"],
     });
+  }
+
+  // F-24 wipe guard: no device (re-)registers while a wipe is
+  // in progress, so no device_auth row can survive a completed
+  // wipe and immediately re-upload over it. Registration is
+  // retried by the client after the wipe.
+  if (await isWipeInProgress(supabase)) {
+    return jsonResponse(409, wipeInProgressBody());
   }
 
   const source = clientSourceKey(req);

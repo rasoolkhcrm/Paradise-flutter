@@ -37,6 +37,7 @@
 
 import 'package:paradise/auth/pin_auth.dart';
 import 'package:paradise/auth/pin_store.dart';
+import 'package:paradise/sync/data_epoch.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// The durable background-processing gate (F-03).
@@ -56,6 +57,13 @@ class BackgroundProcessingGate {
   }) async {
     try {
       final store = prefs ?? await SharedPreferences.getInstance();
+      // F-14: a wipe in flight or partial awaiting resume
+      // closes the gate in every isolate — the background
+      // engine must not apply/enqueue SMS over a data set the
+      // server is deleting (or has deleted).
+      if (store.containsKey(DataEpoch.wipePendingKey)) {
+        return false;
+      }
       if (store.getBool(flagKey) != true) {
         return false;
       }

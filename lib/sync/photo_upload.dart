@@ -51,6 +51,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:paradise/phase5/phase5_models.dart';
+import 'package:paradise/sync/data_epoch.dart';
 import 'package:paradise/phase5/phase5_store.dart';
 import 'package:paradise/supabase/edge_functions.dart';
 import 'package:paradise/sync/persistent_outbox.dart';
@@ -568,12 +569,17 @@ class PhotoService {
   Future<String> signedUrl(String ref) async {
     final cached = _signedUrlCache[ref];
     if (cached != null) return cached;
+    final epoch = DataEpoch.capture();
     final result = await _invoke('photo-url', {'ref': ref});
     final url = result['url'];
     if (url is! String || url.isEmpty) {
       throw Exception('photo-url returned no URL');
     }
-    _signedUrlCache[ref] = url;
+    // F-31: never re-cache a URL resolved across a wipe; the
+    // wipe cleared this cache and the photo is gone.
+    if (DataEpoch.isCurrent(epoch)) {
+      _signedUrlCache[ref] = url;
+    }
     return url;
   }
 
@@ -597,7 +603,12 @@ class PhotoService {
   }) async {
     var uploaded = 0;
     var failed = 0;
+    final epoch = DataEpoch.capture();
     for (final pending in List.of(queue.pending)) {
+      // F-14: a wipe began; stop draining the wiped queue. The
+      // wipe clears the queue itself — entries left here are
+      // not failures to retry.
+      if (!DataEpoch.isCurrent(epoch)) break;
       try {
         var ref = queue.uploadedRefFor(pending.propertyId, pending.localPath);
         if (ref == null) {
@@ -607,8 +618,15 @@ class PhotoService {
           );
           // R-340: the registry write is awaited before the row
           // update, so a kill in between cannot re-upload.
+          // F-14: the upload landed while a wipe began. Do
+          // not record/register it locally — the property row
+          // is being deleted, and registering would recreate
+          // it. The server wipe's storage phase removes the
+          // object (or the wipe guard rejected the upload).
+          if (!DataEpoch.isCurrent(epoch)) break;
           await queue.recordUploaded(pending, ref);
         }
+        if (!DataEpoch.isCurrent(epoch)) break;
         // Targeted registration on the CURRENT stored property
         // (audit F-15): never upsert a stale whole property
         // over a concurrent edit, and remove the queue entry

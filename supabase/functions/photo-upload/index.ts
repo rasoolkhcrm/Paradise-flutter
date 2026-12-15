@@ -53,6 +53,7 @@ import {
   readBodyWithLimit,
   serveFunction,
 } from "../_shared/http.ts";
+import { isWipeInProgress, wipeInProgressBody } from "../_shared/wipe_guard.ts";
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -196,6 +197,12 @@ export async function handleRequest(
     return jsonResponse(401, {
       errors: [deviceCheck.error ?? "device authentication failed"],
     });
+  }
+
+  // F-24 wipe guard: no photo object lands while a wipe is in
+  // progress; the client keeps it queued and retries.
+  if (await isWipeInProgress(supabase)) {
+    return jsonResponse(409, wipeInProgressBody());
   }
 
   let body: unknown;

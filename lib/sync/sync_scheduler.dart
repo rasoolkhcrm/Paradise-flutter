@@ -45,6 +45,8 @@ import 'dart:async';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
 
+import 'package:paradise/sync/data_epoch.dart';
+
 /// Watches connectivity and triggers outbox uploads at the right
 /// moments. Testable: the connectivity stream and the initial check
 /// are injectable, so tests can fake offline/online transitions
@@ -118,6 +120,34 @@ class SyncUploadScheduler {
   StreamSubscription<List<ConnectivityResult>>? _subscription;
   bool _uploading = false;
   bool _uploadPending = false;
+  Completer<void>? _uploadDone;
+
+  /// Waits until no triggered upload is in flight (audit
+  /// F-14): the wipe quiesces first, then awaits this before
+  /// the server wipe. False on [timeout] (hung network); the
+  /// epoch checks and server guard still protect the wipe.
+  Future<bool> waitForIdle({
+    Duration timeout = const Duration(seconds: 30),
+  }) async {
+    final done = _uploadDone;
+    if (!_uploading || done == null) return true;
+    try {
+      await done.future.timeout(timeout);
+      return true;
+    } on TimeoutException {
+      return false;
+    }
+  }
+
+  /// Runs a trigger deferred by a wipe quiesce, if any. The
+  /// wipe flow calls this after ending a quiesce that did not
+  /// complete the wipe, so the trigger is not lost.
+  void resumeDeferred() {
+    if (_uploadPending && !_uploading && !DataEpoch.isQuiesced) {
+      _uploadPending = false;
+      unawaited(triggerUpload());
+    }
+  }
 
   /// Begins listening for connectivity changes. Idempotent. Does
   /// nothing when already started. The first check also triggers an
@@ -193,11 +223,17 @@ class SyncUploadScheduler {
   /// Runs one upload now, coalescing with a run already in progress.
   /// Never throws: an upload failure stays queued inside the outbox.
   Future<void> triggerUpload() async {
+    if (DataEpoch.isQuiesced) {
+      // F-14: a wipe owns the data set; defer, never start.
+      _uploadPending = true;
+      return;
+    }
     if (_uploading) {
       _uploadPending = true;
       return;
     }
     _uploading = true;
+    _uploadDone = Completer<void>();
     try {
       await _upload();
     } catch (_) {
@@ -205,7 +241,10 @@ class SyncUploadScheduler {
       // propagates an upload error to its caller.
     } finally {
       _uploading = false;
-      if (_uploadPending) {
+      final done = _uploadDone;
+      _uploadDone = null;
+      done?.complete();
+      if (_uploadPending && !DataEpoch.isQuiesced) {
         _uploadPending = false;
         await triggerUpload();
       }

@@ -18,6 +18,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:paradise/auth/pin_auth.dart';
 import 'package:paradise/supabase/device_auth.dart';
 import 'package:paradise/supabase/edge_functions.dart';
+import 'package:paradise/sync/data_epoch.dart';
 import 'package:paradise/sync/data_wipe.dart';
 import 'package:paradise/sync/sync_pull.dart';
 
@@ -290,7 +291,9 @@ void main() {
       );
     });
 
-    test('a 500 with zero counts is serverFailed, not partial', () async {
+    test(
+        'a 500 with zero counts but an operation + token is partial '
+        '(F-24: empty tables can still have a storage phase owed)', () async {
       final wipe = await _wipe(
         invoke: (_, __) async {
           throw const EdgeFunctionException(
@@ -306,8 +309,31 @@ void main() {
         },
       );
       final result = await wipe.wipeAll(pin: '1234');
-      expect(result.outcome, WipeOutcome.serverFailed);
+      expect(result.outcome, WipeOutcome.partial);
       expect(result.serverStatus, 500);
+      expect(result.operationId, 'op-1');
+      expect(result.resumeToken, 'tok-1');
+      // A partial wipe stays quiesced until resume (F-14).
+      expect(DataEpoch.isQuiesced, isTrue);
+      DataEpoch.resetForTest();
+    });
+
+    test('a 500 with zero counts and no token is serverFailed', () async {
+      final wipe = await _wipe(
+        invoke: (_, __) async {
+          throw const EdgeFunctionException(
+            'Edge Function wipe-data returned status 500',
+            status: 500,
+            body: {
+              'deleted': {'transactions': 0},
+              'wipe_state': 'failed',
+            },
+          );
+        },
+      );
+      final result = await wipe.wipeAll(pin: '1234');
+      expect(result.outcome, WipeOutcome.serverFailed);
+      expect(DataEpoch.isQuiesced, isFalse);
     });
 
     test('a 500 with no body is serverFailed', () async {

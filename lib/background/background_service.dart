@@ -218,6 +218,23 @@ class BackgroundService {
   /// white palm small icon, brand emerald accent, BigTextStyle
   /// and a "مشاهده" action. No large icon is set (R-257).
   /// Never throws.
+  /// Cancels every posted alert and clears the native stored
+  /// persistent-notification card (audit F-31): a wipe/reset
+  /// must not leave pre-wipe alerts in the shade, and the next
+  /// service start must not restore the pre-wipe count,
+  /// warning or rates from native storage. Android only;
+  /// never throws.
+  static Future<void> clearNotificationsForWipe() async {
+    if (!_isAndroid) {
+      return;
+    }
+    try {
+      await _channel.invokeMethod<void>('clearNotificationsForWipe');
+    } catch (_) {
+      // No channel: nothing posted can be cancelled from here.
+    }
+  }
+
   static Future<void> showNotification({
     required String title,
     required String body,

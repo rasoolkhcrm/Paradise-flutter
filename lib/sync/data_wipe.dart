@@ -59,14 +59,19 @@ import 'package:paradise/notifications/due_alerts.dart';
 import 'package:paradise/phase5/phase5_store.dart';
 import 'package:paradise/phase5/price_history.dart';
 import 'package:paradise/sms/account_discovery.dart';
+import 'package:paradise/sms/foreground_sms_listener.dart';
 import 'package:paradise/sms/sms_checkpoint.dart';
 import 'package:paradise/storage/paradise_paths.dart';
+import 'package:paradise/supabase/clock_skew.dart';
 import 'package:paradise/supabase/device_auth.dart';
 import 'package:paradise/supabase/edge_functions.dart';
 import 'package:paradise/supabase/supabase_service.dart';
+import 'package:paradise/sync/data_epoch.dart';
 import 'package:paradise/sync/online_check.dart';
 import 'package:paradise/sync/persistent_outbox.dart';
 import 'package:paradise/sync/photo_upload.dart';
+import 'package:paradise/sync/sync_coordinator.dart';
+import 'package:paradise/sync/sync_scheduler.dart';
 import 'package:paradise/phase5/tgju_prices.dart';
 
 /// How many local records exist in each business category. Counts
@@ -345,6 +350,8 @@ class DataWipe {
     Future<DeviceRegistration> Function(String pin)? registerDevice,
     SharedPreferences? prefs,
     Future<void> Function()? stopBackgroundService,
+    Future<void> Function()? quiesceSync,
+    Future<void> Function()? clearPlatformState,
     Future<void> Function()? clearKeyMaterial,
     Future<Directory> Function()? dataDirectory,
     Future<Directory> Function()? legacyPhotosDirectory,
@@ -355,6 +362,8 @@ class DataWipe {
         _prefs = prefs,
         _stopBackgroundService =
             stopBackgroundService ?? BackgroundService.stop,
+        _quiesceSync = quiesceSync ?? _defaultQuiesceSync,
+        _clearPlatformState = clearPlatformState ?? _defaultClearPlatformState,
         _clearKeyMaterial =
             clearKeyMaterial ?? (() => DeviceAuth().clearAllKeyMaterial()),
         _dataDirectory = dataDirectory ?? paradiseDataDirectory,
@@ -373,6 +382,8 @@ class DataWipe {
   final Future<DeviceRegistration> Function(String) _registerDevice;
   final SharedPreferences? _prefs;
   final Future<void> Function() _stopBackgroundService;
+  final Future<void> Function() _quiesceSync;
+  final Future<void> Function() _clearPlatformState;
   final Future<void> Function() _clearKeyMaterial;
   final Future<Directory> Function() _dataDirectory;
 
@@ -633,6 +644,74 @@ class DataWipe {
     }
   }
 
+  /// Quiesces sync-shaped work before the server wipe (F-14):
+  /// bumps the data epoch (in-flight captures go stale), stops
+  /// the foreground SMS listener, persists the wipe-pending
+  /// marker (closes the background gate in the other isolate
+  /// and across restarts), then waits for the coordinator and
+  /// scheduler to go idle. A hung run times out inside
+  /// waitForIdle; the epoch checks plus the server wipe guard
+  /// still prevent resurrection.
+  Future<void> _beginQuiesce() async {
+    DataEpoch.beginQuiesce();
+    ForegroundSmsListener.instance.stopForWipe();
+    try {
+      final prefs = await _store();
+      await prefs.setString(DataEpoch.wipePendingKey, 'pending');
+    } catch (_) {
+      // The in-memory quiesce still holds for this process.
+    }
+    await _quiesceSync();
+  }
+
+  /// Releases the quiesce after a wipe attempt that deleted
+  /// NOTHING on the server: clears the marker, ends the epoch
+  /// quiesce and resumes deferred sync triggers. Never called
+  /// for a partial wipe — that stays quiesced until resume.
+  Future<void> _releaseQuiesce() async {
+    try {
+      final prefs = await _store();
+      await prefs.remove(DataEpoch.wipePendingKey);
+    } catch (_) {
+      // Best-effort; a stale marker only keeps sync quiesced
+      // until the next wipe attempt, never deletes anything.
+    }
+    DataEpoch.endQuiesce();
+    SyncCoordinator.instanceOrNull?.resumeDeferred();
+    SyncUploadScheduler.instanceOrNull?.resumeDeferred();
+  }
+
+  /// Records the operation id in the wipe-pending marker for a
+  /// partial wipe (never the resume token).
+  Future<void> _markPartial(String? operationId) async {
+    try {
+      final prefs = await _store();
+      await prefs.setString(
+        DataEpoch.wipePendingKey,
+        operationId ?? 'pending',
+      );
+    } catch (_) {
+      // The marker already says 'pending' from _beginQuiesce.
+    }
+    // The background service must not keep applying SMS over a
+    // half-wiped data set while resume is awaited.
+    try {
+      await _stopBackgroundService();
+    } catch (_) {
+      // The closed gate still refuses background work.
+    }
+  }
+
+  static Future<void> _defaultQuiesceSync() async {
+    await SyncCoordinator.instanceOrNull?.waitForIdle();
+    await SyncUploadScheduler.instanceOrNull?.waitForIdle();
+  }
+
+  static Future<void> _defaultClearPlatformState() async {
+    ForegroundSmsListener.instance.stopForWipe();
+    await BackgroundService.clearNotificationsForWipe();
+  }
+
   /// Runs the wipe in the safe order: PIN, online, device
   /// registration, server confirm, then local delete. Any failure
   /// before the local delete aborts with NOTHING deleted. The PIN
@@ -686,20 +765,29 @@ class DataWipe {
         );
     }
 
-    // (d) Server wipe first. A throw or a malformed response means
-    // "not confirmed": delete nothing locally. A 401 is the device
-    // proof being rejected, so it is reported as not-registered,
-    // not as a generic server failure; any other status keeps its
-    // status number so the page can state it. A 500 WITH deleted
-    // counts in the error body is a PARTIAL wipe (F-05): the
-    // server deleted some data and returned the operation id and
-    // resume token, so the page offers a resume instead of
-    // claiming nothing was deleted.
+    // (d) Quiesce sync-shaped work, then the server wipe
+    // (F-14): nothing may upload/pull/drain while the server
+    // deletes, and in-flight work from before discards itself
+    // via the epoch. A throw or a malformed response means
+    // "not confirmed": delete nothing locally. A 401 is the
+    // device proof being rejected, so it is reported as
+    // not-registered, not as a generic server failure; any
+    // other status keeps its status number so the page can
+    // state it. A 500 WITH an operation id + resume token is a
+    // PARTIAL wipe (F-05/F-24): the server deleted some data,
+    // so the page offers a resume and sync STAYS quiesced —
+    // releasing it would re-upload the local copy over the
+    // server deletion. Only a failure that proves nothing was
+    // deleted releases the quiesce; a lost response (plain
+    // throw) keeps it, because the wipe may have completed
+    // server-side — re-running the wipe clears it.
+    await _beginQuiesce();
     late final Map<String, dynamic> response;
     try {
       response = await _invoke('wipe-data', const <String, dynamic>{});
     } on EdgeFunctionException catch (e) {
       if (e.status == 401) {
+        await _releaseQuiesce();
         return const WipeResult(
           outcome: WipeOutcome.notRegistered,
           detail: 'device-not-registered',
@@ -707,14 +795,17 @@ class DataWipe {
       }
       final partial = _partialFromErrorBody(e.body);
       if (partial != null) {
+        await _markPartial(partial.operationId);
         return partial.copyWithServerStatus(e.status);
       }
+      await _releaseQuiesce();
       return WipeResult(
         outcome: WipeOutcome.serverFailed,
         serverStatus: e.status,
         detail: 'wipe-data-error',
       );
     } catch (_) {
+      // Response unknown: keep the quiesce + marker (above).
       return const WipeResult(
         outcome: WipeOutcome.serverFailed,
         detail: 'wipe-data-error',
@@ -729,6 +820,7 @@ class DataWipe {
     }
     final serverDeleted = ServerDeletedCounts.fromJson(deletedJson);
     if (response['wipe_state'] != 'completed') {
+      await _markPartial(response['operation_id'] as String?);
       return WipeResult(
         outcome: WipeOutcome.partial,
         serverDeleted: serverDeleted,
@@ -741,7 +833,15 @@ class DataWipe {
 
     // (e) Only now delete locally. A local delete that could not
     // finish (F-06) is reported honestly, never as clean success.
+    // The quiesce ends after the local delete: fresh setup may
+    // sync its own (new-generation) data, while every pre-wipe
+    // capture stays stale.
     final localComplete = await _deleteLocalData();
+    DataEpoch.endQuiesce();
+    // A trigger deferred during the wipe may now run against
+    // the fresh (empty) data set; pre-wipe captures stay stale.
+    SyncCoordinator.instanceOrNull?.resumeDeferred();
+    SyncUploadScheduler.instanceOrNull?.resumeDeferred();
 
     return WipeResult(
       outcome: localComplete ? WipeOutcome.success : WipeOutcome.localPartial,
@@ -760,7 +860,14 @@ class DataWipe {
     final deletedJson = body['deleted'];
     if (deletedJson is! Map<String, dynamic>) return null;
     final deleted = ServerDeletedCounts.fromJson(deletedJson);
-    if (deleted.total == 0) return null;
+    // F-24: an operation id + resume token means the server
+    // started the wipe even when every count is 0 (empty
+    // tables, storage failure) — that is still partial, never
+    // "nothing was deleted".
+    if (deleted.total == 0 &&
+        (body['operation_id'] is! String || body['resume_token'] is! String)) {
+      return null;
+    }
     return WipeResult(
       outcome: WipeOutcome.partial,
       serverDeleted: deleted,
@@ -782,6 +889,9 @@ class DataWipe {
     required String operationId,
     required String resumeToken,
   }) async {
+    // F-14: resume runs under the same quiesce as the fresh
+    // wipe (idempotent when the partial already quiesced).
+    await _beginQuiesce();
     late final Map<String, dynamic> response;
     try {
       response = await _invoke('wipe-data', {
@@ -798,6 +908,7 @@ class DataWipe {
       }
       final partial = _partialFromErrorBody(e.body);
       if (partial != null) {
+        await _markPartial(partial.operationId);
         return partial.copyWithServerStatus(e.status);
       }
       return WipeResult(
@@ -820,6 +931,7 @@ class DataWipe {
     }
     final serverDeleted = ServerDeletedCounts.fromJson(deletedJson);
     if (response['wipe_state'] != 'completed') {
+      await _markPartial(response['operation_id'] as String?);
       return WipeResult(
         outcome: WipeOutcome.partial,
         serverDeleted: serverDeleted,
@@ -830,6 +942,11 @@ class DataWipe {
       );
     }
     final localComplete = await _deleteLocalData();
+    DataEpoch.endQuiesce();
+    // A trigger deferred during the wipe may now run against
+    // the fresh (empty) data set; pre-wipe captures stay stale.
+    SyncCoordinator.instanceOrNull?.resumeDeferred();
+    SyncUploadScheduler.instanceOrNull?.resumeDeferred();
     return WipeResult(
       outcome: localComplete ? WipeOutcome.success : WipeOutcome.localPartial,
       serverDeleted: serverDeleted,
@@ -931,11 +1048,31 @@ class DataWipe {
     if (!await _deletePhotoFiles()) {
       complete = false;
     }
+    // In-memory/platform residue (F-31): due-alert notified
+    // map, clock-skew offset, connected/diagnostics state,
+    // posted alerts + the native stored notification card, and
+    // the foreground SMS listener. Deleting stored keys alone
+    // left all of these alive over the wiped data set.
+    await DueAlertService.clearInstanceForWipe();
+    ClockSkew.reset();
+    SupabaseService.resetConnectionStateForWipe();
+    SyncCoordinator.instanceOrNull?.clearPhotoCacheForWipe();
+    try {
+      await _clearPlatformState();
+    } catch (_) {
+      // Posted alerts are best-effort platform state; the data
+      // itself is already deleted above.
+    }
     // Final queue sweep (step 6 above).
     await _clearInMemoryQueues();
     for (final key in [
       PersistentOutbox.storageKey,
       PhotoUploadQueue.storageKey,
+      // The wipe-pending marker: deleted with the data so the
+      // fresh setup is not born quiesced. Not a business-data
+      // key — an aborted wipe must not delete a marker an
+      // earlier partial wipe left behind.
+      DataEpoch.wipePendingKey,
     ]) {
       try {
         await prefs.remove(key);

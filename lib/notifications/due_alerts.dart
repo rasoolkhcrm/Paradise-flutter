@@ -24,6 +24,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:paradise/notifications/paradise_notifications.dart';
 import 'package:paradise/phase5/phase5_models.dart';
+import 'package:paradise/sync/data_epoch.dart';
 import 'package:paradise/ui/paradise_format.dart';
 
 /// The alert rule (old R-104), pure and testable: cheques alert at
@@ -127,6 +128,29 @@ class DueAlertService {
   final ParadiseNotifications _notifications;
   final Map<String, String> _notified = {};
 
+  /// Obligation ids recorded as notified (test/diagnostic view).
+  Map<String, String> get notifiedForTest => Map.unmodifiable(_notified);
+
+  /// Clears the in-memory notified map AND its stored record
+  /// (audit F-31): deleting only the stored key left the map
+  /// alive, and the next check re-saved the wiped obligation
+  /// ids back into SharedPreferences.
+  Future<void> clearForWipe() async {
+    _notified.clear();
+    try {
+      await _prefs?.remove(storageKey);
+    } catch (_) {
+      // The wipe also removes the key itself; the in-memory
+      // clear above is the part only this service can do.
+    }
+  }
+
+  /// Clears the shared instance when one exists, without
+  /// creating it (the wipe must not instantiate services).
+  static Future<void> clearInstanceForWipe() async {
+    await _instance?.clearForWipe();
+  }
+
   void _load() {
     final prefs = _prefs;
     if (prefs == null) return;
@@ -171,16 +195,21 @@ class DueAlertService {
     List<Obligation> obligations, {
     int? nowMillis,
   }) async {
+    final epoch = DataEpoch.capture();
     try {
       final now = nowMillis ?? DateTime.now().millisecondsSinceEpoch;
       final candidates = dueAlertCandidates(obligations, now);
       final today = _dayKey(now);
       final fresh = candidates.where((o) => _notified[o.id] != today).toList();
       if (fresh.isEmpty) return 0;
+      // F-31: a wipe began; post no alert for wiped dues and
+      // record nothing back.
+      if (!DataEpoch.isCurrent(epoch)) return 0;
       await _notifications.showDueAlert(
         count: fresh.length,
         soonestTitle: fresh.first.title,
       );
+      if (!DataEpoch.isCurrent(epoch)) return 0;
       for (final obligation in fresh) {
         _notified[obligation.id] = today;
       }

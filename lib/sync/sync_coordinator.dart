@@ -25,6 +25,7 @@ import 'package:paradise/accounting/ledger_store.dart';
 import 'package:paradise/accounting/shared_preferences_store.dart';
 import 'package:paradise/phase5/phase5_store.dart';
 import 'package:paradise/supabase/supabase_service.dart';
+import 'package:paradise/sync/data_epoch.dart';
 import 'package:paradise/sync/persistent_outbox.dart';
 import 'package:paradise/sync/phase5_sync.dart';
 import 'package:paradise/sync/photo_upload.dart';
@@ -49,7 +50,10 @@ class SyncCoordinator {
               ledgerStore: LedgerStore(backend: JsonStore()),
               outbox: outbox,
             ),
-        _photoService = photoService ?? PhotoService(),
+        // F-31: the shared instance, so the wipe clearing
+        // PhotoService.instance's signed-URL cache clears the
+        // cache this coordinator's drain actually fills.
+        _photoService = photoService ?? PhotoService.instance,
         _photoQueue = photoQueue ?? PhotoUploadQueue.instance,
         _phase5Store = phase5Store ?? _drainStore(outbox);
 
@@ -106,7 +110,7 @@ class SyncCoordinator {
   /// for diagnostics/back-compat) advance only when every
   /// record enqueued and the queue write is durable
   /// (lastSaveError checked after flush).
-  Future<void> _parityEnqueue() async {
+  Future<void> _parityEnqueue(int epoch) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.reload();
     final box0 = outbox;
@@ -115,6 +119,9 @@ class SyncCoordinator {
     var failures = 0;
 
     void consider(OutboxEntry Function() build) {
+      // F-14: a wipe began mid-scan; enqueue nothing more from
+      // the wiped data set.
+      if (!DataEpoch.isCurrent(epoch)) return;
       try {
         final entry = build();
         if (outbox.isConfirmedPayload(entry)) return;
@@ -241,18 +248,68 @@ class SyncCoordinator {
 
   bool _running = false;
   bool _pending = false;
+  Completer<void>? _runDone;
 
   /// True while a sync run is in progress.
   bool get isRunning => _running;
 
+  /// Waits until no sync run is in flight (audit F-14). The
+  /// wipe quiesces via [DataEpoch.beginQuiesce] first — so no
+  /// new run starts and the in-flight run aborts between steps
+  /// — then awaits this before sending the server wipe, so an
+  /// upload/pull/photo drain cannot land after the deletion.
+  /// Returns false on [timeout] (a hung network call): the wipe
+  /// still proceeds, protected by the epoch checks and the
+  /// server wipe guard, instead of hanging forever.
+  Future<bool> waitForIdle({
+    Duration timeout = const Duration(seconds: 30),
+  }) async {
+    final done = _runDone;
+    if (!_running || done == null) return true;
+    try {
+      await done.future.timeout(timeout);
+      return true;
+    } on TimeoutException {
+      return false;
+    }
+  }
+
+  /// Clears this coordinator's photo-service signed-URL cache
+  /// for a wipe/reset (F-31). The default photo service IS
+  /// PhotoService.instance, but an injected one is cleared too,
+  /// so no instance mismatch can leave cached URLs alive.
+  void clearPhotoCacheForWipe() {
+    _photoService.clearSignedUrlCache();
+  }
+
+  /// Runs the coalesced trigger a quiesce deferred, if any.
+  /// Called by the wipe flow after [DataEpoch.endQuiesce] when
+  /// the wipe did not complete, so a trigger that arrived
+  /// during the attempt is not lost.
+  void resumeDeferred() {
+    if (_pending && !_running && !DataEpoch.isQuiesced) {
+      _pending = false;
+      unawaited(syncNow());
+    }
+  }
+
   /// Runs upload, then pull, then the photo drain. Returns how
   /// many outbox entries the upload confirmed. Never throws.
   Future<int> syncNow() async {
+    if (DataEpoch.isQuiesced) {
+      // A wipe owns the data set right now (F-14): defer, never
+      // start. The wipe flow resumes deferred triggers when it
+      // ends without completing.
+      _pending = true;
+      return 0;
+    }
     if (_running) {
       _pending = true;
       return 0;
     }
     _running = true;
+    _runDone = Completer<void>();
+    final epoch = DataEpoch.capture();
     var uploaded = 0;
     try {
       // Parity enqueue (R-352/R-353): reason edits bump a
@@ -266,22 +323,25 @@ class SyncCoordinator {
       // numbers, so Windows catches up with everything already
       // recorded.
       try {
-        await _parityEnqueue();
+        await _parityEnqueue(epoch);
       } catch (_) {
         // Best-effort: the watermark only advances after a
         // durable enqueue, so a failure retries next run.
       }
+      if (!DataEpoch.isCurrent(epoch)) return 0;
       try {
         uploaded = await uploadOutbox();
       } catch (_) {
         // Failures stay queued; the pull and photo drain still run
         // so this device can at least receive the server state.
       }
+      if (!DataEpoch.isCurrent(epoch)) return uploaded;
       try {
         await _pull.pullOnce();
       } catch (_) {
         // A failed pull never blocks the next run.
       }
+      if (!DataEpoch.isCurrent(epoch)) return uploaded;
       try {
         await _photoService.drainQueue(
           queue: _photoQueue,
@@ -292,7 +352,10 @@ class SyncCoordinator {
       }
     } finally {
       _running = false;
-      if (_pending) {
+      final done = _runDone;
+      _runDone = null;
+      done?.complete();
+      if (_pending && !DataEpoch.isQuiesced) {
         _pending = false;
         unawaited(syncNow());
       }

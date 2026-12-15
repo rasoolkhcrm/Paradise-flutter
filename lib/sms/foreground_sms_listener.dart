@@ -52,6 +52,7 @@ import 'package:paradise/sms/sms_models.dart';
 import 'package:paradise/sms/sms_parser.dart';
 import 'package:paradise/sms/sms_service.dart';
 import 'package:paradise/sms/sms_sweep.dart';
+import 'package:paradise/sync/data_epoch.dart';
 import 'package:paradise/sync/persistent_outbox.dart';
 import 'package:paradise/sync/sms_sync_enqueue.dart';
 import 'package:paradise/sync/sync_outbox.dart';
@@ -157,6 +158,24 @@ class ForegroundSmsListener {
     }
   }
 
+  /// Stops listening for a wipe/reset (audit F-31): the native
+  /// listener is unregistered and the started flag cleared, so
+  /// no SMS is applied over the wiped data set. It only starts
+  /// again through [start] after a fresh unlock (PinLock),
+  /// which is the gate re-check — a wipe never leaves a live
+  /// listener applying messages with no PIN set. Messages
+  /// arriving meanwhile stay in the system inbox for the
+  /// post-setup sweep. Never throws.
+  void stopForWipe() {
+    _started = false;
+    _starting = null;
+    try {
+      _sms.stopListening();
+    } catch (_) {
+      // Nothing was registered.
+    }
+  }
+
   /// Test-only: unregisters and forgets the started state, so
   /// a test can start the shared instance from scratch.
   @visibleForTesting
@@ -177,12 +196,28 @@ class ForegroundSmsListener {
   /// delivery returns false and changes nothing (the ledger
   /// dedupes by SMS hash). Never throws.
   Future<bool> handleMessage(SmsRecord message, {bool notify = true}) {
-    final task = _tail.then((_) => _apply(message, notify: notify));
+    // F-14/F-31: capture the data generation at delivery. A
+    // message queued before a wipe must not apply after it
+    // (that would resurrect a wiped transaction); one delivered
+    // after the wipe captures the new generation.
+    final epoch = DataEpoch.capture();
+    final task =
+        _tail.then((_) => _apply(message, notify: notify, epoch: epoch));
     _tail = task.then<void>((_) {}, onError: (_) {});
     return task;
   }
 
-  Future<bool> _apply(SmsRecord message, {required bool notify}) async {
+  Future<bool> _apply(
+    SmsRecord message, {
+    required bool notify,
+    required int epoch,
+  }) async {
+    if (!DataEpoch.isCurrent(epoch)) {
+      // Delivered into the wiped data set: skip without
+      // counting an apply failure — the message stays in the
+      // inbox and the post-setup sweep decides its fate.
+      return false;
+    }
     SmsApplyResult result;
     try {
       result = await applyOrDiscover(
@@ -196,7 +231,7 @@ class ForegroundSmsListener {
     }
     final changed =
         result.outcome == SmsApplyOutcome.applied && result.balanceChanged;
-    if (changed && result.account != null) {
+    if (changed && result.account != null && DataEpoch.isCurrent(epoch)) {
       await enqueueSmsSync(
         ledger: _ledger,
         outbox: _outbox ?? PersistentOutbox.instance,

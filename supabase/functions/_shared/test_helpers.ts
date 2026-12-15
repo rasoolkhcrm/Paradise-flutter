@@ -799,11 +799,98 @@ export class FakeDb {
           "phase5_trash",
           "reminders",
           "bank_accounts",
+          "device_nonces",
+          "proof_failures",
           "device_auth",
         ]
       ) {
         counts[table] = this.tableRows(table).length;
         this.replaceTable(table, []);
+      }
+      return Promise.resolve({ data: counts, error: null });
+    }
+
+    if (name === "wipe_prune_bookkeeping") {
+      // Mirrors migration 20261215000005 pruning (F-24).
+      const now = Date.now();
+      const counts: Record<string, number> = {};
+      const prune = (
+        table: string,
+        keep: (row: Row) => boolean,
+      ): void => {
+        const before = this.tableRows(table).length;
+        this.replaceTable(table, this.tableRows(table).filter(keep));
+        counts[table] = before - this.tableRows(table).length;
+      };
+      prune("device_nonces", (row) =>
+        typeof row.used_at !== "string" ||
+        Date.parse(row.used_at) >= now - 60 * 60 * 1000);
+      prune("proof_failures", (row) =>
+        !(typeof row.updated_at === "string" &&
+          Date.parse(row.updated_at) < now - 60 * 60 * 1000 &&
+          (row.locked_until === null || row.locked_until === undefined ||
+            Date.parse(row.locked_until as string) < now)));
+      prune("wipe_operations", (row) => {
+        if (row.state !== "completed" && row.state !== "failed") {
+          return true;
+        }
+        const expires = typeof row.resume_expires_at === "string"
+          ? Date.parse(row.resume_expires_at)
+          : typeof row.created_at === "string"
+          ? Date.parse(row.created_at) + 7 * 24 * 60 * 60 * 1000
+          : NaN;
+        return Number.isNaN(expires) || expires >= now;
+      });
+      return Promise.resolve({ data: counts, error: null });
+    }
+
+    if (name === "wipe_delete_residuals") {
+      // Mirrors migration 20261215000005 (F-24): delete rows
+      // stamped at/before p_cutoff, preserve newer rows. A row
+      // with no stamp counts as residue (real rows always carry
+      // a server stamp).
+      const cutoff = Date.parse(args.p_cutoff as string);
+      const counts: Record<string, number> = {};
+      for (
+        const table of [
+          "transactions",
+          "sync_outbox",
+          "journal_entries",
+          "obligations",
+          "deals",
+          "share_links",
+          "properties",
+          "personal_assets",
+          "phase5_trash",
+          "bank_accounts",
+          "reminders",
+          "device_auth",
+        ]
+      ) {
+        const stampOf = (row: Row): number => {
+          for (
+            const key of [
+              "server_updated_at",
+              "updated_at",
+              "created_at",
+              "deleted_at",
+            ]
+          ) {
+            if (typeof row[key] === "string") {
+              return Date.parse(row[key] as string);
+            }
+          }
+          return NaN;
+        };
+        const before = this.tableRows(table).length;
+        this.replaceTable(
+          table,
+          this.tableRows(table).filter((row) => {
+            const stamp = stampOf(row);
+            return !Number.isNaN(stamp) && stamp > cutoff;
+          }),
+        );
+        counts[table] = before - this.tableRows(table).length;
       }
       return Promise.resolve({ data: counts, error: null });
     }

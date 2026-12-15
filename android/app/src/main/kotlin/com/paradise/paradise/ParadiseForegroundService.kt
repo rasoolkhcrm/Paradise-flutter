@@ -715,6 +715,36 @@ class ParadiseForegroundService : Service() {
             }
         }
 
+        /** Cancels every posted alert and clears the stored
+         * persistent-notification card (audit F-31): a wipe or
+         * PIN reset must not leave pre-wipe alerts in the shade,
+         * and the next service start must not restore the
+         * pre-wipe pending count, warning or rates. The restart
+         * flag/alarm are cleared too, so a wiped install never
+         * restarts monitoring on its own. Never throws. */
+        fun clearNotificationsForWipe(context: Context) {
+            try {
+                val manager = context.getSystemService(
+                    Context.NOTIFICATION_SERVICE
+                ) as? NotificationManager
+                manager?.cancel(NOTIFICATION_ID_TRANSACTION)
+                manager?.cancel(NOTIFICATION_ID_SYNC)
+                manager?.cancel(NOTIFICATION_ID_DUE)
+                manager?.cancel(NOTIFICATION_ID_SERVICE)
+            } catch (_: Exception) {
+                // Best-effort: stored content is cleared below.
+            }
+            try {
+                context.getSharedPreferences(
+                    PREFS_NAME,
+                    Context.MODE_PRIVATE
+                ).edit().clear().commit()
+            } catch (_: Exception) {
+                // Best-effort.
+            }
+            cancelScheduledRestart(context)
+        }
+
         /** The notification large icon was removed entirely
          * (R-257): the owner said the green-and-gold palm logo
          * on the right of the expanded notification is extra.

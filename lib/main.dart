@@ -30,6 +30,7 @@ import 'package:paradise/phase5/phase5_store.dart';
 import 'package:paradise/storage/photo_migration.dart';
 import 'package:paradise/supabase/supabase_bootstrap.dart';
 import 'package:paradise/supabase/supabase_service.dart';
+import 'package:paradise/sync/data_epoch.dart';
 import 'package:paradise/sync/online_check.dart';
 import 'package:paradise/sync/persistent_outbox.dart';
 import 'package:paradise/sync/photo_upload.dart';
@@ -38,6 +39,7 @@ import 'package:paradise/sync/sync_scheduler.dart';
 import 'package:paradise/ui/paradise_theme.dart';
 import 'package:paradise/ui/screen_security_store.dart';
 import 'package:paradise/ui/theme_mode_store.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// Background SMS entry point (old R-020, D-021): the Android
 /// foreground service runs this Dart entry point in a background
@@ -132,6 +134,17 @@ Future<void> main() async {
   // listening inside SupabaseBootstrap — after the permission gate
   // passes — so no sync starts before all four permissions are
   // granted (R-021).
+  // F-14: a wipe left partial by a previous launch keeps sync
+  // quiesced until the owner resumes/re-runs it, so the local
+  // data awaiting deletion cannot re-upload over the server
+  // wipe. Restored before the coordinator exists.
+  try {
+    await DataEpoch.restoreQuiesceFromPrefs(
+      await SharedPreferences.getInstance(),
+    );
+  } catch (_) {
+    // Startup continues; the wipe page remains reachable.
+  }
   SyncCoordinator.configure(outbox: PersistentOutbox.instance);
   SyncUploadScheduler.configure(
     upload: () => SyncCoordinator.instance.syncNow(),

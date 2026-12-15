@@ -163,3 +163,16 @@ Deno.test("an unknown property is a 404 and stores nothing", async () => {
   assertEquals(status, 404, "unknown property is 404");
   assertEquals(db.storageObjects.size, 0, "nothing was stored");
 });
+
+Deno.test("photo upload is refused with 409 during a wipe (F-24)", async () => {
+  const db = seededDb();
+  db.seed("wipe_operations", [{
+    id: "op-wipe",
+    device_id: "device",
+    state: "pending",
+    updated_at: new Date().toISOString(),
+  }]);
+  const { status } = await upload(db, "photo.jpg", toBase64(JPEG_BYTES));
+  assertEquals(status, 409, "wipe guard refuses the upload");
+  assertEquals(db.storageObjects.size, 0, "no object stored");
+});

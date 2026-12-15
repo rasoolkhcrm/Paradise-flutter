@@ -66,8 +66,14 @@ class ClockSkew {
     _offset = skew;
   }
 
-  /// Resets the offset to zero. Tests only.
-  static void resetForTest() {
+  /// Resets the offset to zero (audit F-31): the wipe/reset
+  /// clears it so post-wipe proofs and diagnostics never carry
+  /// a measurement from the wiped registration. The next server
+  /// contact re-measures it.
+  static void reset() {
     _offset = Duration.zero;
   }
+
+  /// Resets the offset to zero. Tests only.
+  static void resetForTest() => reset();
 }

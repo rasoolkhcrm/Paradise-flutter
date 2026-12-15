@@ -71,6 +71,7 @@ import 'package:paradise/phase5/phase5_models.dart';
 import 'package:paradise/phase5/phase5_store.dart';
 import 'package:paradise/supabase/clock_skew.dart';
 import 'package:paradise/supabase/edge_functions.dart';
+import 'package:paradise/sync/data_epoch.dart';
 import 'package:paradise/sync/phase5_payloads.dart';
 import 'package:paradise/sync/phase5_sync.dart';
 import 'package:paradise/sync/sync_outbox.dart';
@@ -421,13 +422,30 @@ class SyncPullService {
   /// Merges one fetched snapshot into the local stores, following
   /// the rules in the file header. Returns what was applied.
   /// Never throws: a bad row is skipped, never crashes the app.
-  Future<PullApplyResult> applySnapshot(Map<String, dynamic> snapshot) {
-    return StoreWriteLock.run(() => _applySnapshotLocked(snapshot));
+  Future<PullApplyResult> applySnapshot(
+    Map<String, dynamic> snapshot, {
+    int? epoch,
+  }) {
+    return StoreWriteLock.run(
+      () => _applySnapshotLocked(snapshot, epoch: epoch),
+    );
   }
 
   Future<PullApplyResult> _applySnapshotLocked(
-    Map<String, dynamic> snapshot,
-  ) async {
+    Map<String, dynamic> snapshot, {
+    int? epoch,
+  }) async {
+    // F-14: re-checked under the write lock — a wipe that began
+    // while this apply waited for the lock discards the whole
+    // pre-wipe snapshot instead of merging it over the deletion.
+    if (epoch != null && !DataEpoch.isCurrent(epoch)) {
+      return const PullApplyResult(
+        inserted: 0,
+        updated: 0,
+        deleted: 0,
+        skipped: 0,
+      );
+    }
     var inserted = 0;
     var updated = 0;
     var deleted = 0;
@@ -1291,9 +1309,14 @@ class SyncPullService {
   /// failed (offline or server error) — the app keeps working
   /// offline and tries again later. Never throws.
   Future<PullApplyResult?> pullOnce() async {
+    final epoch = DataEpoch.capture();
     try {
       final snapshot = await fetchAllPages();
-      return await applySnapshot(snapshot);
+      // F-14: fetched before a wipe, applying after it would
+      // re-insert the wiped snapshot locally (and parity would
+      // re-upload it after re-registration). Discard it.
+      if (!DataEpoch.isCurrent(epoch)) return null;
+      return await applySnapshot(snapshot, epoch: epoch);
     } catch (_) {
       return null;
     }

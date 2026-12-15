@@ -183,3 +183,19 @@ Deno.test("an oversize pin-register body is rejected with 413", async () => {
   assertEquals(response.status, 413, "oversize body is 413");
   assertEquals(db.rows("device_auth").length, 0, "nothing registered");
 });
+
+Deno.test("registration is refused with 409 during a wipe (F-24)", async () => {
+  const db = new FakeDb(false);
+  db.seed("wipe_operations", [{
+    id: "op-wipe",
+    device_id: DEVICE_ID,
+    state: "database_done",
+    updated_at: new Date().toISOString(),
+  }]);
+  const response = await handleRequest(
+    postRequest(PIN_REGISTER_PATH, registerBody(), AUTH_HEADERS),
+    db,
+  );
+  assertEquals(response.status, 409, "wipe guard refuses registration");
+  assertEquals(db.rows("device_auth").length, 0, "no device row created");
+});

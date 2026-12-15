@@ -1418,3 +1418,17 @@ Deno.test("obligation person/property/source links validate (F-28)", async () =>
     "source transaction stored",
   );
 });
+
+Deno.test("ingest is refused with 409 during a wipe (F-24)", async () => {
+  const db = new FakeDb();
+  db.seed("wipe_operations", [{
+    id: "op-wipe",
+    device_id: "device",
+    state: "database_done",
+    updated_at: new Date().toISOString(),
+  }]);
+  const { status, json } = await ingest(db, [bankAccountEntry()]);
+  assertEquals(status, 409, "wipe guard refuses the batch");
+  assertEquals(json.applied, 0, "nothing applied");
+  assertEquals(db.rows("bank_accounts").length, 0, "no row landed");
+});

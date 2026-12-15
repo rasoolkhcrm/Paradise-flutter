@@ -179,6 +179,21 @@ object ParadiseBackgroundChannel {
                         )
                     }
                 }
+                "clearNotificationsForWipe" -> {
+                    try {
+                        appContext?.let {
+                            ParadiseForegroundService
+                                .clearNotificationsForWipe(it)
+                        }
+                        result.success(true)
+                    } catch (e: Exception) {
+                        result.error(
+                            "clearNotificationsFailed",
+                            e.message ?: "clear notifications failed",
+                            null
+                        )
+                    }
+                }
                 "setFlagSecure" -> {
                     // R-339: apply the owner's screenshot-blocking
                     // choice to the window immediately. Window
