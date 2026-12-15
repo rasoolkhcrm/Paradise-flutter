@@ -5,6 +5,7 @@
 // than Home goes Home; back on Home asks once
 // («برای خروج دوباره بک بزن»); a second press inside the
 // window exits; after the window the next press asks again.
+// ignore: deprecated_member_use -- matches the app-wide material import; CI info ceiling
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
