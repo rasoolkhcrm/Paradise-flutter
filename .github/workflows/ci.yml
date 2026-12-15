@@ -297,7 +297,8 @@ jobs:
           # Permissions: fail on anything not reviewed.
           grep -E '^android\.permission\.' /tmp/names.txt > /tmp/perms.txt || true
           # App manifest (10) + connectivity_plus/local_auth
-          # plugin permissions + AndroidX profile-installer.
+          # plugin permissions (USE_BIOMETRIC + legacy
+          # USE_FINGERPRINT from local_auth) + AndroidX.
           # Verified against plugin manifests in pub-cache.
           cat > /tmp/allowed-perms.txt <<'EOF'
           android.permission.ACCESS_NETWORK_STATE
@@ -310,6 +311,7 @@ jobs:
           android.permission.RECEIVE_SMS
           android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS
           android.permission.USE_BIOMETRIC
+          android.permission.USE_FINGERPRINT
           com.paradise.paradise.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION
           EOF
           sort -u /tmp/allowed-perms.txt -o /tmp/allowed-perms.txt
