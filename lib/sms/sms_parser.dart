@@ -587,32 +587,58 @@ const List<({String phrase, bool isDeposit, int penalty, bool afterOnly})>
   (phrase: 'نشست', isDeposit: true, penalty: 0, afterOnly: false),
 ];
 
+/// Spaced, glued and ZWNJ forms of a Persian phrase. R-366
+/// generalization (owner 2026-12-15): Mellat glues numbers onto
+/// labels with no separator, and another bank may glue the words
+/// of a phrase the same way («کسرشد», «بهحساب شما واریز»), so
+/// every multi-word phrase is matched in all three shapes.
+List<String> _phraseVariants(String phrase) {
+  if (!phrase.contains(' ')) {
+    return [phrase];
+  }
+  return [
+    phrase,
+    phrase.replaceAll(' ', ''),
+    phrase.replaceAll(' ', '\u200C'),
+  ];
+}
+
+/// True when [body] contains any of [phrases] in spaced, glued or
+/// ZWNJ form (see [_phraseVariants]).
+bool _containsAnyVariant(String body, List<String> phrases) {
+  return phrases.any(
+    (phrase) => _phraseVariants(phrase).any(body.contains),
+  );
+}
+
 List<_Signal> _directionSignals(String latin) {
   final signals = <_Signal>[];
   for (final entry in _directionPhrases) {
-    var searchFrom = 0;
-    while (true) {
-      final at = latin.indexOf(entry.phrase, searchFrom);
-      if (at < 0) {
-        break;
+    for (final variant in _phraseVariants(entry.phrase)) {
+      var searchFrom = 0;
+      while (true) {
+        final at = latin.indexOf(variant, searchFrom);
+        if (at < 0) {
+          break;
+        }
+        searchFrom = at + variant.length;
+        // Skip an occurrence already covered by a longer phrase at
+        // the same spot («برداشت» inside «برداشت شد»).
+        final covered = signals.any(
+          (s) => at >= s.start && at < s.end && s.isDeposit == entry.isDeposit,
+        );
+        if (covered) {
+          continue;
+        }
+        signals.add((
+          start: at,
+          end: at + variant.length,
+          isDeposit: entry.isDeposit,
+          penalty: entry.penalty,
+          amountAfterOnly: entry.afterOnly,
+          window: entry.phrase == 'نشست' ? 100 : 60,
+        ));
       }
-      searchFrom = at + entry.phrase.length;
-      // Skip an occurrence already covered by a longer phrase at
-      // the same spot («برداشت» inside «برداشت شد»).
-      final covered = signals.any(
-        (s) => at >= s.start && at < s.end && s.isDeposit == entry.isDeposit,
-      );
-      if (covered) {
-        continue;
-      }
-      signals.add((
-        start: at,
-        end: at + entry.phrase.length,
-        isDeposit: entry.isDeposit,
-        penalty: entry.penalty,
-        amountAfterOnly: entry.afterOnly,
-        window: entry.phrase == 'نشست' ? 100 : 60,
-      ));
     }
   }
   return signals;
@@ -686,7 +712,7 @@ List<_Signal> _directionSignals(String latin) {
 ParsedTransaction? parseTransaction(String body) {
   final latin = toLatinDigits(body);
   final rial = isRialDenominated(latin);
-  if (_strongOtpKeywords.any(latin.contains)) {
+  if (_isStrongOtp(latin)) {
     return null;
   }
   final signals = _directionSignals(latin);
@@ -979,11 +1005,22 @@ const List<String> _strongOtpKeywords = [
 /// transaction or a balance: the word مانده also means "remains"
 /// ("۳ روز تا پایان مسابقه مانده است"), so a promo sentence can
 /// contain it without stating any balance.
-bool isOtpOrAd(String body) {
-  if (_strongOtpKeywords.any(body.contains)) {
+/// Strong one-time-code markers, in spaced/glued/ZWNJ forms, plus
+/// «رمز» glued straight onto the code digits («رمز123456» — the
+/// R-366 no-separator shape). «رمز کارت …» with no digits after it
+/// is not a code and does not match.
+bool _isStrongOtp(String body) {
+  if (_containsAnyVariant(body, _strongOtpKeywords)) {
     return true;
   }
-  if (_adKeywords.any(body.contains) &&
+  return RegExp(r'رمز[:：]?[\s\u200C]*[0-9۰-۹٠-٩]{4,}').hasMatch(body);
+}
+
+bool isOtpOrAd(String body) {
+  if (_isStrongOtp(body)) {
+    return true;
+  }
+  if (_containsAnyVariant(body, _adKeywords) &&
       parseTransaction(body) == null &&
       parseBalance(body) == null) {
     return true;
@@ -991,5 +1028,6 @@ bool isOtpOrAd(String body) {
   if (_hasTransactionKeyword(body)) {
     return false;
   }
-  return _otpKeywords.any(body.contains) || _adKeywords.any(body.contains);
+  return _containsAnyVariant(body, _otpKeywords) ||
+      _containsAnyVariant(body, _adKeywords);
 }

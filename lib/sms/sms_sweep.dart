@@ -49,6 +49,21 @@ class SmsSweep {
   /// checkpoint; the ledger dedupe absorbs the re-delivery.
   static const int defaultOverlapMillis = 60 * 1000;
 
+  /// Detector/parser version (R-366). Bump whenever a detector
+  /// or parser fix could make previously-ignored SMS bookable:
+  /// the first sweep after the upgrade re-reads
+  /// [parserRecheckMillis] behind the checkpoint once, so SMS
+  /// the old detector ignored (checkpoint already past them,
+  /// e.g. Mellat's no-space bare format) are re-delivered and
+  /// book exactly once through the ledger dedupe/stale guard.
+  /// Version 1 = the R-366 Mellat no-space fix.
+  static const int currentParserVersion = 1;
+
+  /// How far behind the checkpoint a parser-version recheck
+  /// re-reads: 30 days covers a detector bug noticed weeks
+  /// after it shipped, bounded by the paging limits.
+  static const int parserRecheckMillis = 30 * 24 * 60 * 60 * 1000;
+
   /// Reads one inbox page, newest first. [beforeDateMillis] caps
   /// the page to messages at or before that date; null reads from
   /// the newest message. In production this is SmsService.readInbox.
@@ -89,7 +104,16 @@ class SmsSweep {
     required Future<void> Function(List<SmsRecord> messages) apply,
   }) async {
     final checkpoint = await store.load();
-    final coveredFrom = checkpoint.lastScannedMaxDateMillis - overlapMillis;
+    // R-366: a detector/parser upgrade re-reads a recent window
+    // behind the checkpoint once (see [currentParserVersion]).
+    // A never-scanned checkpoint needs no recheck: the whole
+    // inbox is uncovered anyway.
+    final recheck = checkpoint.lastScannedMaxDateMillis > 0 &&
+        checkpoint.parserVersion < currentParserVersion;
+    final effectiveOverlap = recheck && parserRecheckMillis > overlapMillis
+        ? parserRecheckMillis
+        : overlapMillis;
+    final coveredFrom = checkpoint.lastScannedMaxDateMillis - effectiveOverlap;
     final fresh = <SmsRecord>[];
     final seen = <String>{};
     var maxDate = checkpoint.lastScannedMaxDateMillis;
@@ -178,6 +202,9 @@ class SmsSweep {
         SmsCheckpoint(
           lastScannedMaxDateMillis: mergedMax,
           processedCount: mergedCount,
+          parserVersion: current.parserVersion > currentParserVersion
+              ? current.parserVersion
+              : currentParserVersion,
         ),
       );
     }

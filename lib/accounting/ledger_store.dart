@@ -816,7 +816,8 @@ class LedgerStore {
       } else if (updated.cardNumber != stored.cardNumber &&
           bankIdentifierDigits(updated.cardNumber).length >= 8) {
         clue = bankIdentifierDigits(updated.cardNumber);
-      } else if (updated.accountClue.isNotEmpty &&
+      } else if (updated.accountClue == stored.accountClue &&
+          updated.accountClue.isNotEmpty &&
           !bankClueMatchesIdentifier(updated.accountClue, updated.cardNumber) &&
           !bankClueMatchesIdentifier(
               updated.accountClue, updated.accountNumber) &&
@@ -824,6 +825,10 @@ class LedgerStore {
         // The old clue names none of the edited numbers (both
         // were cleared or replaced): re-derive from what
         // remains, or clear it so clue-less routing applies.
+        // An EXPLICITLY changed clue is respected as-is (the
+        // R-366 balance-chain heal sets the clue to the number
+        // the bank states even when a stored full number
+        // differs from it).
         final accountDigits = bankIdentifierDigits(updated.accountNumber);
         final cardDigits = bankIdentifierDigits(updated.cardNumber);
         clue = accountDigits.length >= 8
@@ -1118,7 +1123,9 @@ class LedgerStore {
       BankAccount? found;
       for (final clue in clues) {
         final match = await findAccountByBankAndClue(bank.englishName, clue);
-        if (match == null) return null;
+        if (match == null) {
+          return _balanceChainAccount(bank.englishName, clues, body);
+        }
         if (found != null && found.id != match.id) return null;
         found = match;
       }
@@ -1136,6 +1143,52 @@ class LedgerStore {
     final sameBank =
         accounts.where((a) => a.bankName == bank.englishName).toList();
     return sameBank.length == 1 ? sameBank.first : null;
+  }
+
+  /// Balance-chain identity heal (R-366). The stated number
+  /// matched no stored identifier — e.g. the stored account
+  /// number carries one digit more than the number the bank
+  /// states in its SMS (a re-typed number after the details
+  /// wipe), so strict clue matching stranded every new SMS as
+  /// an unconfirmed candidate while the account stopped
+  /// updating. Guessing is still forbidden: this routes ONLY
+  /// when exactly one account exists for the bank AND the
+  /// message's own arithmetic proves it is that account —
+  /// stated balance == current ledger balance + signed amount,
+  /// to the Rial. A different real account of the same bank
+  /// cannot satisfy that chain by accident, and with several
+  /// same-bank accounts nothing here fires.
+  ///
+  /// On a proven match the routing clue is repaired to the
+  /// number the bank actually states, so later SMS route by
+  /// identity again (and discovery never offers a duplicate).
+  /// The owner's stored full numbers are left untouched.
+  Future<BankAccount?> _balanceChainAccount(
+    String bankName,
+    List<String> clues,
+    String body,
+  ) async {
+    final transaction = parseTransaction(body);
+    final statedBalance = parseBalance(body);
+    if (transaction == null || statedBalance == null) {
+      return null;
+    }
+    final accounts = await loadAccounts();
+    final sameBank = accounts.where((a) => a.bankName == bankName).toList();
+    if (sameBank.length != 1) {
+      return null;
+    }
+    final account = sameBank.first;
+    final ledgerBalance = balanceOf(await loadDocuments(), account.id);
+    if (ledgerBalance + transaction.amount != statedBalance) {
+      return null;
+    }
+    final healed = account.copyWith(
+      accountClue: clues.first,
+      updatedAtMillis: DateTime.now().millisecondsSinceEpoch,
+    );
+    await updateAccount(healed);
+    return healed;
   }
 
   Future<List<String>> loadMonitoredSenders() async {

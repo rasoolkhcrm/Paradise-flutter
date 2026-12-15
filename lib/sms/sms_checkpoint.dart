@@ -22,6 +22,7 @@ class SmsCheckpoint {
   const SmsCheckpoint({
     this.lastScannedMaxDateMillis = 0,
     this.processedCount = 0,
+    this.parserVersion = 0,
   });
 
   /// The newest inbox date fully scanned and applied so far; 0
@@ -34,6 +35,15 @@ class SmsCheckpoint {
   /// across all runs. It only grows when fresh messages are found,
   /// so a re-scan that finds nothing leaves it unchanged.
   final int processedCount;
+
+  /// Detector/parser version the checkpoint was last swept
+  /// with (R-366). When the app ships a detector fix, the
+  /// version rises and the next sweep re-reads a recent window
+  /// behind the checkpoint once: SMS a detector bug ignored
+  /// (checkpoint already past them) are re-delivered and book
+  /// exactly once through the ledger dedupe. 0 = a checkpoint
+  /// written before versioning existed.
+  final int parserVersion;
 }
 
 /// Storage for the SMS checkpoint.
@@ -59,6 +69,7 @@ class SharedPreferencesSmsCheckpointStore implements SmsCheckpointStore {
 
   static const maxDateKey = 'smsCheckpointMaxDateMillis';
   static const processedCountKey = 'smsCheckpointProcessedCount';
+  static const parserVersionKey = 'smsCheckpointParserVersion';
 
   Future<SharedPreferences> _store() async {
     return _cached ??= _prefs ?? await SharedPreferences.getInstance();
@@ -71,6 +82,7 @@ class SharedPreferencesSmsCheckpointStore implements SmsCheckpointStore {
       return SmsCheckpoint(
         lastScannedMaxDateMillis: store.getInt(maxDateKey) ?? 0,
         processedCount: store.getInt(processedCountKey) ?? 0,
+        parserVersion: store.getInt(parserVersionKey) ?? 0,
       );
     } catch (_) {
       return const SmsCheckpoint();
@@ -86,6 +98,7 @@ class SharedPreferencesSmsCheckpointStore implements SmsCheckpointStore {
         processedCountKey,
         checkpoint.processedCount,
       );
+      await store.setInt(parserVersionKey, checkpoint.parserVersion);
     } catch (_) {
       // A lost checkpoint only costs a full re-scan next time.
     }

@@ -113,7 +113,13 @@ const List<BankEntry> iranianBanks = [
   BankEntry(
     englishName: 'Eghtesad Novin',
     persianName: 'اقتصاد نوین',
-    keywords: ['eghtesad novin', 'eghtesadnovin', 'اقتصاد نوین', 'enbank'],
+    keywords: [
+      'eghtesad novin',
+      'eghtesadnovin',
+      'اقتصاد نوین',
+      'اقتصادنوین',
+      'enbank'
+    ],
   ),
   BankEntry(
     englishName: 'Karafarin',
@@ -128,12 +134,12 @@ const List<BankEntry> iranianBanks = [
   BankEntry(
     englishName: 'Post Bank',
     persianName: 'پست بانک',
-    keywords: ['post bank', 'postbank', 'پست بانک'],
+    keywords: ['post bank', 'postbank', 'پست بانک', 'پستبانک'],
   ),
   BankEntry(
     englishName: 'Iran Zamin',
     persianName: 'ایران زمین',
-    keywords: ['iran zamin', 'iranzamin', 'ایران زمین'],
+    keywords: ['iran zamin', 'iranzamin', 'ایران زمین', 'ایرانزمین'],
   ),
   BankEntry(
     englishName: 'Sarmaye',
@@ -158,9 +164,34 @@ const List<BankEntry> iranianBanks = [
 ];
 
 /// True when [ch] is a Persian/Arabic-script letter (U+0600–U+06FF).
+/// R-366 generalization (owner 2026-12-15 «ممکنه بانک‌های دیگه هم
+/// باشن که این مدلی باشن»): Persian/Arabic DIGITS (U+0660–U+0669,
+/// U+06F0–U+06F9) are not letters — a bank may glue the number
+/// straight onto its name or a label («تجارت۱۲۳», «مانده۱۰۹۰…»),
+/// and a glued digit must not disqualify the word-boundary checks
+/// that keep common-noun names («دی» in «اردیبهشت») from matching
+/// inside longer words.
 bool _isPersianLetter(String ch) {
   final code = ch.codeUnitAt(0);
-  return code >= 0x0600 && code <= 0x06FF;
+  if (code < 0x0600 || code > 0x06FF) {
+    return false;
+  }
+  if (code >= 0x0660 && code <= 0x0669) {
+    return false;
+  }
+  if (code >= 0x06F0 && code <= 0x06F9) {
+    return false;
+  }
+  return true;
+}
+
+/// True when [ch] is a digit in any script banks use (Latin,
+/// Persian, Arabic-Indic) — the glue character of R-366.
+bool _isAnyDigit(String ch) {
+  final code = ch.codeUnitAt(0);
+  return (code >= 0x30 && code <= 0x39) ||
+      (code >= 0x0660 && code <= 0x0669) ||
+      (code >= 0x06F0 && code <= 0x06F9);
 }
 
 const Set<String> _commonNounBanks = {
@@ -265,7 +296,15 @@ List<int> _latinWordOffsets(String lowerText, String keyword) {
 bool _isCounterpartyMention(String body, int offset) {
   final from = offset - 40 < 0 ? 0 : offset - 40;
   final window = body.substring(from, offset).toLowerCase();
-  return _counterpartyMarkers.any(window.contains);
+  // R-366 generalization: a marker may glue its words together
+  // («بهحساب», «انتقالبه») the same way Mellat glues numbers to
+  // labels, so spaced, glued and ZWNJ forms all count.
+  return _counterpartyMarkers.any(
+    (marker) =>
+        window.contains(marker) ||
+        window.contains(marker.replaceAll(' ', '')) ||
+        window.contains(marker.replaceAll(' ', '\u200C')),
+  );
 }
 
 /// True when [line] (trimmed) is just the bank's name, optionally
@@ -292,7 +331,15 @@ bool _isBankNameLine(String line, BankEntry bank) {
     // the adjacency rule, not here).
     if (lower.startsWith(candidate) && lower.length > candidate.length) {
       final next = lower[candidate.length];
-      if (!_isPersianLetter(next) && !RegExp(r'[a-z0-9]').hasMatch(next)) {
+      // R-366 generalization: a header glued to a number («بلو123»,
+      // «تجارت۱۲۳») is still a header when the rest of the line
+      // carries no letters.
+      if (_isAnyDigit(next) &&
+          !RegExp(r'[\u0600-\u06FFa-zA-Z]')
+              .hasMatch(lower.substring(candidate.length))) {
+        return true;
+      }
+      if (!_isPersianLetter(next) && !RegExp(r'[a-z]').hasMatch(next)) {
         // «بلو 💙» / «بلو:» count; «بلو عزیز …» (a sentence that
         // merely starts with the name) does not: after a space the
         // rest of the line must carry no letters at all.
@@ -360,12 +407,18 @@ bool _isBankNameLine(String line, BankEntry bank) {
   final lower = body.toLowerCase();
   // Adjacency: «بانک X», «X بانک» (پست بانک), with space or ZWNJ,
   // and the Latin forms. The mention offset points at the name.
+  // R-366 generalization: «بانک» may also glue straight onto the
+  // name («بانکملت») or the name onto «بانک» («ملتبانک»), the same
+  // no-separator shape Mellat uses for numbers. The glued prefix
+  // form additionally requires a non-letter before «بانک» so a
+  // longer word cannot fake adjacency.
   for (final name in {bank.persianName, ...bank.keywords}) {
     final isLatin = name.contains(RegExp(r'[a-z]'));
     final needle = isLatin ? name.toLowerCase() : name;
     final haystack = isLatin ? lower : body;
-    for (final prefix
-        in isLatin ? const ['bank ', 'bank-'] : const ['بانک ', 'بانک‌']) {
+    for (final prefix in isLatin
+        ? const ['bank ', 'bank-']
+        : const ['بانک ', 'بانک‌', 'بانک']) {
       var start = 0;
       while (true) {
         final at = haystack.indexOf('$prefix$needle', start);
@@ -376,13 +429,15 @@ bool _isBankNameLine(String line, BankEntry bank) {
             (isLatin
                 ? !RegExp(r'[a-z0-9]').hasMatch(haystack[afterAt])
                 : !_isPersianLetter(haystack[afterAt]));
-        if (afterOk) {
+        final beforeOk =
+            prefix != 'بانک' || at == 0 || !_isPersianLetter(haystack[at - 1]);
+        if (afterOk && beforeOk) {
           offer(_isCounterpartyMention(body, at) ? 10 : 90, nameAt);
         }
         start = at + 1;
       }
     }
-    for (final suffix in isLatin ? const [' bank'] : const [' بانک']) {
+    for (final suffix in isLatin ? const [' bank'] : const [' بانک', 'بانک']) {
       var start = 0;
       while (true) {
         final at = haystack.indexOf('$needle$suffix', start);
@@ -391,7 +446,11 @@ bool _isBankNameLine(String line, BankEntry bank) {
             (isLatin
                 ? !RegExp(r'[a-z0-9]').hasMatch(haystack[at - 1])
                 : !_isPersianLetter(haystack[at - 1]));
-        if (beforeOk) {
+        final suffixAfterAt = at + needle.length + suffix.length;
+        final suffixAfterOk = suffix != 'بانک' ||
+            suffixAfterAt >= haystack.length ||
+            !_isPersianLetter(haystack[suffixAfterAt]);
+        if (beforeOk && suffixAfterOk) {
           offer(_isCounterpartyMention(body, at) ? 10 : 90, at);
         }
         start = at + 1;
@@ -525,6 +584,17 @@ BankEntry? detectBank(String sender, String body) {
 /// with Persian digits was invisible. Digits are normalised first,
 /// and an optional colon after the label is accepted; the shape
 /// (three bare lines, no «بانک») is unchanged.
+///
+/// R-366 (owner 2026-12-15): the REAL Mellat message puts NO space
+/// between the label and the number — the account, withdrawal
+/// and balance lines each glue the digits straight onto the
+/// Persian label. The
+/// fallback required whitespace, so it never matched a real
+/// message — sender-based detection masked that until the sender
+/// branch was removed, after which Mellat SMS detected no bank
+/// and were ignored entirely while other banks kept applying.
+/// The separator is therefore optional: nothing, a colon, spaces
+/// or a ZWNJ between label and digits all count.
 bool _isMellatBareFormat(String body) {
   if (body.contains('بانک')) {
     return false;
@@ -537,11 +607,13 @@ bool _isMellatBareFormat(String body) {
   if (lines.length < 3) {
     return false;
   }
-  final hasAccountLine = RegExp(r'^حساب[:：]?\s+\d{7,13}$').hasMatch(lines[0]);
-  final hasAmountLine =
-      RegExp(r'^(برداشت|واریز)[:：]?\s+[0-9][0-9,٬، ]*$').hasMatch(lines[1]);
+  final hasAccountLine =
+      RegExp(r'^حساب[:：]?[\s\u200C]*\d{7,13}$').hasMatch(lines[0]);
+  final hasAmountLine = RegExp(
+    r'^(برداشت|واریز)[:：]?[\s\u200C]*[0-9][0-9,٬، ]*$',
+  ).hasMatch(lines[1]);
   final hasBalanceLine = lines.any(
-    (line) => RegExp(r'^مانده[:：]?\s+[0-9][0-9,٬، ]*$').hasMatch(line),
+    (line) => RegExp(r'^مانده[:：]?[\s\u200C]*[0-9][0-9,٬، ]*$').hasMatch(line),
   );
   return hasAccountLine && hasAmountLine && hasBalanceLine;
 }
