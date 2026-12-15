@@ -40,7 +40,9 @@ class _FakeSmsService extends SmsService {
       const [];
 
   @override
-  void startListening({required void Function(SmsRecord) onMessage}) {}
+  Future<bool> startListening(
+          {required void Function(SmsRecord) onMessage}) async =>
+      true;
 }
 
 Future<void> _seedThreeAccounts() async {

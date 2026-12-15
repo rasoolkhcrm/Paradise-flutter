@@ -1,6 +1,8 @@
-// SMS checkpoint sweep tests (R-123): a durable checkpoint plus a
-// paged sweep reaches messages past the newest 500, and a re-scan
-// never re-applies a message.
+// SMS checkpoint sweep tests (R-123, audit F-03): a durable
+// checkpoint plus a paged sweep reaches messages past the newest
+// 500, the checkpoint advances only after the batch is applied,
+// failures/kills re-deliver instead of losing messages, and a
+// re-scan never re-applies a message at the ledger.
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:paradise/accounting/ledger_store.dart';
@@ -67,7 +69,11 @@ void main() {
       final store = _MemoryCheckpointStore();
       final sweep = SmsSweep(readPage: inbox.readPage, store: store);
 
-      final fresh = await sweep.run();
+      final applied = <SmsRecord>[];
+      final fresh = await sweep.run(apply: (messages) async {
+        applied.addAll(messages);
+      });
+      expect(applied, hasLength(1200));
 
       // All 1200 messages, including the oldest one — a single
       // 500-message read would never have seen it.
@@ -80,19 +86,156 @@ void main() {
       expect(store.checkpoint.processedCount, 1200);
     });
 
-    test('re-scanning returns nothing new', () async {
-      final inbox = _FakeInbox(_inbox(1200));
+    test('re-scanning re-delivers only the overlap window', () async {
+      // Messages one minute apart: after the first sweep only the
+      // newest minute (the overlap window, audit F-03) may be
+      // re-delivered; everything older is covered for good.
+      final messages = List<SmsRecord>.generate(
+        1200,
+        (i) => SmsRecord(
+          sender: 'bank',
+          body: 'message $i',
+          dateMillis: 1000000 + i * 60000,
+        ),
+      );
+      final inbox = _FakeInbox(messages);
       final store = _MemoryCheckpointStore();
       final sweep = SmsSweep(readPage: inbox.readPage, store: store);
 
-      final first = await sweep.run();
+      final first = await sweep.run(apply: (_) async {});
       expect(first, hasLength(1200));
-      final second = await sweep.run();
-      expect(second, isEmpty);
-      // Nothing fresh was found, so the processed count is
-      // unchanged: the re-scan handed nothing over to apply.
+      final second = await sweep.run(apply: (_) async {});
+      // The checkpoint message itself and the one exactly one
+      // overlap window behind it; the ledger dedupe absorbs both.
+      expect(
+        second.map((m) => m.dateMillis),
+        containsAll([1000000 + 1199 * 60000, 1000000 + 1198 * 60000]),
+      );
+      expect(second, hasLength(2));
+      // Nothing newly covered was found, so the processed count
+      // and the checkpoint are unchanged.
       expect(store.checkpoint.processedCount, 1200);
-      expect(store.checkpoint.lastScannedMaxDateMillis, 1001199);
+      expect(
+        store.checkpoint.lastScannedMaxDateMillis,
+        1000000 + 1199 * 60000,
+      );
+    });
+
+    test('apply failure holds the checkpoint; batch re-delivers', () async {
+      final inbox = _FakeInbox(_inbox(10));
+      final store = _MemoryCheckpointStore();
+      final sweep = SmsSweep(readPage: inbox.readPage, store: store);
+
+      // Simulated kill/apply failure mid-batch: some messages
+      // applied, then the apply dies. The checkpoint must not
+      // have moved (audit F-03).
+      var appliedBeforeDeath = 0;
+      await expectLater(
+        sweep.run(apply: (messages) async {
+          appliedBeforeDeath = messages.length;
+          throw StateError('simulated kill during apply');
+        }),
+        throwsStateError,
+      );
+      expect(appliedBeforeDeath, 10);
+      expect(store.checkpoint.lastScannedMaxDateMillis, 0);
+      expect(store.checkpoint.processedCount, 0);
+
+      // The next sweep re-delivers the whole batch (the ledger
+      // dedupe applies each message once) and only then does
+      // the checkpoint advance.
+      final redelivered = await sweep.run(apply: (_) async {});
+      expect(redelivered, hasLength(10));
+      expect(store.checkpoint.lastScannedMaxDateMillis, 1000009);
+      expect(store.checkpoint.processedCount, 10);
+    });
+
+    test('mid-sweep page failure never skips unread older pages', () async {
+      final messages = _inbox(10);
+      final store = _MemoryCheckpointStore();
+      var failSecondPage = true;
+      Future<List<SmsRecord>> flakyRead({
+        required int limit,
+        int? beforeDateMillis,
+      }) async {
+        if (failSecondPage && beforeDateMillis != null) {
+          throw StateError('native read failed');
+        }
+        return _FakeInbox(messages).readPage(
+          limit: limit,
+          beforeDateMillis: beforeDateMillis,
+        );
+      }
+
+      final sweep = SmsSweep(
+        readPage: flakyRead,
+        store: store,
+        pageSize: 4,
+      );
+      // Page 1 (newest 4) is read and applied, page 2 fails:
+      // the checkpoint must NOT jump to page 1's newest date,
+      // or the unread older 6 would be skipped forever.
+      final first = await sweep.run(apply: (_) async {});
+      expect(first, hasLength(4));
+      expect(store.checkpoint.lastScannedMaxDateMillis, 0);
+      expect(store.checkpoint.processedCount, 0);
+
+      failSecondPage = false;
+      final second = await sweep.run(apply: (_) async {});
+      expect(second, hasLength(10));
+      expect(store.checkpoint.lastScannedMaxDateMillis, 1000009);
+      expect(store.checkpoint.processedCount, 10);
+    });
+
+    test('maxPages overflow applies but does not advance', () async {
+      final inbox = _FakeInbox(_inbox(10));
+      final store = _MemoryCheckpointStore();
+      final sweep = SmsSweep(
+        readPage: inbox.readPage,
+        store: store,
+        pageSize: 4,
+        maxPages: 1,
+      );
+      final fresh = await sweep.run(apply: (_) async {});
+      expect(fresh, hasLength(4));
+      expect(store.checkpoint.lastScannedMaxDateMillis, 0);
+      expect(store.checkpoint.processedCount, 0);
+    });
+
+    test('same-millisecond arrival at the checkpoint is caught', () async {
+      final messages = [
+        SmsRecord(sender: 'bank', body: 'old', dateMillis: 5000),
+      ];
+      final inbox = _FakeInbox(messages);
+      final store = _MemoryCheckpointStore();
+      final sweep = SmsSweep(readPage: inbox.readPage, store: store);
+      await sweep.run(apply: (_) async {});
+      expect(store.checkpoint.lastScannedMaxDateMillis, 5000);
+
+      // A new message timestamped in the very millisecond the
+      // checkpoint sits on, missed by the live listener: the
+      // overlap re-delivery must still hand it over.
+      messages.add(
+        SmsRecord(sender: 'bank', body: 'new', dateMillis: 5000),
+      );
+      final fresh = await sweep.run(apply: (_) async {});
+      expect(fresh.map((m) => m.body), containsAll(['old', 'new']));
+    });
+
+    test('checkpoint never moves backwards past a concurrent sweep', () async {
+      final inbox = _FakeInbox(_inbox(10));
+      final store = _MemoryCheckpointStore();
+      final sweep = SmsSweep(readPage: inbox.readPage, store: store);
+      // While this sweep applies, a concurrent sweep (background
+      // engine) advances the checkpoint further.
+      await sweep.run(apply: (_) async {
+        store.checkpoint = const SmsCheckpoint(
+          lastScannedMaxDateMillis: 2000000,
+          processedCount: 99,
+        );
+      });
+      expect(store.checkpoint.lastScannedMaxDateMillis, 2000000);
+      expect(store.checkpoint.processedCount, 99);
     });
 
     test('re-scanning does not re-apply at the ledger', () async {
@@ -192,12 +335,49 @@ void main() {
       expect(args['beforeDateMillis'], 12345);
     });
 
+    test('a failed native read throws instead of reading empty', () async {
+      // Audit F-03: an empty page means "inbox exhausted" to the
+      // sweep; a failed read must not masquerade as one.
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+        throw PlatformException(code: 'smsReadFailed');
+      });
+      final sms = SmsService(forAndroidOverride: true);
+      await expectLater(
+        sms.readInbox(limit: 5),
+        throwsA(isA<PlatformException>()),
+      );
+    });
+
     test('omits beforeDateMillis when paging is not used', () async {
       final sms = SmsService(forAndroidOverride: true);
       await sms.readInbox();
       final args = calls.single.arguments as Map;
       expect(args['limit'], 500);
       expect(args.containsKey('beforeDateMillis'), isFalse);
+    });
+  });
+  group('background time budgets (audit F-03)', () {
+    test('connect timeout composes with the Dart budget', () {
+      // Fresh run: the usual 20-second cap.
+      expect(
+        backgroundConnectTimeout(Duration.zero),
+        const Duration(seconds: 20),
+      );
+      // Slow sweep/apply: only the budget remainder is left.
+      expect(
+        backgroundConnectTimeout(const Duration(seconds: 30)),
+        const Duration(seconds: 15),
+      );
+      // Budget spent: skip the connect, report offline honestly.
+      expect(
+        backgroundConnectTimeout(const Duration(seconds: 44)),
+        Duration.zero,
+      );
+      expect(
+        backgroundConnectTimeout(const Duration(minutes: 2)),
+        Duration.zero,
+      );
     });
   });
 }

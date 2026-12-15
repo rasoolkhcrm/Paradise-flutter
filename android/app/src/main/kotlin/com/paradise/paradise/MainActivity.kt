@@ -12,14 +12,16 @@ import io.flutter.embedding.engine.FlutterEngine
 // must be a FragmentActivity (R-252, fingerprint unlock).
 class MainActivity : FlutterFragmentActivity() {
     companion object {
-        /** True while the UI Flutter engine is alive. Read by
-         * ParadiseSmsReceiver: when the app is open, the in-app
-         * SMS listener owns incoming messages and the receiver
-         * does nothing. Defaults to false, so a fresh process
-         * (app dead) always counts as "UI dead". */
-        @Volatile
-        var uiAlive = false
-            private set
+        /** True only while the UI engine's live SMS listener is
+         * actually registered (audit F-04). Read by
+         * ParadiseSmsReceiver: only then does the in-app listener
+         * own incoming messages and the receiver do nothing.
+         * The activity merely existing (app open but locked, or
+         * the listener registration failed) no longer counts —
+         * that claim used to silence BOTH paths while monitoring
+         * was dead. Defaults to false in a fresh process. */
+        val uiAlive: Boolean
+            get() = ParadiseSmsChannel.isUiListening()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -40,10 +42,15 @@ class MainActivity : FlutterFragmentActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        uiAlive = true
         // Wires the native SMS channel (paradise/android/sms) so Dart
-        // can read the inbox and listen for incoming bank SMS (R-011).
-        ParadiseSmsChannel.register(flutterEngine, this)
+        // can read the inbox and listen for incoming bank SMS
+        // (R-011), registered under the UI owner so the background
+        // engine can never unregister it (audit F-04).
+        ParadiseSmsChannel.register(
+            flutterEngine,
+            this,
+            SmsEngineOwner.UI
+        )
         // Wires the background channel (paradise/android/background)
         // so Dart can start the foreground service and show
         // notifications (R-020).
@@ -80,8 +87,9 @@ class MainActivity : FlutterFragmentActivity() {
     }
 
     override fun onDestroy() {
-        uiAlive = false
-        ParadiseSmsChannel.unregister()
+        // Only the UI owner's registration goes away; a running
+        // background engine keeps its own channel (audit F-04).
+        ParadiseSmsChannel.unregister(SmsEngineOwner.UI)
         ParadiseBackgroundChannel.unregister()
         ParadiseCryptoChannel.unregister()
         super.onDestroy()

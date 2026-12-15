@@ -1,6 +1,8 @@
-/// Durable SMS checkpoint (R-123): the newest inbox date the
-/// paged sweep has fully scanned, plus how many messages it has
-/// handed over for applying in total.
+/// Durable SMS checkpoint (R-123, audit F-03): the newest inbox
+/// date the paged sweep has fully scanned AND applied, plus how
+/// many messages it has handed over for applying in total. The
+/// sweep saves it only after the apply completes, so it never
+/// claims coverage of a message that was not applied.
 ///
 /// The checkpoint lives in SharedPreferences as two plain ints, so
 /// it survives the app being killed: the next open resumes the
@@ -22,9 +24,10 @@ class SmsCheckpoint {
     this.processedCount = 0,
   });
 
-  /// The newest inbox date fully scanned so far; 0 when no sweep
-  /// has ever run. Messages at or before this date were already
-  /// handed to the ledger (its SMS-hash dedupe still guards them).
+  /// The newest inbox date fully scanned and applied so far; 0
+  /// when no sweep has ever completed. Messages before this date
+  /// (minus the sweep's overlap window) were already handed to
+  /// the ledger; its SMS-hash dedupe guards re-delivery.
   final int lastScannedMaxDateMillis;
 
   /// Messages the sweep has handed over for applying, in total

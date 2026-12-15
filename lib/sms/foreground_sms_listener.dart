@@ -106,6 +106,12 @@ class ForegroundSmsListener {
   bool _started = false;
   Future<void>? _starting;
 
+  /// Applies that failed since this listener was created (audit
+  /// F-03). The sweep compares it before/after its batch: any
+  /// failure during the batch holds the checkpoint, so the
+  /// failed message is re-delivered instead of skipped.
+  int _applyFailures = 0;
+
   /// Serialises message handling in arrival order.
   Future<void> _tail = Future<void>.value();
 
@@ -133,8 +139,15 @@ class ForegroundSmsListener {
       if (!await _sms.isPermissionGranted) {
         return;
       }
-      _started = true;
-      _sms.startListening(
+      // Honest started state (audit F-04): _started only when
+      // the native receiver actually registered. When it did
+      // not (permission revoked between the check and the
+      // registration, platform failure), the next unlock retries
+      // instead of this listener claiming live monitoring it
+      // does not have — and the native uiAlive gate likewise
+      // stays false, so the manifest receiver keeps routing to
+      // the background engine. The sweep runs either way.
+      _started = await _sms.startListening(
         onMessage: (message) => unawaited(handleMessage(message)),
       );
       await _sweepMissed();
@@ -178,6 +191,7 @@ class ForegroundSmsListener {
         message: message,
       );
     } catch (_) {
+      _applyFailures++;
       return false;
     }
     final changed =
@@ -222,11 +236,24 @@ class ForegroundSmsListener {
             _sms.readInbox(limit: limit, beforeDateMillis: beforeDateMillis),
         store: _checkpointStore,
       );
-      final inbox = await sweep.run();
-      inbox.sort((a, b) => a.dateMillis.compareTo(b.dateMillis));
-      for (final message in inbox) {
-        await handleMessage(message, notify: false);
-      }
+      // Checkpoint-after-apply (audit F-03): the batch applies
+      // inside the sweep, and any apply failure in it throws so
+      // the checkpoint holds and the batch is re-delivered.
+      await sweep.run(
+        apply: (inbox) async {
+          final failuresBefore = _applyFailures;
+          inbox.sort((a, b) => a.dateMillis.compareTo(b.dateMillis));
+          for (final message in inbox) {
+            await handleMessage(message, notify: false);
+          }
+          if (_applyFailures != failuresBefore) {
+            throw StateError(
+              'foreground sweep: a message failed to apply; '
+              'checkpoint must not advance',
+            );
+          }
+        },
+      );
     } catch (_) {
       // The next unlock or bank-page open re-scans.
     }

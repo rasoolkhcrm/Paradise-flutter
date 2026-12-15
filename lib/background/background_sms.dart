@@ -100,11 +100,31 @@ Future<int> backgroundSmsMain({
     } catch (_) {
       // Apply anyway; the foreground snapshot rebuilds the queue.
     }
-    final inbox = await sweep.run();
-    final changed = await applyInboxToLedger(
-      inbox,
-      outbox: PersistentOutbox.instance,
-    );
+    // Checkpoint-after-apply (audit F-03): the sweep advances
+    // the checkpoint only once applyInboxToLedger completes for
+    // the whole batch. An apply failure (or this engine being
+    // destroyed mid-apply) leaves the checkpoint untouched, so
+    // the next sweep re-delivers and the ledger dedupe makes
+    // that safe. The failure is caught here, not fatal: whatever
+    // did apply still flushes and refreshes below.
+    var changed = 0;
+    final stopwatch = Stopwatch()..start();
+    try {
+      await sweep.run(
+        apply: (inbox) async {
+          changed = await applyInboxToLedger(
+            inbox,
+            outbox: PersistentOutbox.instance,
+          );
+        },
+      );
+    } on SmsApplyFailure catch (failure) {
+      // Checkpoint held by the sweep; re-delivery next run.
+      // Whatever did apply still counts for the refresh below.
+      changed = failure.changed;
+    } catch (_) {
+      // Checkpoint held by the sweep; re-delivery next run.
+    }
     // F-09: the engine must not report done until the queued
     // outbox writes are durable — the entries enqueued above
     // included. The engine never exits with a save still in
@@ -133,10 +153,21 @@ Future<int> backgroundSmsMain({
       // plus GoTrue restore could finish, so the refresh always
       // read offline. A dead network still fails fast through
       // the probe inside initialize().
+      // Time budgets compose (audit F-03): the native watchdog
+      // destroys this engine 60 s after start and the broadcast
+      // fallback keeps the process for 50 s, so the connect gets
+      // at most its usual 20 s AND at most what is left of a
+      // 45-second Dart budget — a slow sweep/apply shrinks the
+      // connect instead of silently overrunning both native
+      // bounds. Skipping the connect only means the refresh
+      // honestly reports offline this once.
+      final connectTimeout = backgroundConnectTimeout(stopwatch.elapsed);
       try {
-        await SupabaseService.instance.initialize().timeout(
-              const Duration(seconds: 20),
-            );
+        if (connectTimeout > Duration.zero) {
+          await SupabaseService.instance.initialize().timeout(
+                connectTimeout,
+              );
+        }
       } catch (_) {
         // Offline: the refresh below reports offline honestly.
       }
@@ -160,6 +191,12 @@ Future<int> backgroundSmsMain({
 /// through the shared helper the foreground paths use.
 /// Returns how many messages changed an account. [ledger] and
 /// [discovery] are injectable for tests.
+///
+/// Per-message failures do not abort the batch, but they are NOT
+/// swallowed (audit F-03): after every message was attempted, a
+/// [SmsApplyFailure] is thrown when any failed, so the sweep
+/// holds its checkpoint and the failed messages are re-delivered
+/// next time instead of being skipped forever.
 Future<int> applyInboxToLedger(
   List<SmsRecord> inbox, {
   LedgerStore? ledger,
@@ -168,6 +205,7 @@ Future<int> applyInboxToLedger(
 }) async {
   final store = ledger ?? LedgerStore(backend: JsonStore());
   var changed = 0;
+  var failures = 0;
   final sorted = List<SmsRecord>.from(inbox)
     ..sort((a, b) => a.dateMillis.compareTo(b.dateMillis));
   for (final message in sorted) {
@@ -181,10 +219,31 @@ Future<int> applyInboxToLedger(
         changed++;
       }
     } catch (_) {
+      failures++;
       continue;
     }
   }
+  if (failures > 0) {
+    throw SmsApplyFailure(changed: changed, failures: failures);
+  }
   return changed;
+}
+
+/// How long the background engine may spend connecting before
+/// the notification refresh (audit F-03). The usual cap is 20 s
+/// (R-268, slow network path), but the whole Dart run budgets
+/// 45 s so it reports done inside the native bounds (50 s
+/// broadcast fallback, 60 s watchdog — see BackgroundSmsEngine
+/// and ParadiseSmsReceiver). Returns [Duration.zero] when the
+/// sweep/apply already used the budget: skip the connect.
+Duration backgroundConnectTimeout(Duration elapsed) {
+  const budget = Duration(seconds: 45);
+  const cap = Duration(seconds: 20);
+  final remaining = budget - elapsed;
+  if (remaining <= const Duration(seconds: 1)) {
+    return Duration.zero;
+  }
+  return remaining < cap ? remaining : cap;
 }
 
 /// Applies one SMS to its account through the ledger. Returns true
@@ -220,4 +279,19 @@ Future<bool> applySmsToLedger(
     );
   }
   return changed;
+}
+
+/// Thrown by [applyInboxToLedger] when at least one message
+/// failed to apply (audit F-03). Carries how many messages did
+/// change an account, so the caller can still flush and refresh
+/// for those while the sweep holds its checkpoint.
+class SmsApplyFailure implements Exception {
+  const SmsApplyFailure({required this.changed, required this.failures});
+
+  final int changed;
+  final int failures;
+
+  @override
+  String toString() => 'SmsApplyFailure: $failures message(s) failed to apply '
+      '($changed changed); checkpoint must not advance';
 }

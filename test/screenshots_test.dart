@@ -106,7 +106,9 @@ class FakeSmsService extends SmsService {
   }
 
   @override
-  void startListening({required void Function(SmsRecord) onMessage}) {}
+  Future<bool> startListening(
+          {required void Function(SmsRecord) onMessage}) async =>
+      true;
 }
 
 /// In-memory [PinStore] (same pattern as test/pin_lock_test.dart).

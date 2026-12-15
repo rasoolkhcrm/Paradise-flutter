@@ -536,15 +536,13 @@ Future<SmsApplyResult> _applyOrDiscoverLocked({
     return const SmsApplyResult(outcome: SmsApplyOutcome.ignored);
   }
   // A storage failure (a missing plugin in the background engine,
-  // a corrupt store) must never throw for a single message: the
-  // candidate is simply re-detected on the next scan, as the
-  // store's own doc comment says. The outcome stays "discovered"
-  // so the caller still counts the message as handled.
-  try {
-    await discovery.upsert(candidate);
-  } catch (_) {
-    // Dropped silently; the next scan re-detects the candidate.
-  }
+  // a corrupt store) THROWS (audit F-03): the sweep's
+  // checkpoint-after-apply then holds the checkpoint, so the
+  // next scan re-delivers this message and re-detects the
+  // candidate instead of the checkpoint skipping past a
+  // candidate that was never stored. Callers already isolate
+  // per-message failures so one bad message cannot abort a batch.
+  await discovery.upsert(candidate);
   return const SmsApplyResult(outcome: SmsApplyOutcome.discovered);
 }
 

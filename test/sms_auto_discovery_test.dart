@@ -55,9 +55,12 @@ class FakeSmsService extends SmsService {
   }
 
   @override
-  void startListening({required void Function(SmsRecord) onMessage}) {
+  Future<bool> startListening({
+    required void Function(SmsRecord) onMessage,
+  }) async {
     // Live listening is best-effort; the re-scan is what these
     // tests exercise.
+    return true;
   }
 }
 

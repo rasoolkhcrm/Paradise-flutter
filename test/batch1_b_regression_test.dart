@@ -99,9 +99,12 @@ class _FakeSmsService extends SmsService {
   }
 
   @override
-  void startListening({required void Function(SmsRecord) onMessage}) {
+  Future<bool> startListening({
+    required void Function(SmsRecord) onMessage,
+  }) async {
     listening = true;
     this.onMessage = onMessage;
+    return true;
   }
 
   @override

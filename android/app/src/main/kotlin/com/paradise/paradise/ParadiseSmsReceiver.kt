@@ -2,18 +2,22 @@
 //
 // A manifest receiver for SMS_RECEIVED, so a bank SMS that
 // arrives while the app process is dead still gets applied. It
-// only fires when the UI engine is dead: when the app is open,
-// MainActivity.uiAlive is true and the in-app listener handles
-// the message, so this receiver does nothing.
+// stands down only while the UI engine's live listener is
+// actually registered (MainActivity.uiAlive, audit F-04): the
+// app merely being open — locked, or with a failed listener
+// registration — no longer silences this path while monitoring
+// is dead.
 //
-// When the UI is dead it asks the foreground service to run the
+// Otherwise it asks the foreground service to run the
 // background Flutter engine (BackgroundSmsEngine). Starting a
 // foreground service from a dead process is refused on Android
 // 12+ in some states, so when that start throws, the receiver
 // falls back to running the engine directly in its own process
-// with goAsync, bounded to 35 seconds. Either way a failure
-// here loses nothing: the bank accounts page re-scans the whole
-// inbox when it opens and applies every missed message.
+// with goAsync. The budgets compose (audit F-03): Dart budgets
+// its run at 45 seconds, this fallback waits 50, and the engine
+// watchdog destroys a stuck run at 60. Either way a failure
+// here loses nothing: the checkpoint only advances after
+// apply, and the next run or app open re-delivers.
 //
 // The receiver is exported only to the system (BROADCAST_SMS
 // permission): no other app can trigger it.
@@ -32,8 +36,11 @@ class ParadiseSmsReceiver : BroadcastReceiver() {
 
     companion object {
         /** How long the goAsync fallback keeps the process alive
-         * while the background engine works. */
-        private const val FALLBACK_WAIT_MS = 35_000L
+         * while the background engine works: past Dart's 45 s
+         * run budget, inside the engine's 60 s watchdog (audit
+         * F-03). Android may still cut a broadcast short; the
+         * checkpoint-after-apply sweep makes that loss-free. */
+        private const val FALLBACK_WAIT_MS = 50_000L
 
         /** SharedPreferences file the Dart shared_preferences
          * plugin uses (shared_preferences_android, default
@@ -111,7 +118,10 @@ class ParadiseSmsReceiver : BroadcastReceiver() {
         if (intent.action != Telephony.Sms.Intents.SMS_RECEIVED_ACTION) {
             return
         }
-        // The app is open: the in-app listener owns this message.
+        // The in-app live listener is actually registered: it
+        // owns this message. (App open but locked / listener
+        // failed falls through to the background engine, gated
+        // below — audit F-04.)
         if (MainActivity.uiAlive) {
             return
         }

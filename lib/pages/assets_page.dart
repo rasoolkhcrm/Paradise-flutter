@@ -295,26 +295,45 @@ class _AssetsPageState extends State<AssetsPage> {
 
   /// One checkpoint-driven inbox sweep (R-123), oldest first,
   /// every message through the confirm-first apply path.
+  /// Checkpoint-after-apply (audit F-03): the batch applies
+  /// inside the sweep; a message that cannot be applied does
+  /// not abort the rest, but it holds the checkpoint so the
+  /// next sweep re-delivers it instead of skipping it forever.
   Future<void> _sweepInbox() async {
     final sweep = SmsSweep(
       readPage: ({required int limit, int? beforeDateMillis}) =>
           _sms.readInbox(limit: limit, beforeDateMillis: beforeDateMillis),
       store: SharedPreferencesSmsCheckpointStore(),
     );
-    final inbox = await sweep.run();
-    inbox.sort((a, b) => a.dateMillis.compareTo(b.dateMillis));
-    for (final message in inbox) {
-      try {
-        await applyOrDiscover(
-          ledger: _ledger,
-          discovery: _discovery,
-          message: message,
-        );
-      } catch (_) {
-        // One message that cannot be applied must not abort the
-        // sweep for the rest of the inbox.
-        continue;
-      }
+    try {
+      await sweep.run(
+        apply: (inbox) async {
+          inbox.sort((a, b) => a.dateMillis.compareTo(b.dateMillis));
+          var failures = 0;
+          for (final message in inbox) {
+            try {
+              await applyOrDiscover(
+                ledger: _ledger,
+                discovery: _discovery,
+                message: message,
+              );
+            } catch (_) {
+              failures++;
+              continue;
+            }
+          }
+          if (failures > 0) {
+            throw StateError(
+              'assets sweep: $failures message(s) failed to apply; '
+              'checkpoint must not advance',
+            );
+          }
+        },
+      );
+    } catch (_) {
+      // The checkpoint was held; the next open (or the
+      // background engine) re-delivers the batch. Discovery on
+      // this page stays best-effort.
     }
   }
 

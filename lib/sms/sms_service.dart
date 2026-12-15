@@ -80,10 +80,16 @@ class SmsService {
   /// messages at or before that date are returned, so the
   /// checkpoint-driven sweep (R-123) can walk the whole inbox one
   /// page at a time instead of stopping after the newest [limit].
-  /// Any failure — a missing permission, a platform error, a missing
-  /// handler — reads as an empty list: the Bank Accounts page then
-  /// shows its own "permission needed" flow. The read runs when the
-  /// Bank Accounts page opens, not on a timer.
+  ///
+  /// Failure THROWS (audit F-03): the sweep must tell "inbox
+  /// exhausted" (an empty page, checkpoint may advance) apart
+  /// from "read failed" (coverage unknown, checkpoint must not
+  /// advance past unread pages). Callers already guard the whole
+  /// sweep; a missing READ_SMS permission still reads as an empty
+  /// list from the native side, and every caller checks the
+  /// permission before sweeping. On non-Android there is no inbox
+  /// and the empty list is returned. The read runs when the Bank
+  /// Accounts page opens, not on a timer.
   Future<List<SmsRecord>> readInbox({
     int limit = 500,
     int? beforeDateMillis,
@@ -91,31 +97,29 @@ class SmsService {
     if (!supportsSms) {
       return [];
     }
-    try {
-      final arguments = <String, dynamic>{'limit': limit};
-      if (beforeDateMillis != null) {
-        arguments['beforeDateMillis'] = beforeDateMillis;
-      }
-      final rows = await _channel.invokeMethod<List<dynamic>>(
-        'readSmsInbox',
-        arguments,
-      );
-      if (rows == null) {
-        return [];
-      }
-      final records = <SmsRecord>[];
-      for (final row in rows) {
-        if (row is Map) {
-          records.add(_recordFrom(row));
-          if (records.length >= limit) {
-            break;
-          }
-        }
-      }
-      return records;
-    } catch (_) {
+    final arguments = <String, dynamic>{'limit': limit};
+    if (beforeDateMillis != null) {
+      arguments['beforeDateMillis'] = beforeDateMillis;
+    }
+    // No try/catch: a platform error propagates so the sweep
+    // treats the scan as incomplete (audit F-03).
+    final rows = await _channel.invokeMethod<List<dynamic>>(
+      'readSmsInbox',
+      arguments,
+    );
+    if (rows == null) {
       return [];
     }
+    final records = <SmsRecord>[];
+    for (final row in rows) {
+      if (row is Map) {
+        records.add(_recordFrom(row));
+        if (records.length >= limit) {
+          break;
+        }
+      }
+    }
+    return records;
   }
 
   /// Parses one native row ({sender, body, dateMillis}) into a record.
@@ -131,27 +135,37 @@ class SmsService {
 
   /// Starts listening for incoming SMS. The native receiver delivers
   /// each message to [onMessage] through an onIncomingSms invoke on the
-  /// same channel. The foreground handler is live only while the Bank
-  /// Accounts page has started it; the reliable path is the foreground
-  /// inbox re-scan when the Bank Accounts page opens, which picks up
-  /// every message received while the page was closed. Listening is
-  /// best-effort and guarded: without the RECEIVE_SMS permission the
-  /// native side simply reports false and nothing is registered.
-  void startListening({required void Function(SmsRecord) onMessage}) {
-    if (!supportsSms || _listening) {
-      return;
+  /// same channel. Returns true only when the native receiver is
+  /// actually registered (audit F-04): without the RECEIVE_SMS
+  /// permission, or on any platform failure, it returns false and
+  /// nothing is registered, so the caller must not claim live
+  /// monitoring and may retry on the next unlock. The reliable
+  /// fallback remains the checkpoint sweep, which picks up every
+  /// message received while listening was off.
+  Future<bool> startListening({
+    required void Function(SmsRecord) onMessage,
+  }) async {
+    if (!supportsSms) {
+      return false;
+    }
+    if (_listening) {
+      return true;
     }
     _onMessage = onMessage;
-    _listening = true;
     // The handler is wired BEFORE the native registration, so an
     // incoming message delivered between the two calls is never lost.
     _channel.setMethodCallHandler(_handleIncoming);
-    _channel.invokeMethod<void>('startSmsListening').then(
-      (_) {},
-      onError: (Object _) {
-        _listening = false;
-      },
-    );
+    try {
+      final started = await _channel.invokeMethod<bool>('startSmsListening');
+      _listening = started ?? false;
+    } catch (_) {
+      _listening = false;
+    }
+    if (!_listening) {
+      _onMessage = null;
+      _channel.setMethodCallHandler(null);
+    }
+    return _listening;
   }
 
   /// Stops the native receiver and detaches the handler.

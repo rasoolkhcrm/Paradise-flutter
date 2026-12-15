@@ -1,31 +1,42 @@
 // Paradise SMS channel — Android side (SMS section only).
 //
 // SOURCE: Locket SMS Engine v0.15.0, `android/MainActivity.kt` (SMS
-// channel section only, R-141, D-158). Logic preserved verbatim; the
-// only change is the MethodChannel name: Locket used
-// `locket/android/sms`, Paradise uses `paradise/android/sms`, matching
-// `paradise/lib/sms/sms_service.dart`.
+// channel section only, R-141, D-158). The inbox read and the
+// receiver mechanics are preserved; registration is owner-aware
+// since audit F-04 (see SmsEngineOwnership.kt): the UI engine and
+// the background engine share this process, so each registers
+// under its own SmsEngineOwner and unregistering one can never
+// tear down the other's channel or live listener. Only the UI
+// owner may hold the live receiver, so an incoming SMS is never
+// delivered into the background isolate; the background engine
+// only reads the inbox.
 //
-// WIRING: MainActivity (same package) calls
-// `ParadiseSmsChannel.register(flutterEngine, this)` inside
-// `configureFlutterEngine`, and `ParadiseSmsChannel.unregister()` in
-// `onDestroy`. The
-// channel replaces the another_telephony plugin, whose
-// permission-result handler re-executed a stale channel reply
-// whenever any permission result with request code 1 arrived,
-// crashing the app the moment the notification dialog was granted.
+// WIRING: MainActivity calls
+// `ParadiseSmsChannel.register(flutterEngine, this, UI)` inside
+// `configureFlutterEngine` and `unregister(UI)` in `onDestroy`.
+// BackgroundSmsEngine registers/unregisters BACKGROUND the same
+// way. MainActivity.uiAlive delegates to [isUiListening]: the
+// manifest receiver trusts the in-app listener only while it is
+// actually registered, never merely because the activity exists.
 //
-// Methods on the `paradise/android/sms` channel:
-// - readSmsInbox: one bounded ContentResolver query over the SMS inbox
-//   (address/body/date, newest first, limit from Dart), returned as a
-//   list of maps {sender, body, dateMillis}; failures report a
-//   channel error, never throw. Without READ_SMS the empty list is
-//   returned — the Dart side keeps its own "permission needed" flow.
-// - startSmsListening: registers a RECEIVE_SMS-guarded receiver that
-//   forwards incoming messages to Dart as onIncomingSms invokes.
-//   Returns false when RECEIVE_SMS is missing, so Dart keeps the app
-//   on the inbox re-scan path. Repeated calls are no-ops.
-// - stopSmsListening: unregisters the receiver.
+// Methods on the `paradise/android/sms` channel (per engine):
+// - readSmsInbox: one bounded ContentResolver query over the SMS
+//   inbox (address/body/date, newest first, limit from Dart),
+//   returned as a list of maps {sender, body, dateMillis};
+//   failures report a channel error, never throw — and Dart
+//   treats that error as an incomplete sweep, so the checkpoint
+//   never advances past unread pages (audit F-03). Without
+//   READ_SMS the empty list is returned — the Dart side keeps its
+//   own "permission needed" flow and checks the permission
+//   before sweeping.
+// - startSmsListening: UI owner only; registers a
+//   RECEIVE_SMS-guarded receiver that forwards incoming messages
+//   to the UI engine as onIncomingSms invokes. Returns false
+//   when RECEIVE_SMS is missing or the caller is the background
+//   engine, so Dart never claims monitoring it does not have.
+//   Repeated calls are no-ops.
+// - stopSmsListening: unregisters the receiver, but only for the
+//   owner that holds it.
 
 package com.paradise.paradise
 
@@ -44,22 +55,37 @@ object ParadiseSmsChannel {
 
     private const val CHANNEL_NAME = "paradise/android/sms"
 
-    private var smsChannel: MethodChannel? = null
+    /** Owner-aware registration state (audit F-04); the Android
+     * objects below mirror it. */
+    private val ownership = SmsChannelOwnership()
+
+    /** One channel per registered engine, keyed by owner, so a
+     * live delivery can only ever go to the UI engine and one
+     * engine's teardown cannot null the other's channel. */
+    private val channels = mutableMapOf<SmsEngineOwner, MethodChannel>()
     private var smsReceiver: BroadcastReceiver? = null
     private var appContext: Context? = null
 
     /**
-     * Registers the `paradise/android/sms` channel on [flutterEngine].
-     * Call from MainActivity.configureFlutterEngine. [context] is used
-     * only for permission checks and receiver registration.
+     * Registers the `paradise/android/sms` channel on
+     * [flutterEngine] under [owner]. [context] is used only for
+     * permission checks and receiver registration. Registering
+     * one owner never disturbs the other owner's channel or
+     * listener.
      */
-    fun register(flutterEngine: FlutterEngine, context: Context) {
+    @Synchronized
+    fun register(
+        flutterEngine: FlutterEngine,
+        context: Context,
+        owner: SmsEngineOwner
+    ) {
         appContext = context.applicationContext
+        ownership.register(owner)
         val channel = MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             CHANNEL_NAME
         )
-        smsChannel = channel
+        channels[owner] = channel
         channel.setMethodCallHandler { call, result ->
             when (call.method) {
                 "readSmsInbox" -> readSmsInbox(
@@ -67,9 +93,9 @@ object ParadiseSmsChannel {
                     (call.argument<Number>("beforeDateMillis"))?.toLong(),
                     result
                 )
-                "startSmsListening" -> startSmsListening(result)
+                "startSmsListening" -> startSmsListening(owner, result)
                 "stopSmsListening" -> {
-                    stopSmsListening()
+                    stopSmsListening(owner)
                     result.success(true)
                 }
                 else -> result.notImplemented()
@@ -77,13 +103,27 @@ object ParadiseSmsChannel {
         }
     }
 
-    /** Unregisters the receiver and drops the channel reference. */
-    fun unregister() {
-        stopSmsListening()
-        smsChannel?.setMethodCallHandler(null)
-        smsChannel = null
-        appContext = null
+    /**
+     * Unregisters [owner] and only [owner]: its channel handler
+     * is dropped, and the live receiver is torn down only when
+     * [owner] was the one holding it. The other engine's channel
+     * and listener are untouched (audit F-04).
+     */
+    @Synchronized
+    fun unregister(owner: SmsEngineOwner) {
+        if (ownership.unregister(owner)) {
+            tearDownReceiver()
+        }
+        channels.remove(owner)?.setMethodCallHandler(null)
+        if (!ownership.anyRegistered()) {
+            appContext = null
+        }
     }
+
+    /** True only while the UI engine is registered and its live
+     * receiver is actually registered. This is the honest signal
+     * the manifest receiver gates on (audit F-04). */
+    fun isUiListening(): Boolean = ownership.isUiListening()
 
     /** True when the given dangerous permission is granted right now. */
     private fun hasPermission(permission: String): Boolean {
@@ -169,13 +209,25 @@ object ParadiseSmsChannel {
     }
 
     /**
-     * Registers the incoming-SMS receiver. Returns false when the
-     * RECEIVE_SMS permission is missing so Dart keeps the app on the
-     * inbox re-scan path. Repeated calls are no-ops.
+     * Registers the incoming-SMS receiver for the UI owner.
+     * Returns false when the caller is the background engine
+     * (live SMS must never land in that isolate), when the
+     * RECEIVE_SMS permission is missing, or on failure — so Dart
+     * keeps the app on the sweep path and never claims live
+     * monitoring it does not have. Repeated calls are no-ops.
      */
-    private fun startSmsListening(result: MethodChannel.Result) {
+    @Synchronized
+    private fun startSmsListening(
+        owner: SmsEngineOwner,
+        result: MethodChannel.Result
+    ) {
         try {
+            if (!ownership.mayStartListening(owner)) {
+                result.success(false)
+                return
+            }
             if (smsReceiver != null) {
+                ownership.markListening(owner)
                 result.success(true)
                 return
             }
@@ -202,7 +254,11 @@ object ParadiseSmsChannel {
                     val sender = parts[0].originatingAddress ?: ""
                     val body = parts.joinToString("") { it.messageBody ?: "" }
                     val dateMillis = parts[0].timestampMillis
-                    smsChannel?.invokeMethod(
+                    // UI engine only, looked up at delivery time:
+                    // if the UI has gone, the message stays in
+                    // the inbox for the manifest receiver / sweep
+                    // instead of landing in the background isolate.
+                    channels[SmsEngineOwner.UI]?.invokeMethod(
                         "onIncomingSms",
                         mapOf(
                             "sender" to sender,
@@ -219,14 +275,28 @@ object ParadiseSmsChannel {
                 ContextCompat.RECEIVER_NOT_EXPORTED
             )
             smsReceiver = receiver
+            ownership.markListening(owner)
             result.success(true)
         } catch (e: Exception) {
             result.error("smsListenFailed", e.message ?: "listening failed", null)
         }
     }
 
-    /** Unregisters the incoming-SMS receiver when it is active. */
-    private fun stopSmsListening() {
+    /**
+     * Unregisters the incoming-SMS receiver, but only when
+     * [owner] holds it: the background engine's stop can never
+     * kill the UI listener (audit F-04).
+     */
+    @Synchronized
+    private fun stopSmsListening(owner: SmsEngineOwner) {
+        if (ownership.stopListening(owner)) {
+            tearDownReceiver()
+        }
+    }
+
+    /** Tears down the Android receiver itself. Callers decide
+     * through [ownership] whether they may. */
+    private fun tearDownReceiver() {
         val receiver = smsReceiver ?: return
         smsReceiver = null
         val context = appContext ?: return

@@ -509,42 +509,60 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
     if (!granted) {
       return;
     }
-    // Checkpoint-driven sweep (R-123): only messages newer than
-    // the last scan are returned, oldest first below; the sweep
-    // itself advances the checkpoint.
+    // Checkpoint-driven sweep (R-123) with checkpoint-after-
+    // apply (audit F-03): the whole batch — apply, reconcile and
+    // the sync snapshot — runs inside the sweep, and the
+    // checkpoint advances only after all of it completes. A
+    // kill or failure anywhere in here re-delivers the batch on
+    // the next scan; the ledger dedupe makes that safe.
     final sweep = SmsSweep(
       readPage: ({required int limit, int? beforeDateMillis}) =>
           _sms.readInbox(limit: limit, beforeDateMillis: beforeDateMillis),
       store: SharedPreferencesSmsCheckpointStore(),
     );
-    final inbox = await sweep.run();
-    // Oldest first, so documents are recorded in chronological order.
-    inbox.sort((a, b) => a.dateMillis.compareTo(b.dateMillis));
-    for (final message in inbox) {
-      // One message that cannot be applied (a corrupt ledger throws)
-      // must not abort the scan for the rest of the inbox.
-      try {
-        // No per-message enqueue during the scan: the snapshot at
-        // the end of this method enqueues every account and
-        // transaction once, which also backfills entries from before
-        // this version (R-019, D-019).
-        await _applyMessage(message, enqueueSync: false);
-      } catch (_) {
-        continue;
-      }
-    }
-    // R-144: correct stale stored balances from each account's
-    // newest balance SMS, re-parsed with the current parser. The
-    // apply pass above skips already-processed SMS, so it can never
-    // correct them.
-    await _reconcileBalances(inbox);
-    // Sync snapshot (R-019, D-019): enqueue every account and every
-    // transaction document, so the outbox always carries the newest
-    // balances — including balances corrected by the reconcile above
-    // and entries applied by older versions that never enqueued.
-    // Upsert skips payloads that did not change, so a re-scan that
-    // changed nothing rewrites nothing.
-    await _enqueueSyncSnapshot();
+    await sweep.run(
+      apply: (inbox) async {
+        // Oldest first, so documents are recorded in
+        // chronological order.
+        inbox.sort((a, b) => a.dateMillis.compareTo(b.dateMillis));
+        var failures = 0;
+        for (final message in inbox) {
+          // One message that cannot be applied (a corrupt ledger
+          // throws) must not abort the scan for the rest of the
+          // inbox — but it holds the checkpoint (below), so it
+          // is re-delivered next scan instead of skipped forever.
+          try {
+            // No per-message enqueue during the scan: the snapshot
+            // at the end enqueues every account and transaction
+            // once, which also backfills entries from before this
+            // version (R-019, D-019).
+            await _applyMessage(message, enqueueSync: false);
+          } catch (_) {
+            failures++;
+            continue;
+          }
+        }
+        // R-144: correct stale stored balances from each
+        // account's newest balance SMS, re-parsed with the
+        // current parser. The apply pass above skips
+        // already-processed SMS, so it can never correct them.
+        await _reconcileBalances(inbox);
+        // Sync snapshot (R-019, D-019): enqueue every account and
+        // every transaction document, so the outbox always
+        // carries the newest balances — including balances
+        // corrected by the reconcile above and entries applied by
+        // older versions that never enqueued. Upsert skips
+        // payloads that did not change, so a re-scan that changed
+        // nothing rewrites nothing.
+        await _enqueueSyncSnapshot();
+        if (failures > 0) {
+          throw StateError(
+            'bank re-scan: $failures message(s) failed to apply; '
+            'checkpoint must not advance',
+          );
+        }
+      },
+    );
   }
 
   /// Reconciles every account's stored balance to its newest

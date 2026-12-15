@@ -82,7 +82,9 @@ class _FakeSmsService extends SmsService {
       <SmsRecord>[];
 
   @override
-  void startListening({required void Function(SmsRecord) onMessage}) {}
+  Future<bool> startListening(
+          {required void Function(SmsRecord) onMessage}) async =>
+      true;
 }
 
 const Size _phone360 = Size(360, 800);
