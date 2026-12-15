@@ -84,7 +84,31 @@ void main() {
           'account_number',
           'sheba',
           'identifiers_updated_at',
+          'balance_updated_at',
         },
+      );
+      // No SMS applied yet: the balance clock is null and the
+      // server applies the balance clocklessly (audit F-10).
+      expect(payload['balance_updated_at'], isNull);
+    });
+
+    test('balance_updated_at carries the newest applied SMS date', () {
+      final account = BankAccount(
+        id: 'acc-0123456789abcdef',
+        bankName: 'Tejarat',
+        cardNumber: '',
+        accountNumber: '',
+        iban: '',
+        balanceRial: 1000,
+        lastSmsDateMillis: 1765234567000,
+      );
+      final payload = bankAccountSyncPayload(account);
+      expect(
+        payload['balance_updated_at'],
+        DateTime.fromMillisecondsSinceEpoch(
+          1765234567000,
+          isUtc: true,
+        ).toIso8601String(),
       );
     });
 

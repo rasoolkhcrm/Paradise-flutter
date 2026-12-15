@@ -731,9 +731,44 @@ Deno.test("clampFutureTimestamp only clamps beyond the skew window", () => {
   );
 });
 
-Deno.test("isMissingRpcError recognises only the missing-RPC shapes", () => {
-  assertTrue(isMissingRpcError({ code: "PGRST202" }), "PostgREST missing");
-  assertTrue(isMissingRpcError({ code: "42883" }), "Postgres missing");
+Deno.test("isMissingRpcError recognises only the exact missing-RPC shapes (F-23)", () => {
+  assertTrue(
+    isMissingRpcError({
+      code: "PGRST202",
+      message: "Could not find the function " +
+        "public.sync_ingest_apply(p_plan) in the schema cache",
+    }),
+    "PostgREST missing sync_ingest_apply",
+  );
+  assertTrue(
+    isMissingRpcError({
+      code: "42883",
+      message: "function public.sync_ingest_apply(jsonb) does not exist",
+    }),
+    "Postgres missing sync_ingest_apply",
+  );
+  // A 42883 raised INSIDE the RPC for another function, and
+  // schema-cache drift for another object, must not downgrade
+  // the batch to sequential writes.
+  assertTrue(
+    !isMissingRpcError({
+      code: "42883",
+      message: "function public.some_helper(text) does not exist",
+    }),
+    "42883 for another function is a real failure",
+  );
+  assertTrue(
+    !isMissingRpcError({ code: "42883", message: "undefined function" }),
+    "bare 42883 is not enough",
+  );
+  assertTrue(
+    !isMissingRpcError({
+      code: "PGRST202",
+      message: "Could not find the table 'public.properties' " +
+        "in the schema cache",
+    }),
+    "schema-cache drift for another object is a real failure",
+  );
   assertTrue(
     !isMissingRpcError({ code: "23505", message: "duplicate key" }),
     "a real failure is not a missing RPC",
@@ -751,4 +786,447 @@ Deno.test("path-bound proof is accepted by sync-ingest (R-357 transition)", asyn
   );
   assertEquals(response.status, 200, "new client form applies");
   assertEquals(db.rows("bank_accounts").length, 1, "row landed");
+});
+
+// --- Audit batch 4: F-10 LWW, F-22 TOCTOU/order, F-23
+// fallback, F-25 validation -----------------------------------
+
+function propertyAt(title: string, updatedAt: string): Row {
+  const entry = propertyEntry(title);
+  (entry.payload as Row).updated_at = updatedAt;
+  return entry;
+}
+
+Deno.test("LWW: a stale upload never clobbers a newer row or re-stamps it (F-10)", async () => {
+  const db = new FakeDb();
+  await ingest(db, [propertyAt("newer", "2026-12-14T12:00:00.000Z")]);
+  const stampBefore = db.rows("properties")[0].server_updated_at;
+  const stale = await ingest(db, [
+    propertyAt("stale", "2026-12-14T10:00:00.000Z"),
+  ]);
+  assertEquals(stale.status, 200, "stale batch is not an error");
+  assertEquals(stale.json.applied, 0, "stale row not applied");
+  assertEquals(stale.json.skipped, 1, "stale row counted skipped");
+  const row = db.rows("properties")[0];
+  assertEquals(row.title, "newer", "newer row kept");
+  assertEquals(
+    row.server_updated_at,
+    stampBefore,
+    "stale upload does not pose as newest",
+  );
+  // Reverse order: newer arriving after older applies.
+  const newer = await ingest(db, [
+    propertyAt("newest", "2026-12-14T13:00:00.000Z"),
+  ]);
+  assertEquals(newer.json.applied, 1, "newer row applies");
+  assertEquals(db.rows("properties")[0].title, "newest", "newest kept");
+  // Equal clock with changed content applies (same-ms edit);
+  // an identical re-send is skipped and not re-stamped.
+  const equal = await ingest(db, [
+    propertyAt("equal-clock edit", "2026-12-14T13:00:00.000Z"),
+  ]);
+  assertEquals(equal.json.applied, 1, "equal-clock edit applies");
+  const stampAfterEdit = db.rows("properties")[0].server_updated_at;
+  const identical = await ingest(db, [
+    propertyAt("equal-clock edit", "2026-12-14T13:00:00.000Z"),
+  ]);
+  assertEquals(identical.json.applied, 0, "identical re-send skipped");
+  assertEquals(identical.json.skipped, 1, "identical counted skipped");
+  assertEquals(
+    db.rows("properties")[0].server_updated_at,
+    stampAfterEdit,
+    "identical re-send does not re-stamp",
+  );
+});
+
+function journalEntry(dealId: string | null, createdAt: string): Row {
+  return {
+    entity: "journal_entry",
+    entity_id: uuid(30),
+    payload: {
+      id: uuid(30),
+      date: "2026-12-14T00:00:00.000Z",
+      description: "entry",
+      kind: "income",
+      lines: [
+        { account: "cash", debitRial: 1000, creditRial: 0 },
+        { account: "sales", debitRial: 0, creditRial: 1000 },
+      ],
+      deal_id: dealId,
+      created_at: createdAt,
+    },
+  };
+}
+
+function trashEntry(reason: string, deletedAt: string): Row {
+  return {
+    entity: "trash_record",
+    entity_id: uuid(31),
+    payload: {
+      id: uuid(31),
+      kind: "property",
+      entity_id: "prop-1",
+      data: { id: "prop-1", title: "gone" },
+      deleted_at: deletedAt,
+      reason,
+    },
+  };
+}
+
+Deno.test("LWW: journal and trash rows carry stamps and reject stale copies (F-10)", async () => {
+  const db = new FakeDb();
+  const first = await ingest(db, [
+    journalEntry(null, "2026-12-14T10:00:00.000Z"),
+    trashEntry("first", "2026-12-14T10:00:00.000Z"),
+  ]);
+  assertEquals(first.json.applied, 2, "journal + trash applied");
+  assertTrue(
+    typeof db.rows("journal_entries")[0].server_updated_at === "string",
+    "journal row stamped",
+  );
+  assertTrue(
+    typeof db.rows("phase5_trash")[0].server_updated_at === "string",
+    "trash row stamped",
+  );
+  // Older copies never rewrite them.
+  const stale = await ingest(db, [
+    journalEntry(null, "2026-12-13T10:00:00.000Z"),
+    trashEntry("stale", "2026-12-13T10:00:00.000Z"),
+  ]);
+  assertEquals(stale.json.applied, 0, "stale journal/trash skipped");
+  assertEquals(stale.json.skipped, 2, "both counted skipped");
+  assertEquals(db.rows("phase5_trash")[0].reason, "first", "trash kept");
+  // Equal clock applies: journal deal-link clearing carries
+  // the same created_at and must propagate.
+  const cleared = await ingest(db, [
+    journalEntry(null, "2026-12-14T10:00:00.000Z"),
+  ]);
+  assertEquals(cleared.json.skipped, 1, "identical journal skipped");
+});
+
+Deno.test("identifier merge: stale longer number cannot resurrect, newer shorter correction wins (F-10)", () => {
+  const stored = {
+    id: ACCOUNT_ID,
+    bank_name: "Tejarat",
+    balance_rial: 5000,
+    card_number: "60379911", // deliberate shorter correction
+    account_number: FULL_ACCOUNT,
+    sheba: FULL_SHEBA,
+    identifiers_updated_at: "2026-12-14T12:00:00.000Z",
+    holder_name: "New Holder",
+    expiry: "1407/01",
+    low_balance_threshold_rial: 1000,
+    account_number_last4: "9911",
+  };
+  const staleLonger = mergeBankAccountRow(
+    {
+      id: ACCOUNT_ID,
+      bank_name: "Old Bank",
+      balance_rial: 1,
+      card_number: FULL_CARD, // longer, but older clock
+      account_number: "",
+      sheba: "",
+      identifiers_updated_at: "2026-12-14T10:00:00.000Z",
+      holder_name: "Old Holder",
+      expiry: "1400/01",
+      low_balance_threshold_rial: 5,
+    },
+    stored,
+  );
+  assertEquals(
+    staleLonger.card_number,
+    "60379911",
+    "stale longer identifier does not resurrect",
+  );
+  assertEquals(staleLonger.holder_name, "New Holder", "stale holder kept out");
+  assertEquals(staleLonger.bank_name, "Tejarat", "stale bank name kept out");
+  assertEquals(
+    staleLonger.low_balance_threshold_rial,
+    1000,
+    "stale threshold kept out",
+  );
+  const correction = mergeBankAccountRow(
+    {
+      id: ACCOUNT_ID,
+      bank_name: "Tejarat",
+      balance_rial: 5000,
+      card_number: "50222910",
+      account_number: "",
+      sheba: "",
+      identifiers_updated_at: "2026-12-14T13:00:00.000Z",
+      holder_name: "",
+      expiry: "",
+      low_balance_threshold_rial: null,
+    },
+    stored,
+  );
+  assertEquals(
+    correction.card_number,
+    "50222910",
+    "newer correction wins even when shorter",
+  );
+  assertEquals(correction.holder_name, "New Holder", "empty never clobbers");
+});
+
+Deno.test("bank balance follows balance_updated_at; clockless v1.9.12 balance still applies (F-10)", async () => {
+  const db = new FakeDb();
+  await ingest(db, [
+    fullBankAccountEntry({
+      balance_rial: 9000,
+      balance_updated_at: "2026-12-14T12:00:00.000Z",
+    }),
+  ]);
+  // A stale retry carrying an older balance-as-of clock.
+  await ingest(db, [
+    fullBankAccountEntry({
+      balance_rial: 1000,
+      balance_updated_at: "2026-12-14T10:00:00.000Z",
+    }),
+  ]);
+  assertEquals(
+    db.rows("bank_accounts")[0].balance_rial,
+    9000,
+    "older balance kept out",
+  );
+  // v1.9.12 payload: no balance clock at all — applies.
+  const legacy = fullBankAccountEntry({ balance_rial: 9500 });
+  delete (legacy.payload as Row).balance_updated_at;
+  await ingest(db, [legacy]);
+  assertEquals(
+    db.rows("bank_accounts")[0].balance_rial,
+    9500,
+    "clockless balance applies (transition compat)",
+  );
+  assertEquals(
+    db.rows("bank_accounts")[0].balance_updated_at,
+    "2026-12-14T12:00:00.000Z",
+    "stored balance clock never moves backwards",
+  );
+});
+
+function deleteEntry(table: string, id: string): Row {
+  return { entity: "delete", entity_id: id, payload: { table, id } };
+}
+
+Deno.test("in-batch order: last entry for a row wins (F-12/F-22)", async () => {
+  const db = new FakeDb();
+  await ingest(db, [propertyAt("original", "2026-12-14T10:00:00.000Z")]);
+  // Delete then restore (upsert) in one batch: ends present.
+  const restored = await ingest(db, [
+    deleteEntry("properties", PROPERTY_ID),
+    propertyAt("restored", "2026-12-14T11:00:00.000Z"),
+  ]);
+  assertEquals(restored.json.applied, 1, "only the last entry applies");
+  assertEquals(restored.json.skipped, 1, "superseded delete skipped");
+  assertEquals(db.rows("properties").length, 1, "restored row present");
+  assertEquals(db.rows("properties")[0].title, "restored", "restore landed");
+  // Upsert then delete: ends deleted.
+  const deleted = await ingest(db, [
+    propertyAt("about to go", "2026-12-14T12:00:00.000Z"),
+    deleteEntry("properties", PROPERTY_ID),
+  ]);
+  assertEquals(deleted.json.applied, 1, "only the delete applies");
+  assertEquals(deleted.json.skipped, 1, "superseded upsert skipped");
+  assertEquals(db.rows("properties").length, 0, "row deleted");
+});
+
+Deno.test("concurrent write between pre-read and RPC loses to the in-transaction decision (F-22)", async () => {
+  const db = new FakeDb();
+  await ingest(db, [propertyAt("base", "2026-12-14T10:00:00.000Z")]);
+  // While this batch is in flight, a newer edit lands. The
+  // edge pre-filter saw only "base"; the RPC must still keep
+  // the concurrent newer row over this older-clock upload.
+  db.beforeIngestApply = (fake) => {
+    const row = fake.tableRows("properties")[0];
+    row.title = "concurrent newer";
+    row.updated_at = "2026-12-14T13:00:00.000Z";
+  };
+  const result = await ingest(db, [
+    propertyAt("older clock", "2026-12-14T12:00:00.000Z"),
+  ]);
+  assertEquals(result.json.applied, 0, "older clock skipped by RPC LWW");
+  assertEquals(result.json.skipped, 1, "counted skipped");
+  assertEquals(
+    db.rows("properties")[0].title,
+    "concurrent newer",
+    "concurrent newer edit kept",
+  );
+});
+
+Deno.test("metadata compare-and-swap: older clock applying second loses (F-22)", async () => {
+  const db = new FakeDb();
+  const hash = `doc-${"ab".repeat(32)}`;
+  await ingest(db, [bankAccountEntry(), transactionEntry(uuid(10), hash)]);
+  await ingest(db, [
+    metadataTransactionEntry(
+      uuid(10),
+      hash,
+      "base reason",
+      "2026-12-14T10:00:00.000Z",
+    ),
+  ]);
+  db.beforeIngestApply = (fake) => {
+    const row = fake.tableRows("transactions")[0];
+    row.reason = "concurrent newer";
+    row.metadata_updated_at = "2026-12-14T13:00:00.000Z";
+  };
+  const result = await ingest(db, [
+    metadataTransactionEntry(
+      uuid(10),
+      hash,
+      "older clock",
+      "2026-12-14T12:00:00.000Z",
+    ),
+  ]);
+  assertEquals(result.json.applied, 0, "CAS loser not applied");
+  assertEquals(result.json.skipped, 1, "CAS loser counted skipped");
+  assertEquals(
+    db.rows("transactions")[0].reason,
+    "concurrent newer",
+    "newer metadata kept",
+  );
+});
+
+Deno.test("fallback reports fallback_used and keeps server stamps when columns exist (F-23)", async () => {
+  const db = new FakeDb();
+  db.ingestRpcMode = "missing";
+  const { status, json } = await ingest(db, [propertyEntry("fallback")]);
+  assertEquals(status, 200, "fallback applies");
+  assertEquals(json.fallback_used, true, "fallback is signalled");
+  assertTrue(
+    typeof db.rows("properties")[0].server_updated_at === "string",
+    "server stamp written, not stripped silently",
+  );
+});
+
+Deno.test("fallback strips stamps only when the column is proven missing (F-23)", async () => {
+  const db = new FakeDb();
+  db.ingestRpcMode = "missing";
+  db.missingStampColumns = true;
+  const { status, json } = await ingest(db, [
+    bankAccountEntry(),
+    propertyEntry("pre-migration"),
+  ]);
+  assertEquals(status, 200, "pre-migration fallback still applies");
+  assertEquals(json.fallback_used, true, "fallback is signalled");
+  assertEquals(
+    db.rows("properties")[0].server_updated_at,
+    undefined,
+    "stamp stripped only after 42703 proved it missing",
+  );
+});
+
+Deno.test("a 42883 from inside the RPC is a failure, not a fallback (F-23)", async () => {
+  const db = new FakeDb();
+  db.failNext({
+    rpc: "sync_ingest_apply",
+    code: "42883",
+    message: "function public.some_helper(text) does not exist",
+  });
+  const { status, json } = await ingest(db, [propertyEntry("must not land")]);
+  assertEquals(status, 500, "inner 42883 is a real failure");
+  assertEquals(json.applied, 0, "nothing applied");
+  assertEquals(db.rows("properties").length, 0, "no sequential downgrade");
+});
+
+Deno.test("poison entries are a clean 400 and write nothing (F-25)", async () => {
+  const cases: Array<[string, () => Row]> = [
+    ["non-string notes", () => {
+      const entry = {
+        entity: "obligation",
+        entity_id: uuid(40),
+        payload: {
+          id: uuid(40),
+          kind: "debt",
+          title: "x",
+          amount_rial: 1000,
+          paid_rial: 0,
+          due_date: "2026-12-20T00:00:00.000Z",
+          person_name: "",
+          deal_id: null,
+          status: "pending",
+          notes: 42,
+          created_at: "2026-12-14T00:00:00.000Z",
+          updated_at: "2026-12-14T00:00:00.000Z",
+        },
+      };
+      return entry;
+    }],
+    ["bigint-overflow amount", () => {
+      const entry = transactionEntry(uuid(41), `doc-${"cd".repeat(32)}`);
+      (entry.payload as Row).amount_rial = 1e30;
+      return entry;
+    }],
+    ["sign/direction mismatch", () => {
+      const entry = transactionEntry(uuid(42), `doc-${"ef".repeat(32)}`);
+      (entry.payload as Row).direction = "out";
+      return entry;
+    }],
+    ["latitude out of range", () => {
+      const entry = propertyEntry("bad lat");
+      (entry.payload as Row).latitude = 999;
+      return entry;
+    }],
+    ["photo ref with scheme", () => {
+      const entry = propertyEntry("bad photo");
+      (entry.payload as Row).photo_urls = ["javascript:alert(1)"];
+      return entry;
+    }],
+    ["oversize text", () => {
+      const entry = propertyEntry("x".repeat(30_000));
+      return entry;
+    }],
+    ["entity_id mismatch", () => {
+      const entry = propertyEntry("mismatch");
+      entry.entity_id = uuid(99);
+      return entry;
+    }],
+    ["non-ISO date", () => {
+      const entry = propertyEntry("bad date");
+      (entry.payload as Row).updated_at = "Dec 15 2026";
+      return entry;
+    }],
+    ["overflow day date", () => {
+      const entry = propertyEntry("feb 30");
+      (entry.payload as Row).updated_at = "2026-02-30T00:00:00.000Z";
+      return entry;
+    }],
+  ];
+  for (const [name, make] of cases) {
+    const db = new FakeDb();
+    const { status } = await ingest(db, [make()]);
+    assertEquals(status, 400, `${name} is 400`);
+    assertEquals(db.rows("properties").length, 0, `${name} wrote nothing`);
+    assertEquals(db.rows("transactions").length, 0, `${name} wrote nothing`);
+    assertEquals(db.rows("obligations").length, 0, `${name} wrote nothing`);
+  }
+  // Infinity via 1e999 in the raw JSON body.
+  const db = new FakeDb();
+  const body = JSON.stringify({ entries: [bankAccountEntry()] })
+    .replace('"balance_rial":1000', '"balance_rial":1e999');
+  const headers = await pathlessHeaders(body);
+  const response = await handleRequest(
+    postRequest(SYNC_INGEST_PATH, body, headers),
+    db,
+  );
+  assertEquals(response.status, 400, "Infinity balance is 400");
+  assertEquals(db.rows("bank_accounts").length, 0, "nothing written");
+});
+
+Deno.test("UUID case is normalised: upper/lower duplicates deduplicate (F-25)", async () => {
+  const db = new FakeDb();
+  const lower = propertyAt("lower", "2026-12-14T10:00:00.000Z");
+  const upper = propertyAt("upper", "2026-12-14T11:00:00.000Z");
+  upper.entity_id = PROPERTY_ID.toUpperCase();
+  (upper.payload as Row).id = PROPERTY_ID.toUpperCase();
+  const { status, json } = await ingest(db, [lower, upper]);
+  assertEquals(status, 200, "mixed-case batch applies");
+  assertEquals(
+    (json.applied as number) + (json.skipped as number),
+    2,
+    "both entries accounted",
+  );
+  assertEquals(db.rows("properties").length, 1, "one row, not two");
+  assertEquals(db.rows("properties")[0].id, PROPERTY_ID, "id lowercased");
+  assertEquals(db.rows("properties")[0].title, "upper", "last entry wins");
 });

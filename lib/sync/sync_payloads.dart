@@ -131,6 +131,21 @@ Map<String, dynamic> bankAccountSyncPayload(BankAccount account) {
             isUtc: true,
           ).toIso8601String()
         : null,
+    // Balance-as-of clock (audit F-10): the newest SMS date
+    // applied to this account, which is what the cached
+    // balance reflects for SMS-driven movement. The server
+    // keeps a strictly older balance out when both sides carry
+    // this clock; a manual entry does not move it, so its
+    // balance upload carries an equal clock and still applies.
+    // Null when no SMS has been applied yet (the balance then
+    // applies clocklessly, exactly as before).
+    'balance_updated_at': account.lastSmsDateMillis != null &&
+            account.lastSmsDateMillis! > 0
+        ? DateTime.fromMillisecondsSinceEpoch(
+            account.lastSmsDateMillis!,
+            isUtc: true,
+          ).toIso8601String()
+        : null,
   };
 }
 

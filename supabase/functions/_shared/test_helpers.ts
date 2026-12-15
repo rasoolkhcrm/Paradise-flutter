@@ -212,16 +212,26 @@ interface InjectedFailure {
   code?: string;
 }
 
-const PULL_ORDER_COLUMNS: Record<string, string | null> = {
+// Legacy order column per table: the fallback order value for
+// a row with no server stamp. The new sync_pull_page orders by
+// coalesce(server_updated_at, legacy, '-infinity'), id (F-26);
+// pullRpcMode "old" simulates the pre-batch-4 RPC ordering by
+// the legacy column alone (transactions by occurred_at).
+const PULL_LEGACY_COLUMNS: Record<string, string | null> = {
   bank_accounts: null,
-  transactions: "occurred_at",
+  transactions: "created_at",
   properties: "updated_at",
   deals: "updated_at",
   obligations: "updated_at",
   personal_assets: "updated_at",
-  journal_entries: "date",
+  journal_entries: "created_at",
   phase5_trash: "deleted_at",
   reminders: "updated_at",
+};
+const PULL_OLD_COLUMNS: Record<string, string | null> = {
+  ...PULL_LEGACY_COLUMNS,
+  transactions: "occurred_at",
+  journal_entries: "date",
 };
 
 class FakeQuery {
@@ -234,14 +244,16 @@ class FakeQuery {
   #upsertOptions: { onConflict?: string; ignoreDuplicates?: boolean } = {};
   #orderColumn: string | null = null;
   #orderAscending = true;
+  #selectColumns = "*";
 
   constructor(db: FakeDb, table: string) {
     this.#db = db;
     this.#table = table;
   }
 
-  select(_columns = "*"): this {
+  select(columns = "*"): this {
     if (this.#mode === "select") this.#mode = "select";
+    this.#selectColumns = columns;
     return this;
   }
 
@@ -314,6 +326,35 @@ class FakeQuery {
       op: this.#mode,
     });
     if (failure !== null) return { data: null, error: failure };
+    // Pre-migration column simulation (F-23): when the fake is
+    // told the stamp columns do not exist yet, any select /
+    // upsert / update naming one fails with Postgres 42703,
+    // exactly like the real database before the migration.
+    if (this.#db.missingStampColumns) {
+      const namesStamp = (text: string) =>
+        text.includes("server_updated_at") ||
+        text.includes("balance_updated_at");
+      const writeNamesStamp =
+        (this.#mode === "upsert" || this.#mode === "insert") &&
+          this.#rowsIn.some((row) =>
+            "server_updated_at" in row || "balance_updated_at" in row
+          ) ||
+        (this.#mode === "update" && this.#patch !== null &&
+          ("server_updated_at" in this.#patch ||
+            "balance_updated_at" in this.#patch));
+      if (
+        (this.#mode === "select" && namesStamp(this.#selectColumns)) ||
+        writeNamesStamp
+      ) {
+        return {
+          data: null,
+          error: {
+            code: "42703",
+            message: "column does not exist (simulated pre-migration)",
+          },
+        };
+      }
+    }
     const table = this.#db.tableRows(this.#table);
 
     if (this.#mode === "insert") {
@@ -533,6 +574,79 @@ class FakeStorageBucket {
   }
 }
 
+/** Mirrors mergeBankAccountRow / the RPC bank merge for the
+ *  fake ingest apply: identifiers/details by the identifiers
+ *  clock (empty never clobbers, length never wins alone),
+ *  balance by balance_updated_at when both sides carry one. */
+function mergeBankRowForFake(incoming: Row, existing: Row): Row {
+  const merged: Row = { ...existing, ...incoming };
+  const clamp = (value: unknown): number | null =>
+    typeof value === "string" ? Math.min(Date.parse(value), Date.now()) : null;
+  const incomingClock = clamp(incoming.identifiers_updated_at);
+  const existingClock = clamp(existing.identifiers_updated_at);
+  const clockWins = incomingClock !== null &&
+    (existingClock === null || incomingClock >= existingClock);
+  const digits = (value: unknown): number =>
+    typeof value === "string" ? value.replace(/\D/g, "").length : 0;
+  let landed = false;
+  for (const key of ["card_number", "account_number", "sheba"]) {
+    const sent = (incoming[key] as string | undefined) ?? "";
+    const stored = (existing[key] as string | undefined) ?? "";
+    if (digits(sent) <= 4) {
+      merged[key] = stored;
+    } else if (digits(stored) <= 4 || clockWins) {
+      merged[key] = sent;
+      landed = true;
+    } else {
+      merged[key] = stored;
+    }
+  }
+  merged.identifiers_updated_at = landed && incomingClock !== null &&
+      (existingClock === null || incomingClock > existingClock)
+    ? incoming.identifiers_updated_at
+    : existing.identifiers_updated_at ?? null;
+  for (const key of ["holder_name", "expiry"]) {
+    const sent = typeof incoming[key] === "string" ? incoming[key] : "";
+    const stored = typeof existing[key] === "string" ? existing[key] : "";
+    merged[key] = sent === "" || (stored !== "" && !clockWins) ? stored : sent;
+  }
+  const sentThreshold = incoming.low_balance_threshold_rial;
+  const storedThreshold = existing.low_balance_threshold_rial;
+  if (
+    sentThreshold === undefined || sentThreshold === null ||
+    (typeof storedThreshold === "number" && !clockWins)
+  ) {
+    merged.low_balance_threshold_rial = typeof storedThreshold === "number"
+      ? storedThreshold
+      : null;
+  }
+  if (!clockWins) merged.bank_name = existing.bank_name;
+  const incomingBalanceClock = clamp(incoming.balance_updated_at);
+  const existingBalanceClock = clamp(existing.balance_updated_at);
+  if (
+    incomingBalanceClock !== null && existingBalanceClock !== null &&
+    incomingBalanceClock < existingBalanceClock
+  ) {
+    merged.balance_rial = existing.balance_rial;
+    merged.balance_updated_at = existing.balance_updated_at ?? null;
+  } else {
+    merged.balance_updated_at = incoming.balance_updated_at ??
+      existing.balance_updated_at ?? null;
+  }
+  const fullDigits = String(
+    merged.card_number || merged.account_number || "",
+  ).replace(/\D/g, "");
+  if (fullDigits.length > 4) {
+    merged.account_number_last4 = fullDigits.slice(-4);
+  } else if (
+    merged.account_number_last4 === undefined ||
+    merged.account_number_last4 === null
+  ) {
+    merged.account_number_last4 = existing.account_number_last4 ?? null;
+  }
+  return merged;
+}
+
 export class FakeDb {
   #tables = new Map<string, Row[]>();
   storageObjects = new Set<string>();
@@ -548,6 +662,20 @@ export class FakeDb {
    *  before migration 20261215000001 (PGRST202), which makes
    *  sync-ingest fall back to sequential writes. */
   ingestRpcMode: "atomic" | "missing" = "atomic";
+  /** sync_pull_pages behaviour: "snapshot" serves the one-call
+   *  cross-table read; "missing" simulates the server before
+   *  migration 20261215000002 (PGRST202), which makes sync-pull
+   *  fall back to per-table sync_pull_page calls. */
+  pullPagesMode: "snapshot" | "missing" = "snapshot";
+  /** When true, stamp columns (server_updated_at /
+   *  balance_updated_at) do not exist: selects/writes naming
+   *  them fail 42703 (pre-migration server, F-23). */
+  missingStampColumns = false;
+  /** Hook run inside the sync_ingest_apply simulation just
+   *  before the plan applies, so a test can land a concurrent
+   *  write between the Edge Function's pre-reads and the RPC
+   *  and prove the in-transaction decision (F-22). */
+  beforeIngestApply: ((db: FakeDb) => void) | null = null;
 
   constructor(withDevice = true) {
     if (withDevice) {
@@ -668,20 +796,59 @@ export class FakeDb {
       return Promise.resolve(this.#syncPullPage(args));
     }
 
+    if (name === "sync_pull_pages") {
+      if (this.pullPagesMode === "missing") {
+        return Promise.resolve({
+          data: null,
+          error: {
+            code: "PGRST202",
+            message: "Could not find the function " +
+              "public.sync_pull_pages(p_cursors, p_limit) " +
+              "in the schema cache",
+          },
+        });
+      }
+      const cursors = (args.p_cursors ?? {}) as Record<
+        string,
+        { value: string | null; id: string | null }
+      >;
+      const result: Record<string, unknown> = {};
+      for (const [table, cursor] of Object.entries(cursors)) {
+        const page = this.#syncPullPage({
+          p_table: table,
+          p_cursor_value: cursor.value,
+          p_cursor_id: cursor.id,
+          p_limit: args.p_limit,
+        });
+        if (page.error !== null) return Promise.resolve(page);
+        result[table] = page.data;
+      }
+      return Promise.resolve({ data: result, error: null });
+    }
+
     return Promise.resolve({
       data: null,
       error: { message: `unknown rpc ${name}` },
     });
   }
 
-  /** Simulates the sync_ingest_apply RPC (R-357): the whole
-   *  plan applies to copies of the tables and commits only
-   *  when every step succeeds — all-or-nothing, like the real
-   *  transaction. An injected rpc failure is handled by the
-   *  caller before this runs, so nothing is applied then. */
+  /** Simulates the sync_ingest_apply RPC (R-357 + audit batch
+   *  4): the whole plan applies to copies of the tables and
+   *  commits only when every step succeeds — all-or-nothing,
+   *  like the real transaction. Decisions mirror migration
+   *  20261215000002: whole-row LWW on the conflict clock
+   *  (strictly older skipped, identical not re-stamped), bank
+   *  field merge, metadata compare-and-swap, dangling
+   *  references nulled, transaction inserts skipping any
+   *  unique conflict or missing bank account. */
   #syncIngestApply(
     args: Row,
   ): { data: unknown; error: FakeError | null } {
+    if (this.beforeIngestApply !== null) {
+      const hook = this.beforeIngestApply;
+      this.beforeIngestApply = null;
+      hook(this);
+    }
     const plan = args.p_plan as Row;
     const working = new Map<string, Row[]>();
     const table = (name: string): Row[] => {
@@ -692,9 +859,32 @@ export class FakeDb {
       }
       return rows;
     };
-    let applied = 0;
+    const clockMs = (value: unknown): number | null =>
+      typeof value === "string" ? Date.parse(value) : null;
+    const sameRow = (a: Row, b: Row, extraStrip: string[] = []): boolean => {
+      const strip = (row: Row): Row => {
+        const copy = { ...row };
+        delete copy.server_updated_at;
+        delete copy.created_at;
+        for (const key of extraStrip) delete copy[key];
+        return copy;
+      };
+      return JSON.stringify(strip(a)) === JSON.stringify(strip(b));
+    };
+    let upsertsApplied = 0;
+    let deletesApplied = 0;
+    let metadataApplied = 0;
     let txInserted = 0;
     const upserts = (plan.upserts ?? {}) as Record<string, Row[]>;
+    const clockColumns: Record<string, string> = {
+      properties: "updated_at",
+      deals: "updated_at",
+      obligations: "updated_at",
+      personal_assets: "updated_at",
+      journal_entries: "created_at",
+      phase5_trash: "deleted_at",
+      reminders: "updated_at",
+    };
     for (
       const name of [
         "properties",
@@ -710,52 +900,120 @@ export class FakeDb {
       for (const input of upserts[name] ?? []) {
         const rows = table(name);
         const index = rows.findIndex((row) => row.id === input.id);
-        if (index >= 0) {
-          const createdAt = rows[index].created_at;
-          rows[index] = { ...rows[index], ...input };
-          if (createdAt !== undefined) rows[index].created_at = createdAt;
-        } else {
-          rows.push({ ...input });
+        if (name === "bank_accounts") {
+          if (index < 0) {
+            rows.push({ ...input });
+            upsertsApplied += 1;
+          } else {
+            const merged = mergeBankRowForFake(input, rows[index]);
+            if (!sameRow(merged, rows[index], ["updated_at"])) {
+              const createdAt = rows[index].created_at;
+              rows[index] = merged;
+              if (createdAt !== undefined) {
+                rows[index].created_at = createdAt;
+              }
+              upsertsApplied += 1;
+            }
+          }
+          continue;
         }
-        applied += 1;
+        // Reference re-check: null a dangling link instead of
+        // aborting on the foreign key.
+        const row = { ...input };
+        const refCheck = (
+          key: string,
+          targetTable: string,
+        ): void => {
+          const ref = row[key] as string | null;
+          if (ref === null || ref === undefined) return;
+          const exists = table(targetTable).some((r) => r.id === ref) ||
+            (upserts[targetTable] ?? []).some((r) => r.id === ref);
+          if (!exists) row[key] = null;
+        };
+        if (name === "deals") refCheck("property_id", "properties");
+        if (name === "obligations" || name === "journal_entries") {
+          refCheck("deal_id", "deals");
+        }
+        if (index < 0) {
+          rows.push(row);
+          upsertsApplied += 1;
+          continue;
+        }
+        const clock = clockColumns[name];
+        const incomingClock = clockMs(row[clock]);
+        const stampMs = clockMs(row.server_updated_at) ?? Date.now();
+        const storedRaw = clockMs(rows[index][clock]);
+        const storedClock = storedRaw === null
+          ? null
+          : Math.min(storedRaw, stampMs + 300_000);
+        if (
+          incomingClock !== null && storedClock !== null &&
+          incomingClock < storedClock
+        ) {
+          continue; // stale: skipped, not re-stamped
+        }
+        const createdAt = rows[index].created_at;
+        const candidate = { ...rows[index], ...row };
+        if (createdAt !== undefined) candidate.created_at = createdAt;
+        if (sameRow(candidate, rows[index])) continue;
+        rows[index] = candidate;
+        upsertsApplied += 1;
       }
     }
     for (const del of (plan.deletes ?? []) as Row[]) {
       const rows = table(del.table as string);
       const kept = rows.filter((row) => row.id !== del.id);
       working.set(del.table as string, kept);
-      applied += 1;
+      deletesApplied += 1;
     }
     for (const update of (plan.tx_metadata_updates ?? []) as Row[]) {
       const row = table("transactions").find((r) => r.id === update.id);
-      if (row !== undefined) {
-        Object.assign(row, update.fields as Row);
-        applied += 1;
+      if (row === undefined) continue;
+      const fields = update.fields as Row;
+      const incomingClock = clockMs(fields.metadata_updated_at);
+      if (incomingClock === null) continue;
+      const stampMs = clockMs(fields.server_updated_at) ?? Date.now();
+      const storedRaw = clockMs(row.metadata_updated_at);
+      const storedClock = storedRaw === null
+        ? null
+        : Math.min(storedRaw, stampMs + 300_000);
+      if (storedClock !== null && incomingClock < storedClock) {
+        continue; // compare-and-swap lost: skipped
       }
+      Object.assign(row, fields);
+      metadataApplied += 1;
     }
     for (const input of (plan.tx_inserts ?? []) as Row[]) {
       const rows = table("transactions");
+      if (
+        !table("bank_accounts").some(
+          (account) => account.id === input.bank_account_id,
+        )
+      ) {
+        continue; // bank account gone: skip, never FK abort
+      }
       const hash = input.sms_hash as string | null;
       if (
-        hash !== null && rows.some((row) => row.sms_hash === hash)
+        rows.some((row) => row.id === input.id) ||
+        (hash !== null && rows.some((row) => row.sms_hash === hash))
       ) {
-        continue; // on conflict (sms_hash) do nothing
-      }
-      if (rows.some((row) => row.id === input.id)) {
-        return {
-          data: null,
-          error: { code: "23505", message: "duplicate key value" },
-        };
+        continue; // any unique conflict: skip
       }
       rows.push({ ...input });
       txInserted += 1;
-      applied += 1;
     }
     for (const [name, rows] of working) {
       this.replaceTable(name, rows);
     }
     return {
-      data: { applied, tx_inserted: txInserted },
+      data: {
+        applied: upsertsApplied + deletesApplied + metadataApplied +
+          txInserted,
+        tx_inserted: txInserted,
+        upserts_applied: upsertsApplied,
+        deletes_applied: deletesApplied,
+        metadata_applied: metadataApplied,
+      },
       error: null,
     };
   }
@@ -767,8 +1025,8 @@ export class FakeDb {
     const cursorValue = args.p_cursor_value as string | null;
     const cursorId = args.p_cursor_id as string | null;
     const limit = args.p_limit as number;
-    const orderColumn = PULL_ORDER_COLUMNS[table];
-    if (orderColumn === undefined) {
+    const legacyColumn = PULL_LEGACY_COLUMNS[table];
+    if (legacyColumn === undefined) {
       return { data: null, error: { message: `unknown table ${table}` } };
     }
     if (table === "bank_accounts" && cursorValue !== null) {
@@ -790,10 +1048,19 @@ export class FakeDb {
         },
       };
     }
-    const valueOf = (row: Row): string =>
-      orderColumn === null
-        ? ""
-        : (row[orderColumn] as string | null) ?? "-infinity";
+    // New RPC (F-26): order by the server stamp with the
+    // legacy clock as fallback. Old RPC: the legacy/client
+    // column alone (transactions by occurred_at).
+    const valueOf = (row: Row): string => {
+      if (table === "bank_accounts") return "";
+      if (this.pullRpcMode === "old") {
+        const oldColumn = PULL_OLD_COLUMNS[table] as string;
+        return (row[oldColumn] as string | null) ?? "-infinity";
+      }
+      return (row.server_updated_at as string | null) ??
+        (row[legacyColumn as string] as string | null) ??
+        "-infinity";
+    };
     const sorted = [...this.tableRows(table)].sort((a, b) => {
       const byValue = valueOf(a) < valueOf(b)
         ? -1
@@ -824,12 +1091,14 @@ export class FakeDb {
       const last = page[page.length - 1];
       if (table === "bank_accounts") {
         nextCursor = { value: null, id: last.id };
-      } else {
-        const raw = last[orderColumn as string] as string | null;
+      } else if (this.pullRpcMode === "old") {
+        const oldColumn = PULL_OLD_COLUMNS[table] as string;
         nextCursor = {
-          value: this.pullRpcMode === "old" ? raw : raw ?? "-infinity",
+          value: (last[oldColumn] as string | null) ?? null,
           id: last.id,
         };
+      } else {
+        nextCursor = { value: valueOf(last), id: last.id };
       }
     }
     return {

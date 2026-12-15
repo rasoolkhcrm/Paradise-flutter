@@ -39,10 +39,34 @@
 // - Every entry is validated BEFORE anything is written. Any invalid
 //   entry rejects the WHOLE request with 400 and nothing is applied.
 // - bank_account entries are upserted by id. Full card/account/
-//   Sheba identifiers merge by completeness + identifiers clock
-//   (R-353): an older client that sends no identifier fields, or
-//   a device that only knows a last-four tail, can never clobber
-//   a stored full number.
+//   Sheba identifiers merge by the identifiers clock (R-353,
+//   tightened in audit batch 4 / F-10): an older client that
+//   sends no identifier fields, or a device that only knows a
+//   last-four tail, can never clobber a stored full number, a
+//   longer number no longer wins by length alone, and a
+//   deliberate correction with a newer clock wins even when it
+//   is shorter. Holder/expiry/threshold/bank name follow the
+//   same details clock; balance follows the optional
+//   balance_updated_at clock when both sides carry one (a
+//   v1.9.12 payload has none and its balance still applies).
+// - Last-write-wins (audit F-10): a whole-row upsert whose
+//   conflict clock (updated_at; created_at for journal
+//   entries; deleted_at for trash) is strictly older than the
+//   stored clock is skipped — never applied, never re-stamped
+//   as newest. The Edge Function pre-filters stale rows, and
+//   the sync_ingest_apply RPC re-checks atomically inside its
+//   transaction (migration 20261215000002), together with the
+//   bank merge, the transaction-metadata compare-and-swap and
+//   the reference re-check (F-22), so concurrent batches
+//   cannot overwrite each other through a pre-read race.
+// - In-batch order (F-12 server half, F-22): when one batch
+//   carries several entries for the same row (upsert/delete in
+//   any order), the LAST entry for that row wins and earlier
+//   ones count as skipped. Delete-then-upsert ends present
+//   (restore), upsert-then-delete ends deleted. The client
+//   half (batch 5) may rely on exactly this semantics; the
+//   plan handed to the RPC therefore never contains both a
+//   delete and an upsert for one row.
 // - transaction entries are inserted with onConflict 'sms_hash'
 //   ignore, so a re-sent SMS is skipped, never duplicated. Before
 //   inserting, entries whose id or sms_hash already exists are
@@ -60,7 +84,13 @@
 //   a retry is safe — upserts by id and transaction
 //   id/sms_hash uniqueness skip re-sent entries instead of
 //   duplicating them. Duplicate entries inside one batch are
-//   deduplicated the same way and counted skipped.
+//   deduplicated the same way and counted skipped. The
+//   fallback triggers ONLY on the exact missing-function shape
+//   for sync_ingest_apply itself (F-23: a 42883 raised inside
+//   the RPC for another function is a real failure), the
+//   response then carries fallback_used: true, and server
+//   stamps are stripped only when the database proves the
+//   stamp column missing (42703), never silently.
 // - Server reference time (R-357): client conflict timestamps
 //   (updated_at, metadata_updated_at, identifiers_updated_at)
 //   further than the proof window ahead of server time are
@@ -148,6 +178,11 @@ const BANK_ACCOUNT_KEYS = [
   "account_number",
   "sheba",
   "identifiers_updated_at",
+  // Audit F-10: the balance-as-of clock (newest applied SMS
+  // date). Optional: a v1.9.12 payload omits it and its balance
+  // still applies; when both sides carry one, an older balance
+  // never overwrites a newer stored balance.
+  "balance_updated_at",
 ] as const;
 const BANK_ACCOUNT_REQUIRED = [
   "id",
@@ -368,24 +403,109 @@ function isUuid(value: unknown): value is string {
   return typeof value === "string" && UUID_RE.test(value);
 }
 
+// --- Validation bounds (audit F-25) ---------------------------
+// Every field is type-checked and bounded before anything is
+// written, so one poison entry is a clean 400 the client can
+// isolate instead of a 500 that aborts the atomic batch on
+// every retry. Bounds are generous against real data (the
+// whole body is already capped at 1 MiB) and exist to keep
+// values inside what Postgres and the other device can hold:
+// a JSON 1e30 must not reach a bigint column, 1e999 parses to
+// Infinity and must not serialize back as null, and a
+// non-string notes field must not crash a startsWith.
+
+/** Largest integer that survives JSON -> JS -> Postgres bigint
+ *  exactly. Money is Rial; this is ~9e14 Toman, far beyond any
+ *  real amount, and anything larger is poison. */
+const MAX_SAFE_INT = Number.MAX_SAFE_INTEGER;
+/** Name/title-ish text cap. */
+const MAX_NAME_CHARS = 1000;
+/** Short code/label text cap. */
+const MAX_SHORT_CHARS = 500;
+/** Free text (notes, description) cap. */
+const MAX_TEXT_CHARS = 20_000;
+/** Nested list caps (receipts, settlements, lines, photos). */
+const MAX_LIST_ITEMS = 1000;
+const MAX_PHOTO_URLS = 100;
+/** Trash snapshot JSON cap: one deleted record, not a database. */
+const MAX_TRASH_DATA_BYTES = 256 * 1024;
+/** Business dates must sit in a sane window: no year-9999 due
+ *  dates, no pre-epoch timestamps. Far-future installments
+ *  (decades) stay legal. */
+const MIN_DATE_MS = Date.UTC(1970, 0, 1);
+const MAX_DATE_MS = Date.UTC(2100, 0, 1);
+
 function isInt(value: unknown): value is number {
-  return typeof value === "number" && Number.isInteger(value);
+  return typeof value === "number" && Number.isSafeInteger(value);
 }
 
-function isNonEmptyText(value: unknown): value is string {
-  return typeof value === "string" && value.trim().length > 0;
+function isIntIn(value: unknown, min: number, max: number): boolean {
+  return isInt(value) && value >= min && value <= max;
 }
 
-function isIsoTimestamp(value: unknown): value is string {
-  return typeof value === "string" && !Number.isNaN(Date.parse(value));
+function isNonEmptyText(value: unknown, max = MAX_NAME_CHARS): boolean {
+  return typeof value === "string" && value.trim().length > 0 &&
+    value.length <= max;
 }
 
-function isOptInt(value: unknown, min: number): boolean {
-  return value === null || (isInt(value) && value >= min);
+function isText(value: unknown, max = MAX_TEXT_CHARS): value is string {
+  return typeof value === "string" && value.length <= max;
 }
 
-function isOptNumber(value: unknown): boolean {
-  return value === null || typeof value === "number";
+const ISO_TIMESTAMP_RE =
+  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(\.\d{1,6})?(Z|[+-]\d{2}:?\d{2})$/;
+
+/**
+ * Strict ISO-8601 timestamp: the exact shape the client's
+ * toIso8601String produces. Bare Date.parse also accepts
+ * "Dec 15 2026" and silently normalizes 2026-02-30 into
+ * March; both are rejected here, as is any business date
+ * outside the sane window above. Conflict clocks
+ * (updated_at, metadata/identifiers/balance clocks, journal
+ * created_at, trash deleted_at) pass [clock] = true: a skewed
+ * device clock set years ahead is clamped to server time
+ * later (R-357), not rejected — rejecting it would poison
+ * every batch from that device.
+ */
+function isIsoTimestamp(value: unknown, clock = false): value is string {
+  if (typeof value !== "string") return false;
+  const match = ISO_TIMESTAMP_RE.exec(value);
+  if (match === null) return false;
+  const [, year, month, day, hour, minute, second] = match;
+  const y = Number(year), mo = Number(month), d = Number(day);
+  if (mo < 1 || mo > 12 || d < 1 || d > 31) return false;
+  if (Number(hour) > 23 || Number(minute) > 59 || Number(second) > 60) {
+    return false;
+  }
+  // Reject overflow days (Feb 30) that Date.parse normalizes.
+  const probe = new Date(Date.UTC(y, mo - 1, d));
+  if (
+    probe.getUTCFullYear() !== y || probe.getUTCMonth() !== mo - 1 ||
+    probe.getUTCDate() !== d
+  ) return false;
+  const parsed = Date.parse(value);
+  return !Number.isNaN(parsed) && parsed >= MIN_DATE_MS &&
+    (clock || parsed <= MAX_DATE_MS);
+}
+
+/** Conflict-clock timestamp: strict shape, future allowed
+ *  (clamped to server time before it is compared/stored). */
+function isClockTimestamp(value: unknown): value is string {
+  return isIsoTimestamp(value, true);
+}
+
+function isOptInt(value: unknown, min: number, max = MAX_SAFE_INT): boolean {
+  return value === null || isIntIn(value, min, max);
+}
+
+function isOptNumberIn(
+  value: unknown,
+  min: number,
+  max: number,
+): boolean {
+  return value === null ||
+    (typeof value === "number" && Number.isFinite(value) &&
+      value >= min && value <= max);
 }
 
 function isOptUuid(value: unknown): boolean {
@@ -396,9 +516,34 @@ function isOptIso(value: unknown): boolean {
   return value === null || isIsoTimestamp(value);
 }
 
-function isTextArray(value: unknown): value is string[] {
-  return Array.isArray(value) &&
-    value.every((item) => typeof item === "string");
+/** dateMillis inside nested receipts/settlements: a safe
+ *  integer inside the same sane window (0 = unknown, allowed
+ *  for legacy rows). */
+function isDateMillis(value: unknown): boolean {
+  return isInt(value) &&
+    (value === 0 || (value >= MIN_DATE_MS && value <= MAX_DATE_MS));
+}
+
+/**
+ * A photo_urls entry (F-25): the app stores storage references
+ * (`property-photos/<property uuid>/<file>`, see
+ * lib/sync/photo_upload.dart); older rows may carry an https
+ * URL. Anything else — javascript:/data: schemes, traversal,
+ * control characters, whitespace, unbounded length — is
+ * poison that would sync to the other device and the public
+ * share link as-is.
+ */
+export function isValidPhotoRef(value: unknown): value is string {
+  if (typeof value !== "string" || value.length === 0) return false;
+  if (value.length > 2048) return false;
+  // deno-lint-ignore no-control-regex
+  if (/[\u0000-\u001f\u007f\s\\]/.test(value)) return false;
+  if (value.includes("..")) return false;
+  if (value.startsWith("https://")) return value.length > 8;
+  // A storage reference or legacy relative path: plain path
+  // segments only, no scheme, no leading slash.
+  if (value.includes(":") || value.startsWith("/")) return false;
+  return value.split("/").every((segment) => segment.length > 0);
 }
 
 function jsonResponse(
@@ -408,6 +553,7 @@ function jsonResponse(
     skipped: number;
     errors: string[];
     server_time?: string;
+    fallback_used?: boolean;
   },
 ): Response {
   return new Response(JSON.stringify(body), {
@@ -449,23 +595,25 @@ function validateBankAccount(
   );
   if (keyError) return keyError;
   if (!isUuid(payload.id)) return `${where}: id must be a uuid`;
-  if (!isNonEmptyText(payload.bank_name)) {
+  if (!isNonEmptyText(payload.bank_name, MAX_SHORT_CHARS)) {
     return `${where}: bank_name must be non-empty text`;
   }
   const last4 = payload.account_number_last4;
   if (last4 !== null && !(typeof last4 === "string" && LAST4_RE.test(last4))) {
     return `${where}: account_number_last4 must be null or exactly 4 digits`;
   }
-  if (!isInt(payload.balance_rial) || payload.balance_rial < 0) {
+  if (!isIntIn(payload.balance_rial, 0, MAX_SAFE_INT)) {
     return `${where}: balance_rial must be an integer >= 0`;
   }
   if (
     payload.holder_name !== undefined &&
-    typeof payload.holder_name !== "string"
+    !isText(payload.holder_name, MAX_NAME_CHARS)
   ) {
     return `${where}: holder_name must be text`;
   }
-  if (payload.expiry !== undefined && typeof payload.expiry !== "string") {
+  if (
+    payload.expiry !== undefined && !isText(payload.expiry, MAX_SHORT_CHARS)
+  ) {
     return `${where}: expiry must be text`;
   }
   if (
@@ -499,9 +647,16 @@ function validateBankAccount(
   if (
     payload.identifiers_updated_at !== undefined &&
     payload.identifiers_updated_at !== null &&
-    !isIsoTimestamp(payload.identifiers_updated_at)
+    !isClockTimestamp(payload.identifiers_updated_at)
   ) {
     return `${where}: identifiers_updated_at must be an ISO timestamp or null`;
+  }
+  if (
+    payload.balance_updated_at !== undefined &&
+    payload.balance_updated_at !== null &&
+    !isClockTimestamp(payload.balance_updated_at)
+  ) {
+    return `${where}: balance_updated_at must be an ISO timestamp or null`;
   }
   return null;
 }
@@ -515,25 +670,37 @@ function identifierDigitCount(value: string): number {
  * Merges one incoming bank-account row with the stored row
  * (R-353), exported for unit tests.
  *
- * - holder_name / expiry / low_balance_threshold_rial: an older
- *   client omits them, and a v1.9.12 client whose SMS balance
- *   refresh wiped them locally uploads empty/null (audit F-02);
- *   in both cases the stored non-empty values are kept instead
- *   of being reset. Empty/null therefore never clears a stored
- *   value — the same rule as the identifiers below — so a
- *   deliberate clear does not sync until a details-edit clock
- *   exists to tell it apart from the wipe; a non-empty incoming
- *   value always lands.
+ * - holder_name / expiry / low_balance_threshold_rial /
+ *   bank_name: an older client omits the first three, and a
+ *   v1.9.12 client whose SMS balance refresh wiped them
+ *   locally uploads empty/null (audit F-02); empty/null
+ *   therefore never clears a stored value. A non-empty value
+ *   lands when its details clock (identifiers_updated_at) is
+ *   at least the stored clock, or over an empty stored value;
+ *   a stale snapshot with an older clock cannot revert a
+ *   newer rename (F-10). A deliberate clear still does not
+ *   sync — empty is indistinguishable from the wipe.
  * - card_number / account_number / sheba: absent, empty or
  *   last-4 incoming values never replace a stored full value.
- *   A fuller incoming value backfills even with an older clock;
+ *   A full value backfills over an unknown/tail stored value;
  *   between two full values the newer identifiers clock wins,
  *   so a deliberate correction (even to a shorter number)
- *   applies, while a stale device cannot resurrect an old one.
+ *   applies, while a stale device cannot resurrect an old
+ *   one. Length alone never wins (the F-10 clock bypass).
+ * - balance_rial follows balance_updated_at when both sides
+ *   carry one: a strictly older balance is kept out. A
+ *   clockless upload (v1.9.12) still applies its balance, and
+ *   the stored balance clock only ever advances.
  * - identifiers_updated_at only advances when an incoming full
  *   identifier actually lands.
  * - account_number_last4 is re-derived from the merged full
  *   number so older clients keep showing the right tail.
+ *
+ * The sync_ingest_apply RPC re-runs this exact merge inside
+ * its transaction against the row read FOR UPDATE (F-22);
+ * this edge-side copy protects the sequential fallback and a
+ * server whose migration has not landed yet. Keep them in
+ * step.
  */
 export function mergeBankAccountRow(
   incoming: JsonObject,
@@ -541,36 +708,6 @@ export function mergeBankAccountRow(
   serverNowMs: number = Date.now(),
 ): JsonObject {
   const merged: JsonObject = { ...incoming };
-  // Audit F-02: empty/null is what a wiped client uploads, so it
-  // must not clobber a stored holder/expiry/threshold. Only a
-  // brand-new row (no stored value) keeps the incoming empty.
-  if (
-    (merged.holder_name === undefined || merged.holder_name === "") &&
-    typeof existing?.holder_name === "string" &&
-    existing.holder_name !== ""
-  ) {
-    merged.holder_name = existing.holder_name;
-  } else if (merged.holder_name === undefined) {
-    merged.holder_name = "";
-  }
-  if (
-    (merged.expiry === undefined || merged.expiry === "") &&
-    typeof existing?.expiry === "string" &&
-    existing.expiry !== ""
-  ) {
-    merged.expiry = existing.expiry;
-  } else if (merged.expiry === undefined) {
-    merged.expiry = "";
-  }
-  if (
-    (merged.low_balance_threshold_rial === undefined ||
-      merged.low_balance_threshold_rial === null) &&
-    typeof existing?.low_balance_threshold_rial === "number"
-  ) {
-    merged.low_balance_threshold_rial = existing.low_balance_threshold_rial;
-  } else if (merged.low_balance_threshold_rial === undefined) {
-    merged.low_balance_threshold_rial = null;
-  }
   // Both clocks are clamped to server time (R-357): a skewed
   // device clock set ahead must not make its identifiers win
   // forever, and a stored future clock must not block every
@@ -579,6 +716,52 @@ export function mergeBankAccountRow(
     typeof value === "string" ? Math.min(Date.parse(value), serverNowMs) : null;
   const incomingClock = clampClock(incoming.identifiers_updated_at);
   const existingClock = clampClock(existing?.identifiers_updated_at);
+  // The details clock wins ties; a missing incoming clock
+  // (older client) never overwrites a stored detail, but may
+  // fill an empty one.
+  const clockWins = incomingClock !== null &&
+    (existingClock === null || incomingClock >= existingClock);
+  // Audit F-02 + F-10: empty/null is what a wiped client
+  // uploads, so it must not clobber a stored
+  // holder/expiry/threshold; and a non-empty stale value with
+  // an older clock must not revert a newer edit. Only a
+  // brand-new row (no stored value) keeps the incoming empty.
+  for (const key of ["holder_name", "expiry"]) {
+    const sent = typeof incoming[key] === "string" ? incoming[key] : "";
+    const stored = typeof existing?.[key] === "string"
+      ? existing[key] as string
+      : "";
+    merged[key] = sent === "" || (stored !== "" && !clockWins) ? stored : sent;
+  }
+  const sentThreshold = incoming.low_balance_threshold_rial;
+  const storedThreshold = existing?.low_balance_threshold_rial;
+  if (
+    sentThreshold === undefined || sentThreshold === null ||
+    (typeof storedThreshold === "number" && !clockWins)
+  ) {
+    merged.low_balance_threshold_rial = typeof storedThreshold === "number"
+      ? storedThreshold
+      : null;
+  }
+  // Bank name follows the details clock (a stale snapshot
+  // cannot revert a rename).
+  if (existing !== undefined && !clockWins) {
+    merged.bank_name = existing.bank_name;
+  }
+  // Balance follows its own clock when both sides carry one.
+  const incomingBalanceClock = clampClock(incoming.balance_updated_at);
+  const existingBalanceClock = clampClock(existing?.balance_updated_at);
+  if (
+    existing !== undefined &&
+    incomingBalanceClock !== null && existingBalanceClock !== null &&
+    incomingBalanceClock < existingBalanceClock
+  ) {
+    merged.balance_rial = existing.balance_rial;
+    merged.balance_updated_at = existing.balance_updated_at ?? null;
+  } else {
+    merged.balance_updated_at = incoming.balance_updated_at ??
+      existing?.balance_updated_at ?? null;
+  }
   let landedFullIdentifier = false;
   for (const key of ["card_number", "account_number", "sheba"]) {
     const stored = (existing?.[key] as string | undefined) ?? "";
@@ -587,12 +770,7 @@ export function mergeBankAccountRow(
       merged[key] = stored;
       continue;
     }
-    if (
-      identifierDigitCount(stored) <= 4 ||
-      (incomingClock !== null &&
-        (existingClock === null || incomingClock >= existingClock)) ||
-      sent.length > stored.length
-    ) {
+    if (identifierDigitCount(stored) <= 4 || clockWins) {
       merged[key] = sent;
       landedFullIdentifier = true;
     } else {
@@ -616,7 +794,10 @@ export function mergeBankAccountRow(
     (merged.account_number as string)).replace(/\D/g, "");
   if (fullDigits.length > 4) {
     merged.account_number_last4 = fullDigits.slice(-4);
-  } else if (merged.account_number_last4 === undefined) {
+  } else if (
+    merged.account_number_last4 === undefined ||
+    merged.account_number_last4 === null
+  ) {
     merged.account_number_last4 = existing?.account_number_last4 ?? null;
   }
   return merged;
@@ -641,11 +822,20 @@ function validateTransaction(
     return `${where}: amount_rial must be a non-zero integer`;
   }
   const balance = payload.balance_rial;
-  if (balance !== null && (!isInt(balance) || balance < 0)) {
+  if (balance !== null && !isIntIn(balance, 0, MAX_SAFE_INT)) {
     return `${where}: balance_rial must be an integer >= 0 or null`;
   }
   if (payload.direction !== "in" && payload.direction !== "out") {
     return `${where}: direction must be 'in' or 'out'`;
+  }
+  // Sign and direction must agree (F-25 business invariant):
+  // the client derives direction from the signed amount, so a
+  // mismatch is poison that would flip money on the other
+  // device.
+  if (
+    (payload.amount_rial > 0) !== (payload.direction === "in")
+  ) {
+    return `${where}: direction must match the sign of amount_rial`;
   }
   const smsHash = payload.sms_hash;
   if (smsHash !== null && !isValidSmsHash(smsHash)) {
@@ -668,7 +858,7 @@ function validateTransaction(
       "description",
     ]
   ) {
-    if (payload[key] !== undefined && typeof payload[key] !== "string") {
+    if (payload[key] !== undefined && !isText(payload[key])) {
       return `${where}: ${key} must be text`;
     }
   }
@@ -680,6 +870,19 @@ function validateTransaction(
       return `${where}: ${key} must be a uuid or empty text`;
     }
   }
+  const related = payload.related_transaction_id;
+  if (
+    typeof related === "string" && related !== "" &&
+    !isValidSmsHash(related)
+  ) {
+    return `${where}: related_transaction_id must be a doc- document id or empty text`;
+  }
+  if (
+    payload.source !== undefined &&
+    payload.source !== "sms" && payload.source !== "manual"
+  ) {
+    return `${where}: source must be 'sms' or 'manual'`;
+  }
   for (const key of ["is_own_transfer", "rejected"]) {
     if (payload[key] !== undefined && typeof payload[key] !== "boolean") {
       return `${where}: ${key} must be a boolean`;
@@ -688,7 +891,7 @@ function validateTransaction(
   if (
     payload.metadata_updated_at !== undefined &&
     payload.metadata_updated_at !== null &&
-    !isIsoTimestamp(payload.metadata_updated_at)
+    !isClockTimestamp(payload.metadata_updated_at)
   ) {
     return `${where}: metadata_updated_at must be an ISO timestamp or null`;
   }
@@ -699,7 +902,7 @@ function validateProperty(payload: JsonObject, where: string): string | null {
   const keyError = checkKeys(payload, PROPERTY_KEYS, where);
   if (keyError) return keyError;
   if (!isUuid(payload.id)) return `${where}: id must be a uuid`;
-  if (!isNonEmptyText(payload.code)) {
+  if (!isNonEmptyText(payload.code, MAX_SHORT_CHARS)) {
     return `${where}: code must be non-empty text`;
   }
   if (
@@ -728,27 +931,33 @@ function validateProperty(payload: JsonObject, where: string): string | null {
       "description",
     ]
   ) {
-    if (typeof payload[key] !== "string") {
+    if (!isText(payload[key])) {
       return `${where}: ${key} must be text`;
     }
   }
-  for (const key of ["area_sqm", "latitude", "longitude"]) {
-    if (!isOptNumber(payload[key])) {
-      return `${where}: ${key} must be a number or null`;
-    }
+  if (!isOptNumberIn(payload.area_sqm, 0, 1e9)) {
+    return `${where}: area_sqm must be a number >= 0 or null`;
+  }
+  if (!isOptNumberIn(payload.latitude, -90, 90)) {
+    return `${where}: latitude must be between -90 and 90 or null`;
+  }
+  if (!isOptNumberIn(payload.longitude, -180, 180)) {
+    return `${where}: longitude must be between -180 and 180 or null`;
+  }
+  // Floor may be negative (basement); the rest are counts.
+  if (!isOptInt(payload.floor, -100, 1000)) {
+    return `${where}: floor must be an integer or null`;
   }
   for (
-    const key of [
-      "rooms",
-      "floor",
-      "total_floors",
-      "units_per_floor",
-      "year_built",
-    ]
+    const key of ["rooms", "total_floors", "units_per_floor"]
   ) {
-    if (!isOptInt(payload[key], 0)) {
+    if (!isOptInt(payload[key], 0, 100_000)) {
       return `${where}: ${key} must be an integer >= 0 or null`;
     }
+  }
+  // Jalali (~1300-1450) or Gregorian year; 0/null = unknown.
+  if (!isOptInt(payload.year_built, 0, 3000)) {
+    return `${where}: year_built must be an integer >= 0 or null`;
   }
   for (
     const key of [
@@ -762,11 +971,16 @@ function validateProperty(payload: JsonObject, where: string): string | null {
       return `${where}: ${key} must be an integer >= 0 or null`;
     }
   }
-  if (!isTextArray(payload.photo_urls)) {
-    return `${where}: photo_urls must be an array of text`;
+  if (
+    !Array.isArray(payload.photo_urls) ||
+    payload.photo_urls.length > MAX_PHOTO_URLS ||
+    !payload.photo_urls.every((item) => isValidPhotoRef(item))
+  ) {
+    return `${where}: photo_urls must be an array of photo references`;
   }
   if (
-    !isIsoTimestamp(payload.created_at) || !isIsoTimestamp(payload.updated_at)
+    !isClockTimestamp(payload.created_at) ||
+    !isClockTimestamp(payload.updated_at)
   ) return `${where}: created_at and updated_at must be ISO timestamps`;
   return null;
 }
@@ -781,31 +995,71 @@ function validateDeal(payload: JsonObject, where: string): string | null {
   if (!["buy", "sell", "rent"].includes(payload.kind as string)) {
     return `${where}: kind must be 'buy', 'sell' or 'rent'`;
   }
-  if (!isInt(payload.final_price_rial) || payload.final_price_rial < 0) {
+  if (!isIntIn(payload.final_price_rial, 0, MAX_SAFE_INT)) {
     return `${where}: final_price_rial must be an integer >= 0`;
   }
-  if (
-    !isInt(payload.total_commission_rial) || payload.total_commission_rial < 0
-  ) return `${where}: total_commission_rial must be an integer >= 0`;
+  if (!isIntIn(payload.total_commission_rial, 0, MAX_SAFE_INT)) {
+    return `${where}: total_commission_rial must be an integer >= 0`;
+  }
   if (
     !["draft", "active", "completed", "cancelled"].includes(
       payload.status as string,
     )
   ) return `${where}: status is not a known deal status`;
-  if (!Array.isArray(payload.receipts)) {
+  for (const key of ["property_code", "buyer_name", "seller_name", "notes"]) {
+    if (!isText(payload[key])) {
+      return `${where}: ${key} must be text`;
+    }
+  }
+  if (
+    !Array.isArray(payload.receipts) ||
+    payload.receipts.length > MAX_LIST_ITEMS
+  ) {
     return `${where}: receipts must be an array`;
   }
   for (const receipt of payload.receipts as unknown[]) {
     if (!isRecord(receipt)) return `${where}: each receipt must be an object`;
+    for (const key of Object.keys(receipt)) {
+      if (
+        !["id", "amountRial", "dateMillis", "kind", "note", "transactionId"]
+          .includes(key)
+      ) return `${where}: receipt has unexpected field '${key}'`;
+    }
     if (!isInt(receipt.amountRial) || receipt.amountRial <= 0) {
       return `${where}: receipt amountRial must be a positive integer`;
+    }
+    if (
+      receipt.dateMillis !== undefined && !isDateMillis(receipt.dateMillis)
+    ) {
+      return `${where}: receipt dateMillis must be an integer timestamp`;
+    }
+    if (receipt.id !== undefined && !isText(receipt.id, MAX_SHORT_CHARS)) {
+      return `${where}: receipt id must be text`;
+    }
+    if (
+      receipt.kind !== undefined &&
+      !["receipt", "cheque", "installment", "bank"].includes(
+        receipt.kind as string,
+      )
+    ) return `${where}: receipt kind is not a known receipt kind`;
+    if (receipt.note !== undefined && !isText(receipt.note)) {
+      return `${where}: receipt note must be text`;
+    }
+    if (
+      receipt.transactionId !== undefined &&
+      !(isText(receipt.transactionId, MAX_SHORT_CHARS) &&
+        (receipt.transactionId === "" ||
+          isValidSmsHash(receipt.transactionId)))
+    ) {
+      return `${where}: receipt transactionId must be a doc- document id or empty text`;
     }
   }
   if (!isOptIso(payload.completed_at)) {
     return `${where}: completed_at must be an ISO timestamp or null`;
   }
   if (
-    !isIsoTimestamp(payload.created_at) || !isIsoTimestamp(payload.updated_at)
+    !isClockTimestamp(payload.created_at) ||
+    !isClockTimestamp(payload.updated_at)
   ) return `${where}: created_at and updated_at must be ISO timestamps`;
   return null;
 }
@@ -843,17 +1097,26 @@ function validateObligation(payload: JsonObject, where: string): string | null {
       payload.status as string,
     )
   ) return `${where}: status is not a known obligation status`;
+  // person_name/notes were not type-checked before: a
+  // non-string notes crashed the direction promotion below at
+  // startsWith and 500'd the whole batch (F-25).
+  for (const key of ["person_name", "notes"]) {
+    if (!isText(payload[key])) {
+      return `${where}: ${key} must be text`;
+    }
+  }
   if (
-    !isIsoTimestamp(payload.created_at) || !isIsoTimestamp(payload.updated_at)
+    !isClockTimestamp(payload.created_at) ||
+    !isClockTimestamp(payload.updated_at)
   ) return `${where}: created_at and updated_at must be ISO timestamps`;
   for (const key of ["cheque_number", "bank_name"]) {
-    if (payload[key] !== undefined && typeof payload[key] !== "string") {
+    if (payload[key] !== undefined && !isText(payload[key], MAX_SHORT_CHARS)) {
       return `${where}: ${key} must be text`;
     }
   }
   if (
     payload.installment_count !== undefined &&
-    (!isInt(payload.installment_count) || payload.installment_count < 0)
+    !isIntIn(payload.installment_count, 0, 100_000)
   ) {
     return `${where}: installment_count must be an integer >= 0`;
   }
@@ -865,18 +1128,34 @@ function validateObligation(payload: JsonObject, where: string): string | null {
     return `${where}: direction must be 'payable' or 'receivable'`;
   }
   if (payload.settlements !== undefined) {
-    if (!Array.isArray(payload.settlements)) {
+    if (
+      !Array.isArray(payload.settlements) ||
+      payload.settlements.length > MAX_LIST_ITEMS
+    ) {
       return `${where}: settlements must be an array`;
     }
     for (const settlement of payload.settlements as unknown[]) {
       if (!isRecord(settlement)) {
         return `${where}: each settlement must be an object`;
       }
+      for (const key of Object.keys(settlement)) {
+        if (!["amountRial", "dateMillis", "transactionId"].includes(key)) {
+          return `${where}: settlement has unexpected field '${key}'`;
+        }
+      }
       if (!isInt(settlement.amountRial) || settlement.amountRial <= 0) {
         return `${where}: settlement amountRial must be a positive integer`;
       }
-      if (!isInt(settlement.dateMillis) || settlement.dateMillis < 0) {
-        return `${where}: settlement dateMillis must be an integer >= 0`;
+      if (!isDateMillis(settlement.dateMillis)) {
+        return `${where}: settlement dateMillis must be an integer timestamp`;
+      }
+      if (
+        settlement.transactionId !== undefined &&
+        !(isText(settlement.transactionId, MAX_SHORT_CHARS) &&
+          (settlement.transactionId === "" ||
+            isValidSmsHash(settlement.transactionId)))
+      ) {
+        return `${where}: settlement transactionId must be a doc- document id or empty text`;
       }
     }
   }
@@ -903,7 +1182,11 @@ function validatePersonalAsset(
   if (!isNonEmptyText(payload.name)) {
     return `${where}: name must be non-empty text`;
   }
-  if (typeof payload.amount !== "number" || payload.amount < 0) {
+  if (
+    typeof payload.amount !== "number" ||
+    !Number.isFinite(payload.amount) ||
+    payload.amount < 0 || payload.amount > 1e15
+  ) {
     return `${where}: amount must be a number >= 0`;
   }
   if (!isOptInt(payload.purchase_price_rial, 0)) {
@@ -923,18 +1206,19 @@ function validatePersonalAsset(
       "last_quantity_change_reason",
     ]
   ) {
-    if (typeof payload[key] !== "string") {
+    if (!isText(payload[key])) {
       return `${where}: ${key} must be text`;
     }
   }
   if (
     payload.property_kind !== undefined &&
-    typeof payload.property_kind !== "string"
+    !isText(payload.property_kind, MAX_SHORT_CHARS)
   ) {
     return `${where}: property_kind must be text`;
   }
   if (
-    !isIsoTimestamp(payload.created_at) || !isIsoTimestamp(payload.updated_at)
+    !isClockTimestamp(payload.created_at) ||
+    !isClockTimestamp(payload.updated_at)
   ) return `${where}: created_at and updated_at must be ISO timestamps`;
   return null;
 }
@@ -955,14 +1239,25 @@ function validateJournalEntry(
   if (!isOptUuid(payload.deal_id)) {
     return `${where}: deal_id must be a uuid or null`;
   }
-  if (!Array.isArray(payload.lines) || payload.lines.length < 2) {
+  if (!isText(payload.description)) {
+    return `${where}: description must be text`;
+  }
+  if (
+    !Array.isArray(payload.lines) || payload.lines.length < 2 ||
+    payload.lines.length > MAX_LIST_ITEMS
+  ) {
     return `${where}: lines must be an array of at least two lines`;
   }
   let debits = 0;
   let credits = 0;
   for (const line of payload.lines as unknown[]) {
     if (!isRecord(line)) return `${where}: each line must be an object`;
-    if (!isNonEmptyText(line.account)) {
+    for (const key of Object.keys(line)) {
+      if (!["account", "debitRial", "creditRial"].includes(key)) {
+        return `${where}: line has unexpected field '${key}'`;
+      }
+    }
+    if (!isNonEmptyText(line.account, MAX_SHORT_CHARS)) {
       return `${where}: each line needs a non-empty account`;
     }
     if (!isInt(line.debitRial) || line.debitRial < 0) {
@@ -978,11 +1273,14 @@ function validateJournalEntry(
     }
     debits += line.debitRial;
     credits += line.creditRial;
+    if (!Number.isSafeInteger(debits) || !Number.isSafeInteger(credits)) {
+      return `${where}: journal entry amounts are too large`;
+    }
   }
   if (debits <= 0 || debits !== credits) {
     return `${where}: journal entry must balance (debits equal credits, both positive)`;
   }
-  if (!isIsoTimestamp(payload.created_at)) {
+  if (!isClockTimestamp(payload.created_at)) {
     return `${where}: created_at must be an ISO timestamp`;
   }
   return null;
@@ -1002,7 +1300,8 @@ function validateReminder(payload: JsonObject, where: string): string | null {
     return `${where}: done must be a boolean`;
   }
   if (
-    !isIsoTimestamp(payload.created_at) || !isIsoTimestamp(payload.updated_at)
+    !isClockTimestamp(payload.created_at) ||
+    !isClockTimestamp(payload.updated_at)
   ) return `${where}: created_at and updated_at must be ISO timestamps`;
   return null;
 }
@@ -1014,17 +1313,38 @@ function validateTrashRecord(
   const keyError = checkKeys(payload, TRASH_RECORD_KEYS, where);
   if (keyError) return keyError;
   if (!isUuid(payload.id)) return `${where}: id must be a uuid`;
-  if (!isNonEmptyText(payload.kind)) {
-    return `${where}: kind must be non-empty text`;
+  // The kinds the client mints (TrashRecord in
+  // lib/phase5/phase5_models.dart, plus 'reminder'/'asset'
+  // spellings older builds used).
+  if (
+    ![
+      "property",
+      "person",
+      "deal",
+      "obligation",
+      "asset",
+      "personal_asset",
+      "journal",
+      "journal_entry",
+      "reminder",
+    ].includes(payload.kind as string)
+  ) {
+    return `${where}: kind is not a known trash kind`;
   }
-  if (!isNonEmptyText(payload.entity_id)) {
+  if (!isNonEmptyText(payload.entity_id, MAX_SHORT_CHARS)) {
     return `${where}: entity_id must be non-empty text`;
   }
   if (!isRecord(payload.data)) return `${where}: data must be an object`;
-  if (!isIsoTimestamp(payload.deleted_at)) {
+  // The snapshot is one deleted record; bound its size and
+  // nesting so it cannot carry an arbitrary blob to the other
+  // device (F-25).
+  if (JSON.stringify(payload.data).length > MAX_TRASH_DATA_BYTES) {
+    return `${where}: data is too large`;
+  }
+  if (!isClockTimestamp(payload.deleted_at)) {
     return `${where}: deleted_at must be an ISO timestamp`;
   }
-  if (typeof payload.reason !== "string") {
+  if (!isText(payload.reason)) {
     return `${where}: reason must be text`;
   }
   return null;
@@ -1089,29 +1409,60 @@ export function clampFutureTimestamp(
 }
 
 /**
- * True when the sync_ingest_apply RPC does not exist yet
- * (migration 20261215000001 not applied): PostgREST reports
- * PGRST202, Postgres 42883. Only then may ingest fall back to
- * sequential writes; any other RPC error is a real failure and
- * the batch applied nothing.
+ * True ONLY when the sync_ingest_apply RPC itself does not
+ * exist yet (migration not applied), in the exact shapes
+ * PostgREST/Postgres report that (audit F-23):
+ * - PGRST202 "Could not find the function
+ *   public.sync_ingest_apply(...) in the schema cache", or
+ * - 42883 "function public.sync_ingest_apply(jsonb) does not
+ *   exist".
+ * A bare 42883 is NOT enough: the same code is raised for an
+ * undefined function INSIDE sync_ingest_apply, and schema-cache
+ * drift for some other object must not silently downgrade the
+ * batch to non-atomic sequential writes. Only the exact
+ * missing-function shape may fall back; anything else is a
+ * real failure and the batch applied nothing.
  */
 export function isMissingRpcError(error: unknown): boolean {
   if (!isRecord(error)) return false;
-  if (error.code === "PGRST202" || error.code === "42883") return true;
   const message = typeof error.message === "string" ? error.message : "";
-  return message.includes("sync_ingest_apply") &&
-    (message.includes("does not exist") ||
-      message.includes("not find") ||
-      message.includes("schema cache"));
+  if (error.code === "PGRST202") {
+    return message.includes("sync_ingest_apply") &&
+      message.includes("schema cache");
+  }
+  if (error.code === "42883") {
+    return /function (public\.)?sync_ingest_apply\(jsonb\) does not exist/
+      .test(message);
+  }
+  return false;
 }
 
 /**
  * The sync-ingest handler, exported for unit tests with a
  * mocked Supabase client (R-341). [supabase] is the
  * service_role client, or null when the server is not
- * configured.
+ * configured. Top-level guard (F-25): any unexpected throw
+ * becomes a generic 500 — never an uncaught crash with
+ * internals in the response.
  */
 export async function handleRequest(
+  req: Request,
+  // deno-lint-ignore no-explicit-any
+  supabase: any,
+): Promise<Response> {
+  try {
+    return await handleRequestInner(req, supabase);
+  } catch (error) {
+    logServerError("sync-ingest: unhandled error", error);
+    return jsonResponse(500, {
+      applied: 0,
+      skipped: 0,
+      errors: ["internal error"],
+    });
+  }
+}
+
+async function handleRequestInner(
   req: Request,
   // deno-lint-ignore no-explicit-any
   supabase: any,
@@ -1245,13 +1596,33 @@ export async function handleRequest(
     reminder: reminders,
     delete: deletes,
   };
+  // Entity -> table, for the in-batch order resolution below.
+  const entityTables: Record<string, string> = {
+    property: "properties",
+    deal: "deals",
+    obligation: "obligations",
+    personal_asset: "personal_assets",
+    journal_entry: "journal_entries",
+    trash_record: "phase5_trash",
+    reminder: "reminders",
+  };
+  // Accepted entries in batch order, for last-entry-wins
+  // resolution of same-row upsert/delete pairs (F-12/F-22).
+  const ordered: Array<{
+    entity: string;
+    table: string | null;
+    id: string;
+    payload: JsonObject;
+  }> = [];
   entries.forEach((entry, index) => {
     const where = `entries[${index}]`;
     if (!isRecord(entry)) {
       errors.push(`${where}: entry must be an object`);
       return;
     }
-    const validator = validators[entry.entity as string];
+    const validator = typeof entry.entity === "string"
+      ? validators[entry.entity]
+      : undefined;
     if (!validator) {
       errors.push(
         `${where}: entity must be one of ${Object.keys(validators).join(", ")}`,
@@ -1266,21 +1637,86 @@ export async function handleRequest(
       errors.push(`${where}: payload must be an object`);
       return;
     }
-    // A delete entry's payload id must be the entry's entity_id,
-    // so a mistyped entry can never delete the wrong row.
-    if (entry.entity === "delete" && entry.payload.id !== entry.entity_id) {
-      errors.push(`${where}: delete payload id must equal entity_id`);
+    const payload = entry.payload;
+    // UUID case normalisation (F-25): Postgres uuids are
+    // case-insensitive, JS string keys are not — the same row
+    // sent upper- and lowercase must deduplicate as one row,
+    // not 500 the batch on a primary-key clash. Every uuid
+    // field is lowercased at intake.
+    const entityId = (entry.entity_id as string).toLowerCase();
+    for (
+      const key of [
+        "id",
+        "bank_account_id",
+        "property_id",
+        "deal_id",
+        "due_id",
+      ]
+    ) {
+      if (typeof payload[key] === "string" && isUuid(payload[key])) {
+        payload[key] = (payload[key] as string).toLowerCase();
+      }
+    }
+    // entity_id must equal payload.id for EVERY entity, not
+    // just deletes (F-25), so a mistyped entry can never write
+    // or delete the wrong row.
+    if (payload.id !== entityId) {
+      errors.push(`${where}: payload id must equal entity_id`);
       return;
     }
-    const error = validator(entry.payload, where);
+    const error = validator(payload, where);
     if (error) {
       errors.push(error);
       return;
     }
-    buckets[entry.entity as string].push(entry.payload);
+    buckets[entry.entity as string].push(payload);
+    ordered.push({
+      entity: entry.entity as string,
+      table: entry.entity === "delete"
+        ? payload.table as string
+        : entityTables[entry.entity as string] ?? null,
+      id: entityId,
+      payload,
+    });
   });
   if (errors.length > 0) {
     return jsonResponse(400, { applied: 0, skipped: 0, errors });
+  }
+
+  // In-batch order (F-12 server half, F-22): several entries
+  // for the same row — upsert/delete in any order, or repeated
+  // upserts — resolve last-entry-wins. Earlier entries for the
+  // row are dropped and count as skipped, so applied + skipped
+  // still covers the batch. Delete-then-upsert ends present
+  // (a restore), upsert-then-delete ends deleted, regardless
+  // of the dependency order the plan applies in. Bank accounts
+  // and transactions have no delete entity and keep their own
+  // deduplication below.
+  let orderSkipped = 0;
+  {
+    const lastIndexByRow = new Map<string, number>();
+    ordered.forEach((op, index) => {
+      if (op.table !== null) {
+        lastIndexByRow.set(`${op.table}:${op.id}`, index);
+      }
+    });
+    const superseded = new Set<JsonObject>();
+    ordered.forEach((op, index) => {
+      if (
+        op.table !== null &&
+        lastIndexByRow.get(`${op.table}:${op.id}`) !== index
+      ) {
+        superseded.add(op.payload);
+        orderSkipped += 1;
+      }
+    });
+    if (superseded.size > 0) {
+      for (const bucket of Object.values(buckets)) {
+        for (let i = bucket.length - 1; i >= 0; i--) {
+          if (superseded.has(bucket[i])) bucket.splice(i, 1);
+        }
+      }
+    }
   }
 
   // A transaction references a bank account through a foreign key.
@@ -1389,14 +1825,34 @@ export async function handleRequest(
   // fuller one. A read failure writes nothing.
   if (bankAccounts.length > 0) {
     const ids = [...new Set(bankAccounts.map((row) => row.id as string))];
-    const { data, error } = await supabase
+    let { data, error } = await supabase
       .from("bank_accounts")
       .select(
-        "id, account_number_last4, holder_name, expiry, " +
+        "id, bank_name, balance_rial, balance_updated_at, " +
+          "account_number_last4, holder_name, expiry, " +
           "low_balance_threshold_rial, " +
           "card_number, account_number, sheba, identifiers_updated_at",
       )
       .in("id", ids);
+    if (error && isRecord(error) && error.code === "42703") {
+      // balance_updated_at does not exist yet (migration
+      // 20261215000002 not applied): read without it and let
+      // the merge treat the stored balance clock as unknown.
+      logServerError(
+        "sync-ingest: balance_updated_at column missing, " +
+          "reading bank accounts without it",
+        error,
+      );
+      ({ data, error } = await supabase
+        .from("bank_accounts")
+        .select(
+          "id, bank_name, balance_rial, " +
+            "account_number_last4, holder_name, expiry, " +
+            "low_balance_threshold_rial, " +
+            "card_number, account_number, sheba, identifiers_updated_at",
+        )
+        .in("id", ids));
+    }
     if (error) {
       logServerError("sync-ingest: failed to read bank accounts", error);
       return jsonResponse(500, {
@@ -1449,8 +1905,23 @@ export async function handleRequest(
       row.server_updated_at = serverNowIso;
     }
   }
+  // Journal entries and trash records carry the server stamp
+  // too (migration 20261215000002); their conflict clocks
+  // (created_at / deleted_at) are future-clamped like every
+  // other conflict timestamp, so a skewed device cannot mint
+  // a journal entry that wins forever.
+  for (const row of journalEntries) {
+    clampRow(row, "created_at");
+    row.server_updated_at = serverNowIso;
+  }
+  for (const row of trashRecords) {
+    clampRow(row, "deleted_at");
+    row.server_updated_at = serverNowIso;
+  }
   for (const row of bankAccounts) {
     clampRow(row, "identifiers_updated_at");
+    clampRow(row, "balance_updated_at");
+    row.balance_updated_at ??= null;
     row.server_updated_at = serverNowIso;
     // Complete row for the atomic plan (jsonb_populate_recordset
     // fills missing keys with NULL): created_at is excluded
@@ -1465,7 +1936,7 @@ export async function handleRequest(
   }
 
   let applied = 0;
-  let skipped = 0;
+  let skipped = orderSkipped;
 
   // Every failure from here on reports the REAL applied/skipped
   // counts (R-341). With the atomic RPC a failed batch applied
@@ -1475,12 +1946,14 @@ export async function handleRequest(
   // retry is safe either way — upserts by id and transaction
   // id/sms_hash uniqueness make re-sent entries skip instead of
   // duplicating.
+  let fallbackUsed = false;
   const failWrite = (message: string): Response =>
     jsonResponse(500, {
       applied,
       skipped,
       errors: [message],
       server_time: serverNowIso,
+      ...(fallbackUsed ? { fallback_used: true } : {}),
     });
 
   // Normalize optional R-352 fields (older clients omit them):
@@ -1507,6 +1980,71 @@ export async function handleRequest(
   }
   for (const row of personalAssets) {
     row.property_kind ??= "";
+  }
+
+  // Last-write-wins pre-filter (audit F-10): a whole-row
+  // upsert whose conflict clock is strictly older than the
+  // stored clock is dropped here and counted skipped, so the
+  // sequential fallback is protected too. The RPC re-checks
+  // atomically inside its transaction (F-22), which is the
+  // decision that counts under concurrency; this read only
+  // keeps the common stale case (offline edit uploaded after
+  // a newer one, quarantined retry, echo re-enqueue) out of
+  // the plan entirely. Equal clocks pass: idempotent re-send
+  // and journal deal-link clearing carry the same clock. A
+  // stored future clock is compared clamped to server time,
+  // mirroring the RPC. A read failure writes nothing.
+  {
+    const lwwTables: Array<{
+      table: string;
+      rows: JsonObject[];
+      clock: string;
+    }> = [
+      { table: "properties", rows: properties, clock: "updated_at" },
+      { table: "deals", rows: deals, clock: "updated_at" },
+      { table: "obligations", rows: obligations, clock: "updated_at" },
+      {
+        table: "personal_assets",
+        rows: personalAssets,
+        clock: "updated_at",
+      },
+      { table: "journal_entries", rows: journalEntries, clock: "created_at" },
+      { table: "phase5_trash", rows: trashRecords, clock: "deleted_at" },
+      { table: "reminders", rows: reminders, clock: "updated_at" },
+    ];
+    for (const { table, rows, clock } of lwwTables) {
+      if (rows.length === 0) continue;
+      const ids = [...new Set(rows.map((row) => row.id as string))];
+      const { data, error } = await supabase
+        .from(table)
+        .select(`id, ${clock}`)
+        .in("id", ids);
+      if (error) {
+        logServerError(
+          `sync-ingest: failed to read ${table} clocks`,
+          error,
+        );
+        return failWrite(`failed to read ${table}`);
+      }
+      const storedClockById = new Map<string, number>();
+      for (const stored of (data ?? []) as JsonObject[]) {
+        const raw = stored[clock];
+        if (typeof raw === "string") {
+          storedClockById.set(
+            stored.id as string,
+            Math.min(Date.parse(raw), serverNowMs + MAX_FUTURE_SKEW_MS),
+          );
+        }
+      }
+      for (let i = rows.length - 1; i >= 0; i--) {
+        const storedClock = storedClockById.get(rows[i].id as string);
+        const incomingClock = Date.parse(rows[i][clock] as string);
+        if (storedClock !== undefined && incomingClock < storedClock) {
+          rows.splice(i, 1);
+          skipped += 1;
+        }
+      }
+    }
   }
 
   // Build the whole write plan BEFORE writing anything (R-357):
@@ -1715,10 +2253,28 @@ export async function handleRequest(
       ? result.tx_inserted
       : 0;
     applied += rpcApplied;
-    // Fresh rows the insert ignored were re-sent SMS messages
-    // that arrived between the check above and the apply:
-    // skipped, never duplicated.
-    skipped += fresh.length - txInserted;
+    // Rows the RPC did not write were decided inside its
+    // transaction (F-10/F-22): a stale upsert that lost the
+    // LWW check against a concurrent newer write, an
+    // identical re-send, a metadata update that lost the
+    // compare-and-swap, or a fresh transaction ignored as a
+    // duplicate / missing its bank account. All count as
+    // skipped, never duplicated, so applied + skipped covers
+    // the batch. The pre-20261215000002 RPC returns no
+    // per-category counts; there every planned row applied.
+    const plannedUpserts = upsertPlan.reduce(
+      (sum, { rows }) => sum + rows.length,
+      0,
+    );
+    const upsertsApplied = typeof result.upserts_applied === "number"
+      ? result.upserts_applied
+      : plannedUpserts;
+    const metadataApplied = typeof result.metadata_applied === "number"
+      ? result.metadata_applied
+      : metadataUpdates.length;
+    skipped += (plannedUpserts - upsertsApplied) +
+      (metadataUpdates.length - metadataApplied) +
+      (fresh.length - txInserted);
     return jsonResponse(200, {
       applied,
       skipped,
@@ -1730,31 +2286,64 @@ export async function handleRequest(
     logServerError("sync-ingest: atomic apply failed", rpcResult.error);
     return failWrite("failed to apply batch");
   }
+  fallbackUsed = true;
   logServerError(
     "sync-ingest: sync_ingest_apply missing, sequential fallback",
     rpcResult.error,
   );
 
-  // Sequential fallback (pre-migration server): the previous
-  // write path. server_updated_at does not exist there yet, so
-  // the stamp is stripped; bank-account created_at is stripped
-  // so an upsert can never rewrite it. Partial failures report
-  // the real counts (R-341).
-  const stripForFallback = (rows: JsonObject[]): JsonObject[] =>
+  // Sequential fallback (pre-migration server only, F-23):
+  // the previous write path, with honest partial counts
+  // (R-341) and fallback_used: true in the response so the
+  // downgrade is never silent. Server stamps are written
+  // as-is; they are stripped ONLY when the database proves a
+  // stamp column does not exist yet (42703 undefined column),
+  // and that strip is logged — never a silent default.
+  // Bank-account created_at is always stripped so an upsert
+  // can never rewrite it.
+  const stripStamps = (rows: JsonObject[]): JsonObject[] =>
     rows.map((row) => {
       const copy = { ...row };
       delete copy.server_updated_at;
+      delete copy.balance_updated_at;
       return copy;
     });
-  for (const { table, rows } of upsertPlan) {
-    const fallbackRows = stripForFallback(rows).map((row) => {
-      if (table === "bank_accounts") delete row.created_at;
-      return row;
-    });
-    const { data, error } = await supabase
+  const fallbackUpsert = async (
+    table: string,
+    rows: JsonObject[],
+    options: { onConflict: string; ignoreDuplicates?: boolean },
+    // deno-lint-ignore no-explicit-any
+  ): Promise<{ data: any; error: any }> => {
+    const prepare = (input: JsonObject[]): JsonObject[] =>
+      input.map((row) => {
+        const copy = { ...row };
+        if (table === "bank_accounts") delete copy.created_at;
+        return copy;
+      });
+    let result = await supabase
       .from(table)
-      .upsert(fallbackRows, { onConflict: "id" })
+      .upsert(prepare(rows), options)
       .select("id");
+    if (
+      result.error && isRecord(result.error) &&
+      result.error.code === "42703"
+    ) {
+      logServerError(
+        `sync-ingest: fallback upsert ${table} hit a missing ` +
+          "stamp column, retrying without server stamps",
+        result.error,
+      );
+      result = await supabase
+        .from(table)
+        .upsert(prepare(stripStamps(rows)), options)
+        .select("id");
+    }
+    return result;
+  };
+  for (const { table, rows } of upsertPlan) {
+    const { data, error } = await fallbackUpsert(table, rows, {
+      onConflict: "id",
+    });
     if (error) {
       logServerError(`sync-ingest: failed to upsert ${table}`, error);
       return failWrite(`failed to upsert ${table}`);
@@ -1790,12 +2379,23 @@ export async function handleRequest(
     applied += 1;
   }
   for (const update of metadataUpdates) {
-    const fields = { ...update.fields };
-    delete fields.server_updated_at;
-    const { error } = await supabase
+    let { error } = await supabase
       .from("transactions")
-      .update(fields)
+      .update(update.fields)
       .eq("id", update.id);
+    if (error && isRecord(error) && error.code === "42703") {
+      logServerError(
+        "sync-ingest: fallback metadata update hit a missing " +
+          "stamp column, retrying without the server stamp",
+        error,
+      );
+      const fields = { ...update.fields };
+      delete fields.server_updated_at;
+      ({ error } = await supabase
+        .from("transactions")
+        .update(fields)
+        .eq("id", update.id));
+    }
     if (error) {
       logServerError(
         "sync-ingest: failed to update transaction metadata",
@@ -1806,17 +2406,14 @@ export async function handleRequest(
     applied += 1;
   }
   if (fresh.length > 0) {
-    const { data, error } = await supabase
-      .from("transactions")
-      // upsert, not insert: supabase-js 2.120.0 types .insert() without
-      // onConflict, while .upsert() accepts it. With ignoreDuplicates
-      // a conflicting row is skipped, never updated, so this behaves
-      // exactly like the previous insert-on-conflict-ignore.
-      .upsert(stripForFallback(fresh), {
-        onConflict: "sms_hash",
-        ignoreDuplicates: true,
-      })
-      .select("id");
+    // upsert, not insert: supabase-js 2.120.0 types .insert() without
+    // onConflict, while .upsert() accepts it. With ignoreDuplicates
+    // a conflicting row is skipped, never updated, so this behaves
+    // exactly like the previous insert-on-conflict-ignore.
+    const { data, error } = await fallbackUpsert("transactions", fresh, {
+      onConflict: "sms_hash",
+      ignoreDuplicates: true,
+    });
     if (error) {
       logServerError("sync-ingest: failed to insert transactions", error);
       return failWrite("failed to insert transactions");
@@ -1838,6 +2435,7 @@ export async function handleRequest(
     skipped,
     errors: [],
     server_time: serverNowIso,
+    fallback_used: true,
   });
 }
 

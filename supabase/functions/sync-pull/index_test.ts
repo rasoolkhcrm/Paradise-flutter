@@ -104,6 +104,11 @@ for (const mode of ["old", "new"] as const) {
   Deno.test(`pull pages over 1200 NULL occurred_at transactions (${mode} RPC)`, async () => {
     const db = new FakeDb();
     db.pullRpcMode = mode;
+    if (mode === "old") {
+      // Pre-migration server: no sync_pull_pages snapshot RPC,
+      // per-table sync_pull_page with the old ordering.
+      db.pullPagesMode = "missing";
+    }
     seedNullTransactions(db, 1200);
     const merged = await pullAll(db);
     const transactions = merged.get("transactions") as Row[];
@@ -113,15 +118,29 @@ for (const mode of ["old", "new"] as const) {
       1210,
       "no transaction is repeated",
     );
-    // Finished tables are read once, not re-downloaded per page.
-    const callsFor = (table: string) =>
-      db.rpcCalls.filter((call) =>
-        call.name === "sync_pull_page" && call.args.p_table === table
-      ).length;
-    assertEquals(callsFor("transactions"), 3, "transactions take 3 pages");
-    for (const table of TABLES) {
-      if (table === "transactions") continue;
-      assertEquals(callsFor(table), 1, `${table} is read exactly once`);
+    if (mode === "new") {
+      // One snapshot RPC per page; finished tables are not in
+      // the continuation cursors, so they are read once.
+      const snapshotCalls = db.rpcCalls.filter((call) =>
+        call.name === "sync_pull_pages"
+      );
+      assertEquals(snapshotCalls.length, 3, "one snapshot call per page");
+      const continuation = snapshotCalls[1].args.p_cursors as Row;
+      assertEquals(
+        Object.keys(continuation),
+        ["transactions"],
+        "only the unfinished table is re-read",
+      );
+    } else {
+      const callsFor = (table: string) =>
+        db.rpcCalls.filter((call) =>
+          call.name === "sync_pull_page" && call.args.p_table === table
+        ).length;
+      assertEquals(callsFor("transactions"), 3, "transactions take 3 pages");
+      for (const table of TABLES) {
+        if (table === "transactions") continue;
+        assertEquals(callsFor(table), 1, `${table} is read exactly once`);
+      }
     }
     assertEquals(
       (merged.get("properties") as Row[]).length,
@@ -134,6 +153,7 @@ for (const mode of ["old", "new"] as const) {
 Deno.test("a null cursor value is translated to -infinity before the RPC", async () => {
   const db = new FakeDb();
   db.pullRpcMode = "old"; // emits { value: null, id } cursors
+  db.pullPagesMode = "missing"; // pre-migration per-table path
   seedNullTransactions(db, 600);
   const first = await pullPage(db, {});
   const firstPage = first.json.transactions as Row;
@@ -195,7 +215,7 @@ Deno.test("a malformed cursor is a 400, not a 500", async () => {
 Deno.test("an RPC failure is a generic 500 with no database text", async () => {
   const db = new FakeDb();
   db.failNext({
-    rpc: "sync_pull_page",
+    rpc: "sync_pull_pages",
     message: "permission denied for table transactions (42501)",
   });
   const { status, json } = await pullPage(db, {});
@@ -229,4 +249,132 @@ Deno.test("an oversize pull body is rejected with 413", async () => {
     db,
   );
   assertEquals(response.status, 413, "oversize body is 413");
+});
+
+// --- Audit batch 4: F-26 pagination --------------------------
+
+Deno.test("malformed cursor shapes are 400, never coerced (F-26)", async () => {
+  const db = new FakeDb();
+  const cases: Array<[string, Record<string, unknown>]> = [
+    ["cursor is a string", { transactions: "abc" }],
+    ["cursor value is a number", { transactions: { value: 42, id: uuid(1) } }],
+    ["cursor id is a number", { transactions: { value: null, id: 42 } }],
+    ["value without id", {
+      transactions: { value: "2026-12-01T00:00:00.000Z", id: null },
+    }],
+    ["extra cursor key", {
+      transactions: { value: null, id: uuid(1), limit: 5 },
+    }],
+    ["bank_accounts with a value", {
+      bank_accounts: { value: "2026-12-01T00:00:00.000Z", id: uuid(1) },
+    }],
+    ["non-ISO cursor value", {
+      transactions: { value: "Dec 1 2026", id: uuid(1) },
+    }],
+  ];
+  for (const [name, cursors] of cases) {
+    const { status } = await pullPage(
+      db,
+      cursors as Record<string, Row | null>,
+    );
+    assertEquals(status, 400, `${name} is 400`);
+  }
+  // cursors itself not an object.
+  const body = JSON.stringify({ cursors: [1, 2] });
+  const headers = await proofHeaders(SYNC_PULL_PATH, body);
+  const response = await handleRequest(
+    postRequest(SYNC_PULL_PATH, body, headers),
+    db,
+  );
+  assertEquals(response.status, 400, "array cursors is 400");
+});
+
+Deno.test("pull orders by server stamp, not mutable client updated_at (F-26)", async () => {
+  const db = new FakeDb();
+  // Client clocks run backwards against server order: ordering
+  // by updated_at would page in the opposite sequence and a
+  // mid-pull stale overwrite could move a row behind the
+  // cursor. Server-stamp order is stable.
+  db.seed("properties", [
+    {
+      id: uuid(1),
+      updated_at: "2026-12-14T12:00:00.000Z",
+      server_updated_at: "2026-12-14T10:00:00.000Z",
+    },
+    {
+      id: uuid(2),
+      updated_at: "2026-12-14T11:00:00.000Z",
+      server_updated_at: "2026-12-14T11:00:00.000Z",
+    },
+    {
+      id: uuid(3),
+      updated_at: "2026-12-14T10:00:00.000Z",
+      server_updated_at: "2026-12-14T12:00:00.000Z",
+    },
+  ]);
+  const { status, json } = await pullPage(db, {});
+  assertEquals(status, 200, "pull succeeds");
+  const rows = (json.properties as Row).rows as Row[];
+  assertEquals(
+    rows.map((row) => row.id),
+    [uuid(1), uuid(2), uuid(3)],
+    "rows arrive in server-stamp order",
+  );
+});
+
+Deno.test("an oversize page is trimmed with has_more and a cursor (F-26)", async () => {
+  const db = new FakeDb();
+  // 500 rows of ~4 KiB each: ~2 MiB serialized, over the
+  // 1 MiB per-table budget.
+  db.seed(
+    "properties",
+    Array.from({ length: 500 }, (_, i) => ({
+      id: uuid(1000 + i),
+      title: "x".repeat(4096),
+      updated_at: "2026-12-14T10:00:00.000Z",
+      server_updated_at: `2026-12-14T10:${String(i % 60).padStart(2, "0")}:${
+        String(Math.floor(i / 60)).padStart(2, "0")
+      }.000Z`,
+    })),
+  );
+  const { status, json } = await pullPage(db, {});
+  assertEquals(status, 200, "pull succeeds");
+  const page = json.properties as Row;
+  const rows = page.rows as Row[];
+  assertTrue(rows.length < 500, "page was trimmed");
+  assertTrue(rows.length > 0, "page is not empty");
+  assertEquals(page.has_more, true, "trimmed page reports has_more");
+  const cursor = page.next_cursor as Row;
+  assertEquals(
+    cursor.id,
+    rows[rows.length - 1].id,
+    "cursor minted from the last kept row",
+  );
+  assertTrue(
+    JSON.stringify(rows).length <= 1024 * 1024 + 8192,
+    "trimmed page fits the byte budget",
+  );
+  // The continuation delivers the rest exactly once.
+  const merged = await pullAll(db);
+  const properties = merged.get("properties") as Row[];
+  assertEquals(properties.length, 500, "every property arrives");
+  assertEquals(
+    new Set(properties.map((row) => row.id)).size,
+    500,
+    "no property repeated across trimmed pages",
+  );
+});
+
+Deno.test("missing snapshot RPC falls back per-table and says so (F-23/F-26)", async () => {
+  const db = new FakeDb();
+  db.pullPagesMode = "missing";
+  db.seed("properties", [{ id: uuid(1), updated_at: "2026-12-01T00:00:00Z" }]);
+  const { status, json } = await pullPage(db, {});
+  assertEquals(status, 200, "fallback pull succeeds");
+  assertEquals(json.fallback_used, true, "fallback is signalled");
+  assertEquals(
+    ((json.properties as Row).rows as Row[]).length,
+    1,
+    "rows still arrive",
+  );
 });
