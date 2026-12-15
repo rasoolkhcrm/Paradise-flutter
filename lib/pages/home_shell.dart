@@ -26,7 +26,13 @@ class HomeShell extends StatefulWidget {
     this.openTarget,
     this.openTargetNonce = 0,
     this.now,
+    this.onTargetConsumed,
   });
+
+  /// Called once the shell has honoured [openTarget] (audit
+  /// F-35): the app root clears the target, so a later unlock
+  /// (which remounts this shell) does not reopen the page.
+  final VoidCallback? onTargetConsumed;
 
   /// True when this launch came from a notification tap (R-244):
   /// open the Bank SMS review page on top of the shell instead
@@ -126,14 +132,25 @@ class _HomeShellState extends State<HomeShell>
   }
 
   void _openNotificationTarget(String target) {
-    Navigator.of(context).push(
-      paradisePageRoute(
-        (_) => BankSmsPage(
-          phase5Store: _store,
-          autoOpenReasonForNewestPending: target == 'add_reason',
-        ),
-      ),
-    );
+    // Deep-link by kind (F-35): due alerts land on the
+    // Obligations tab, sync problems on More (settings /
+    // diagnostics), transaction alerts on Bank SMS.
+    switch (target) {
+      case 'obligations':
+        _setIndex(3);
+      case 'sync':
+        _setIndex(4);
+      default:
+        Navigator.of(context).push(
+          paradisePageRoute(
+            (_) => BankSmsPage(
+              phase5Store: _store,
+              autoOpenReasonForNewestPending: target == 'add_reason',
+            ),
+          ),
+        );
+    }
+    widget.onTargetConsumed?.call();
   }
 
   Future<void> _refreshDueBadge() async {

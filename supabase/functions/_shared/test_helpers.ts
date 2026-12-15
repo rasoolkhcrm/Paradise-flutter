@@ -508,7 +508,11 @@ class FakeStorageBucket {
         const name = rest.slice(0, slash);
         if (!items.has(name)) items.set(name, { name, id: null });
       } else {
-        items.set(rest, { name: rest, id: `id-${rest}` });
+        items.set(rest, {
+          name: rest,
+          id: `id-${rest}`,
+          created_at: this.#db.storageCreatedAt.get(path) ?? null,
+        });
       }
     }
     const sorted = [...items.values()].sort((a, b) =>
@@ -538,7 +542,7 @@ class FakeStorageBucket {
 
   upload(
     path: string,
-    _bytes: Uint8Array,
+    bytes: Uint8Array,
     options: { contentType?: string; upsert?: boolean } = {},
   ): Promise<{ data: Row | null; error: FakeError | null }> {
     const failure = this.#db.takeFailure({ storage: "upload" });
@@ -546,9 +550,11 @@ class FakeStorageBucket {
       return Promise.resolve({ data: null, error: failure });
     }
     this.#db.storageObjects.add(path);
+    this.#db.storageCreatedAt.set(path, new Date().toISOString());
     this.#db.storageUploads.push({
       path,
       contentType: options.contentType ?? "",
+      bytes,
     });
     return Promise.resolve({ data: { path }, error: null });
   }
@@ -680,7 +686,12 @@ function mergeBankRowForFake(incoming: Row, existing: Row): Row {
 export class FakeDb {
   #tables = new Map<string, Row[]>();
   storageObjects = new Set<string>();
-  storageUploads: Array<{ path: string; contentType: string }> = [];
+  /** Object creation times (ISO), for photo-upload rate
+   *  limits (F-27); uploads stamp themselves, tests may seed. */
+  storageCreatedAt = new Map<string, string>();
+  storageUploads: Array<
+    { path: string; contentType: string; bytes?: Uint8Array }
+  > = [];
   rpcCalls: Array<{ name: string; args: Row }> = [];
   #failures: InjectedFailure[] = [];
   /** sync_pull_page behaviour: "old" rejects a half-null cursor

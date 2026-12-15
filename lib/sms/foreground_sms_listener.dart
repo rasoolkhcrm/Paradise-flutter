@@ -166,7 +166,8 @@ class ForegroundSmsListener {
   /// listener applying messages with no PIN set. Messages
   /// arriving meanwhile stay in the system inbox for the
   /// post-setup sweep. Never throws.
-  void stopForWipe() {
+  /// Stops listening (wipe, or permission revocation F-33).
+  void stop() {
     _started = false;
     _starting = null;
     try {
@@ -175,6 +176,9 @@ class ForegroundSmsListener {
       // Nothing was registered.
     }
   }
+
+  /// Wipe alias for [stop] (audit F-31 call sites).
+  void stopForWipe() => stop();
 
   /// Test-only: unregisters and forgets the started state, so
   /// a test can start the shared instance from scratch.

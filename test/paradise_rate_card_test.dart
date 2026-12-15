@@ -51,6 +51,7 @@ void main() {
     await tester.pumpWidget(
       _wrap(
         ParadiseRateCard(
+          nowMillis: 1796000000000,
           prices: _pricesAt(1796000000000, 10000000, 50000000),
           history: const [],
         ),
@@ -79,6 +80,7 @@ void main() {
     await tester.pumpWidget(
       _wrap(
         ParadiseRateCard(
+          nowMillis: 1796000000000,
           prices: null,
           history: [
             _pricesAt(1796000000000, 10000000, 50000000),
@@ -106,6 +108,7 @@ void main() {
     await tester.pumpWidget(
       _wrap(
         ParadiseRateCard(
+          nowMillis: 1796000000000,
           prices: _pricesAt(1796000000000, 11000000, 50000000),
           history: [
             _pricesAt(1796000000000, 11000000, 50000000),
@@ -131,6 +134,7 @@ void main() {
     await tester.pumpWidget(
       _wrap(
         ParadiseRateCard(
+          nowMillis: 1796000000000,
           prices: _pricesAt(1796000000000, 10000000, 50000000),
           history: const [],
         ),
@@ -149,6 +153,7 @@ void main() {
     await tester.pumpWidget(
       _wrap(
         ParadiseRateCard(
+          nowMillis: 1796000000000,
           prices: _pricesAt(1796000000000, 10000000, 50000000),
           history: [
             _pricesAt(1796000000000, 10000000, 50000000),

@@ -44,7 +44,8 @@
 //   the page links out (for example to OpenStreetMap).
 
 import { deviceAuthClient } from "../_shared/device_auth.ts";
-import { isSafeObjectPath, serveFunction } from "../_shared/http.ts";
+import { serveFunction } from "../_shared/http.ts";
+import { parsePropertyPhotoRef } from "../_shared/photo_guard.ts";
 
 const BUCKET = "property-photos";
 
@@ -161,9 +162,19 @@ export async function handleRequest(
     // no `..`, no backslash, no other property's photos — or
     // it is skipped, exactly like a malformed ref always was.
     if (typeof ref !== "string") continue;
-    if (!ref.startsWith(`${BUCKET}/${link.property_id as string}/`)) continue;
-    const objectPath = ref.slice(BUCKET.length + 1);
-    if (!isSafeObjectPath(objectPath)) continue;
+    // F-27: exact property-photo shape, this link's property,
+    // and still listed on the property — a photo the owner
+    // removed disappears from the share page too. Order is
+    // the link's photo order (the gallery order).
+    const parsed = parsePropertyPhotoRef(ref);
+    if (parsed === null) continue;
+    if (parsed.propertyId !== String(link.property_id).toLowerCase()) {
+      continue;
+    }
+    const listed = Array.isArray(property.photo_urls) &&
+      property.photo_urls.includes(ref);
+    if (!listed) continue;
+    const objectPath = parsed.objectPath;
     const { data } = await supabase.storage
       .from(BUCKET)
       .createSignedUrl(objectPath, 3600);

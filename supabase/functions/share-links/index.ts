@@ -41,11 +41,11 @@ import {
   verifyDeviceAuth,
 } from "../_shared/device_auth.ts";
 import {
-  isSafeObjectPath,
   logServerError,
   readBodyWithLimit,
   serveFunction,
 } from "../_shared/http.ts";
+import { parsePropertyPhotoRef } from "../_shared/photo_guard.ts";
 
 /** Default share-link lifetime when the caller gives no
  *  expiry (R-357): links expire by default; never-expiring is
@@ -54,7 +54,6 @@ export const DEFAULT_EXPIRY_DAYS = 7;
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const BUCKET = "property-photos";
 
 /** Request body cap (R-341) and photo_paths count cap: a share
  *  link carries at most a property's photo list. */
@@ -214,11 +213,12 @@ export async function handleRequest(
     if (
       !Array.isArray(photoPaths) ||
       photoPaths.length > MAX_PHOTO_PATHS ||
-      photoPaths.some((p) =>
-        typeof p !== "string" ||
-        !p.startsWith(`${BUCKET}/${propertyId}/`) ||
-        !isSafeObjectPath(p.slice(BUCKET.length + 1))
-      )
+      photoPaths.some((p) => {
+        if (typeof p !== "string") return true;
+        const parsed = parsePropertyPhotoRef(p);
+        return parsed === null ||
+          parsed.propertyId !== String(propertyId).toLowerCase();
+      })
     ) {
       return jsonResponse(400, {
         ok: false,
@@ -229,7 +229,7 @@ export async function handleRequest(
     }
     const { data: property, error: propertyError } = await supabase
       .from("properties")
-      .select("id")
+      .select("id, photo_urls")
       .eq("id", propertyId)
       .maybeSingle();
     if (propertyError) {
@@ -241,6 +241,17 @@ export async function handleRequest(
     }
     if (!property) {
       return jsonResponse(404, { ok: false, errors: ["unknown property_id"] });
+    }
+    // F-27: a link may only carry photos the property still
+    // lists — never an orphaned or removed object.
+    const listed = Array.isArray(property.photo_urls)
+      ? property.photo_urls as string[]
+      : [];
+    if ((photoPaths as string[]).some((ref) => !listed.includes(ref))) {
+      return jsonResponse(400, {
+        ok: false,
+        errors: ["photo_paths must be photos of this property"],
+      });
     }
     const { data, error } = await supabase
       .from("share_links")

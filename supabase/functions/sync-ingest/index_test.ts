@@ -1432,3 +1432,90 @@ Deno.test("ingest is refused with 409 during a wipe (F-24)", async () => {
   assertEquals(json.applied, 0, "nothing applied");
   assertEquals(db.rows("bank_accounts").length, 0, "no row landed");
 });
+
+Deno.test("photo shrink deletes the orphaned object (F-27/F-30)", async () => {
+  const db = new FakeDb();
+  const ref = `property-photos/${PROPERTY_ID}/${uuid(77)}.jpg`;
+  const objectPath = `${PROPERTY_ID}/${uuid(77)}.jpg`;
+  db.seed("properties", [{
+    id: PROPERTY_ID,
+    photo_urls: [ref],
+    updated_at: "2026-12-12T00:00:00.000Z",
+  }]);
+  db.storageObjects.add(objectPath);
+  const entry = propertyEntry("shrunk");
+  (entry.payload as Row).photo_urls = [];
+  const { status } = await ingest(db, [entry]);
+  assertEquals(status, 200, "ingest succeeds");
+  assertTrue(!db.storageObjects.has(objectPath), "orphan object deleted");
+});
+
+Deno.test("property delete keeps objects for trash restore (F-27)", async () => {
+  const db = new FakeDb();
+  const ref = `property-photos/${PROPERTY_ID}/${uuid(78)}.jpg`;
+  const objectPath = `${PROPERTY_ID}/${uuid(78)}.jpg`;
+  db.seed("properties", [{
+    id: PROPERTY_ID,
+    photo_urls: [ref],
+    updated_at: "2026-12-12T00:00:00.000Z",
+  }]);
+  db.storageObjects.add(objectPath);
+  const { status } = await ingest(db, [{
+    entity: "delete",
+    entity_id: PROPERTY_ID,
+    payload: { table: "properties", id: PROPERTY_ID },
+  }]);
+  assertEquals(status, 200, "delete succeeds");
+  assertTrue(
+    db.storageObjects.has(objectPath),
+    "object kept while trash restore is possible",
+  );
+});
+
+Deno.test("trash purge deletes the property objects (F-27)", async () => {
+  const db = new FakeDb();
+  const trashId = uuid(79);
+  const ref = `property-photos/${PROPERTY_ID}/${uuid(80)}.jpg`;
+  const objectPath = `${PROPERTY_ID}/${uuid(80)}.jpg`;
+  db.seed("phase5_trash", [{
+    id: trashId,
+    kind: "property",
+    entity_id: "prop-1",
+    data: { photoUrls: [ref] },
+    deleted_at: "2026-11-01T00:00:00.000Z",
+    reason: "",
+  }]);
+  db.storageObjects.add(objectPath);
+  const { status } = await ingest(db, [{
+    entity: "delete",
+    entity_id: trashId,
+    payload: { table: "phase5_trash", id: trashId },
+  }]);
+  assertEquals(status, 200, "purge succeeds");
+  assertTrue(!db.storageObjects.has(objectPath), "object deleted on purge");
+});
+
+Deno.test("trash data local photo paths are stripped server-side (F-30)", async () => {
+  const db = new FakeDb();
+  const trashId = uuid(81);
+  const { status } = await ingest(db, [{
+    entity: "trash_record",
+    entity_id: trashId,
+    payload: {
+      id: trashId,
+      kind: "property",
+      entity_id: "prop-1",
+      data: {
+        photoPaths: ["/data/user/0/photos/a.jpg"],
+        photoUrls: [`property-photos/${PROPERTY_ID}/${uuid(82)}.jpg`],
+      },
+      deleted_at: "2026-12-13T00:00:00.000Z",
+      reason: "",
+    },
+  }]);
+  assertEquals(status, 200, "trash ingest succeeds");
+  const row = db.rows("phase5_trash")[0];
+  const data = row.data as Row;
+  assertEquals(data.photoPaths, undefined, "local paths stripped");
+  assertTrue(Array.isArray(data.photoUrls), "storage refs kept");
+});

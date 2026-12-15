@@ -101,6 +101,9 @@ export const PHOTO_UPLOAD_PATH = "/functions/v1/photo-upload";
 /** The photo-url endpoint path, as the app signs it. */
 export const PHOTO_URL_PATH = "/functions/v1/photo-url";
 
+/** The photo-delete endpoint path, as the app signs it. */
+export const PHOTO_DELETE_PATH = "/functions/v1/photo-delete";
+
 /** The share-links endpoint path, as the app signs it. */
 export const SHARE_LINKS_PATH = "/functions/v1/share-links";
 

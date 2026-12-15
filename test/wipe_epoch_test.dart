@@ -182,7 +182,7 @@ void main() {
     final service = DueAlertService(
       prefs: prefs,
       notifications: ParadiseNotifications(
-        sender: ({required title, required body, required kind}) async {
+        sender: ({required title, required body, required kind, itemKey}) async {
           shown.add(kind);
         },
       ),

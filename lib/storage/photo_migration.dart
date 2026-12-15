@@ -27,8 +27,10 @@ library;
 import 'dart:io';
 
 import 'package:paradise/accounting/store_write_lock.dart';
+import 'package:paradise/phase5/phase5_models.dart';
 import 'package:paradise/phase5/phase5_store.dart';
 import 'package:paradise/storage/paradise_paths.dart';
+import 'package:paradise/sync/photo_upload.dart';
 
 /// What one migration run did, for tests and the startup log.
 class PhotoMigrationResult {
@@ -88,6 +90,7 @@ Future<PhotoMigrationResult> migrateLegacyPhotos({
   required Directory canonical,
   required Directory legacy,
   required Phase5Store store,
+  PhotoUploadQueue? queue,
 }) async {
   if (canonical.path == legacy.path) {
     return const PhotoMigrationResult();
@@ -154,9 +157,39 @@ Future<PhotoMigrationResult> migrateLegacyPhotos({
         changed = true;
         recordsUpdated++;
       }
+      // Trash snapshots name local photo paths too (F-30):
+      // repoint them so a restore finds the moved files.
+      final trash = await store.loadTrash();
+      var trashChanged = false;
+      for (var i = 0; i < trash.length; i++) {
+        final data = trash[i].data;
+        final paths = data['photoPaths'];
+        if (paths is! List) continue;
+        final next = [
+          for (final path in paths)
+            if (path is String) mapping[path] ?? path,
+        ];
+        if (next.toString() != paths.toString()) {
+          trash[i] = TrashRecord(
+            id: trash[i].id,
+            kind: trash[i].kind,
+            entityId: trash[i].entityId,
+            data: {...data, 'photoPaths': next},
+            deletedAtMillis: trash[i].deletedAtMillis,
+            reason: trash[i].reason,
+          );
+          trashChanged = true;
+        }
+      }
+      if (trashChanged) {
+        await store.saveTrash(trash, mergeConcurrent: true);
+      }
       if (!changed) return true;
       return store.saveProperties(properties, mergeConcurrent: true);
     });
+    // Queue + registry paths (F-30): pending uploads must
+    // point at the moved files, not the deleted legacy ones.
+    await (queue ?? PhotoUploadQueue.instance).repointPaths(mapping);
   } catch (_) {
     recordsSaved = false;
   }

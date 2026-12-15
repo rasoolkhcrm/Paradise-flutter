@@ -120,6 +120,7 @@ import {
   serveFunction,
 } from "../_shared/http.ts";
 import { isWipeInProgress, wipeInProgressBody } from "../_shared/wipe_guard.ts";
+import { parsePropertyPhotoRef } from "../_shared/photo_guard.ts";
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -1515,6 +1516,12 @@ function validateTrashRecord(
     return `${where}: entity_id must be non-empty text`;
   }
   if (!isRecord(payload.data)) return `${where}: data must be an object`;
+  // F-30: local absolute photo paths never sync. The client
+  // strips them too; this is the server guarantee for old or
+  // modified clients. Storage references (photoUrls) stay, so
+  // a restore on the other device still finds the photos.
+  delete payload.data.photoPaths;
+  delete payload.data.photo_paths;
   // The snapshot is one deleted record; bound its size and
   // nesting so it cannot carry an arbitrary blob to the other
   // device (F-25).
@@ -2302,6 +2309,124 @@ async function handleRequestInner(
     deletePlan.push(row);
   }
 
+  // Photo orphan cleanup (audit F-27/F-30): capture the
+  // pre-apply photo lists so that, after a successful apply,
+  // objects the property no longer lists are deleted from
+  // Storage instead of lingering signable forever. A property
+  // deleted into trash keeps its objects (restore must find
+  // them; photo-url/public-share refuse them meanwhile because
+  // the property row is gone) — they are deleted when the
+  // trash row is purged. Cleanup failure never fails the sync:
+  // the refs are already unlisted, so nothing can sign them,
+  // and the next shrink/purge retries the removal.
+  const photoPropertyIds = [
+    ...new Set([
+      ...properties.map((row) => row.id as string),
+      ...deletePlan
+        .filter((row) => row.table === "properties")
+        .map((row) => row.id as string),
+    ]),
+  ];
+  const prePhotoUrls = new Map<string, string[]>();
+  if (photoPropertyIds.length > 0) {
+    const { data } = await supabase
+      .from("properties")
+      .select("id, photo_urls")
+      .in("id", photoPropertyIds);
+    for (const row of (data ?? []) as JsonObject[]) {
+      prePhotoUrls.set(
+        row.id as string,
+        Array.isArray(row.photo_urls) ? row.photo_urls as string[] : [],
+      );
+    }
+  }
+  const purgedTrashIds = deletePlan
+    .filter((row) => row.table === "phase5_trash")
+    .map((row) => row.id as string);
+  const purgedTrashRefs: string[] = [];
+  if (purgedTrashIds.length > 0) {
+    const { data } = await supabase
+      .from("phase5_trash")
+      .select("id, kind, data")
+      .in("id", purgedTrashIds);
+    for (const row of (data ?? []) as JsonObject[]) {
+      if (row.kind !== "property" || !isRecord(row.data)) continue;
+      const urls = row.data.photoUrls;
+      if (Array.isArray(urls)) {
+        for (const ref of urls) {
+          if (typeof ref === "string") purgedTrashRefs.push(ref);
+        }
+      }
+    }
+  }
+  const cleanupOrphanPhotos = async (): Promise<void> => {
+    try {
+      const doomed = new Set<string>();
+      const purgedPropertyIds = new Set(
+        purgedTrashRefs
+          .map((ref) => parsePropertyPhotoRef(ref)?.propertyId)
+          .filter((id): id is string => id !== undefined),
+      );
+      const checkIds = [
+        ...new Set([...photoPropertyIds, ...purgedPropertyIds]),
+      ];
+      const current = new Map<string, string[] | null>();
+      if (checkIds.length > 0) {
+        const { data, error } = await supabase
+          .from("properties")
+          .select("id, photo_urls")
+          .in("id", checkIds);
+        if (error) return;
+        for (const id of checkIds) current.set(id, null);
+        for (const row of (data ?? []) as JsonObject[]) {
+          current.set(
+            row.id as string,
+            Array.isArray(row.photo_urls) ? row.photo_urls as string[] : [],
+          );
+        }
+      }
+      for (const [id, refs] of prePhotoUrls) {
+        const now = current.get(id);
+        if (now === null || now === undefined) {
+          // Property gone: objects die only with the trash
+          // purge, never while a restore is still possible.
+          if (purgedPropertyIds.has(id)) {
+            for (const ref of refs) doomed.add(ref);
+          }
+        } else {
+          for (const ref of refs) {
+            if (!now.includes(ref)) doomed.add(ref);
+          }
+        }
+      }
+      for (const ref of purgedTrashRefs) {
+        const parsed = parsePropertyPhotoRef(ref);
+        if (parsed === null) continue;
+        const now = current.get(parsed.propertyId);
+        if (now === null || now === undefined) {
+          doomed.add(ref);
+        } else if (!now.includes(ref)) {
+          doomed.add(ref);
+        }
+      }
+      const objectPaths = [...doomed]
+        .map((ref) => parsePropertyPhotoRef(ref)?.objectPath)
+        .filter((path): path is string => path !== undefined);
+      if (objectPaths.length === 0) return;
+      const { error } = await supabase.storage
+        .from("property-photos")
+        .remove(objectPaths);
+      if (error) {
+        logServerError(
+          "sync-ingest: orphan photo cleanup failed",
+          error,
+        );
+      }
+    } catch (error) {
+      logServerError("sync-ingest: orphan photo cleanup failed", error);
+    }
+  };
+
   const fresh: JsonObject[] = [];
   const metadataUpdates: Array<{ id: string; fields: JsonObject }> = [];
   if (transactions.length > 0) {
@@ -2531,6 +2656,7 @@ async function handleRequestInner(
     skipped += (plannedUpserts - upsertsApplied) +
       (metadataUpdates.length - metadataApplied) +
       (fresh.length - txInserted);
+    await cleanupOrphanPhotos();
     return jsonResponse(200, {
       applied,
       skipped,
@@ -2733,6 +2859,7 @@ async function handleRequestInner(
     skipped += fresh.length - inserted;
   }
 
+  await cleanupOrphanPhotos();
   return jsonResponse(200, {
     applied,
     skipped,

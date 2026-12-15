@@ -1435,12 +1435,42 @@ class _PropertyFormPageState extends State<PropertyFormPage> {
       return;
     }
     setState(() => _saving = true);
-    await widget.store.upsertProperty(file);
+    // Photo removal propagation (audit F-30): a photo taken
+    // out of the form is tombstoned in the upload queue (so
+    // the drain can never re-register it) and its storage
+    // reference leaves the property row, so the removal syncs
+    // to the other device and the share link; sync-ingest /
+    // photo-delete then remove the object itself.
+    var toSave = file;
+    final existing = widget.existing;
+    if (existing != null) {
+      final removedPaths = existing.photoPaths
+          .where((path) => !_photoPaths.contains(path))
+          .toList();
+      if (removedPaths.isNotEmpty) {
+        final removedRefs = <String>{};
+        for (final path in removedPaths) {
+          final ref = await PhotoUploadQueue.instance.markPhotoRemoved(
+            propertyId: existing.id,
+            localPath: path,
+          );
+          if (ref != null) removedRefs.add(ref);
+        }
+        if (removedRefs.isNotEmpty) {
+          toSave = file.copyWith(
+            photoUrls: file.photoUrls
+                .where((ref) => !removedRefs.contains(ref))
+                .toList(),
+          );
+        }
+      }
+    }
+    await widget.store.upsertProperty(toSave);
     // Photos picked offline queue for upload (old R-040, D-030):
     // the queue drains when the device is online, through the
     // photo-upload Edge Function. The property upsert above already
     // notified the upload scheduler through the store's sync hook.
-    PhotoUploadQueue.instance.enqueueForProperty(file);
+    PhotoUploadQueue.instance.enqueueForProperty(toSave);
     if (!mounted) return;
     Navigator.of(context).pop(true);
   }
@@ -1698,16 +1728,46 @@ class _PropertyFormPageState extends State<PropertyFormPage> {
                           ),
                         ),
                       ),
-                      child: ClipRRect(
-                        borderRadius: const BorderRadius.all(
-                          Radius.circular(ParadiseRadii.small),
-                        ),
-                        child: Image.file(
-                          File(_photoPaths[i]),
-                          width: 90,
-                          height: 90,
-                          fit: BoxFit.cover,
-                        ),
+                      child: Stack(
+                        children: [
+                          ClipRRect(
+                            borderRadius: const BorderRadius.all(
+                              Radius.circular(ParadiseRadii.small),
+                            ),
+                            child: Image.file(
+                              File(_photoPaths[i]),
+                              width: 90,
+                              height: 90,
+                              fit: BoxFit.cover,
+                            ),
+                          ),
+                          PositionedDirectional(
+                            top: 2,
+                            end: 2,
+                            child: Semantics(
+                              button: true,
+                              label: 'حذف عکس',
+                              child: GestureDetector(
+                                onTap: () => setState(() {
+                                  _photoPaths = [..._photoPaths]..removeAt(i);
+                                }),
+                                child: Container(
+                                  width: 26,
+                                  height: 26,
+                                  decoration: const BoxDecoration(
+                                    color: Color(0x99000000),
+                                    shape: BoxShape.circle,
+                                  ),
+                                  child: const Icon(
+                                    Icons.close,
+                                    size: 16,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ),

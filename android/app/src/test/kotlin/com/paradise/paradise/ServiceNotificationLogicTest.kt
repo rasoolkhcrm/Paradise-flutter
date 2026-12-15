@@ -150,4 +150,44 @@ class ServiceNotificationLogicTest {
         assertFalse(wrongTypes.connected)
         assertEquals(0, wrongTypes.pendingCount)
     }
+
+    @Test
+    fun `alert ids are distinct per kind and item (F-35)`() {
+        val dueA = ServiceNotificationLogic.alertNotificationId("due", "obl-1")
+        val dueB = ServiceNotificationLogic.alertNotificationId("due", "obl-2")
+        val txA = ServiceNotificationLogic.alertNotificationId(
+            "transaction",
+            "obl-1"
+        )
+        assertTrue(dueA != dueB)
+        assertTrue(dueA != txA)
+        // Stable for the same item; legacy id without an item.
+        assertEquals(
+            dueA,
+            ServiceNotificationLogic.alertNotificationId("due", "obl-1")
+        )
+        assertEquals(
+            4,
+            ServiceNotificationLogic.alertNotificationId("due", null)
+        )
+    }
+
+    @Test
+    fun `alert targets deep-link by kind (F-35)`() {
+        assertEquals(
+            "obligations",
+            ServiceNotificationLogic.alertTarget("due")
+        )
+        assertEquals("sync", ServiceNotificationLogic.alertTarget("sync"))
+        assertEquals(
+            "bank_sms",
+            ServiceNotificationLogic.alertTarget("transaction")
+        )
+    }
+
+    @Test
+    fun `service card posts only through a live service (F-35)`() {
+        assertTrue(ServiceNotificationLogic.shouldPostServiceCard(true))
+        assertFalse(ServiceNotificationLogic.shouldPostServiceCard(false))
+    }
 }

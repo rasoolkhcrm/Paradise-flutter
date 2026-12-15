@@ -10,8 +10,12 @@
 //
 // Behaviour:
 // - Accepts POST { ref }.
-// - ref must start with `property-photos/` and contain no `..`
-//   segment, so only objects inside the bucket can be signed.
+// - ref must be exactly `property-photos/<property uuid>/
+//   <file uuid>.<ext>` AND still listed in that property's
+//   photo_urls (audit F-27): an orphaned object — removed
+//   photo, deleted property, trash awaiting purge — is never
+//   signable, and no other object in the bucket can be signed
+//   by crafting a path.
 // - Returns { url }, a signed URL valid for one hour. The app
 //   caches it in memory for the session and re-resolves it when it
 //   expires; the storage reference itself never expires.
@@ -23,11 +27,11 @@ import {
   verifyDeviceAuth,
 } from "../_shared/device_auth.ts";
 import {
-  isSafeObjectPath,
   logServerError,
   readBodyWithLimit,
   serveFunction,
 } from "../_shared/http.ts";
+import { parsePropertyPhotoRef } from "../_shared/photo_guard.ts";
 
 const BUCKET = "property-photos";
 const EXPIRES_IN_SECONDS = 3600;
@@ -108,14 +112,33 @@ export async function handleRequest(
   }
 
   const ref = body.ref;
-  if (typeof ref !== "string" || !ref.startsWith(`${BUCKET}/`)) {
+  if (typeof ref !== "string") {
+    return jsonResponse(400, { errors: ["ref must be text"] });
+  }
+  const parsed = parsePropertyPhotoRef(ref);
+  if (parsed === null) {
     return jsonResponse(400, {
-      errors: ["ref must start with 'property-photos/'"],
+      errors: ["ref must be a property photo reference"],
     });
   }
-  const objectPath = ref.slice(BUCKET.length + 1);
-  if (!isSafeObjectPath(objectPath)) {
-    return jsonResponse(400, { errors: ["ref must be a plain object path"] });
+  const objectPath = parsed.objectPath;
+  // F-27: the photo must still belong to a live property that
+  // lists it. A removed photo or a deleted (trashed) property
+  // leaves an object behind until cleanup; it must not stay
+  // reachable through a remembered reference.
+  const { data: property, error: propertyError } = await supabase
+    .from("properties")
+    .select("photo_urls")
+    .eq("id", parsed.propertyId)
+    .maybeSingle();
+  if (propertyError) {
+    logServerError("photo-url: failed to check property", propertyError);
+    return jsonResponse(500, { errors: ["cannot sign this photo"] });
+  }
+  const listed = property && Array.isArray(property.photo_urls) &&
+    property.photo_urls.includes(ref);
+  if (!listed) {
+    return jsonResponse(404, { errors: ["cannot sign this photo"] });
   }
 
   const { data, error } = await supabase.storage

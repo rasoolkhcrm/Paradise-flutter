@@ -496,6 +496,7 @@ void main() {
             'next_cursor': null
           },
           'phase5_trash': {'rows': [], 'has_more': false, 'next_cursor': null},
+          'reminders': {'rows': [], 'has_more': false, 'next_cursor': null},
         };
       }
       // Second page: t2 repeated (a row that moved between
@@ -516,6 +517,7 @@ void main() {
         'personal_assets': {'rows': [], 'has_more': false, 'next_cursor': null},
         'journal_entries': {'rows': [], 'has_more': false, 'next_cursor': null},
         'phase5_trash': {'rows': [], 'has_more': false, 'next_cursor': null},
+        'reminders': {'rows': [], 'has_more': false, 'next_cursor': null},
       };
     }
 

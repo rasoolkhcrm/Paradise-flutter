@@ -181,7 +181,7 @@ TgjuPrices? _priceEntryFromJson(Object? json) {
   final quotes = <String, TgjuQuote>{};
   for (final entry in quotesJson.entries) {
     final price = (entry.value as num?)?.toInt();
-    if (price == null) continue;
+    if (price == null || price <= 0) continue;
     quotes[entry.key.toString()] = TgjuQuote(
       rateKey: entry.key.toString(),
       priceRial: price,

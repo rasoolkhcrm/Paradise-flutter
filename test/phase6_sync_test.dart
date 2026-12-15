@@ -464,6 +464,19 @@ void main() {
         readBytes: (_) async => [0xFF, 0xD8, 0xFF],
       );
       final store = Phase5Store(MemoryLedgerBackend());
+      // The property exists (a deleted property's entry is
+      // terminal now, F-30 — this test is about upload
+      // failure while the property lives).
+      await store.saveProperties([
+        PropertyFile(
+          id: 'prop-1',
+          code: '1',
+          type: 'land',
+          purpose: 'sale',
+          title: 't',
+          photoPaths: const ['/photos/a.jpg'],
+        ),
+      ]);
       final result = await service.drainQueue(queue: queue, store: store);
       expect(result.uploaded, 0);
       expect(result.failed, 1);
@@ -665,7 +678,7 @@ void main() {
     test('each due notifies at most once per day', () async {
       final sent = <Map<String, String>>[];
       final notifications = ParadiseNotifications(
-        sender: ({required title, required body, required kind}) async {
+        sender: ({required title, required body, required kind, itemKey}) async {
           sent.add({'title': title, 'body': body, 'kind': kind});
         },
       );

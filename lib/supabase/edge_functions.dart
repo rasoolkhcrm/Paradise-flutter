@@ -89,6 +89,13 @@ Future<Map<String, dynamic>> invokeEdgeFunction(
         )
         .timeout(const Duration(seconds: 30));
   } on FunctionException catch (e) {
+    // F-34 live connection state: no HTTP response (status 0)
+    // means the path is down; any response proves it works.
+    if (e.status == 0) {
+      SupabaseService.noteServerUnreachable();
+    } else {
+      SupabaseService.noteServerReachable();
+    }
     // functions_client 2.7+ throws on every non-2xx status instead
     // of returning it (D-109): the HTTP status and the parsed error
     // body arrive here, on the exception. FunctionsFetchException
@@ -101,11 +108,13 @@ Future<Map<String, dynamic>> invokeEdgeFunction(
       body: details is Map<String, dynamic> ? details : null,
     );
   } on TimeoutException {
+    SupabaseService.noteServerUnreachable();
     throw EdgeFunctionException(
       'Edge Function $name timed out',
       status: null,
     );
   }
+  SupabaseService.noteServerReachable();
   final data = response.data;
   if (response.status != 200) {
     throw EdgeFunctionException(

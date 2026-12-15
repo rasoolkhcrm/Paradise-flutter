@@ -106,6 +106,48 @@ object ServiceNotificationLogic {
         )
     }
 
+    /** Deep-link targets by alert kind (audit F-35). */
+    const val TARGET_OBLIGATIONS = "obligations"
+    const val TARGET_SYNC = "sync"
+
+    /** Where tapping an alert of [kind] lands (F-35): due
+     * alerts on Obligations, sync problems on More/settings,
+     * transactions on Bank SMS — never all on Bank SMS. */
+    fun alertTarget(kind: String): String = when (kind) {
+        "due" -> TARGET_OBLIGATIONS
+        "sync" -> TARGET_SYNC
+        else -> TARGET_BANK_SMS
+    }
+
+    /** Notification id for an alert (F-35): distinct per
+     * kind AND per item, so a second due/transaction alert
+     * never overwrites the first. Ids 1-4 stay reserved
+     * (service + legacy kind ids); item ids live in
+     * kind-specific ranges derived from a stable hash. */
+    fun alertNotificationId(kind: String, itemKey: String?): Int {
+        val base = when (kind) {
+            "sync" -> 3
+            "due" -> 4
+            else -> 2
+        }
+        if (itemKey.isNullOrEmpty()) return base
+        val rangeBase = when (kind) {
+            "sync" -> 3000
+            "due" -> 4000
+            else -> 2000
+        }
+        val hash = (itemKey.hashCode() and 0x7fffffff) % 900
+        return rangeBase + hash
+    }
+
+    /** Whether updateNotification may post the ongoing card
+     * (F-35): only through the live foreground service. With
+     * no service running the content is stored for the next
+     * start and Dart is told false — no fake ongoing card,
+     * possibly on a channel that does not exist yet. */
+    fun shouldPostServiceCard(serviceRunning: Boolean): Boolean =
+        serviceRunning
+
     /** Parses the updateServiceNotification channel arguments
      * into the card data, with the same defaults the channel
      * always applied: a missing title falls back to the app

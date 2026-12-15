@@ -116,25 +116,35 @@ class BackgroundService {
   /// (body/«ثبت دلیل» to the add-reason flow, «مشاهده» to the
   /// transactions view) when it rebuilds the notification.
   /// Never throws.
-  static Future<void> updateServiceNotification(
+  /// Returns true only when the native side actually posted
+  /// the card through the running service (audit F-35): with
+  /// no service running the content is stored for the next
+  /// start and Dart is told the truth (false), never a fake
+  /// success for a card nobody sees.
+  static Future<bool> updateServiceNotification(
     ServiceNotificationContent content,
   ) async {
     if (!_isAndroid) {
-      return;
+      return false;
     }
     try {
-      await _channel.invokeMethod<void>('updateServiceNotification', {
-        'title': content.title,
-        'body': content.body,
-        'status': content.statusLine,
-        'warning': content.warningLine,
-        'dollar': content.dollarChip,
-        'gold': content.goldChip,
-        'connected': content.connected,
-        'pending': content.pendingCount,
-      });
+      final posted = await _channel.invokeMethod<bool>(
+        'updateServiceNotification',
+        {
+          'title': content.title,
+          'body': content.body,
+          'status': content.statusLine,
+          'warning': content.warningLine,
+          'dollar': content.dollarChip,
+          'gold': content.goldChip,
+          'connected': content.connected,
+          'pending': content.pendingCount,
+        },
+      );
+      return posted ?? false;
     } catch (_) {
       // No channel: the notification keeps its previous content.
+      return false;
     }
   }
 
@@ -164,7 +174,45 @@ class BackgroundService {
   /// PIN gate still runs first because the shell only mounts
   /// after unlock, so a locked app lands on the target page
   /// only after the owner unlocks.
-  static void Function(String target)? onLaunchTarget;
+  static void Function(String target)? _onLaunchTarget;
+
+  /// A warm tap that arrived while no handler was registered
+  /// (audit F-35): buffered, never consumed-and-lost, and
+  /// delivered the moment a handler registers.
+  static String? _bufferedLaunchTarget;
+
+  static void Function(String target)? get onLaunchTarget => _onLaunchTarget;
+
+  static set onLaunchTarget(void Function(String target)? handler) {
+    _onLaunchTarget = handler;
+    final buffered = _bufferedLaunchTarget;
+    if (handler != null && buffered != null) {
+      _bufferedLaunchTarget = null;
+      handler(buffered);
+    }
+  }
+
+  /// Test-only view/reset of the warm-tap buffer.
+  @visibleForTesting
+  static String? get bufferedLaunchTargetForTest => _bufferedLaunchTarget;
+
+  /// Test-only: feeds a warm tap through the same path the
+  /// native channel handler uses.
+  @visibleForTesting
+  static void simulateWarmLaunchTargetForTest(String target) {
+    final handler = _onLaunchTarget;
+    if (handler != null) {
+      handler(target);
+    } else {
+      _bufferedLaunchTarget = target;
+    }
+  }
+
+  @visibleForTesting
+  static void resetLaunchTargetForTest() {
+    _bufferedLaunchTarget = null;
+    _onLaunchTarget = null;
+  }
 
   static bool _launchTargetHandlerInstalled = false;
 
@@ -177,7 +225,7 @@ class BackgroundService {
       if (call.method == 'launchTarget') {
         final target = call.arguments;
         if (target is String && target.isNotEmpty) {
-          onLaunchTarget?.call(target);
+          simulateWarmLaunchTargetForTest(target);
         }
       }
       return null;
@@ -239,6 +287,7 @@ class BackgroundService {
     required String title,
     required String body,
     required String kind,
+    String? itemKey,
   }) async {
     if (!_isAndroid) {
       return;
@@ -248,6 +297,9 @@ class BackgroundService {
         'title': title,
         'body': body,
         'kind': kind,
+        // Distinct id per item (F-35) + deep-link by kind are
+        // decided natively from kind + itemKey.
+        'itemKey': itemKey,
       });
     } catch (_) {
       // No channel: the notification is lost, the app keeps working.

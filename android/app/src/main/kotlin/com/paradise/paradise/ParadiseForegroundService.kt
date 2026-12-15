@@ -216,12 +216,15 @@ class ParadiseForegroundService : Service() {
          * bypassed: Dart honours the target only in the shell,
          * which mounts after unlock. */
         fun contentIntent(context: Context, target: String): PendingIntent {
+            // Distinct request code per target (F-35): one
+            // shared code made every PendingIntent carry the
+            // first target's extra.
             val intent = Intent(context, MainActivity::class.java).apply {
                 action = "com.paradise.paradise.OPEN_" + target.uppercase()
                 putExtra(EXTRA_OPEN_TARGET, target)
                 flags = Intent.FLAG_ACTIVITY_SINGLE_TOP
             }
-            val requestCode = if (target == TARGET_ADD_REASON) 2 else 1
+            val requestCode = 100 + (target.hashCode() and 0x3ff)
             return PendingIntent.getActivity(
                 context,
                 requestCode,
@@ -412,10 +415,12 @@ class ParadiseForegroundService : Service() {
          * through the live service when it exists, otherwise
          * straight through the notification manager. Never
          * throws. */
+        /** Returns true only when the card was actually
+         * posted through the live service (F-35). */
         fun updateNotification(
             context: Context,
             data: ServiceNotificationData
-        ) {
+        ): Boolean {
             try {
                 context.getSharedPreferences(
                     PREFS_NAME,
@@ -431,25 +436,24 @@ class ParadiseForegroundService : Service() {
                     .putInt(PREF_PENDING, data.pendingCount)
                     .apply()
                 val live = instance
-                if (live == null && isRestartNeeded(context)) {
-                    // R-338: the service is stopped after a timeout.
-                    // The content above is stored for the restart,
-                    // but the visible notification must keep saying
-                    // monitoring is paused — never a stale live
-                    // card while nothing is running.
-                    return
+                if (!ServiceNotificationLogic.shouldPostServiceCard(
+                        live != null
+                    )
+                ) {
+                    // F-35 (incl. the R-338 timeout stop): no
+                    // service running — the content above is
+                    // stored for the next start, but no fake
+                    // ongoing card is posted and Dart is told
+                    // the truth.
+                    return false
                 }
+                createChannels(context)
                 val notification = buildServiceNotification(context, data)
-                if (live != null) {
-                    live.startForeground(NOTIFICATION_ID_SERVICE, notification)
-                } else {
-                    val manager = context.getSystemService(
-                        Context.NOTIFICATION_SERVICE
-                    ) as? NotificationManager ?: return
-                    manager.notify(NOTIFICATION_ID_SERVICE, notification)
-                }
+                live!!.startForeground(NOTIFICATION_ID_SERVICE, notification)
+                return true
             } catch (_: Exception) {
                 // Best-effort: the notification keeps its old content.
+                return false
             }
         }
 
@@ -677,15 +681,19 @@ class ParadiseForegroundService : Service() {
             context: Context,
             kind: String,
             title: String,
-            body: String
+            body: String,
+            itemKey: String? = null
         ) {
             try {
                 createChannels(context)
-                val notificationId = when (kind) {
-                    "sync" -> NOTIFICATION_ID_SYNC
-                    "due" -> NOTIFICATION_ID_DUE
-                    else -> NOTIFICATION_ID_TRANSACTION
-                }
+                // F-35: distinct id per kind + item.
+                val notificationId =
+                    ServiceNotificationLogic.alertNotificationId(
+                        kind,
+                        itemKey
+                    )
+                val target =
+                    ServiceNotificationLogic.alertTarget(kind)
                 val notification = NotificationCompat.Builder(
                     context,
                     CHANNEL_ID_ALERTS
@@ -695,13 +703,13 @@ class ParadiseForegroundService : Service() {
                     .setStyle(NotificationCompat.BigTextStyle().bigText(body))
                     .setSmallIcon(R.drawable.ic_notification)
                     .setColor(NOTIFICATION_COLOR)
-                    // Tapping an alert opens the Bank SMS review
-                    // page (R-244), the «مشاهده» target.
-                    .setContentIntent(contentIntent(context, TARGET_BANK_SMS))
+                    // Tapping an alert deep-links by kind
+                    // (F-35), the «مشاهده» target for that kind.
+                    .setContentIntent(contentIntent(context, target))
                     .addAction(
                         R.drawable.ic_notification,
                         ACTION_VIEW,
-                        contentIntent(context, TARGET_BANK_SMS)
+                        contentIntent(context, target)
                     )
                     .setAutoCancel(true)
                     .build()

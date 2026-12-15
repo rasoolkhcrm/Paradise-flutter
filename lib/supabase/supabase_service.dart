@@ -95,15 +95,56 @@ class SupabaseService {
   /// True once [initialize] has succeeded.
   bool get isInitialized => _initialized;
 
-  /// Whether Supabase is really connected right now (R-244):
-  /// false until [initialize] succeeds, true after. The
-  /// persistent service notification reads this, so it only ever
-  /// claims "connected" when a connect really happened — before
-  /// the first successful connect it honestly reports offline.
-  /// It never goes back to false in this process: a later network
-  /// drop is reported by the sync-failure notification instead
-  /// (R-020), and the next launch re-checks from scratch.
+  /// Whether Supabase is really connected right now (R-244,
+  /// audit F-34): LIVE state, not a latch. True after a
+  /// successful connect or any successful signed call; false
+  /// again the moment a call fails at the network layer (no
+  /// HTTP response) or a recheck probe fails. The persistent
+  /// notification reads this, so «متصل» is only claimed while
+  /// it is true. An HTTP error response (401/400/500) proves
+  /// the path works and does NOT clear it.
   static final ValueNotifier<bool> isConnected = ValueNotifier(false);
+
+  /// Records a successful server round-trip (F-34).
+  static void noteServerReachable() {
+    lastSuccessfulConnectAt = DateTime.now();
+    if (!isConnected.value) isConnected.value = true;
+  }
+
+  /// Records a network-layer failure: no HTTP response at
+  /// all (F-34). The bootstrap reconnect loop and the
+  /// notification refresher listen for this flip.
+  static void noteServerUnreachable() {
+    if (isConnected.value) isConnected.value = false;
+  }
+
+  /// Rechecks reachability after a drop (F-34): when already
+  /// initialized, [initialize] alone would claim success
+  /// forever, so the bootstrap calls this instead — a real
+  /// probe decides, and [isConnected] follows it.
+  Future<bool> recheckConnection({
+    Future<bool> Function()? reachabilityProbe,
+  }) async {
+    if (!_initialized) return initialize(reachabilityProbe: reachabilityProbe);
+    bool reachable;
+    try {
+      reachable = await (reachabilityProbe ?? _probeReachable)()
+          .timeout(const Duration(seconds: 10));
+    } catch (_) {
+      reachable = false;
+    }
+    if (reachable) {
+      noteServerReachable();
+      lastErrorKind = null;
+    } else {
+      noteServerUnreachable();
+      lastErrorKind = 'unreachable';
+    }
+    lastAttemptAt = DateTime.now();
+    connectAttempts++;
+    _noteDiagnostics();
+    return reachable;
+  }
 
   /// Connection diagnostics (R-268): why the app is offline, in
   /// plain short codes the Settings diagnostics view maps to
@@ -781,12 +822,28 @@ class SupabaseService {
     );
     late final FunctionResponse response;
     try {
-      response = await client.functions.invoke(
-        'sync-ingest',
-        body: signed.bodyJson,
-        headers: signed.headers,
+      // F-32: same 30 s bound as every sibling invoke — a hung
+      // ingest must not wedge the coordinator forever.
+      response = await client.functions
+          .invoke(
+            'sync-ingest',
+            body: signed.bodyJson,
+            headers: signed.headers,
+          )
+          .timeout(const Duration(seconds: 30));
+    } on TimeoutException {
+      noteServerUnreachable();
+      throw const SyncIngestException(
+        'sync-ingest timed out',
+        status: null,
       );
     } on FunctionException catch (e) {
+      // Status 0 = no HTTP response: the path is down (F-34).
+      if (e.status == 0) {
+        noteServerUnreachable();
+      } else {
+        noteServerReachable();
+      }
       // functions_client 2.7+ throws on every non-2xx status
       // instead of returning it (D-109): the status arrives here,
       // on the exception, and keeps SyncIngestException's contract
@@ -799,6 +856,7 @@ class SupabaseService {
         status: e.status == 0 ? null : e.status,
       );
     }
+    noteServerReachable();
     if (response.status != 200) {
       throw SyncIngestException(
         'sync-ingest did not confirm the batch '

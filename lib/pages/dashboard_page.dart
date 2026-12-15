@@ -1594,6 +1594,16 @@ class _DashboardPageState extends State<DashboardPage>
               ],
             ),
           ),
+          // Delete (audit F-30): reminders go to trash like
+          // every other record, restorable for 30 days.
+          IconButton(
+            icon: const Icon(Icons.delete_outline, size: 20),
+            tooltip: 'حذف یادآوری',
+            onPressed: () async {
+              await widget.store.deleteReminder(reminder, '');
+              await _load();
+            },
+          ),
           Checkbox(
             value: reminder.done,
             onChanged: (value) async {

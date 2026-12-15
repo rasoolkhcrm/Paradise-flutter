@@ -18,12 +18,15 @@
 // only the count and the soonest title.
 library;
 
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:paradise/notifications/paradise_notifications.dart';
+import 'package:paradise/accounting/shared_preferences_store.dart';
 import 'package:paradise/phase5/phase5_models.dart';
+import 'package:paradise/phase5/phase5_store.dart';
 import 'package:paradise/sync/data_epoch.dart';
 import 'package:paradise/ui/paradise_format.dart';
 
@@ -205,10 +208,15 @@ class DueAlertService {
       // F-31: a wipe began; post no alert for wiped dues and
       // record nothing back.
       if (!DataEpoch.isCurrent(epoch)) return 0;
-      await _notifications.showDueAlert(
-        count: fresh.length,
-        soonestTitle: fresh.first.title,
-      );
+      // One notification per obligation (F-35): distinct ids,
+      // kind + relative day only, never the user title.
+      for (final obligation in fresh) {
+        await _notifications.showDueAlert(
+          body:
+              notificationWarningLine([obligation], now) ?? 'سررسید نزدیک است',
+          itemKey: obligation.id,
+        );
+      }
       if (!DataEpoch.isCurrent(epoch)) return 0;
       for (final obligation in fresh) {
         _notified[obligation.id] = today;
@@ -217,6 +225,55 @@ class DueAlertService {
       return fresh.length;
     } catch (_) {
       return 0;
+    }
+  }
+}
+
+/// Background due-alert schedule (audit F-35): due alerts
+/// used to fire only from dashboard load, so a phone that
+/// never opened the dashboard never warned. This timer
+/// checks on start and then periodically while the process
+/// lives (the foreground service keeps it alive); the
+/// once-per-day-per-obligation record still applies.
+/// Started after gate+PIN (main onUnlocked), stopped on
+/// permission revocation (F-33).
+class DueAlertScheduler {
+  DueAlertScheduler({
+    DueAlertService? service,
+    Future<List<Obligation>> Function()? loadObligations,
+    this.interval = const Duration(hours: 6),
+  })  : _service = service,
+        _loadObligations = loadObligations ??
+            (() => Phase5Store(JsonStore()).loadObligations());
+
+  static final DueAlertScheduler instance = DueAlertScheduler();
+
+  final DueAlertService? _service;
+  final Future<List<Obligation>> Function() _loadObligations;
+  final Duration interval;
+  Timer? _timer;
+
+  bool get isRunning => _timer != null;
+
+  /// Starts (idempotent) and checks once immediately.
+  void start() {
+    if (_timer != null) return;
+    unawaited(checkNow());
+    _timer = Timer.periodic(interval, (_) => unawaited(checkNow()));
+  }
+
+  void stop() {
+    _timer?.cancel();
+    _timer = null;
+  }
+
+  /// One check; never throws.
+  Future<void> checkNow() async {
+    try {
+      final obligations = await _loadObligations();
+      await (_service ?? DueAlertService.instance).checkAndNotify(obligations);
+    } catch (_) {
+      // Best-effort: the dashboard check remains a fallback.
     }
   }
 }

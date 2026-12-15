@@ -526,6 +526,29 @@ class Phase5Store {
     return record;
   }
 
+  /// Delete atomicity (audit F-30): the trash record is saved
+  /// FIRST, then the record is removed; if the removal fails,
+  /// the trash record is rolled back. The old order (record
+  /// gone, then trash save) lost both when the trash save
+  /// failed. Returns the trash record, or null on failure
+  /// with the original record still in place.
+  Future<TrashRecord?> _deleteWithTrash({
+    required String kind,
+    required String entityId,
+    required Map<String, dynamic> data,
+    required String reason,
+    required Future<bool> Function() remove,
+  }) async {
+    final record = await _moveToTrashLocked(kind, entityId, data, reason);
+    if (record == null) return null;
+    if (await remove()) return record;
+    // Roll the trash back: the delete did not happen.
+    final trash = await loadTrash();
+    trash.removeWhere((t) => t.id == record.id);
+    await saveTrash(trash, mergeConcurrent: true, removedIds: {record.id});
+    return null;
+  }
+
   /// Clears transaction links to a just-deleted entity so no
   /// ledger document keeps a dangling propertyId/dealId/dueId
   /// (settlement and remaining derivations read those links).
@@ -644,17 +667,17 @@ class Phase5Store {
   }
 
   Future<bool> _deletePropertyLocked(PropertyFile file, String reason) async {
-    final files = await loadProperties();
-    files.removeWhere((f) => f.id == file.id);
-    if (!await saveProperties(files,
-        mergeConcurrent: true, removedIds: {file.id})) {
-      return false;
-    }
-    final record = await moveToTrash(
-      'property',
-      file.id,
-      file.toJson(),
-      reason,
+    final record = await _deleteWithTrash(
+      kind: 'property',
+      entityId: file.id,
+      data: file.toJson(),
+      reason: reason,
+      remove: () async {
+        final files = await loadProperties();
+        files.removeWhere((f) => f.id == file.id);
+        return saveProperties(files,
+            mergeConcurrent: true, removedIds: {file.id});
+      },
     );
     if (record == null) return false;
     await _clearTransactionLinks(propertyId: file.id);
@@ -668,12 +691,17 @@ class Phase5Store {
   }
 
   Future<bool> _deleteDealLocked(Deal deal, String reason) async {
-    final deals = await loadDeals();
-    deals.removeWhere((d) => d.id == deal.id);
-    if (!await saveDeals(deals, mergeConcurrent: true, removedIds: {deal.id})) {
-      return false;
-    }
-    final record = await moveToTrash('deal', deal.id, deal.toJson(), reason);
+    final record = await _deleteWithTrash(
+      kind: 'deal',
+      entityId: deal.id,
+      data: deal.toJson(),
+      reason: reason,
+      remove: () async {
+        final deals = await loadDeals();
+        deals.removeWhere((d) => d.id == deal.id);
+        return saveDeals(deals, mergeConcurrent: true, removedIds: {deal.id});
+      },
+    );
     if (record == null) return false;
     await _clearTransactionLinks(dealId: deal.id);
     await _clearDealReferences(deal.id);
@@ -691,17 +719,17 @@ class Phase5Store {
     Obligation obligation,
     String reason,
   ) async {
-    final obligations = await loadObligations();
-    obligations.removeWhere((o) => o.id == obligation.id);
-    if (!await saveObligations(obligations,
-        mergeConcurrent: true, removedIds: {obligation.id})) {
-      return false;
-    }
-    final record = await moveToTrash(
-      'obligation',
-      obligation.id,
-      obligation.toJson(),
-      reason,
+    final record = await _deleteWithTrash(
+      kind: 'obligation',
+      entityId: obligation.id,
+      data: obligation.toJson(),
+      reason: reason,
+      remove: () async {
+        final obligations = await loadObligations();
+        obligations.removeWhere((o) => o.id == obligation.id);
+        return saveObligations(obligations,
+            mergeConcurrent: true, removedIds: {obligation.id});
+      },
     );
     if (record == null) return false;
     await _clearTransactionLinks(dueId: obligation.id);
@@ -714,13 +742,18 @@ class Phase5Store {
   }
 
   Future<bool> _deleteAssetLocked(PersonalAsset asset, String reason) async {
-    final assets = await loadAssets();
-    assets.removeWhere((a) => a.id == asset.id);
-    if (!await saveAssets(assets,
-        mergeConcurrent: true, removedIds: {asset.id})) {
-      return false;
-    }
-    final record = await moveToTrash('asset', asset.id, asset.toJson(), reason);
+    final record = await _deleteWithTrash(
+      kind: 'asset',
+      entityId: asset.id,
+      data: asset.toJson(),
+      reason: reason,
+      remove: () async {
+        final assets = await loadAssets();
+        assets.removeWhere((a) => a.id == asset.id);
+        return saveAssets(assets,
+            mergeConcurrent: true, removedIds: {asset.id});
+      },
+    );
     if (record == null) return false;
     _enqueueAll(deleteEntriesForTrash(record));
     return true;
@@ -734,17 +767,47 @@ class Phase5Store {
     JournalEntry entry,
     String reason,
   ) async {
-    final entries = await loadJournal();
-    entries.removeWhere((e) => e.id == entry.id);
-    if (!await saveJournal(entries,
-        mergeConcurrent: true, removedIds: {entry.id})) {
-      return false;
-    }
-    final record = await moveToTrash(
-      'journal',
-      entry.id,
-      entry.toJson(),
-      reason,
+    final record = await _deleteWithTrash(
+      kind: 'journal',
+      entityId: entry.id,
+      data: entry.toJson(),
+      reason: reason,
+      remove: () async {
+        final entries = await loadJournal();
+        entries.removeWhere((e) => e.id == entry.id);
+        return saveJournal(entries,
+            mergeConcurrent: true, removedIds: {entry.id});
+      },
+    );
+    if (record == null) return false;
+    _enqueueAll(deleteEntriesForTrash(record));
+    return true;
+  }
+
+  /// Deletes a reminder by moving it to trash (audit F-30:
+  /// reminders could not be deleted at all). Syncs like every
+  /// other delete: trash row + server-row removal.
+  Future<bool> deleteReminder(Reminder reminder, String reason) {
+    return StoreWriteLock.run(
+      () => _deleteReminderLocked(reminder, reason),
+    );
+  }
+
+  Future<bool> _deleteReminderLocked(
+    Reminder reminder,
+    String reason,
+  ) async {
+    final record = await _deleteWithTrash(
+      kind: 'reminder',
+      entityId: reminder.id,
+      data: reminder.toJson(),
+      reason: reason,
+      remove: () async {
+        final reminders = await loadReminders();
+        reminders.removeWhere((r) => r.id == reminder.id);
+        return saveReminders(reminders,
+            mergeConcurrent: true, removedIds: {reminder.id});
+      },
     );
     if (record == null) return false;
     _enqueueAll(deleteEntriesForTrash(record));
@@ -797,6 +860,11 @@ class Phase5Store {
       case 'journal':
         final entry = JournalEntry.fromJson(record.data);
         restored = entry.isBalanced ? await _appendJournal(entry) : false;
+        break;
+      case 'reminder':
+        restored = await upsertReminder(
+          Reminder.fromJson(record.data).copyWith(updatedAtMillis: now),
+        );
         break;
     }
     if (!restored) return false;
@@ -893,6 +961,12 @@ class Phase5Store {
           list.removeWhere((v) => v.id == id);
           if (list.length == before) return false;
           return saveJournal(list, mergeConcurrent: true, removedIds: {id});
+        case 'reminder':
+          final list = await loadReminders();
+          final before = list.length;
+          list.removeWhere((v) => v.id == id);
+          if (list.length == before) return false;
+          return saveReminders(list, mergeConcurrent: true, removedIds: {id});
       }
       return false;
     });

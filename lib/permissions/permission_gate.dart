@@ -40,7 +40,12 @@ import 'package:flutter/material.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:paradise/background/background_gate.dart';
+import 'package:paradise/background/background_service.dart';
+import 'package:paradise/notifications/due_alerts.dart';
+import 'package:paradise/sms/foreground_sms_listener.dart';
 import 'package:paradise/sms/sms_service.dart';
+import 'package:paradise/sync/sync_scheduler.dart';
 import 'package:paradise/ui/paradise_ui.dart';
 
 /// SharedPreferences key for the owner's auto-start confirmation
@@ -85,6 +90,7 @@ class PermissionGate extends StatefulWidget {
     super.key,
     required this.child,
     this.smsService,
+    this.onRevoked,
   });
 
   /// The screen shown after the gate passes.
@@ -93,6 +99,30 @@ class PermissionGate extends StatefulWidget {
   /// SMS service used to check and request the SMS permission.
   /// Defaults to a new [SmsService] when null.
   final SmsService? smsService;
+
+  /// Called when a previously-granted gate stops passing
+  /// (audit F-33). Defaults to stopping the foreground
+  /// service, SMS listener, sync scheduler and due-alert
+  /// timer, and closing the background-processing gate.
+  /// Injectable for tests.
+  final Future<void> Function()? onRevoked;
+
+  /// Last known gate verdict for the whole process (F-33):
+  /// true/false once a check completed, null before the
+  /// first. PinLock's resume restart consults this so the
+  /// service never restarts ahead of the async re-check
+  /// after a revocation.
+  static final ValueNotifier<bool?> grantedState = ValueNotifier(null);
+
+  /// The default revocation stop (F-33): everything the gate
+  /// allowed to start actually stops.
+  static Future<void> stopBackgroundWork() async {
+    DueAlertScheduler.instance.stop();
+    ForegroundSmsListener.instance.stop();
+    await SyncUploadScheduler.instanceOrNull?.stop();
+    await BackgroundService.stop();
+    await BackgroundProcessingGate.disable();
+  }
 
   @override
   State<PermissionGate> createState() => _PermissionGateState();
@@ -202,7 +232,10 @@ class _PermissionGateState extends State<PermissionGate>
   /// "try again" button, so a hung check can never bypass the gate
   /// and start the app without all permissions granted. The same
   /// applies to any other check error.
+  int _checkSeq = 0;
+
   Future<void> _check() async {
+    final seq = ++_checkSeq;
     List<bool> steps;
     var failed = false;
     try {
@@ -215,6 +248,21 @@ class _PermissionGateState extends State<PermissionGate>
     } catch (_) {
       steps = [false, false, false, _autoStartConfirmed];
       failed = true;
+    }
+    // Resume race (F-33): only the newest check may apply;
+    // a slow older check must not resurrect a revoked gate.
+    if (seq != _checkSeq) return;
+    final wasGranted = PermissionGate.grantedState.value == true;
+    final nowGranted = steps.every((granted) => granted) && !failed;
+    PermissionGate.grantedState.value = nowGranted;
+    if (wasGranted && !nowGranted) {
+      // Revocation (F-33): unmounting the child is not
+      // enough — the running service, listener and scheduler
+      // stop now.
+      unawaited(
+        (widget.onRevoked ?? PermissionGate.stopBackgroundWork)()
+            .catchError((Object _) {}),
+      );
     }
     if (mounted) {
       setState(() {

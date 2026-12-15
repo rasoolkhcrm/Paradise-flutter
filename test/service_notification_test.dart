@@ -388,6 +388,7 @@ void main() {
         newTransactionCount: 0,
         rates: _rates(atMillis: 1796000000000, dollar: 3000000),
         ratesFresh: true,
+        nowMillis: 1796000000000,
       );
       expect(pushed!.dollarChip, 'دلار ۳۰۰٬۰۰۰ تومان ↑');
       expect(pushed!.body, isNot(contains('آخرین نرخ')));

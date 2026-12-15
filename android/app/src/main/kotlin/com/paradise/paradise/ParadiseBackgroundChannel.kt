@@ -140,7 +140,8 @@ object ParadiseBackgroundChannel {
                                 context,
                                 call.argument<String>("kind") ?: "transaction",
                                 call.argument<String>("title") ?: "",
-                                call.argument<String>("body") ?: ""
+                                call.argument<String>("body") ?: "",
+                                call.argument<String>("itemKey")
                             )
                             result.success(true)
                         }
@@ -158,7 +159,10 @@ object ParadiseBackgroundChannel {
                         if (context == null) {
                             result.success(false)
                         } else {
-                            ParadiseForegroundService.updateNotification(
+                            // F-35: Dart is told whether the
+                            // card actually posted.
+                            result.success(
+                                ParadiseForegroundService.updateNotification(
                                 context,
                                 ServiceNotificationLogic.fromArguments(
                                     (call.arguments as? Map<*, *>)
@@ -168,8 +172,8 @@ object ParadiseBackgroundChannel {
                                         }
                                         ?: emptyMap()
                                 )
+                                )
                             )
-                            result.success(true)
                         }
                     } catch (e: Exception) {
                         result.error(

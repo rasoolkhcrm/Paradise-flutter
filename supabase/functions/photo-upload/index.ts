@@ -28,6 +28,12 @@
 //   object name is a fresh random uuid, never the uploaded name,
 //   so a crafted filename can never overwrite another photo or
 //   escape the property folder.
+// - Embedded metadata (GPS EXIF, XMP, PNG text chunks) is
+//   stripped server-side before storage (audit F-27, see
+//   _shared/photo_guard.ts) and declared dimensions are
+//   capped; only stripped bytes are ever stored or served.
+//   One property holds at most 60 photos and accepts at most
+//   30 uploads per minute.
 // - content_base64 must decode to at most 5 MB and must start with
 //   JPEG, PNG or WebP magic bytes (old R-136), checked server-side
 //   as well as in the app. The decoded size is estimated from
@@ -54,6 +60,11 @@ import {
   serveFunction,
 } from "../_shared/http.ts";
 import { isWipeInProgress, wipeInProgressBody } from "../_shared/wipe_guard.ts";
+import {
+  guardPhotoBytes,
+  MAX_PHOTOS_PER_PROPERTY,
+  MAX_UPLOADS_PER_MINUTE,
+} from "../_shared/photo_guard.ts";
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -268,6 +279,17 @@ export async function handleRequest(
       errors: ["photo content does not match its filename extension"],
     });
   }
+  // F-27: strip ALL embedded metadata (GPS EXIF, XMP, text
+  // chunks) server-side and cap the declared dimensions. Only
+  // the stripped bytes are ever stored, so no signed URL or
+  // share link can serve GPS data — whatever the client sent.
+  // A container that cannot be parsed safely is rejected.
+  const guarded = guardPhotoBytes(bytes, kind);
+  if (guarded === null) {
+    return jsonResponse(400, {
+      errors: ["photo is malformed or its dimensions are too large"],
+    });
+  }
 
   const { data: property, error: propertyError } = await supabase
     .from("properties")
@@ -282,10 +304,49 @@ export async function handleRequest(
     return jsonResponse(404, { errors: ["unknown property_id"] });
   }
 
+  // F-27 quota + rate limit: one property folder may hold at
+  // most MAX_PHOTOS_PER_PROPERTY objects, and at most
+  // MAX_UPLOADS_PER_MINUTE may land in any rolling minute
+  // (object created_at from the Storage listing). A listing
+  // failure fails closed: an unbounded bucket is worse than a
+  // retryable rejection, and the client keeps the photo queued.
+  const { data: existing, error: listError } = await supabase.storage
+    .from(BUCKET)
+    .list(propertyId, { limit: MAX_PHOTOS_PER_PROPERTY + 1 });
+  if (listError || !Array.isArray(existing)) {
+    logServerError("photo-upload: failed to list property photos", listError);
+    return jsonResponse(500, { errors: ["failed to store photo"] });
+  }
+  const objects = existing.filter(
+    (item: { id?: unknown }) =>
+      item && item.id !== null &&
+      item.id !== undefined,
+  );
+  if (objects.length >= MAX_PHOTOS_PER_PROPERTY) {
+    return jsonResponse(400, {
+      errors: ["this property already has the maximum number of photos"],
+    });
+  }
+  const minuteAgo = Date.now() - 60_000;
+  const recent = objects.filter((item: { created_at?: unknown }) => {
+    const created = typeof item.created_at === "string"
+      ? Date.parse(item.created_at)
+      : NaN;
+    return !Number.isNaN(created) && created >= minuteAgo;
+  });
+  if (recent.length >= MAX_UPLOADS_PER_MINUTE) {
+    return jsonResponse(429, {
+      errors: ["too many photo uploads; try again in a minute"],
+    });
+  }
+
   const objectPath = `${propertyId}/${crypto.randomUUID()}.${ext.ext}`;
   const { error: uploadError } = await supabase.storage
     .from(BUCKET)
-    .upload(objectPath, bytes, { contentType: ext.contentType, upsert: false });
+    .upload(objectPath, guarded.bytes, {
+      contentType: ext.contentType,
+      upsert: false,
+    });
   if (uploadError) {
     logServerError("photo-upload: failed to store photo", uploadError);
     return jsonResponse(500, { errors: ["failed to store photo"] });

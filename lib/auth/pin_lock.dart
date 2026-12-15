@@ -79,6 +79,7 @@ import 'package:paradise/auth/pin_auth.dart';
 import 'package:paradise/auth/pin_store.dart';
 import 'package:paradise/background/background_gate.dart';
 import 'package:paradise/background/background_service.dart';
+import 'package:paradise/permissions/permission_gate.dart';
 import 'package:paradise/notifications/due_alerts.dart';
 import 'package:paradise/supabase/clock_skew.dart';
 import 'package:paradise/supabase/supabase_service.dart';
@@ -319,13 +320,16 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
           _relock();
         } else {
           // Still unlocked and back in the foreground (R-338):
-          // re-assert the foreground service. Starting it is
-          // idempotent natively, and this is the restart path
-          // after a system timeout stop — the owner foregrounding
-          // the app is also what resets any capped-type budget.
-          // When the resume re-locks instead, the unlock that
-          // follows restarts the service (see _unlock).
-          unawaited(BackgroundService.start());
+          // re-assert the foreground service — but only when
+          // the permission gate still passes (audit F-33
+          // resume race: the gate's async re-check and this
+          // restart raced, and a revoked permission could see
+          // the service restarted before the gate unmounted).
+          // Unknown (no gate verdict yet, tests) keeps the old
+          // behaviour; a known revocation never restarts.
+          if (PermissionGate.grantedState.value != false) {
+            unawaited(BackgroundService.start());
+          }
         }
       }
     }

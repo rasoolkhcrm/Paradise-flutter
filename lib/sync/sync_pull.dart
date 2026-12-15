@@ -390,7 +390,14 @@ class SyncPullService {
       final next = <String, Map<String, dynamic>?>{};
       for (final table in pageTables) {
         final pageObject = raw[table];
-        if (pageObject is! Map<String, dynamic>) continue;
+        // F-30: a missing/malformed table page is a failed
+        // pull, never an empty snapshot — applying it as
+        // "server has nothing" dropped local trash (and its
+        // restore ability) on a garbled response.
+        if (pageObject is! Map<String, dynamic> ||
+            pageObject['rows'] is! List) {
+          throw StateError('sync-pull response is missing $table');
+        }
         final rows = pageObject['rows'];
         if (rows is List) {
           for (final row in rows.whereType<Map<String, dynamic>>()) {
@@ -666,12 +673,23 @@ class SyncPullService {
 
       // Trash rows: add what is missing, then apply deletions whose
       // trash is at least as new as the record itself.
+      // F-30: local trash is dropped only against a VALID,
+      // complete trash snapshot. A missing/non-list table or
+      // any unparseable row means the snapshot cannot prove
+      // the server restored/purged anything — keep local.
+      final trashSnapshotValid = snapshot['phase5_trash'] is List;
+      var trashRowsMalformed = false;
       final trash = await phase5.loadTrash();
       final baseTrash = List<TrashRecord>.of(trash);
       final serverTrash = <TrashRecord>[];
       for (final row in rowsOf('phase5_trash')) {
         try {
           final server = trashRecordFromServerRow(row);
+          if (server.id.isEmpty || server.kind.isEmpty) {
+            trashRowsMalformed = true;
+            skipped++;
+            continue;
+          }
           serverTrash.add(server);
           if (_hasPending(server.id)) {
             skipped++;
@@ -684,19 +702,23 @@ class SyncPullService {
           trash.add(server);
           inserted++;
         } catch (_) {
+          trashRowsMalformed = true;
           skipped++;
         }
       }
       // A local trash entry the full server snapshot no longer
       // carries was restored or purged on another device; drop it
       // locally too (audit L2). Entries still pending upload are
-      // kept — the server has not seen them yet.
-      trash.removeWhere(
-        (t) =>
-            !serverTrash.any((server) => _sameRecord(t.id, server.id)) &&
-            !_hasPending(t.id) &&
-            !_hasPending(syncUuidForLocalId(t.id)),
-      );
+      // kept — the server has not seen them yet. Only against a
+      // valid complete snapshot (F-30).
+      if (trashSnapshotValid && !trashRowsMalformed) {
+        trash.removeWhere(
+          (t) =>
+              !serverTrash.any((server) => _sameRecord(t.id, server.id)) &&
+              !_hasPending(t.id) &&
+              !_hasPending(syncUuidForLocalId(t.id)),
+        );
+      }
       await phase5.saveTrash(trash, base: baseTrash);
       // Apply the deletions, latest trash first, using the live
       // lists (they may have changed above).
@@ -789,6 +811,14 @@ class SyncPullService {
         break;
       case 'journal':
         for (final v in await phase5.loadJournal()) {
+          if (v.id == target || v.id == targetUuid) {
+            localId = v.id;
+            localUpdated = v.updatedAtMillis;
+          }
+        }
+        break;
+      case 'reminder':
+        for (final v in await phase5.loadReminders()) {
           if (v.id == target || v.id == targetUuid) {
             localId = v.id;
             localUpdated = v.updatedAtMillis;

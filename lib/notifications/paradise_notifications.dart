@@ -28,6 +28,7 @@
 // locale-file refactor and no locales/fa.json.
 
 import 'package:paradise/background/background_service.dart';
+import 'package:paradise/ui/paradise_format.dart';
 
 /// Sends a notification. The default sender is the native platform
 /// channel; tests inject a recording fake.
@@ -35,6 +36,7 @@ typedef NotificationSender = Future<void> Function({
   required String title,
   required String body,
   required String kind,
+  String? itemKey,
 });
 
 /// Local notifications for new bank transactions and sync problems.
@@ -47,11 +49,13 @@ class ParadiseNotifications {
     required String title,
     required String body,
     required String kind,
+    String? itemKey,
   }) {
     return BackgroundService.showNotification(
       title: title,
       body: body,
       kind: kind,
+      itemKey: itemKey,
     );
   }
 
@@ -71,12 +75,16 @@ class ParadiseNotifications {
   Future<void> showTransaction({
     required String bankName,
     required bool moneyIn,
+    String? itemKey,
   }) {
     final direction = moneyIn ? 'واریز' : 'برداشت';
     return _sender(
       title: 'تراکنش جدید',
       body: '$bankName • $direction',
       kind: 'transaction',
+      // Distinct notification id per transaction (F-35): a
+      // second alert must not overwrite the first.
+      itemKey: itemKey,
     );
   }
 
@@ -85,7 +93,8 @@ class ParadiseNotifications {
   /// owner is told sync is failing so they can check the internet,
   /// not that anything was lost.
   Future<void> showSyncProblem({required int failedCount}) {
-    final count = failedCount == 1 ? 'یک مورد' : '$failedCount مورد';
+    final count =
+        failedCount == 1 ? 'یک مورد' : '${toFaDigits('$failedCount')} مورد';
     return _sender(
       title: 'همگام‌سازی',
       body:
@@ -94,21 +103,20 @@ class ParadiseNotifications {
     );
   }
 
-  /// Obligations are due soon (old R-104, D-032). One summary
-  /// notification for [count] dues, naming only the soonest title.
-  /// There is deliberately no amount parameter: no amount may ever
-  /// appear in a notification.
+  /// One obligation is due soon (old R-104, D-032, audit
+  /// F-35). The body is the kind + relative day line only —
+  /// never the user-typed title, which can carry an amount or
+  /// a number onto the lock screen. [itemKey] gives each
+  /// obligation its own notification id.
   Future<void> showDueAlert({
-    required int count,
-    required String soonestTitle,
+    required String body,
+    required String itemKey,
   }) {
-    final body = count == 1
-        ? 'سررسید نزدیک است: $soonestTitle'
-        : '$count تعهد در روزهای آینده سررسید می‌شود؛ اولین: $soonestTitle';
     return _sender(
       title: 'سررسید نزدیک است',
       body: body,
       kind: 'due',
+      itemKey: itemKey,
     );
   }
 }

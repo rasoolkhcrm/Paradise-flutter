@@ -64,6 +64,7 @@ const Map<String, String> trashKindToSyncTable = {
   'obligation': 'obligations',
   'asset': 'personal_assets',
   'journal': 'journal_entries',
+  'reminder': 'reminders',
 };
 
 OutboxEntry _entry(

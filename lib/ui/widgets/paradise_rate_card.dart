@@ -45,7 +45,11 @@ class ParadiseRateCard extends StatefulWidget {
     required this.history,
     this.initialAsset = ParadiseRateAsset.dollar,
     this.onAssetChanged,
+    this.nowMillis,
   });
+
+  /// Clock override for tests (live-quote age, F-34).
+  final int? nowMillis;
 
   /// Live prices from the last successful TGJU fetch, or null
   /// when offline / never fetched.
@@ -97,11 +101,17 @@ class _ParadiseRateCardState extends State<ParadiseRateCard> {
     return null;
   }
 
-  bool get _isLive => widget.prices?.priceRialFor(_rateKey) != null;
+  bool get _isLive => isLiveQuote(
+        widget.prices,
+        _rateKey,
+        widget.nowMillis ?? DateTime.now().millisecondsSinceEpoch,
+      );
 
   /// When the shown price was fetched, or null when unknown.
   int? get _fetchedAtMillis {
-    if (_isLive) return widget.prices!.fetchedAtMillis;
+    if (widget.prices?.priceRialFor(_rateKey) != null) {
+      return widget.prices!.fetchedAtMillis;
+    }
     for (final entry in widget.history) {
       if (entry.priceRialFor(_rateKey) != null) {
         return entry.fetchedAtMillis;
@@ -134,8 +144,12 @@ class _ParadiseRateCardState extends State<ParadiseRateCard> {
     final points = byDay.values.toList()
       ..sort((a, b) => a.millis.compareTo(b.millis));
     if (points.isEmpty) return points;
-    final latestDay = DateTime.fromMillisecondsSinceEpoch(points.last.millis);
-    final cutoff = DateTime(latestDay.year, latestDay.month, latestDay.day)
+    // F-34: trailing 30 days anchored at today, not at the
+    // latest point.
+    final today = widget.nowMillis == null
+        ? DateTime.now()
+        : DateTime.fromMillisecondsSinceEpoch(widget.nowMillis!);
+    final cutoff = DateTime(today.year, today.month, today.day)
         .subtract(const Duration(days: 29))
         .millisecondsSinceEpoch;
     final window = points.where((p) => p.millis >= cutoff).toList();

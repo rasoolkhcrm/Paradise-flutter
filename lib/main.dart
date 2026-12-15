@@ -148,6 +148,24 @@ Future<void> main() async {
   SyncCoordinator.configure(outbox: PersistentOutbox.instance);
   SyncUploadScheduler.configure(
     upload: () => SyncCoordinator.instance.syncNow(),
+    // F-32 retry/quarantine wiring: work still queued after a
+    // run retries with backoff; a quarantined entry wakes the
+    // scheduler when its quarantine expires.
+    pendingWork: () =>
+        PersistentOutbox.instance.pendingCount > 0 ||
+        PhotoUploadQueue.instance.pendingCount > 0,
+    nextQuarantineExpiry: () {
+      int? earliest;
+      for (final entry in PersistentOutbox.instance.entries) {
+        final until = entry.quarantinedUntilMillis;
+        if (until > 0 && (earliest == null || until < earliest)) {
+          earliest = until;
+        }
+      }
+      return earliest == null
+          ? null
+          : DateTime.fromMillisecondsSinceEpoch(earliest);
+    },
     // R-328: a real HTTP probe verifies "offline" reports from
     // connectivity_plus — on the owner's phone a VPN tunnel makes
     // the plugin report `none` while the internet works, and the
@@ -161,31 +179,12 @@ Future<void> main() async {
   // waited for the next connectivity event to reach Windows.
   LedgerStore.onMetadataChanged =
       () => SyncUploadScheduler.instanceOrNull?.notifyLocalChange();
-  // The 30-day trash purge (old R-047): expired trash is purged at
-  // every launch, not only when the owner opens the trash page, so
-  // old trashed records never linger just because the page was
-  // never opened. Best-effort and fire-and-forget: a failing purge
-  // never blocks startup, and purged rows leave the server trash
-  // table through the same sync hook the home shell uses.
-  // Legacy photo folder migration (R-357): photos written by
-  // old builds under the documents directory move into the
-  // canonical app-support folder and records are repointed.
-  // Idempotent and best-effort; both folders stay covered by
-  // the wipe and cleanup either way.
-  unawaited(
-    migrateLegacyPhotosAtStartup(Phase5Store(JsonStore())),
-  );
-  unawaited(
-    purgeExpiredTrashAtStartup(
-      Phase5Store(
-        JsonStore(),
-        onSyncEnqueue: (entry) {
-          PersistentOutbox.instance.upsert(entry);
-          SyncUploadScheduler.instanceOrNull?.notifyLocalChange();
-        },
-      ),
-    ),
-  );
+  // F-33: the legacy photo migration and the expired-trash
+  // purge (which enqueues sync deletes) used to run here,
+  // before the permission gate and PIN — contradicting "must
+  // not start working until all four permissions are
+  // granted". They now run once after gate+PIN, from
+  // ParadiseApp's onUnlocked (see _runPostUnlockWorkOnce).
   // Repeated sync failure (R-020): when an entry reaches 3 failed
   // attempts, tell the owner. The entry stays queued; nothing is
   // lost. The hook never throws into the uploader.
@@ -226,6 +225,31 @@ class _ParadiseAppState extends State<ParadiseApp> {
   /// is honoured after unlock, never instead of it.
   String? _launchTarget;
   int _launchNonce = 0;
+  bool _postUnlockWorkDone = false;
+
+  /// Work that must wait for gate+PIN (audit F-33), once per
+  /// process: legacy photo migration (repointing queue /
+  /// registry / trash), expired-trash purge with its sync
+  /// enqueue, and the background due-alert schedule (F-35).
+  void _runPostUnlockWorkOnce() {
+    DueAlertScheduler.instance.start();
+    if (_postUnlockWorkDone) return;
+    _postUnlockWorkDone = true;
+    unawaited(
+      migrateLegacyPhotosAtStartup(Phase5Store(JsonStore())),
+    );
+    unawaited(
+      purgeExpiredTrashAtStartup(
+        Phase5Store(
+          JsonStore(),
+          onSyncEnqueue: (entry) {
+            PersistentOutbox.instance.upsert(entry);
+            SyncUploadScheduler.instanceOrNull?.notifyLocalChange();
+          },
+        ),
+      ),
+    );
+  }
 
   @override
   void initState() {
@@ -301,6 +325,7 @@ class _ParadiseAppState extends State<ParadiseApp> {
         // main() loaded it.
         home: PermissionGate(
           child: PinLock(
+            onUnlocked: _runPostUnlockWorkOnce,
             child: SupabaseBootstrap(
               outbox: _sharedOutbox,
               // The post-connect upload IS the sync coordinator
@@ -317,6 +342,13 @@ class _ParadiseAppState extends State<ParadiseApp> {
               child: HomeShell(
                 openTarget: _launchTarget,
                 openTargetNonce: _launchNonce,
+                // F-35: cleared after use, not reopened on
+                // every later unlock.
+                onTargetConsumed: () {
+                  if (mounted && _launchTarget != null) {
+                    setState(() => _launchTarget = null);
+                  }
+                },
               ),
             ),
           ),

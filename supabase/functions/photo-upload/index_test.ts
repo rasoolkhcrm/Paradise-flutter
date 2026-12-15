@@ -11,6 +11,11 @@ import {
   responseJson,
 } from "../_shared/test_helpers.ts";
 import { PHOTO_UPLOAD_PATH } from "../_shared/device_auth.ts";
+import {
+  jpegWithExif,
+  pngWithText,
+  webpWithExif,
+} from "../_shared/photo_fixtures.ts";
 
 Deno.env.set("PARADISE_EDGE_TEST_MODE", "1");
 const { handleRequest, decodedBase64Size, detectImageKind } = await import(
@@ -19,33 +24,12 @@ const { handleRequest, decodedBase64Size, detectImageKind } = await import(
 
 const PROPERTY_ID = "22222222-2222-4222-8222-222222222222";
 
-const JPEG_BYTES = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]);
-const PNG_BYTES = new Uint8Array([
-  0x89,
-  0x50,
-  0x4e,
-  0x47,
-  0x0d,
-  0x0a,
-  0x1a,
-  0x0a,
-  1,
-  2,
-]);
-const WEBP_BYTES = new Uint8Array([
-  0x52,
-  0x49,
-  0x46,
-  0x46,
-  0,
-  0,
-  0,
-  0,
-  0x57,
-  0x45,
-  0x42,
-  0x50,
-]);
+// Structurally valid images (F-27: the server now parses the
+// container to strip metadata, so magic bytes alone no longer
+// upload). Each carries metadata that must NOT be stored.
+const JPEG_BYTES = jpegWithExif();
+const PNG_BYTES = pngWithText();
+const WEBP_BYTES = webpWithExif();
 
 function toBase64(bytes: Uint8Array): string {
   return btoa(String.fromCharCode(...bytes));
@@ -76,7 +60,11 @@ function seededDb(): FakeDb {
 }
 
 Deno.test("decodedBase64Size computes the size without decoding", () => {
-  assertEquals(decodedBase64Size(toBase64(JPEG_BYTES)), 8, "jpeg size");
+  assertEquals(
+    decodedBase64Size(toBase64(JPEG_BYTES)),
+    JPEG_BYTES.length,
+    "jpeg size",
+  );
   assertEquals(decodedBase64Size("QQ=="), 1, "double padding");
   assertEquals(decodedBase64Size("QUE="), 2, "single padding");
   assertEquals(decodedBase64Size("QUFB"), 3, "no padding");
@@ -175,4 +163,44 @@ Deno.test("photo upload is refused with 409 during a wipe (F-24)", async () => {
   const { status } = await upload(db, "photo.jpg", toBase64(JPEG_BYTES));
   assertEquals(status, 409, "wipe guard refuses the upload");
   assertEquals(db.storageObjects.size, 0, "no object stored");
+});
+
+Deno.test("stored bytes have EXIF stripped server-side (F-27)", async () => {
+  const db = seededDb();
+  const { status } = await upload(db, "photo.jpg", toBase64(JPEG_BYTES));
+  assertEquals(status, 200, "upload succeeds");
+  const stored = db.storageUploads[0].bytes!;
+  const text = new TextDecoder("latin1").decode(stored);
+  assertTrue(!text.includes("GPS"), "no GPS in stored bytes");
+  assertTrue(!text.includes("Exif"), "no EXIF in stored bytes");
+});
+
+Deno.test("a malformed container is rejected, never stored (F-27)", async () => {
+  const db = seededDb();
+  const truncated = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 16, 1, 2]);
+  const { status } = await upload(db, "photo.jpg", toBase64(truncated));
+  assertEquals(status, 400, "malformed jpeg is 400");
+  assertEquals(db.storageObjects.size, 0, "nothing was stored");
+});
+
+Deno.test("per-property quota rejects the 61st photo (F-27)", async () => {
+  const db = seededDb();
+  for (let i = 0; i < 60; i++) {
+    db.storageObjects.add(`${PROPERTY_ID}/existing-${i}.jpg`);
+  }
+  const { status } = await upload(db, "photo.jpg", toBase64(JPEG_BYTES));
+  assertEquals(status, 400, "quota is 400");
+  assertEquals(db.storageUploads.length, 0, "nothing uploaded");
+});
+
+Deno.test("upload rate limit rejects a burst (F-27)", async () => {
+  const db = seededDb();
+  for (let i = 0; i < 30; i++) {
+    const path = `${PROPERTY_ID}/recent-${i}.jpg`;
+    db.storageObjects.add(path);
+    db.storageCreatedAt.set(path, new Date().toISOString());
+  }
+  const { status } = await upload(db, "photo.jpg", toBase64(JPEG_BYTES));
+  assertEquals(status, 429, "rate limit is 429");
+  assertEquals(db.storageUploads.length, 0, "nothing uploaded");
 });

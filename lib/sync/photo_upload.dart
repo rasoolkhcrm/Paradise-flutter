@@ -56,6 +56,7 @@ import 'package:paradise/phase5/phase5_store.dart';
 import 'package:paradise/supabase/edge_functions.dart';
 import 'package:paradise/sync/persistent_outbox.dart';
 import 'package:paradise/sync/photo_compression.dart';
+import 'package:paradise/sync/photo_metadata.dart';
 import 'package:paradise/sync/sync_payloads.dart';
 
 /// One photo waiting to upload: its property and its local file.
@@ -193,6 +194,9 @@ class PhotoUploadQueue {
     _explicitlyRemoved.addAll(_pending);
     _pending.clear();
     _uploaded.clear();
+    _removedRefs.clear();
+    _removedPaths.clear();
+    _repointedFrom.clear();
     _writer.discardQueued();
     await _saveChain;
     await _writer.flush();
@@ -241,6 +245,29 @@ class PhotoUploadQueue {
   /// [enqueueForProperty] (skip what is uploaded) and by the
   /// drain (re-register a known reference without re-uploading).
   final List<UploadedPhoto> _uploaded = [];
+
+  /// Storage references the owner removed (audit F-30):
+  /// tombstones so the drain can never re-register a removed
+  /// photo and resurrect it on the other device/share link.
+  /// Persisted with the queue; cleared only by the full wipe.
+  final Set<String> _removedRefs = {};
+
+  /// True when [ref] was removed by the owner on this device.
+  bool isRemovedRef(String ref) => _removedRefs.contains(ref);
+
+  /// Removed references awaiting/with completed object
+  /// cleanup (test/diagnostic view).
+  Set<String> get removedRefs => Set.unmodifiable(_removedRefs);
+
+  /// `propertyUuid|localPath` pairs the owner removed
+  /// (F-30): after the registry row goes, the path alone
+  /// must still not re-queue on the next edit.
+  final Set<String> _removedPaths = {};
+
+  /// Legacy paths the folder migration repointed away from
+  /// (F-30): the cross-isolate merge must not resurrect
+  /// queue/registry rows naming the deleted legacy files.
+  final Set<String> _repointedFrom = {};
 
   List<UploadedPhoto> get uploaded => List.unmodifiable(_uploaded);
 
@@ -313,6 +340,39 @@ class PhotoUploadQueue {
           }
         }
       }
+      final removedItems = decoded['removedRefs'];
+      if (removedItems is List) {
+        for (final item in removedItems) {
+          if (item is String && item.isNotEmpty) _removedRefs.add(item);
+        }
+      }
+      for (final key in ['removedPaths', 'repointedFrom']) {
+        final items = decoded[key];
+        if (items is List) {
+          for (final item in items) {
+            if (item is String && item.isNotEmpty) {
+              (key == 'removedPaths' ? _removedPaths : _repointedFrom)
+                  .add(item);
+            }
+          }
+        }
+      }
+      _pending.removeWhere(
+        (p) =>
+            _removedPaths.contains('${p.propertyId}|${p.localPath}') ||
+            _repointedFrom.contains(p.localPath),
+      );
+      for (final key in ['removedPaths', 'repointedFrom']) {
+        final items = decoded[key];
+        if (items is List) {
+          for (final item in items) {
+            if (item is String && item.isNotEmpty) {
+              (key == 'removedPaths' ? _removedPaths : _repointedFrom)
+                  .add(item);
+            }
+          }
+        }
+      }
     } catch (_) {
       _recoveredFromCorruption = true;
       return;
@@ -326,6 +386,9 @@ class PhotoUploadQueue {
       'version': storageVersion,
       'items': _pending.map((p) => p.toJson()).toList(),
       'uploaded': _uploaded.map((p) => p.toJson()).toList(),
+      'removedRefs': _removedRefs.toList(),
+      'removedPaths': _removedPaths.toList(),
+      'repointedFrom': _repointedFrom.toList(),
     });
   }
 
@@ -372,9 +435,39 @@ class PhotoUploadQueue {
             continue;
           }
           if (_explicitlyRemoved.contains(pending)) continue;
+          if (_removedPaths
+              .contains('${pending.propertyId}|${pending.localPath}')) {
+            continue;
+          }
+          if (_repointedFrom.contains(pending.localPath)) continue;
           if (!_pending.contains(pending)) _pending.add(pending);
         }
       }
+      final removedItems = decoded['removedRefs'];
+      if (removedItems is List) {
+        for (final item in removedItems) {
+          if (item is String && item.isNotEmpty) _removedRefs.add(item);
+        }
+      }
+      for (final key in ['removedPaths', 'repointedFrom']) {
+        final items = decoded[key];
+        if (items is List) {
+          for (final item in items) {
+            if (item is String && item.isNotEmpty) {
+              (key == 'removedPaths' ? _removedPaths : _repointedFrom)
+                  .add(item);
+            }
+          }
+        }
+      }
+      _pending.removeWhere(
+        (p) =>
+            _removedPaths.contains('${p.propertyId}|${p.localPath}') ||
+            _repointedFrom.contains(p.localPath),
+      );
+      // A tombstone from the other isolate also drops the
+      // local registry/pending rows it names (F-30).
+      _uploaded.removeWhere((u) => _removedRefs.contains(u.ref));
       final uploadedItems = decoded['uploaded'];
       if (uploadedItems is List) {
         for (final item in uploadedItems) {
@@ -385,7 +478,10 @@ class PhotoUploadQueue {
             localPath: stored.localPath,
             ref: stored.ref,
           );
-          if (uploaded.ref.isEmpty) continue;
+          if (uploaded.ref.isEmpty || _removedRefs.contains(uploaded.ref)) {
+            continue;
+          }
+          if (_repointedFrom.contains(uploaded.localPath)) continue;
           if (!_uploaded.any((u) =>
               u.propertyId == uploaded.propertyId &&
               u.localPath == uploaded.localPath)) {
@@ -408,6 +504,9 @@ class PhotoUploadQueue {
       propertyId: syncUuidForLocalId(propertyId),
       localPath: localPath,
     );
+    if (_removedPaths.contains('${pending.propertyId}|$localPath')) {
+      return Future.value();
+    }
     _explicitlyRemoved.remove(pending);
     if (_pending.contains(pending)) {
       return Future.value();
@@ -460,9 +559,82 @@ class PhotoUploadQueue {
   Future<void> enqueueForProperty(PropertyFile file) async {
     for (final path in file.photoPaths) {
       final ref = uploadedRefFor(file.id, path);
+      if (ref != null && _removedRefs.contains(ref)) continue;
       if (ref != null && file.photoUrls.contains(ref)) continue;
       await enqueue(file.id, path);
     }
+  }
+
+  /// Records that the owner removed one photo (audit F-30):
+  /// its pending entry and registry row go, and its storage
+  /// reference (when known) is tombstoned durably, so no
+  /// later drain, edit re-queue or cross-isolate merge can
+  /// resurrect it. Returns the tombstoned reference, if any,
+  /// so the caller can delete the object (photo-delete) and
+  /// drop the reference from the property row.
+  Future<String?> markPhotoRemoved({
+    required String propertyId,
+    required String localPath,
+  }) async {
+    final uuid = syncUuidForLocalId(propertyId);
+    final ref = uploadedRefFor(uuid, localPath);
+    final pending = PendingPhotoUpload(propertyId: uuid, localPath: localPath);
+    _explicitlyRemoved.add(pending);
+    _pending.remove(pending);
+    _uploaded.removeWhere(
+      (u) => u.propertyId == uuid && u.localPath == localPath,
+    );
+    if (ref != null) _removedRefs.add(ref);
+    _removedPaths.add('$uuid|$localPath');
+    await _save();
+    return ref;
+  }
+
+  /// Tombstones a reference directly (the property row named
+  /// it but this device has no local file for it — a photo
+  /// uploaded from the other device and removed here).
+  Future<void> markRefRemoved(String ref) async {
+    _removedRefs.add(ref);
+    _uploaded.removeWhere((u) => u.ref == ref);
+    await _save();
+  }
+
+  /// Repoints queue + registry local paths after the legacy
+  /// folder migration moved the files (audit F-30): without
+  /// this, pending uploads pointed at deleted legacy files.
+  Future<void> repointPaths(Map<String, String> mapping) async {
+    if (mapping.isEmpty) return;
+    _repointedFrom.addAll(mapping.keys);
+    var changed = true;
+    for (var i = 0; i < _pending.length; i++) {
+      final next = mapping[_pending[i].localPath];
+      if (next != null) {
+        _pending[i] = PendingPhotoUpload(
+          propertyId: _pending[i].propertyId,
+          localPath: next,
+        );
+        changed = true;
+      }
+    }
+    for (var i = 0; i < _uploaded.length; i++) {
+      final next = mapping[_uploaded[i].localPath];
+      if (next != null) {
+        _uploaded[i] = UploadedPhoto(
+          propertyId: _uploaded[i].propertyId,
+          localPath: next,
+          ref: _uploaded[i].ref,
+        );
+        changed = true;
+      }
+    }
+    // Dedupe after remapping (two legacy names, one file).
+    final seenPending = <PendingPhotoUpload>{};
+    _pending.retainWhere(seenPending.add);
+    final seenUploaded = <String>{};
+    _uploaded.retainWhere(
+      (u) => seenUploaded.add('${u.propertyId}|${u.localPath}'),
+    );
+    if (changed) await _save();
   }
 
   /// Removes an entry from the queue. The returned Future
@@ -478,10 +650,19 @@ class PhotoUploadQueue {
 
 /// What one drain run did, for tests and for the sync log.
 class PhotoDrainResult {
-  const PhotoDrainResult({this.uploaded = 0, this.failed = 0});
+  const PhotoDrainResult({
+    this.uploaded = 0,
+    this.failed = 0,
+    this.dropped = 0,
+  });
 
   final int uploaded;
   final int failed;
+
+  /// Entries finished terminally without uploading (F-30):
+  /// the property was deleted or the photo was removed, so
+  /// the entry leaves the queue instead of failing forever.
+  final int dropped;
 }
 
 /// Uploads queued property photos through the `photo-upload` Edge
@@ -491,16 +672,27 @@ class PhotoService {
   PhotoService({
     EdgeFunctionInvoker? invoke,
     Future<List<int>> Function(String path)? readBytes,
+    DateTime Function()? now,
   })  : _invoke = invoke ?? invokeEdgeFunction,
-        _readBytes = readBytes ?? ((path) => File(path).readAsBytes());
+        _readBytes = readBytes ?? ((path) => File(path).readAsBytes()),
+        _now = now ?? DateTime.now;
 
   final EdgeFunctionInvoker _invoke;
   final Future<List<int>> Function(String path) _readBytes;
+  final DateTime Function() _now;
 
-  /// Signed display URLs, cached in memory for the session. A
-  /// signed URL lives about an hour; the cache is per launch, so a
-  /// stale entry is re-resolved on the next launch at the latest.
-  final Map<String, String> _signedUrlCache = {};
+  /// How long a signed URL is reused (audit F-30): the server
+  /// signs for one hour; the cache expires at 50 minutes so a
+  /// long session never serves a dead URL.
+  static const Duration signedUrlCacheTtl = Duration(minutes: 50);
+
+  /// Signed display URLs with their cache expiry.
+  final Map<String, ({String url, DateTime expiresAt})> _signedUrlCache = {};
+
+  /// Tombstones whose object cleanup already succeeded this
+  /// launch, so the drain does not re-delete them forever.
+  /// The tombstone itself stays durable in the queue.
+  final Set<String> _cleanedRemovedRefs = {};
 
   /// The shared photo service (one in-memory signed-URL cache).
   static final PhotoService instance = PhotoService();
@@ -511,6 +703,7 @@ class PhotoService {
   /// exists.
   void clearSignedUrlCache() {
     _signedUrlCache.clear();
+    _cleanedRemovedRefs.clear();
   }
 
   /// True when [value] is a storage reference (bucket + object
@@ -551,6 +744,11 @@ class PhotoService {
     } catch (_) {
       // In doubt, upload the original.
     }
+    // F-27: metadata (GPS EXIF above all) leaves before the
+    // bytes leave the device — including small/transparent
+    // photos compression deliberately does not re-encode.
+    // The server strips again and stores only stripped bytes.
+    uploadBytes = stripPhotoMetadata(uploadBytes);
     final result = await _invoke('photo-upload', {
       'property_id': syncUuidForLocalId(propertyId),
       'filename': fileName,
@@ -568,7 +766,10 @@ class PhotoService {
   /// when the function rejects the request.
   Future<String> signedUrl(String ref) async {
     final cached = _signedUrlCache[ref];
-    if (cached != null) return cached;
+    if (cached != null && _now().isBefore(cached.expiresAt)) {
+      return cached.url;
+    }
+    _signedUrlCache.remove(ref);
     final epoch = DataEpoch.capture();
     final result = await _invoke('photo-url', {'ref': ref});
     final url = result['url'];
@@ -578,9 +779,22 @@ class PhotoService {
     // F-31: never re-cache a URL resolved across a wipe; the
     // wipe cleared this cache and the photo is gone.
     if (DataEpoch.isCurrent(epoch)) {
-      _signedUrlCache[ref] = url;
+      _signedUrlCache[ref] = (
+        url: url,
+        expiresAt: _now().add(signedUrlCacheTtl),
+      );
     }
     return url;
+  }
+
+  /// Deletes one orphaned photo object through the
+  /// photo-delete Edge Function (F-27/F-30). The server
+  /// refuses a photo still listed on its property, so this
+  /// can only clean up after a removal. Throws on failure;
+  /// callers keep the tombstone and retry on a later drain.
+  Future<void> deletePhotoObject(String ref) async {
+    await _invoke('photo-delete', {'ref': ref});
+    _signedUrlCache.remove(ref);
   }
 
   /// Uploads every queued photo, oldest first. On success the
@@ -603,7 +817,48 @@ class PhotoService {
   }) async {
     var uploaded = 0;
     var failed = 0;
+    var dropped = 0;
     final epoch = DataEpoch.capture();
+
+    Future<bool> propertyExists(String propertyUuid) async {
+      final files = await store.loadProperties();
+      return files.any((f) => syncUuidForLocalId(f.id) == propertyUuid);
+    }
+
+    /// Deleted (not merely absent): a trash row names the
+    /// property. Absent-without-trash can be a pull id
+    /// rewrite or a restore in flight (R-340) and stays
+    /// queued; deleted is terminal (F-30).
+    Future<bool> propertyDeleted(String propertyUuid) async {
+      if (await propertyExists(propertyUuid)) return false;
+      final trash = await store.loadTrash();
+      return trash.any(
+        (t) =>
+            t.kind == 'property' &&
+            syncUuidForLocalId(t.entityId) == propertyUuid,
+      );
+    }
+
+    // Terminal finish (F-30): the entry leaves the queue for
+    // good and any uploaded object is cleaned up. A cleanup
+    // failure keeps the tombstone (the object stays
+    // unsignable server-side) but never wedges the queue.
+    Future<void> dropTerminal(
+      PendingPhotoUpload pending,
+      String? ref,
+    ) async {
+      if (ref != null) {
+        try {
+          await deletePhotoObject(ref);
+        } catch (_) {
+          // Orphan cleanup retries via sync-ingest shrink /
+          // trash purge; the tombstone keeps it unlisted.
+        }
+      }
+      await queue.remove(pending);
+      dropped++;
+    }
+
     for (final pending in List.of(queue.pending)) {
       // F-14: a wipe began; stop draining the wiped queue. The
       // wipe clears the queue itself — entries left here are
@@ -611,42 +866,80 @@ class PhotoService {
       if (!DataEpoch.isCurrent(epoch)) break;
       try {
         var ref = queue.uploadedRefFor(pending.propertyId, pending.localPath);
+        // F-30: a removed photo never re-registers.
+        if (ref != null && queue.isRemovedRef(ref)) {
+          await dropTerminal(pending, ref);
+          continue;
+        }
+        // F-30: a queued entry whose property was deleted is
+        // terminal, not a forever-failure. (The entry was
+        // queued from this device, so a locally missing
+        // property means deleted here or by a synced trash.)
+        if (await propertyDeleted(pending.propertyId)) {
+          await dropTerminal(pending, ref);
+          continue;
+        }
         if (ref == null) {
           ref = await uploadPhoto(
             propertyId: pending.propertyId,
             localPath: pending.localPath,
           );
-          // R-340: the registry write is awaited before the row
-          // update, so a kill in between cannot re-upload.
-          // F-14: the upload landed while a wipe began. Do
-          // not record/register it locally — the property row
-          // is being deleted, and registering would recreate
-          // it. The server wipe's storage phase removes the
-          // object (or the wipe guard rejected the upload).
+          // F-14: the upload landed while a wipe began; do
+          // not record/register it locally (see git history:
+          // the server wipe removes the object).
           if (!DataEpoch.isCurrent(epoch)) break;
+          // Removed or deleted while the upload was in flight:
+          // clean the fresh object up instead of registering.
+          if (queue.isRemovedRef(ref) ||
+              await propertyDeleted(pending.propertyId)) {
+            await dropTerminal(pending, ref);
+            continue;
+          }
+          // R-340: registry write awaited before row update.
           await queue.recordUploaded(pending, ref);
         }
         if (!DataEpoch.isCurrent(epoch)) break;
+        if (queue.isRemovedRef(ref)) {
+          await dropTerminal(pending, ref);
+          continue;
+        }
         // Targeted registration on the CURRENT stored property
-        // (audit F-15): never upsert a stale whole property
-        // over a concurrent edit, and remove the queue entry
-        // only when the reference actually landed — a missing
-        // property or failed save keeps the photo queued.
+        // (audit F-15).
         final registered =
             await store.addPropertyPhotoUrl(pending.propertyId, ref);
         if (!registered) {
-          failed++;
+          if (await propertyDeleted(pending.propertyId)) {
+            await dropTerminal(pending, ref);
+          } else {
+            failed++;
+          }
           continue;
         }
-        // F-09: the removal is awaited, so the photo leaves the
-        // durable queue before the drain reports success — a kill
-        // in the gap can never re-upload it.
+        // F-09: removal awaited before reporting success.
         await queue.remove(pending);
         uploaded++;
       } catch (_) {
         failed++;
       }
     }
-    return PhotoDrainResult(uploaded: uploaded, failed: failed);
+    // Tombstone object cleanup (F-30): refs removed while no
+    // queue entry remained still get their objects deleted.
+    // Best-effort per drain; the server refuses listed photos
+    // and photo-url refuses unlisted ones meanwhile.
+    for (final ref in queue.removedRefs) {
+      if (!DataEpoch.isCurrent(epoch)) break;
+      if (_cleanedRemovedRefs.contains(ref)) continue;
+      try {
+        await deletePhotoObject(ref);
+        _cleanedRemovedRefs.add(ref);
+      } catch (_) {
+        // Retried next drain / by sync-ingest cleanup.
+      }
+    }
+    return PhotoDrainResult(
+      uploaded: uploaded,
+      failed: failed,
+      dropped: dropped,
+    );
   }
 }

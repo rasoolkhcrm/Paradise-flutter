@@ -92,6 +92,7 @@ void main() {
           required String title,
           required String body,
           required String kind,
+          String? itemKey,
         }) async {
           sentTitle = title;
           sentBody = body;
@@ -117,6 +118,7 @@ void main() {
           required String title,
           required String body,
           required String kind,
+          String? itemKey,
         }) async {
           sentBody = body;
         },
@@ -138,6 +140,7 @@ void main() {
           required String title,
           required String body,
           required String kind,
+          String? itemKey,
         }) async {
           sentBody = body;
           sentKind = kind;

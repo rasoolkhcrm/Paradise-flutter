@@ -144,10 +144,17 @@ class _SupabaseBootstrapState extends State<SupabaseBootstrap> {
   /// refresher never throws; a failure here leaves the text as
   /// it was. No-op when the widget is already disposed.
   void _onConnectionChanged() {
-    if (_disposed || !SupabaseService.isConnected.value) {
-      return;
-    }
+    if (_disposed) return;
+    // F-34: flips BOTH ways refresh the card — a drop must
+    // stop claiming «متصل» at once, not at the next page load.
     unawaited(ServiceNotificationRefresher().refresh());
+    if (!SupabaseService.isConnected.value && _connected) {
+      // The latch is gone: run the reconnect loop again. It
+      // rechecks with a real probe (initialize alone would
+      // claim the old success forever).
+      _connected = false;
+      unawaited(_connectInBackground());
+    }
   }
 
   /// Connects in the background, retrying with backoff until it
@@ -160,7 +167,8 @@ class _SupabaseBootstrapState extends State<SupabaseBootstrap> {
   /// old 10-second outer cap cut off a connect that needed more
   /// time on a slow network). Stops when the widget is disposed.
   Future<void> _connectInBackground() async {
-    final initialize = widget.initialize ?? SupabaseService.instance.initialize;
+    final initialize =
+        widget.initialize ?? () => SupabaseService.instance.recheckConnection();
     var delayIndex = 0;
     while (!_disposed && !_connected) {
       bool ok = false;

@@ -174,11 +174,18 @@ Phase5SyncEntry journalEntryPayload(JournalEntry entry) {
 }
 
 Phase5SyncEntry trashRecordPayload(TrashRecord record) {
+  // F-30: local absolute photo paths never sync to the server
+  // or the other device (they name this device's filesystem).
+  // Storage references stay, so a restore elsewhere still
+  // finds the photos. The local trash row keeps its paths.
+  final data = Map<String, dynamic>.of(record.data)
+    ..remove('photoPaths')
+    ..remove('photo_paths');
   return _entry('trash_record', record.id, {
     'id': syncUuidForLocalId(record.id),
     'kind': record.kind,
     'entity_id': record.entityId,
-    'data': record.data,
+    'data': data,
     'deleted_at': _iso(record.deletedAtMillis),
     'reason': record.reason,
   });

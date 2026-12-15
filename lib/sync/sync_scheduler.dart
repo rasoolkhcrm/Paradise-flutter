@@ -33,6 +33,12 @@
 // is running is remembered and runs once right after, so no trigger
 // is ever lost and uploads never overlap.
 //
+// Timer triggers (audit F-32): a periodic sync every
+// [SyncUploadScheduler.periodicInterval] (so idle Windows
+// pulls phone changes), a backoff retry while work stays
+// pending online, and a wake at quarantine expiry. Still no
+// manual sync button — every trigger is automatic.
+//
 // Wiring: configure once in main() with the upload callback, then
 // start from SupabaseBootstrap (which runs only after the permission
 // gate passes, so no sync ever starts before all four permissions are
@@ -57,12 +63,27 @@ class SyncUploadScheduler {
     Stream<List<ConnectivityResult>>? connectivityStream,
     Future<List<ConnectivityResult>> Function()? checkConnectivity,
     Future<bool> Function()? verifyOnline,
+    bool Function()? pendingWork,
+    DateTime? Function()? nextQuarantineExpiry,
+    this.periodicInterval = const Duration(minutes: 5),
+    this.retryBaseDelay = const Duration(seconds: 30),
   })  : _upload = upload,
         _connectivityStream =
             connectivityStream ?? Connectivity().onConnectivityChanged,
         _checkConnectivity =
             checkConnectivity ?? Connectivity().checkConnectivity,
-        _verifyOnline = verifyOnline;
+        _verifyOnline = verifyOnline,
+        _pendingWork = pendingWork,
+        _nextQuarantineExpiry = nextQuarantineExpiry;
+
+  /// Periodic sync interval (audit F-32): a timer pull so an
+  /// idle Windows window sees phone changes without any local
+  /// trigger. Zero disables (tests that drive triggers only).
+  final Duration periodicInterval;
+
+  /// First retry delay after a run that leaves work pending
+  /// while online (F-32); doubles to a 5-minute cap.
+  final Duration retryBaseDelay;
 
   static SyncUploadScheduler? _instance;
 
@@ -90,10 +111,14 @@ class SyncUploadScheduler {
   static void configure({
     required Future<int> Function() upload,
     Future<bool> Function()? verifyOnline,
+    bool Function()? pendingWork,
+    DateTime? Function()? nextQuarantineExpiry,
   }) {
     _instance = SyncUploadScheduler(
       upload: upload,
       verifyOnline: verifyOnline,
+      pendingWork: pendingWork,
+      nextQuarantineExpiry: nextQuarantineExpiry,
     );
   }
 
@@ -114,6 +139,21 @@ class SyncUploadScheduler {
   /// Null (tests, and anything not wired in main) keeps the old
   /// behavior: what the plugin reports is believed as-is.
   final Future<bool> Function()? _verifyOnline;
+
+  /// True when work remains queued after a run (outbox or
+  /// photo queue): drives the retry backoff (F-32). Null =
+  /// no retry scheduling (older wiring/tests).
+  final bool Function()? _pendingWork;
+
+  /// When the next quarantined outbox entry becomes
+  /// retryable (F-32): a timer fires then, instead of the
+  /// entry waiting for an unrelated trigger.
+  final DateTime? Function()? _nextQuarantineExpiry;
+
+  Timer? _periodicTimer;
+  Timer? _retryTimer;
+  Timer? _quarantineTimer;
+  Duration? _nextRetryDelay;
 
   bool _started = false;
   bool? _online;
@@ -181,13 +221,91 @@ class SyncUploadScheduler {
     if (_online ?? true) {
       unawaited(triggerUpload());
     }
+    _startTimers();
   }
 
-  /// Stops listening for connectivity changes. Only used by tests;
-  /// the app never stops its scheduler — it lives for the whole app
-  /// lifetime, so a stop here only exists to keep tests isolated.
+  /// Periodic pull + quarantine wake (F-32). The periodic
+  /// tick syncs even with nothing pending — the pull half is
+  /// the point (Windows idle). Offline ticks are skipped;
+  /// connectivity regain already triggers its own run.
+  void _startTimers() {
+    _periodicTimer?.cancel();
+    if (periodicInterval > Duration.zero) {
+      _periodicTimer = Timer.periodic(periodicInterval, (_) {
+        if (!_started || _online == false) return;
+        unawaited(triggerUpload());
+      });
+    }
+    _scheduleQuarantineWake();
+  }
+
+  void _scheduleQuarantineWake() {
+    _quarantineTimer?.cancel();
+    _quarantineTimer = null;
+    if (!_started) return;
+    DateTime? expiry;
+    try {
+      expiry = _nextQuarantineExpiry?.call();
+    } catch (_) {
+      expiry = null;
+    }
+    if (expiry == null) return;
+    var delay = expiry.difference(DateTime.now());
+    if (delay.isNegative) delay = Duration.zero;
+    // Cap the wait: the periodic tick re-checks anyway, and a
+    // far-future expiry (clock skew) must not park a timer
+    // for days.
+    if (delay > const Duration(hours: 25)) {
+      delay = const Duration(hours: 25);
+    }
+    _quarantineTimer = Timer(delay, () {
+      if (!_started || _online == false) return;
+      unawaited(triggerUpload());
+    });
+  }
+
+  /// After a run: work still pending while online retries
+  /// with backoff (F-32) instead of waiting for an unrelated
+  /// trigger; a clean run resets the backoff.
+  void _scheduleRetryIfPending() {
+    _retryTimer?.cancel();
+    _retryTimer = null;
+    if (!_started || _online == false) return;
+    bool pending;
+    try {
+      pending = _pendingWork?.call() ?? false;
+    } catch (_) {
+      pending = false;
+    }
+    if (!pending) {
+      _nextRetryDelay = null;
+      _scheduleQuarantineWake();
+      return;
+    }
+    final delay = _nextRetryDelay ?? retryBaseDelay;
+    _nextRetryDelay = delay * 2 > const Duration(minutes: 5)
+        ? const Duration(minutes: 5)
+        : delay * 2;
+    _retryTimer = Timer(delay, () {
+      if (!_started || _online == false) return;
+      unawaited(triggerUpload());
+    });
+    _scheduleQuarantineWake();
+  }
+
+  /// Stops listening and cancels every timer. Used by tests
+  /// and by the permission gate on revocation (audit F-33:
+  /// sync must actually stop when a permission is revoked,
+  /// not merely unmount). A later [start] resumes cleanly.
   Future<void> stop() async {
     _started = false;
+    _periodicTimer?.cancel();
+    _retryTimer?.cancel();
+    _quarantineTimer?.cancel();
+    _periodicTimer = null;
+    _retryTimer = null;
+    _quarantineTimer = null;
+    _nextRetryDelay = null;
     await _subscription?.cancel();
     _subscription = null;
   }
@@ -247,6 +365,8 @@ class SyncUploadScheduler {
       if (_uploadPending && !DataEpoch.isQuiesced) {
         _uploadPending = false;
         await triggerUpload();
+      } else {
+        _scheduleRetryIfPending();
       }
     }
   }

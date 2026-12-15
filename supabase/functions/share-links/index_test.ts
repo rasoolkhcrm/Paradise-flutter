@@ -22,12 +22,13 @@ const photoUrl = await import("../photo-url/index.ts");
 
 const PROPERTY_ID = "22222222-2222-4222-8222-222222222222";
 const OTHER_PROPERTY_ID = "33333333-3333-4333-8333-333333333333";
-const GOOD_PATH = `property-photos/${PROPERTY_ID}/photo.jpg`;
+const GOOD_FILE = "44444444-4444-4444-8444-444444444444.jpg";
+const GOOD_PATH = `property-photos/${PROPERTY_ID}/${GOOD_FILE}`;
 
 function seededDb(): FakeDb {
   const db = new FakeDb();
-  db.seed("properties", [{ id: PROPERTY_ID }]);
-  db.storageObjects.add(`${PROPERTY_ID}/photo.jpg`);
+  db.seed("properties", [{ id: PROPERTY_ID, photo_urls: [GOOD_PATH] }]);
+  db.storageObjects.add(`${PROPERTY_ID}/${GOOD_FILE}`);
   return db;
 }
 
@@ -112,6 +113,7 @@ Deno.test("public-share signs only safe paths inside the link's property", async
     province: "اردبیل",
     city: "سرعین",
     status: "available",
+    photo_urls: [GOOD_PATH],
   }]);
   db.seed("share_links", [{
     id: "link-1",
@@ -127,7 +129,7 @@ Deno.test("public-share signs only safe paths inside the link's property", async
       `property-photos/${OTHER_PROPERTY_ID}/photo.jpg`,
     ],
   }]);
-  db.storageObjects.add(`${PROPERTY_ID}/photo.jpg`);
+  db.storageObjects.add(`${PROPERTY_ID}/${GOOD_FILE}`);
   db.storageObjects.add(`${OTHER_PROPERTY_ID}/photo.jpg`);
   const response = await publicShare.handleRequest(
     new Request(
@@ -140,7 +142,7 @@ Deno.test("public-share signs only safe paths inside the link's property", async
   const photos = json.photos as string[];
   assertEquals(photos.length, 1, "only the one safe photo is signed");
   assertTrue(
-    photos[0].includes(`${PROPERTY_ID}/photo.jpg`),
+    photos[0].includes(`${PROPERTY_ID}/${GOOD_FILE}`),
     "the signed photo is the property's own",
   );
   // R-346: structured header fields for the redesigned page.

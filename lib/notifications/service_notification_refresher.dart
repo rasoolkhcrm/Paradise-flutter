@@ -51,6 +51,8 @@ import 'package:paradise/phase5/phase5_store.dart';
 import 'package:paradise/phase5/price_history.dart';
 import 'package:paradise/phase5/tgju_prices.dart';
 import 'package:paradise/supabase/supabase_service.dart';
+import 'dart:async';
+
 import 'package:paradise/sync/data_epoch.dart';
 
 /// Pushes new persistent notification content to the native
@@ -101,10 +103,47 @@ class ServiceNotificationRefresher {
   /// (and the next entry as the change-arrow base), so a refresh
   /// that knows nothing about rates never wipes the chips.
   /// [previousRates] overrides that arrow base. Never throws.
+  /// Serialisation (audit F-34): refreshes from many callers
+  /// (connect flip, dashboard, background SMS) used to race —
+  /// a slow older refresh could overwrite a newer card. Runs
+  /// now queue on one chain, and a generation counter drops
+  /// a run that a newer refresh superseded before it wrote.
+  static Future<void> _chain = Future<void>.value();
+  static int _generation = 0;
+
+  /// How old a fetch may be and still count as fresh (F-34):
+  /// beyond this the chips carry their fetch time.
+  static const Duration ratesFreshWindow = Duration(minutes: 30);
+
   Future<void> refresh({
     int? newTransactionCount,
     TgjuPrices? rates,
-    bool ratesFresh = true,
+    bool ratesFresh = false,
+    TgjuPrices? previousRates,
+    List<Obligation>? obligations,
+    int? nowMillis,
+  }) {
+    final generation = ++_generation;
+    final run = _chain.then(
+      (_) => _refreshNow(
+        generation: generation,
+        newTransactionCount: newTransactionCount,
+        rates: rates,
+        ratesFresh: ratesFresh,
+        previousRates: previousRates,
+        obligations: obligations,
+        nowMillis: nowMillis,
+      ),
+    );
+    _chain = run.catchError((_) {});
+    return run;
+  }
+
+  Future<void> _refreshNow({
+    required int generation,
+    int? newTransactionCount,
+    TgjuPrices? rates,
+    bool ratesFresh = false,
     TgjuPrices? previousRates,
     List<Obligation>? obligations,
     int? nowMillis,
@@ -137,7 +176,17 @@ class ServiceNotificationRefresher {
         // No warning row this refresh; the rest still updates.
       }
       var effectiveRates = rates;
-      var effectiveFresh = ratesFresh;
+      // F-34: fresh only with a real, recent fetch time. A
+      // caller claiming fresh for cached/old rates (or the old
+      // default) no longer hides the fetch time.
+      final nowForRates = nowMillis ?? DateTime.now().millisecondsSinceEpoch;
+      var effectiveFresh = ratesFresh &&
+          rates != null &&
+          rates.fetchedAtMillis > 0 &&
+          nowForRates - rates.fetchedAtMillis <=
+              ratesFreshWindow.inMilliseconds &&
+          rates.fetchedAtMillis - nowForRates <=
+              ratesFreshWindow.inMilliseconds;
       var effectivePrevious = previousRates;
       if (effectiveRates == null || effectivePrevious == null) {
         try {
@@ -174,6 +223,9 @@ class ServiceNotificationRefresher {
       // F-31: never re-store a pre-wipe card after the wipe
       // cleared the native stored content.
       if (!DataEpoch.isCurrent(epoch)) return;
+      // F-34: a newer refresh superseded this one while it
+      // loaded; its card wins, this stale write is dropped.
+      if (generation != _generation) return;
       await _update(content);
     } catch (_) {
       // Best-effort: the notification keeps its previous content.

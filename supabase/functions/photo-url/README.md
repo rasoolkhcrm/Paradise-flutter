@@ -5,10 +5,11 @@ Resolves a Storage reference to a short-lived signed URL for display (D-030).
 ## What it does
 
 - Accepts `POST { ref }` with an `Authorization: Bearer <anon key>` header.
-- `ref` must start with `property-photos/` and contain no `..` segment, so only
-  objects inside the bucket can be signed.
+- `ref` must be exactly `property-photos/<property uuid>/<file uuid>.<ext>`
+  and still listed in that property's `photo_urls` (audit F-27): orphaned
+  objects (removed photo, deleted property) are never signable.
 - Returns `{ url }`, a signed URL valid for one hour. The app caches it in
-  memory for the session and re-resolves it when it expires; the storage
+  memory for 50 minutes and re-resolves it when it expires; the storage
   reference itself never expires.
 - Any invalid request is rejected with `400`; an unknown photo is `404`.
 

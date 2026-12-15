@@ -58,7 +58,43 @@ class TgjuPrices {
   final Map<String, TgjuQuote> quotes;
   final int fetchedAtMillis;
 
-  int? priceRialFor(String rateKey) => quotes[rateKey]?.priceRial;
+  int? priceRialFor(String rateKey) {
+    final price = quotes[rateKey]?.priceRial;
+    // F-34: a zero/negative quote is no quote — it used to
+    // zero asset values and chart points.
+    return (price == null || price <= 0) ? null : price;
+  }
+}
+
+/// How old a quote may be and still read «زنده» (F-34).
+const Duration liveQuoteWindow = Duration(minutes: 60);
+
+/// The moment a quote was actually quoted, parsed from the
+/// feed's `ts` when possible (F-34: quotedAt was carried but
+/// never used, so «زنده» meant only "a quote exists").
+/// TGJU timestamps arrive as `yyyy-MM-dd HH:mm:ss` (Tehran
+/// wall time, read as local) or ISO; anything else falls
+/// back to the fetch time.
+DateTime quoteMoment(TgjuQuote quote, int fetchedAtMillis) {
+  final raw = quote.quotedAt.trim();
+  if (raw.isNotEmpty) {
+    final parsed = DateTime.tryParse(raw.replaceFirst(' ', 'T'));
+    if (parsed != null) return parsed;
+  }
+  return DateTime.fromMillisecondsSinceEpoch(fetchedAtMillis);
+}
+
+/// True when [prices] carries a quote for [rateKey] quoted
+/// within [liveQuoteWindow] of [nowMillis] (F-34).
+bool isLiveQuote(TgjuPrices? prices, String rateKey, int nowMillis) {
+  final quote = prices?.quotes[rateKey];
+  if (prices == null || quote == null || quote.priceRial <= 0) {
+    return false;
+  }
+  final age = nowMillis -
+      quoteMoment(quote, prices.fetchedAtMillis).millisecondsSinceEpoch;
+  return age >= -liveQuoteWindow.inMilliseconds &&
+      age <= liveQuoteWindow.inMilliseconds;
 }
 
 /// Parses a TGJU price string: commas, spaces and Persian/Arabic
@@ -94,7 +130,8 @@ Map<String, TgjuQuote> parseTgjuFeed(
     final entry = current[key];
     if (entry is! Map) continue;
     final price = parseTgjuPrice(entry['p']?.toString());
-    if (price == null) continue;
+    // F-34: zero/negative prices are rejected, never stored.
+    if (price == null || price <= 0) continue;
     result[key] = TgjuQuote(
       rateKey: key,
       priceRial: price,
@@ -219,6 +256,7 @@ Future<List<TgjuPrices>> fetchTgjuDailyHistory({
   Iterable<String>? rateKeys,
   int days = 45,
   Future<Map<String, dynamic>?> Function(String rateKey)? fetchFeed,
+  int? nowMillis,
 }) async {
   final wanted = rateKeys ?? const [dollarRateKey, goldRateKey];
   final byDay = <int, Map<String, TgjuQuote>>{};
@@ -239,8 +277,15 @@ Future<List<TgjuPrices>> fetchTgjuDailyHistory({
     for (final day in byDay.entries)
       TgjuPrices(quotes: day.value, fetchedAtMillis: day.key),
   ]..sort((a, b) => b.fetchedAtMillis.compareTo(a.fetchedAtMillis));
-  final cutoff =
-      entries.first.fetchedAtMillis - Duration(days: days - 1).inMilliseconds;
+  // F-34: the window anchors at TODAY, not at the latest
+  // point — a stale feed must not present an old month as
+  // the trailing window.
+  final now = DateTime.fromMillisecondsSinceEpoch(
+    nowMillis ?? DateTime.now().millisecondsSinceEpoch,
+  );
+  final cutoff = DateTime(now.year, now.month, now.day)
+      .subtract(Duration(days: days - 1))
+      .millisecondsSinceEpoch;
   return entries.where((e) => e.fetchedAtMillis >= cutoff).toList();
 }
 

@@ -250,7 +250,11 @@ void main() {
           home: Scaffold(
             body: SingleChildScrollView(
               padding: const EdgeInsets.all(18),
-              child: ParadiseRateCard(prices: null, history: history),
+              child: ParadiseRateCard(
+                prices: null,
+                history: history,
+                nowMillis: base,
+              ),
             ),
           ),
         ),
@@ -283,6 +287,7 @@ void main() {
                 prices: null,
                 history: history,
                 initialAsset: ParadiseRateAsset.gold,
+                nowMillis: base,
               ),
             ),
           ),
