@@ -28,11 +28,16 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 const _day = 24 * 60 * 60 * 1000;
 
+/// Fixed seed instant (audit Low, batch 11): seeds and the
+/// page clock share it, so a run crossing midnight cannot
+/// flip "due today" into "overdue" mid-test.
+final _seedNow = DateTime(2026, 12, 15, 12);
+
 Future<Phase5Store> _seedFull() async {
   SharedPreferences.setMockInitialValues(<String, Object>{});
   final store = Phase5Store(JsonStore());
-  final now = DateTime.now().millisecondsSinceEpoch;
-  final today = DateTime.now();
+  final now = _seedNow.millisecondsSinceEpoch;
+  final today = _seedNow;
   // Due at the end of today, so the cheque is due today but not
   // overdue yet whatever time the test runs (a noon due would
   // already be overdue by the evening).
@@ -98,7 +103,7 @@ Future<void> _pump(WidgetTester tester, Phase5Store store) async {
     MaterialApp(
       locale: const Locale('fa'),
       theme: paradiseLightTheme(),
-      home: ObligationsPage(store: store),
+      home: ObligationsPage(store: store, now: () => _seedNow),
     ),
   );
   await tester.pumpAndSettle();
@@ -374,7 +379,7 @@ void main() {
         (tester) async {
       SharedPreferences.setMockInitialValues(<String, Object>{});
       final store = Phase5Store(JsonStore());
-      final now = DateTime.now().millisecondsSinceEpoch;
+      final now = _seedNow.millisecondsSinceEpoch;
       await store.saveObligations([
         Obligation(
           id: 'obl-only',

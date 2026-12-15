@@ -554,12 +554,20 @@ void main() {
       expect(denied.containsKey('latitude'), isFalse);
     });
 
-    test('the public URL is built with the real project origin (old R-241)',
-        () {
+    test('the public URL is the share page with a fragment token', () {
+      // Audit Low, batch 11: token in the fragment, never the
+      // query (logs/history). Old ?token= links still open.
       final url = ShareLinkService.publicUrlForToken('abcdef123456');
       expect(
         url,
-        'https://rswkfachflzbpzzhhesg.supabase.co/functions/v1/public-share?token=abcdef123456',
+        'https://rasoolkhcrm.github.io/Paradise-flutter/share/#token=abcdef123456',
+      );
+      expect(
+        ShareLinkService.fragmentUrl(
+          'https://rasoolkhcrm.github.io/Paradise-flutter/share/?token=abcdef123456',
+          'abcdef123456',
+        ),
+        url,
       );
     });
 
@@ -625,7 +633,7 @@ void main() {
         photoRefs: [],
       );
       expect(link.token, 'tokentokentokentokentokentoken12');
-      expect(link.url.contains('public-share?token='), isTrue);
+      expect(link.url.contains('#token='), isTrue);
       expect(await service.listLinks('prop-1'), isEmpty);
       await service.revokeLink(link.token);
       expect(calls, ['create', 'list', 'revoke']);

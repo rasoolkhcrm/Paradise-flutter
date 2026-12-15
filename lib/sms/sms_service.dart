@@ -72,6 +72,22 @@ class SmsService {
     }
   }
 
+  /// Opens the manufacturer's auto-start settings screen when
+  /// one is known for this device (Xiaomi/Oppo/Vivo/Huawei/
+  /// Samsung/Asus/OnePlus/Letv — audit Low, batch 11), falling
+  /// back to the generic app-settings page. The native side
+  /// tries each known intent and reports whether one opened.
+  Future<void> openAutoStartSettings() async {
+    if (!supportsSms) return;
+    try {
+      final opened = await _channel.invokeMethod<bool>('openAutoStartSettings');
+      if (opened == true) return;
+    } catch (_) {
+      // Fall through to generic settings.
+    }
+    await openSettings();
+  }
+
   /// Reads the inbox, most recent first, bounded by [limit].
   ///
   /// The native side runs one bounded ContentResolver query (date DESC,
@@ -97,7 +113,10 @@ class SmsService {
     if (!supportsSms) {
       return [];
     }
-    final arguments = <String, dynamic>{'limit': limit};
+    // Bounded limit (audit Low, batch 11): the native side
+    // clamps too, but a nonsense limit never leaves Dart.
+    final boundedLimit = limit.clamp(1, 2000);
+    final arguments = <String, dynamic>{'limit': boundedLimit};
     if (beforeDateMillis != null) {
       arguments['beforeDateMillis'] = beforeDateMillis;
     }
@@ -114,7 +133,7 @@ class SmsService {
     for (final row in rows) {
       if (row is Map) {
         records.add(_recordFrom(row));
-        if (records.length >= limit) {
+        if (records.length >= boundedLimit) {
           break;
         }
       }

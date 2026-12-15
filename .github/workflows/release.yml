@@ -60,7 +60,8 @@ jobs:
     # Analyze + the full test suite run on the tagged commit itself,
     # and the tag commit must be on main (a tag pushed from any
     # other branch fails here instead of publishing).
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
     steps:
       - name: Fail if any required secret is empty
         # R-342: an empty SUPABASE_ANON_KEY secret shipped months of
@@ -91,6 +92,10 @@ jobs:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          # No token left on disk for later steps
+          # (audit Low, batch 11). Public repo;
+          # fetches below are anonymous / GH_TOKEN.
+          persist-credentials: false
           # Full history: the tag-on-main check below needs it.
           fetch-depth: 0
 
@@ -206,12 +211,13 @@ jobs:
         working-directory: android
         run: ./gradlew testDebugUnitTest
 
-      - name: Build Android APK (debug smoke)
-        run: flutter build apk --debug
+      - name: Build Android APK (debug smoke, release ABI)
+        run: flutter build apk --debug --target-platform android-arm64
 
   build-windows:
     needs: verify
-    runs-on: windows-latest
+    runs-on: windows-2022
+    timeout-minutes: 40
     steps:
       - name: Fail if a required secret is empty
         # R-342: repeat the verify-job guard for the secrets this
@@ -237,6 +243,8 @@ jobs:
 
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Make unzip available
         uses: ./.github/actions/ensure-unzip
@@ -283,10 +291,13 @@ jobs:
         with:
           name: paradise-windows-portable-x64
           path: ${{ env.ZIP_NAME }}
+          retention-days: 7
 
   build-android:
     needs: verify
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    timeout-minutes: 40
     steps:
       - name: Fail if any required secret is empty
         # R-342: repeat the verify-job guard for every secret this
@@ -318,6 +329,10 @@ jobs:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          # No token left on disk for later steps
+          # (audit Low, batch 11). Public repo;
+          # fetches below are anonymous / GH_TOKEN.
+          persist-credentials: false
           # Full history: the versionCode check below compares with the
           # previous release tag.
           fetch-depth: 0
@@ -382,6 +397,43 @@ jobs:
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
         run: flutter build apk --release --target-platform android-arm64 --build-name="$VERSION_NAME" --build-number="$VERSION_CODE" --dart-define=SUPABASE_URL="$SUPABASE_URL" --dart-define=SUPABASE_ANON_KEY="$SUPABASE_ANON_KEY"
 
+      - name: Verify APK signing certificate, badging and merged manifest
+        # Audit Low, batch 11: prove the APK is signed by the
+        # restored release keystore (not debug), carries the
+        # pinned package/version/SDK levels and arm64 only,
+        # and print the certificate fingerprint to the log.
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          set -e
+          APK=build/app/outputs/flutter-apk/app-release.apk
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          echo "build-tools: $BT"
+          "$BT/apksigner" verify --verbose --print-certs "$APK" > /tmp/certs.txt
+          cat /tmp/certs.txt
+          if grep -qi 'Android Debug' /tmp/certs.txt; then
+            echo 'APK is DEBUG-signed; refusing to publish.'
+            exit 1
+          fi
+          APK_FP=$(grep -oiE 'SHA-256 digest: [0-9a-f]+' /tmp/certs.txt | head -1 | awk '{print $3}' | tr 'A-F' 'a-f')
+          KS_FP=$(keytool -list -v -keystore android/app/paradise-release.keystore -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS" | grep -iE 'SHA256:' | head -1 | sed 's/.*SHA256: *//' | tr -d ':' | tr 'A-F' 'a-f')
+          echo "APK cert SHA-256: $APK_FP"
+          echo "Keystore cert SHA-256: $KS_FP"
+          if [ -z "$APK_FP" ] || [ "$APK_FP" != "$KS_FP" ]; then
+            echo 'APK signing certificate does not match the release keystore.'
+            exit 1
+          fi
+          "$BT/aapt2" dump badging "$APK" > /tmp/badging.txt
+          head -5 /tmp/badging.txt
+          grep -q "package: name='com.paradise.paradise' versionCode='$VERSION_CODE' versionName='$VERSION_NAME'" /tmp/badging.txt
+          grep -q "sdkVersion:'24'" /tmp/badging.txt
+          grep -q "targetSdkVersion:'36'" /tmp/badging.txt
+          grep -q "native-code: 'arm64-v8a'" /tmp/badging.txt
+          "$BT/aapt2" dump xmltree "$APK" --file AndroidManifest.xml > /tmp/manifest.txt
+          grep -c 'android:exported' /tmp/manifest.txt || true
+          echo 'APK verification passed.'
+
       - name: Rename APK
         run: |
           version="${GITHUB_REF_NAME#v}"
@@ -394,10 +446,12 @@ jobs:
         with:
           name: paradise-android-armv8
           path: ${{ env.APK_NAME }}
+          retention-days: 7
 
   release:
     needs: [build-windows, build-android]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     # The only job that writes: publishing the GitHub release. Every
     # other job runs with the top-level contents: read (R-342).
     permissions:
@@ -405,6 +459,8 @@ jobs:
     steps:
       - name: Check out (for the SBOM lockfile)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Download Windows portable zip
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8

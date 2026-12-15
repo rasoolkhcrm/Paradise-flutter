@@ -179,6 +179,14 @@ Win32Window::MessageHandler(HWND hwnd,
                             WPARAM const wparam,
                             LPARAM const lparam) noexcept {
   switch (message) {
+    case WM_CLOSE:
+      SaveWindowGeometry(hwnd);
+      return DefWindowProc(window_handle_, message, wparam, lparam);
+
+    case WM_EXITSIZEMOVE:
+      SaveWindowGeometry(hwnd);
+      return DefWindowProc(window_handle_, message, wparam, lparam);
+
     case WM_DESTROY:
       window_handle_ = nullptr;
       Destroy();
@@ -285,4 +293,43 @@ void Win32Window::UpdateTheme(HWND const window) {
     DwmSetWindowAttribute(window, DWMWA_USE_IMMERSIVE_DARK_MODE,
                           &enable_dark_mode, sizeof(enable_dark_mode));
   }
+}
+
+void Win32Window::SaveWindowGeometry(HWND hwnd) {
+  // Persisted geometry (audit Low, batch 11): normal-state
+  // window rect only — a minimized/maximized rect must not
+  // become the next launch's size. Best-effort registry
+  // write under HKCU (per-user, survives portable updates
+  // because it lives outside the app folder).
+  if (hwnd == nullptr || ::IsIconic(hwnd) || ::IsZoomed(hwnd)) {
+    return;
+  }
+  RECT rect{};
+  if (!::GetWindowRect(hwnd, &rect)) {
+    return;
+  }
+  HKEY key = nullptr;
+  if (::RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\Paradise\\Window", 0,
+                        nullptr, 0, KEY_WRITE, nullptr, &key,
+                        nullptr) != ERROR_SUCCESS) {
+    return;
+  }
+  auto write_dword = [key](const wchar_t* name, LONG value) {
+    const DWORD dword = static_cast<DWORD>(value);
+    ::RegSetValueExW(key, name, 0, REG_DWORD,
+                     reinterpret_cast<const BYTE*>(&dword), sizeof(dword));
+  };
+  // Store LOGICAL pixels: Create() scales its input by the
+  // monitor DPI, so storing the physical rect would grow the
+  // window on every launch at >100% scaling.
+  const UINT dpi = ::GetDpiForWindow(hwnd);
+  const double scale = dpi == 0 ? 1.0 : dpi / 96.0;
+  auto logical = [scale](LONG value) {
+    return static_cast<LONG>(value / scale);
+  };
+  write_dword(L"x", logical(rect.left));
+  write_dword(L"y", logical(rect.top));
+  write_dword(L"width", logical(rect.right - rect.left));
+  write_dword(L"height", logical(rect.bottom - rect.top));
+  ::RegCloseKey(key);
 }

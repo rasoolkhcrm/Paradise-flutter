@@ -91,10 +91,15 @@ void main() {
       await store.saveDocuments([doc]);
       await _openSheet(tester, store, doc);
 
-      // ۲۰۵٬۰۰۰ تومان out: debt/installment scenarios show, the
-      // fee (a small-amount range) and money-in scenarios hide.
+      // ۲۰۵٬۰۰۰ تومان out: debt/installment scenarios lead; the
+      // fee (a small-amount range) ranks below them but is never
+      // hidden (audit Low batch 11); money-in scenarios hide.
       expect(find.text('پرداخت بدهی'), findsWidgets);
-      expect(find.text('کارمزد'), findsNothing);
+      expect(find.text('کارمزد'), findsWidgets);
+      expect(
+        tester.getTopLeft(find.text('کارمزد').first).dy,
+        greaterThan(tester.getTopLeft(find.text('پرداخت بدهی').first).dy),
+      );
       expect(find.text('کمیسیون معامله'), findsNothing);
       await tester.ensureVisible(find.text(otherReasonPreset));
       expect(find.text(otherReasonPreset), findsOneWidget);

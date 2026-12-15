@@ -82,3 +82,11 @@ class ScreenSecurityController {
     return true;
   }
 }
+
+/// SharedPreferences key for hiding notification content on
+/// the lock screen (audit Low, batch 11). The native side
+/// reads it as `flutter.notification_hide_on_lock_screen`
+/// when building every notification: on = VISIBILITY_SECRET,
+/// off (default) = VISIBILITY_PRIVATE.
+const String notificationHideOnLockScreenKey =
+    'notification_hide_on_lock_screen';

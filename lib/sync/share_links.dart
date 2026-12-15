@@ -9,10 +9,11 @@
 // Design (D-031): two Edge Functions. `share-links` (verify_jwt
 // true, called from the app with the anon key) creates, lists and
 // revokes links; it stores them in the `share_links` table and
-// returns the public URL, built with the real Supabase origin
-// (old R-241). `public-share` (verify_jwt false, opened in any
-// browser) checks the token — enabled, not expired — and renders a
-// small Persian page from the public allowlist only. The location
+// returns the public URL: the static GitHub Pages share page
+// with the token in the fragment (audit Low, batch 11; old
+// ?token= links still work). `public-share` (verify_jwt false)
+// checks the token — enabled, not expired, rate-limited — and
+// returns the public allowlist as JSON for that page. The location
 // is included only when the link allows it. The link token is a
 // random 32-character secret; knowing the property id is not
 // enough to open a share.
@@ -29,7 +30,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:paradise/phase5/phase5_models.dart';
 import 'package:paradise/supabase/edge_functions.dart';
-import 'package:paradise/supabase/supabase_service.dart';
 import 'package:paradise/sync/sync_payloads.dart';
 
 /// One share link for a property file.
@@ -160,7 +160,8 @@ class ShareLinkService {
       id: link.id,
       propertyId: link.propertyId,
       token: entry['token'] as String? ?? '',
-      url: entry['url'] as String? ?? '',
+      url: fragmentUrl(
+          entry['url'] as String? ?? '', entry['token'] as String? ?? ''),
       enabled: link.enabled,
       expiresAt: link.expiresAt,
       allowLocation: link.allowLocation,
@@ -169,10 +170,26 @@ class ShareLinkService {
     );
   }
 
-  /// The public page URL for a token, built with the real project
-  /// origin (old R-241). The token is hex, so it needs no encoding.
+  /// The customer-facing public page URL for a token: the
+  /// static GitHub Pages share page, token in the FRAGMENT
+  /// (audit Low, batch 11) so it never reaches server logs,
+  /// browser-history sync or a Referer header. The page still
+  /// accepts old ?token= links. The token is hex, so it needs
+  /// no encoding.
   static String publicUrlForToken(String token) {
-    return '$paradiseSupabaseUrl/functions/v1/public-share?token=$token';
+    return 'https://rasoolkhcrm.github.io/Paradise-flutter/share/#token=$token';
+  }
+
+  /// Rewrites a cached pre-batch-11 ?token= URL to the
+  /// fragment form, so links copied from the app stop carrying
+  /// the token in the query even when the cache predates it.
+  static String fragmentUrl(String url, String token) {
+    if (token.isEmpty || url.contains('#token=')) return url;
+    if (url.contains('public-share')) return publicUrlForToken(token);
+    if (url.contains('?token=$token')) {
+      return url.replaceFirst('?token=$token', '#token=$token');
+    }
+    return url;
   }
 
   /// Default share-link lifetime in days (R-357): links expire
@@ -216,6 +233,9 @@ class ShareLinkService {
     final result = await _invoke('share-links', {
       'action': 'list',
       'property_id': syncUuidForLocalId(propertyId),
+      // Bounded page (audit Low, batch 11): newest 100.
+      'limit': 100,
+      'offset': 0,
     });
     final links = result['links'];
     if (links is! List) return const [];

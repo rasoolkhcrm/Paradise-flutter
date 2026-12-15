@@ -222,3 +222,104 @@ Deno.test("share-links explicit null expiry stays never-expiring (owner choice)"
     "explicit null is the owner's never-expiring choice",
   );
 });
+
+Deno.test("share-links finite expiry over one year is rejected (Low)", async () => {
+  const db = seededDb();
+  const body = JSON.stringify({
+    action: "create",
+    property_id: PROPERTY_ID,
+    expires_at: new Date(Date.now() + 400 * 86400000).toISOString(),
+    allow_location: false,
+    photo_paths: [],
+  });
+  const headers = await proofHeaders(SHARE_LINKS_PATH, body);
+  const response = await shareLinks.handleRequest(
+    postRequest(SHARE_LINKS_PATH, body, headers),
+    db,
+  );
+  assertEquals(response.status, 400, "over-cap expiry rejected");
+  assertEquals(db.rows("share_links").length, 0, "nothing stored");
+});
+
+Deno.test("share-links create returns a fragment-token URL (Low)", async () => {
+  const db = seededDb();
+  const { status, json } = await createLink(db, [GOOD_PATH]);
+  assertEquals(status, 200, "create succeeds");
+  const link = json.link as Record<string, unknown>;
+  const url = link.url as string;
+  assertTrue(url.includes("/share/#token="), "token rides in the fragment");
+  assertTrue(!url.includes("?token="), "token never in the query");
+});
+
+Deno.test("share-links list is bounded by limit/offset (Low)", async () => {
+  const db = seededDb();
+  for (let i = 0; i < 3; i++) await createLink(db, []);
+  const body = JSON.stringify({
+    action: "list",
+    property_id: PROPERTY_ID,
+    limit: 2,
+    offset: 0,
+  });
+  const headers = await proofHeaders(SHARE_LINKS_PATH, body);
+  const response = await shareLinks.handleRequest(
+    postRequest(SHARE_LINKS_PATH, body, headers),
+    db,
+  );
+  assertEquals(response.status, 200, "list succeeds");
+  const links = (await responseJson(response)).links as unknown[];
+  assertEquals(links.length, 2, "limit bounds the page");
+});
+
+Deno.test("public-share rate limit answers 429 (Low)", async () => {
+  const db = new FakeDb(false);
+  db.seed(
+    "rate_events",
+    Array.from({ length: 120 }, () => ({
+      kind: "public_share",
+      rate_key: "unknown",
+      created_at: new Date().toISOString(),
+    })),
+  );
+  const response = await publicShare.handleRequest(
+    new Request(
+      `https://example.com/functions/v1/public-share?token=${"a".repeat(32)}`,
+    ),
+    db,
+  );
+  assertEquals(response.status, 429, "over the per-source limit");
+  assertEquals(response.headers.get("Retry-After"), "60", "retry hint");
+});
+
+Deno.test("public-share never displays a negative stored price (Low)", async () => {
+  const db = new FakeDb(false);
+  db.seed("properties", [{
+    id: PROPERTY_ID,
+    type: "apartment",
+    purpose: "sale",
+    title: "Sample",
+    province: "اردبیل",
+    city: "سرعین",
+    status: "available",
+    total_price_rial: -500000000,
+    photo_urls: [],
+  }]);
+  db.seed("share_links", [{
+    id: "link-neg",
+    property_id: PROPERTY_ID,
+    token: "b".repeat(32),
+    enabled: true,
+    expires_at: null,
+    allow_location: false,
+    photo_paths: [],
+  }]);
+  const response = await publicShare.handleRequest(
+    new Request(
+      `https://example.com/functions/v1/public-share?token=${"b".repeat(32)}`,
+    ),
+    db,
+  );
+  assertEquals(response.status, 200, "share opens");
+  const json = await responseJson(response);
+  const text = JSON.stringify(json);
+  assertNotIncludes(text, "۵۰٬۰۰۰٬۰۰۰", "no absolute-value price shown");
+});

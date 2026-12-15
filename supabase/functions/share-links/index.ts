@@ -24,7 +24,10 @@
 //   random hex characters. Returns { link }, including the public
 //   URL: the GitHub Pages static page (P-01), NOT the function
 //   URL (public-share returns JSON only):
-//   `https://rasoolkhcrm.github.io/Paradise-flutter/share/?token=<token>`.
+//   `https://rasoolkhcrm.github.io/Paradise-flutter/share/#token=<token>`
+//   (fragment, audit Low batch 11: fragments never reach server
+//   logs or history sync; the page still accepts old ?token=
+//   links and strips the query from the address bar).
 // - action 'list': { property_id }. Returns { links }, newest
 //   first, each with its public URL.
 // - action 'revoke': { token }. Sets enabled=false; the link
@@ -52,6 +55,20 @@ import { parsePropertyPhotoRef } from "../_shared/photo_guard.ts";
  *  expiry (R-357): links expire by default; never-expiring is
  *  an explicit owner choice (expires_at: null), not a default. */
 export const DEFAULT_EXPIRY_DAYS = 7;
+
+/** Server maximum for a finite expiry (audit Low, batch 11):
+ *  one year. Explicit never-expiring (null) stays allowed —
+ *  it is the owner's deliberate choice — but a finite date
+ *  centuries out is a typo or abuse, not a choice. Legacy
+ *  never-expiring rows are NOT backfilled: they cannot be
+ *  told apart from an explicit owner choice, and breaking
+ *  that choice is worse than keeping them (documented in
+ *  the README; the owner can revoke any of them). */
+export const MAX_EXPIRY_DAYS = 365;
+
+/** List page bound (audit Low, batch 11): newest first, at
+ *  most this many rows per call. */
+export const MAX_LIST_LIMIT = 200;
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -88,7 +105,7 @@ function randomToken(): string {
 const SHARE_PAGE_URL = "https://rasoolkhcrm.github.io/Paradise-flutter/share/";
 
 function publicUrl(token: string): string {
-  return `${SHARE_PAGE_URL}?token=${token}`;
+  return `${SHARE_PAGE_URL}#token=${token}`;
 }
 
 /// SHA-256 hex of a share token (F-37): only the hash is
@@ -213,11 +230,15 @@ export async function handleRequest(
     if (
       expiresAt !== null &&
       (typeof expiresAt !== "string" || Number.isNaN(Date.parse(expiresAt)) ||
-        Date.parse(expiresAt) <= Date.now())
+        Date.parse(expiresAt) <= Date.now() ||
+        Date.parse(expiresAt) >
+          Date.now() + MAX_EXPIRY_DAYS * 24 * 60 * 60 * 1000)
     ) {
       return jsonResponse(400, {
         ok: false,
-        errors: ["expires_at must be a future ISO timestamp or null"],
+        errors: [
+          "expires_at must be null or a future ISO timestamp within one year",
+        ],
       });
     }
     if (typeof body.allow_location !== "boolean") {
@@ -317,11 +338,23 @@ export async function handleRequest(
         errors: ["property_id must be a uuid"],
       });
     }
+    // Bounded list (audit Low, batch 11): limit/offset are
+    // validated and clamped; the default page is the newest
+    // 100, never the whole table.
+    const rawLimit = body.limit;
+    const rawOffset = body.offset;
+    const limit = typeof rawLimit === "number" && Number.isFinite(rawLimit)
+      ? Math.min(Math.max(Math.trunc(rawLimit), 1), MAX_LIST_LIMIT)
+      : 100;
+    const offset = typeof rawOffset === "number" && Number.isFinite(rawOffset)
+      ? Math.min(Math.max(Math.trunc(rawOffset), 0), 100000)
+      : 0;
     const { data, error } = await supabase
       .from("share_links")
       .select("*")
       .eq("property_id", propertyId)
-      .order("created_at", { ascending: false });
+      .order("created_at", { ascending: false })
+      .range(offset, offset + limit - 1);
     if (error) {
       logServerError("share-links: failed to list links", error);
       return jsonResponse(500, {
@@ -362,7 +395,7 @@ export async function handleRequest(
       // Legacy plaintext row (created before the hash migration
       // or by an old function in the deploy window).
       ({ data, error } = await supabase.from("share_links")
-        .update({ enabled: false })
+        .update({ enabled: false, updated_at: new Date().toISOString() })
         .eq("token", token)
         .select("id"));
     }

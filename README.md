@@ -18,7 +18,7 @@ The single owner of Paradise: a real estate manager who tracks properties, trans
 
 ## Current status
 
-The live status is in `STATUS.md`. In one line: v1.9.12 published 2026-12-15 — https://github.com/rasoolkhcrm/Paradise-flutter/releases/tag/v1.9.12 (Windows Portable x64 zip + Android APK ARMv8, versionCode 31); `flutter analyze` 0 errors and the full Flutter test suite (1099 tests) plus the Deno Edge Function tests (82) pass in CI. It ships the deep-audit Batch 1+2 fixes (R-356/R-357), including the gold daily-history fix. No newer release is built until the owner says so.
+The live status is in `STATUS.md`. In one line: v1.9.12 published 2026-12-15 — https://github.com/rasoolkhcrm/Paradise-flutter/releases/tag/v1.9.12 (Windows Portable x64 zip + Android APK ARMv8, versionCode 31); `flutter analyze` 0 errors and the full Flutter + Deno test suites pass in CI (exact counts: the `flutter test` / `deno test` run output is the only authority — headline numbers in docs drifted before, 1099 vs 1095, so none is quoted here; count declarations plus loop expansion only as a cross-check). It ships the deep-audit Batch 1+2 fixes (R-356/R-357), including the gold daily-history fix. No newer release is built until the owner says so.
 
 ## How to run it
 
@@ -28,7 +28,7 @@ You need the Flutter SDK installed.
 2. Copy `.env.json.example` to `.env.json` and fill in the real Supabase URL and anon key of the Paradise-Flutter project. Never commit the real `.env.json` file. Run with `flutter run --dart-define-from-file=.env.json` (or `flutter run -d windows` / `-d android` with the same flag). The app reads the two values from `--dart-define` only (R-315): there is no `.env` file loading and no flutter_dotenv — the old `.env` flow silently left the app offline. In CI and releases the same two values come from the GitHub Actions secrets `SUPABASE_URL` and `SUPABASE_ANON_KEY` as `--dart-define` values.
 3. Run `flutter pub get` to install dependencies.
 4. Run `flutter run --dart-define-from-file=.env.json` to start the app. Use `flutter run -d windows` on Windows or `flutter run -d android` on Android (with the same `--dart-define-from-file=.env.json` flag).
-5. To run the test suite: `flutter test` (most test files import flutter_test, so `dart test` cannot run them).
+5. To run the test suite: `flutter test` (most test files import flutter_test, so `dart test` cannot run them). Edge Functions: `cd supabase/functions && deno test --allow-all .` with the pinned Deno 2.9.9.
 
 ## Upgrading to a new version (R-027)
 
@@ -51,11 +51,12 @@ Paradise-flutter/
 ├── DECISIONS.md     Important choices and reasons
 ├── ROADMAP.md       Planned work
 ├── .env.json.example Fake example settings (copy to .env.json and fill in real values)
-├── docs/            Guides, including PERSIAN_RTL.md
+├── docs/            Guides (PERSIAN_RTL.md, DESIGN_SYSTEM.md) + share/ public page
 ├── lib/             Dart source code
 │   ├── sms/         SMS parsing and bank detection
 │   ├── accounting/  Ledger, accounts and money rules
-│   ├── phase5/      Properties, deals, obligations, assets, journal, TGJU prices
+│   ├── phase5/      Properties, deals, obligations, assets, TGJU prices
+│   ├── reports/     Excel report export
 │   ├── supabase/    Supabase client, bootstrap after the permission gate, outbox upload
 │   ├── auth/        PIN authentication (setup/lock screens, salted PBKDF2 hash)
 │   ├── sync/        Sync outbox queue model, persistent store, payloads, upload trigger
@@ -67,11 +68,11 @@ Paradise-flutter/
 │   └── pages/       App screens
 ├── supabase/
 │   ├── migrations/  Database migrations for the new Paradise-Flutter project
-│   └── functions/   Edge Functions (sync-ingest is the only write path)
-├── test/            Dart tests (SMS engine, ledger, local schema)
+│   └── functions/   Edge Functions (device-proof authenticated; public-share is the one public read)
+├── test/            Flutter tests (run with `flutter test`, not `dart test`)
 ├── android/         Android app code, including the SMS channel
 ├── windows/         Windows portable runner
-└── .github/workflows/  GitHub Actions release workflow
+└── .github/workflows/  GitHub Actions CI + release workflows
 ```
 
 ## Where to find things

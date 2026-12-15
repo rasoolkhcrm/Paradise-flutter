@@ -53,6 +53,30 @@ import 'package:paradise/ui/paradise_ui.dart';
 /// so the confirmation itself is the stored state.
 const String autoStartConfirmedKey = 'autostart_confirmed';
 
+/// When the owner last confirmed auto-start (epoch millis).
+/// The confirmation is re-asked after [autoStartReaskAfter]
+/// (audit Low, batch 11): a manufacturer update or a settings
+/// reset can silently turn auto-start off, and a confirmation
+/// from years ago proves nothing. Settings can also clear the
+/// confirmation on demand (un-confirm), which re-asks at the
+/// next launch.
+const String autoStartConfirmedAtKey = 'autostart_confirmed_at';
+const Duration autoStartReaskAfter = Duration(days: 180);
+
+/// Whether a stored confirmation still counts at [nowMillis].
+/// A legacy confirmation with no timestamp counts (it is
+/// stamped on first load, so the re-ask clock starts then —
+/// never an instant re-ask on upgrade).
+bool autoStartConfirmationValid({
+  required bool confirmed,
+  required int? confirmedAtMillis,
+  required int nowMillis,
+}) {
+  if (!confirmed) return false;
+  if (confirmedAtMillis == null) return true;
+  return nowMillis - confirmedAtMillis < autoStartReaskAfter.inMilliseconds;
+}
+
 /// The four required permission steps, in the owner's order.
 enum PermissionStep {
   notifications,
@@ -162,7 +186,19 @@ class _PermissionGateState extends State<PermissionGate>
   Future<void> _init() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      _autoStartConfirmed = prefs.getBool(autoStartConfirmedKey) ?? false;
+      final confirmed = prefs.getBool(autoStartConfirmedKey) ?? false;
+      final confirmedAt = prefs.getInt(autoStartConfirmedAtKey);
+      final now = DateTime.now().millisecondsSinceEpoch;
+      _autoStartConfirmed = autoStartConfirmationValid(
+        confirmed: confirmed,
+        confirmedAtMillis: confirmedAt,
+        nowMillis: now,
+      );
+      if (confirmed && confirmedAt == null) {
+        // Legacy confirmation: stamp it now so the 180-day
+        // re-ask clock starts at this upgrade, not in 1970.
+        await prefs.setInt(autoStartConfirmedAtKey, now);
+      }
     } catch (_) {
       // Keep the default; the gate asks again.
     }
@@ -299,7 +335,7 @@ class _PermissionGateState extends State<PermissionGate>
           await Permission.ignoreBatteryOptimizations.request();
         } catch (_) {}
       case PermissionStep.autoStart:
-        await _sms.openSettings();
+        await _sms.openAutoStartSettings();
     }
     await _check();
   }
@@ -477,6 +513,10 @@ class _PermissionGateState extends State<PermissionGate>
                                       await SharedPreferences.getInstance();
                                   await prefs.setBool(
                                       autoStartConfirmedKey, true);
+                                  await prefs.setInt(
+                                    autoStartConfirmedAtKey,
+                                    DateTime.now().millisecondsSinceEpoch,
+                                  );
                                 } catch (_) {
                                   // Keep going with the in-memory confirmation.
                                 }

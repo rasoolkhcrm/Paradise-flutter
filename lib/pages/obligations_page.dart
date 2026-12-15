@@ -843,8 +843,15 @@ class _ObligationsPageState extends State<ObligationsPage> {
     final open = _tabItems
         .where((o) => !o.isSettled && o.direction != 'receivable')
         .toList();
-    final overdue = open.where((o) => _dayDiff(o.dueDateMillis) < 0).toList();
+    // dueDateMillis == 0 means "no due date" (the model guard,
+    // Obligation.isOverdue): never overdue, never due this
+    // week (audit Low, batch 11 — the summary used to count
+    // it as ~20000 days overdue while the model said not).
+    final overdue = open
+        .where((o) => o.dueDateMillis != 0 && _dayDiff(o.dueDateMillis) < 0)
+        .toList();
     final week = open.where((o) {
+      if (o.dueDateMillis == 0) return false;
       final diff = _dayDiff(o.dueDateMillis);
       return diff >= 0 && diff <= 7;
     }).toList();
@@ -1462,6 +1469,12 @@ class _ObligationsPageState extends State<ObligationsPage> {
           'تسویه‌شده',
           palette.successSoft,
           palette.success,
+        ),
+      _ when obligation.dueDateMillis == 0 => (
+          Icons.schedule_outlined,
+          'بدون سررسید',
+          palette.surface2,
+          palette.textSecondary,
         ),
       _ when obligation.status == 'bounced' => (
           Icons.assignment_return_outlined,

@@ -40,15 +40,22 @@
 
 package com.paradise.paradise
 
+import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
 import android.provider.Telephony
 import androidx.core.content.ContextCompat
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.util.concurrent.Executors
 
 /** Android-side bridge for SMS inbox reading and live listening. */
 object ParadiseSmsChannel {
@@ -65,6 +72,16 @@ object ParadiseSmsChannel {
     private val channels = mutableMapOf<SmsEngineOwner, MethodChannel>()
     private var smsReceiver: BroadcastReceiver? = null
     private var appContext: Context? = null
+
+    /** Inbox reads run here, never on the main thread (audit
+     * Low, batch 11): a large inbox query on the UI thread
+     * janked/froze the app. Results post back to the main
+     * looper, as MethodChannel.Result requires. */
+    private val inboxExecutor = Executors.newSingleThreadExecutor()
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    /** Hard bound for one inbox page (audit Low, batch 11). */
+    const val MAX_INBOX_LIMIT = 2000
 
     /**
      * Registers the `paradise/android/sms` channel on
@@ -93,6 +110,8 @@ object ParadiseSmsChannel {
                     (call.argument<Number>("beforeDateMillis"))?.toLong(),
                     result
                 )
+                "openAutoStartSettings" ->
+                    result.success(openAutoStartSettings())
                 "startSmsListening" -> startSmsListening(owner, result)
                 "stopSmsListening" -> {
                     stopSmsListening(owner)
@@ -152,16 +171,42 @@ object ParadiseSmsChannel {
         beforeDateMillis: Long?,
         result: MethodChannel.Result,
     ) {
-        try {
-            if (!hasPermission(android.Manifest.permission.READ_SMS)) {
-                result.success(emptyList<Map<String, Any>>())
-                return
+        // Validated limit + off-main-thread query (audit Low,
+        // batch 11). The result is delivered on the main
+        // looper exactly once.
+        val boundedLimit = limit.coerceIn(1, MAX_INBOX_LIMIT)
+        inboxExecutor.execute {
+            val outcome: Result<List<Map<String, Any>>> = try {
+                Result.success(readSmsInboxRows(boundedLimit, beforeDateMillis))
+            } catch (e: Exception) {
+                Result.failure(e)
             }
-            val context = appContext
-                ?: run {
-                    result.success(emptyList<Map<String, Any>>())
-                    return
-                }
+            mainHandler.post {
+                outcome.fold(
+                    onSuccess = { result.success(it) },
+                    onFailure = {
+                        result.error(
+                            "smsReadFailed",
+                            it.message ?: "inbox read failed",
+                            null
+                        )
+                    }
+                )
+            }
+        }
+    }
+
+    /** The blocking inbox query itself; call only off the main
+     * thread. Empty without READ_SMS (see header). */
+    private fun readSmsInboxRows(
+        limit: Int,
+        beforeDateMillis: Long?,
+    ): List<Map<String, Any>> {
+        run {
+            if (!hasPermission(android.Manifest.permission.READ_SMS)) {
+                return emptyList()
+            }
+            val context = appContext ?: return emptyList()
             val rows = mutableListOf<Map<String, Any>>()
             val selection = if (beforeDateMillis != null) {
                 "${Telephony.Sms.DATE} <= ?"
@@ -202,9 +247,46 @@ object ParadiseSmsChannel {
                     )
                 }
             }
-            result.success(rows)
-        } catch (e: Exception) {
-            result.error("smsReadFailed", e.message ?: "inbox read failed", null)
+            return rows
+        }
+    }
+
+    /** Opens the OEM auto-start screen for this device when a
+     * known one resolves (audit Low, batch 11); false when
+     * none did, so Dart falls back to generic app settings.
+     * Never throws. */
+    private fun openAutoStartSettings(): Boolean {
+        val context = appContext ?: return false
+        for (candidate in AutoStartIntents.orderedFor(Build.MANUFACTURER ?: "")) {
+            try {
+                val intent = Intent().apply {
+                    component = ComponentName(
+                        candidate.packageName,
+                        candidate.className
+                    )
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                if (context.packageManager.resolveActivity(intent, 0) != null) {
+                    context.startActivity(intent)
+                    return true
+                }
+            } catch (_: ActivityNotFoundException) {
+                // Try the next candidate.
+            } catch (_: Exception) {
+                // Try the next candidate.
+            }
+        }
+        // Generic fallback handled here too: this app's details
+        // page is where most OEMs also expose auto-start.
+        return try {
+            val intent = Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                android.net.Uri.parse("package:" + context.packageName)
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
+            true
+        } catch (_: Exception) {
+            false
         }
     }
 

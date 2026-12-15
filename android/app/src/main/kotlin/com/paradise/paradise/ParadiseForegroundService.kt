@@ -343,6 +343,7 @@ class ParadiseForegroundService : Service() {
                 .setSmallIcon(R.drawable.ic_notification)
                 .setColor(NOTIFICATION_COLOR)
                 .setContentIntent(contentIntent(context, bodyTarget))
+                .setVisibility(lockScreenVisibility(context))
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
             try {
@@ -385,8 +386,38 @@ class ParadiseForegroundService : Service() {
                 .setSmallIcon(R.drawable.ic_notification)
                 .setColor(NOTIFICATION_COLOR)
                 .setContentIntent(contentIntent(context, TARGET_BANK_SMS))
+                .setVisibility(lockScreenVisibility(context))
                 .setOngoing(true)
                 .build()
+        }
+
+        /** Lock-screen visibility from the owner's setting
+         * (audit Low, batch 11): Settings «پنهان‌کردن محتوای
+         * اعلان در صفحهٔ قفل» stores
+         * flutter.notification_hide_on_lock_screen in the
+         * shared_preferences file. On: VISIBILITY_SECRET (the
+         * notification does not appear on the lock screen at
+         * all). Off (default): VISIBILITY_PRIVATE (basic info
+         * only, content hidden until unlock) — set explicitly
+         * on every builder instead of relying on the platform
+         * default. */
+        fun lockScreenVisibility(context: Context): Int {
+            val hide = try {
+                context.getSharedPreferences(
+                    "FlutterSharedPreferences",
+                    Context.MODE_PRIVATE
+                ).getBoolean(
+                    "flutter.notification_hide_on_lock_screen",
+                    false
+                )
+            } catch (_: Exception) {
+                false
+            }
+            return if (hide) {
+                NotificationCompat.VISIBILITY_SECRET
+            } else {
+                NotificationCompat.VISIBILITY_PRIVATE
+            }
         }
 
         /** The last stored persistent-notification content, or
@@ -694,13 +725,22 @@ class ParadiseForegroundService : Service() {
                     )
                 val target =
                     ServiceNotificationLogic.alertTarget(kind)
+                // Banned-word defence on alert fields too
+                // (audit Low, batch 11).
+                val safeTitle =
+                    ServiceNotificationLogic.sanitizeField(title) ?: title
+                val safeBody =
+                    ServiceNotificationLogic.sanitizeField(body) ?: body
                 val notification = NotificationCompat.Builder(
                     context,
                     CHANNEL_ID_ALERTS
                 )
-                    .setContentTitle(title)
-                    .setContentText(body)
-                    .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+                    .setContentTitle(safeTitle)
+                    .setContentText(safeBody)
+                    .setVisibility(lockScreenVisibility(context))
+                    .setStyle(
+                        NotificationCompat.BigTextStyle().bigText(safeBody)
+                    )
                     .setSmallIcon(R.drawable.ic_notification)
                     .setColor(NOTIFICATION_COLOR)
                     // Tapping an alert deep-links by kind

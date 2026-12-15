@@ -251,221 +251,213 @@ class _SharePageState extends State<SharePage> {
               padding: EdgeInsets.all(ParadiseSpacing.pagePadding),
               child: ParadiseSkeletonList(itemCount: 4),
             )
-          : _error != null && _links.isEmpty
-              ? Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(
-                      ParadiseSpacing.pagePadding,
-                    ),
-                    child: ParadiseErrorState(
-                      message: _error!,
-                      onRetry: _load,
-                    ),
+          // A failed link-list load must not hide the creation
+          // form (audit Low, batch 11): the error shows as a
+          // banner with retry inside the list, and creating a
+          // link stays reachable.
+          : ListView(
+              padding: const EdgeInsets.all(
+                ParadiseSpacing.pagePadding,
+              ),
+              children: [
+                Text(
+                  'مشتری با این لینک فقط اطلاعات عمومی و عکس‌های انتخاب‌شده را می‌بیند؛ نام مالک، کد فایل، آدرس و مختصات در آن نیست.',
+                  style: ParadiseTypography.caption(
+                    context.paradisePalette,
                   ),
-                )
-              : ListView(
-                  padding: const EdgeInsets.all(
-                    ParadiseSpacing.pagePadding,
-                  ),
-                  children: [
-                    Text(
-                      'مشتری با این لینک فقط اطلاعات عمومی و عکس‌های انتخاب‌شده را می‌بیند؛ نام مالک، کد فایل، آدرس و مختصات در آن نیست.',
-                      style: ParadiseTypography.caption(
-                        context.paradisePalette,
+                ),
+                const SizedBox(height: ParadiseSpacing.md),
+                const ParadiseSectionHeader(title: 'لینک جدید'),
+                const SizedBox(height: ParadiseSpacing.sm),
+                ParadiseCard(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'انقضای لینک',
+                        style: ParadiseTypography.label(
+                          context.paradisePalette,
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: ParadiseSpacing.md),
-                    const ParadiseSectionHeader(title: 'لینک جدید'),
-                    const SizedBox(height: ParadiseSpacing.sm),
-                    ParadiseCard(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                      const SizedBox(height: ParadiseSpacing.sm),
+                      ParadiseChipRow(
                         children: [
-                          Text(
-                            'انقضای لینک',
-                            style: ParadiseTypography.label(
+                          for (final expiry in const <(int?, String)>[
+                            (7, '۷ روز'),
+                            (30, '۳۰ روز'),
+                            (null, 'بدون انقضا'),
+                          ])
+                            ParadiseChip(
+                              label: expiry.$2,
+                              selected: _expiryDays == expiry.$1,
+                              onSelected: (_) =>
+                                  setState(() => _expiryDays = expiry.$1),
+                            ),
+                        ],
+                      ),
+                      if (hasCoordinates) ...[
+                        const SizedBox(height: ParadiseSpacing.sm),
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title:
+                              const Text('نمایش موقعیت مکانی در صفحهٔ عمومی'),
+                          value: _allowLocation,
+                          onChanged: (v) => setState(() => _allowLocation = v),
+                        ),
+                      ],
+                      if (_uploadedPhotos.isNotEmpty) ...[
+                        const SizedBox(height: ParadiseSpacing.sm),
+                        Text(
+                          'عکس‌های این لینک',
+                          style: ParadiseTypography.label(
+                            context.paradisePalette,
+                          ),
+                        ),
+                        for (var i = 0; i < _uploadedPhotos.length; i++)
+                          CheckboxListTile(
+                            contentPadding: EdgeInsets.zero,
+                            controlAffinity: ListTileControlAffinity.leading,
+                            secondary: ClipRRect(
+                              borderRadius: const BorderRadius.all(
+                                Radius.circular(ParadiseRadii.small),
+                              ),
+                              child: SizedBox(
+                                width: 52,
+                                height: 52,
+                                child: PropertyPhotoImage(
+                                  source: _uploadedPhotos[i],
+                                  fit: BoxFit.cover,
+                                ),
+                              ),
+                            ),
+                            title: Text(
+                              'عکس ${toFaDigits('${i + 1}')}',
+                            ),
+                            value: _chosenPhotos.contains(_uploadedPhotos[i]),
+                            onChanged: (v) => setState(() {
+                              if (v == true) {
+                                _chosenPhotos.add(_uploadedPhotos[i]);
+                              } else {
+                                _chosenPhotos.remove(_uploadedPhotos[i]);
+                              }
+                            }),
+                          ),
+                      ],
+                      if (_localOnlyPhotos.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(
+                            top: ParadiseSpacing.sm,
+                          ),
+                          child: Text(
+                            '${toFaDigits('${_localOnlyPhotos.length}')} عکس هنوز فقط روی گوشی است و بعد از بارگذاری اینترنتی قابل اشتراک می‌شود.',
+                            style: ParadiseTypography.caption(
                               context.paradisePalette,
                             ),
                           ),
-                          const SizedBox(height: ParadiseSpacing.sm),
-                          ParadiseChipRow(
-                            children: [
-                              for (final expiry in const <(int?, String)>[
-                                (7, '۷ روز'),
-                                (30, '۳۰ روز'),
-                                (null, 'بدون انقضا'),
-                              ])
-                                ParadiseChip(
-                                  label: expiry.$2,
-                                  selected: _expiryDays == expiry.$1,
-                                  onSelected: (_) =>
-                                      setState(() => _expiryDays = expiry.$1),
-                                ),
-                            ],
-                          ),
-                          if (hasCoordinates) ...[
-                            const SizedBox(height: ParadiseSpacing.sm),
-                            SwitchListTile(
-                              contentPadding: EdgeInsets.zero,
-                              title: const Text(
-                                  'نمایش موقعیت مکانی در صفحهٔ عمومی'),
-                              value: _allowLocation,
-                              onChanged: (v) =>
-                                  setState(() => _allowLocation = v),
-                            ),
-                          ],
-                          if (_uploadedPhotos.isNotEmpty) ...[
-                            const SizedBox(height: ParadiseSpacing.sm),
-                            Text(
-                              'عکس‌های این لینک',
-                              style: ParadiseTypography.label(
-                                context.paradisePalette,
-                              ),
-                            ),
-                            for (var i = 0; i < _uploadedPhotos.length; i++)
-                              CheckboxListTile(
-                                contentPadding: EdgeInsets.zero,
-                                controlAffinity:
-                                    ListTileControlAffinity.leading,
-                                secondary: ClipRRect(
-                                  borderRadius: const BorderRadius.all(
-                                    Radius.circular(ParadiseRadii.small),
-                                  ),
-                                  child: SizedBox(
-                                    width: 52,
-                                    height: 52,
-                                    child: PropertyPhotoImage(
-                                      source: _uploadedPhotos[i],
-                                      fit: BoxFit.cover,
-                                    ),
-                                  ),
-                                ),
-                                title: Text(
-                                  'عکس ${toFaDigits('${i + 1}')}',
-                                ),
-                                value:
-                                    _chosenPhotos.contains(_uploadedPhotos[i]),
-                                onChanged: (v) => setState(() {
-                                  if (v == true) {
-                                    _chosenPhotos.add(_uploadedPhotos[i]);
-                                  } else {
-                                    _chosenPhotos.remove(_uploadedPhotos[i]);
-                                  }
-                                }),
-                              ),
-                          ],
-                          if (_localOnlyPhotos.isNotEmpty)
-                            Padding(
-                              padding: const EdgeInsets.only(
-                                top: ParadiseSpacing.sm,
-                              ),
-                              child: Text(
-                                '${toFaDigits('${_localOnlyPhotos.length}')} عکس هنوز فقط روی گوشی است و بعد از بارگذاری اینترنتی قابل اشتراک می‌شود.',
-                                style: ParadiseTypography.caption(
-                                  context.paradisePalette,
-                                ),
-                              ),
-                            ),
-                          const SizedBox(height: ParadiseSpacing.md),
-                          ParadiseButton(
-                            label: 'ساخت لینک اشتراک',
-                            icon: Icons.link_outlined,
-                            onPressed: _creating ? null : _create,
-                            loading: _creating,
-                            fullWidth: true,
-                          ),
-                        ],
-                      ),
-                    ),
-                    if (_error != null) ...[
+                        ),
                       const SizedBox(height: ParadiseSpacing.md),
-                      ParadiseBanner(message: _error!, isWarning: true),
-                    ],
-                    const SizedBox(height: ParadiseSpacing.lg),
-                    const ParadiseSectionHeader(title: 'لینک‌های این فایل'),
-                    const SizedBox(height: ParadiseSpacing.sm),
-                    if (_links.isEmpty)
-                      const ParadiseEmptyState(
+                      ParadiseButton(
+                        label: 'ساخت لینک اشتراک',
                         icon: Icons.link_outlined,
-                        title: 'هنوز لینکی ساخته نشده است.',
-                        message: 'با فرم بالا اولین لینک را بسازید.',
+                        onPressed: _creating ? null : _create,
+                        loading: _creating,
+                        fullWidth: true,
                       ),
-                    for (var i = 0; i < _links.length; i++)
-                      ParadiseStaggeredEntrance(
-                        index: i,
-                        child: Padding(
-                          padding: const EdgeInsets.only(
-                            bottom: ParadiseSpacing.cardGap,
-                          ),
-                          child: ParadiseCard(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
+                    ],
+                  ),
+                ),
+                if (_error != null) ...[
+                  const SizedBox(height: ParadiseSpacing.md),
+                  ParadiseBanner(
+                    message: _error!,
+                    isWarning: true,
+                    actionLabel: 'تلاش دوباره',
+                    onAction: _load,
+                  ),
+                ],
+                const SizedBox(height: ParadiseSpacing.lg),
+                const ParadiseSectionHeader(title: 'لینک‌های این فایل'),
+                const SizedBox(height: ParadiseSpacing.sm),
+                if (_links.isEmpty)
+                  const ParadiseEmptyState(
+                    icon: Icons.link_outlined,
+                    title: 'هنوز لینکی ساخته نشده است.',
+                    message: 'با فرم بالا اولین لینک را بسازید.',
+                  ),
+                for (var i = 0; i < _links.length; i++)
+                  ParadiseStaggeredEntrance(
+                    index: i,
+                    child: Padding(
+                      padding: const EdgeInsets.only(
+                        bottom: ParadiseSpacing.cardGap,
+                      ),
+                      child: ParadiseCard(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
                               children: [
-                                Row(
-                                  children: [
-                                    const ParadiseIconTile(
-                                      icon: Icons.link_outlined,
-                                    ),
-                                    const SizedBox(
-                                      width: ParadiseSpacing.md,
-                                    ),
-                                    Expanded(
-                                      child: Text(
-                                        _links[i].url.isEmpty
-                                            ? 'لینک روی دستگاه سازنده در دسترس است'
-                                            : _links[i].url,
-                                        textDirection: TextDirection.ltr,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                    ),
-                                    ParadiseIconButton(
-                                      icon: Icons.copy_outlined,
-                                      tooltip: 'کپی لینک',
-                                      onPressed: _links[i].url.isEmpty
-                                          ? null
-                                          : () => _copy(_links[i].url),
-                                    ),
-                                  ],
-                                ),
-                                Text(
-                                  '${_expiryText(_links[i])} • ${_links[i].allowLocation ? 'با موقعیت مکانی' : 'بدون موقعیت مکانی'} • ${toFaDigits('${_links[i].photoRefs.length}')} عکس',
-                                  style: ParadiseTypography.caption(
-                                    context.paradisePalette,
-                                  ),
+                                const ParadiseIconTile(
+                                  icon: Icons.link_outlined,
                                 ),
                                 const SizedBox(
-                                  height: ParadiseSpacing.sm,
+                                  width: ParadiseSpacing.md,
                                 ),
-                                Row(
-                                  children: [
-                                    ParadiseTag(
-                                      label: _links[i].isUsable
-                                          ? 'فعال'
-                                          : 'غیرفعال',
-                                      role: _links[i].isUsable
-                                          ? ParadiseTagRole.success
-                                          : ParadiseTagRole.danger,
-                                    ),
-                                    const Spacer(),
-                                    if (_links[i].enabled)
-                                      ParadiseTextButton(
-                                        label: 'لغو لینک',
-                                        danger: true,
-                                        onPressed:
-                                            _revoking.contains(_links[i].id)
-                                                ? null
-                                                : () => _revoke(_links[i]),
-                                      ),
-                                  ],
+                                Expanded(
+                                  child: Text(
+                                    _links[i].url.isEmpty
+                                        ? 'لینک روی دستگاه سازنده در دسترس است'
+                                        : _links[i].url,
+                                    textDirection: TextDirection.ltr,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                                ParadiseIconButton(
+                                  icon: Icons.copy_outlined,
+                                  tooltip: 'کپی لینک',
+                                  onPressed: _links[i].url.isEmpty
+                                      ? null
+                                      : () => _copy(_links[i].url),
                                 ),
                               ],
                             ),
-                          ),
+                            Text(
+                              '${_expiryText(_links[i])} • ${_links[i].allowLocation ? 'با موقعیت مکانی' : 'بدون موقعیت مکانی'} • ${toFaDigits('${_links[i].photoRefs.length}')} عکس',
+                              style: ParadiseTypography.caption(
+                                context.paradisePalette,
+                              ),
+                            ),
+                            const SizedBox(
+                              height: ParadiseSpacing.sm,
+                            ),
+                            Row(
+                              children: [
+                                ParadiseTag(
+                                  label:
+                                      _links[i].isUsable ? 'فعال' : 'غیرفعال',
+                                  role: _links[i].isUsable
+                                      ? ParadiseTagRole.success
+                                      : ParadiseTagRole.danger,
+                                ),
+                                const Spacer(),
+                                if (_links[i].enabled)
+                                  ParadiseTextButton(
+                                    label: 'لغو لینک',
+                                    danger: true,
+                                    onPressed: _revoking.contains(_links[i].id)
+                                        ? null
+                                        : () => _revoke(_links[i]),
+                                  ),
+                              ],
+                            ),
+                          ],
                         ),
                       ),
-                  ],
-                ),
+                    ),
+                  ),
+              ],
+            ),
     );
   }
 }

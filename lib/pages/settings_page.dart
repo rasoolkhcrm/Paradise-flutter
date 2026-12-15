@@ -24,6 +24,8 @@ import 'package:paradise/supabase/device_auth.dart';
 import 'package:paradise/supabase/supabase_service.dart';
 import 'package:paradise/background/windows_autostart.dart';
 import 'package:paradise/pages/photo_cleanup_page.dart';
+import 'package:paradise/permissions/permission_gate.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:paradise/phase5/phase5_store.dart';
 import 'package:paradise/sync/device_list.dart';
 import 'package:paradise/sync/persistent_outbox.dart';
@@ -91,6 +93,7 @@ class _SettingsPageState extends State<SettingsPage> {
   /// info; empty until loaded.
   String _versionLine = '';
   bool _autostartEnabled = false;
+  bool _hideNotificationOnLockScreen = false;
   int _senderCount = 0;
   bool _deviceRegistered = false;
   int _accountCount = 0;
@@ -165,8 +168,15 @@ class _SettingsPageState extends State<SettingsPage> {
       // Best-effort: a failing ledger read leaves the counts
       // blank instead of breaking the settings page.
     }
+    var hideOnLockScreen = false;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      hideOnLockScreen =
+          prefs.getBool(notificationHideOnLockScreenKey) ?? false;
+    } catch (_) {}
     if (!mounted) return;
     setState(() {
+      _hideNotificationOnLockScreen = hideOnLockScreen;
       _deviceRegistered = deviceRegistered;
       _autostartEnabled = autostartEnabled;
       _versionLine = versionLine;
@@ -429,6 +439,80 @@ class _SettingsPageState extends State<SettingsPage> {
                         ),
                       );
                     },
+                  ),
+                // Lock-screen notification visibility (audit
+                // Low, batch 11): explicit owner setting, read
+                // natively at notification-build time.
+                if (widget.showScreenshotBlock ?? Platform.isAndroid)
+                  Material(
+                    color: Colors.transparent,
+                    child: SwitchListTile(
+                      contentPadding: const EdgeInsetsDirectional.symmetric(
+                        horizontal: ParadiseSpacing.lg,
+                        vertical: ParadiseSpacing.xs,
+                      ),
+                      title: Text(
+                        'پنهان‌کردن اعلان در صفحهٔ قفل',
+                        style: ParadiseTypography.cardTitle(palette)
+                            .copyWith(fontSize: 14.5),
+                      ),
+                      subtitle: Text(
+                        'با روشن‌کردن این گزینه، اعلان‌های پارادایس روی صفحهٔ قفل گوشی دیده نمی‌شوند.',
+                        style: ParadiseTypography.caption(palette).copyWith(
+                          fontSize: 12,
+                          color: palette.textSecondary,
+                        ),
+                      ),
+                      value: _hideNotificationOnLockScreen,
+                      onChanged: (value) async {
+                        final prefs = await SharedPreferences.getInstance();
+                        await prefs.setBool(
+                          notificationHideOnLockScreenKey,
+                          value,
+                        );
+                        if (mounted) {
+                          setState(
+                            () => _hideNotificationOnLockScreen = value,
+                          );
+                        }
+                      },
+                    ),
+                  ),
+                // Auto-start un-confirm / re-check (audit Low,
+                // batch 11): clears the stored confirmation so
+                // the permission gate asks again next launch.
+                if (widget.showScreenshotBlock ?? Platform.isAndroid)
+                  Material(
+                    color: Colors.transparent,
+                    child: ListTile(
+                      contentPadding: const EdgeInsetsDirectional.symmetric(
+                        horizontal: ParadiseSpacing.lg,
+                        vertical: ParadiseSpacing.xs,
+                      ),
+                      title: Text(
+                        'بررسی دوبارهٔ شروع خودکار',
+                        style: ParadiseTypography.cardTitle(palette)
+                            .copyWith(fontSize: 14.5),
+                      ),
+                      subtitle: Text(
+                        'تأیید شروع خودکار پاک می‌شود و دفعهٔ بعد که برنامه باز شود، دوباره از شما پرسیده می‌شود.',
+                        style: ParadiseTypography.caption(palette).copyWith(
+                          fontSize: 12,
+                          color: palette.textSecondary,
+                        ),
+                      ),
+                      trailing: const Icon(Icons.restart_alt_outlined),
+                      onTap: () async {
+                        final prefs = await SharedPreferences.getInstance();
+                        await prefs.remove(autoStartConfirmedKey);
+                        await prefs.remove(autoStartConfirmedAtKey);
+                        if (!context.mounted) return;
+                        showParadiseSnackBar(
+                          context,
+                          'دفعهٔ بعد شروع خودکار دوباره بررسی می‌شود.',
+                        );
+                      },
+                    ),
                   ),
                 if (widget.store != null)
                   Material(

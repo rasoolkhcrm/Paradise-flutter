@@ -178,7 +178,9 @@ void main() {
     testWidgets('today chip narrows the list', (tester) async {
       SharedPreferences.setMockInitialValues({});
       final store = Phase5Store(MemoryLedgerBackend());
-      final today = DateTime.now();
+      // Fixed instant + pinned page clock (audit Low, batch
+      // 11): no midnight-boundary flake.
+      final today = DateTime(2026, 12, 15, 12);
       await store.upsertObligation(
         _obligation(
           id: 'o-today',
@@ -218,7 +220,7 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           locale: const Locale('fa'),
-          home: ObligationsPage(store: store),
+          home: ObligationsPage(store: store, now: () => today),
         ),
       );
       await tester.pumpAndSettle();

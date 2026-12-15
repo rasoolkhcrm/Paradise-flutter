@@ -211,6 +211,7 @@ void main() {
       expect(check.result, PinVerifyResult.ok);
       final upgraded = PinRecord.fromJson(
         jsonDecode(store.record!) as Map<String, dynamic>,
+        minIterations: testIterations,
       );
       expect(upgraded.iterations, testIterations);
 

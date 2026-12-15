@@ -156,12 +156,24 @@ class BackgroundService {
   /// same page. Null when the app was launched normally. Never
   /// throws. A tap while the app is already running arrives
   /// through [onLaunchTarget] instead.
+  /// The only navigation targets our own notifications mint
+  /// (audit Low, batch 11): anything else arriving over the
+  /// channel or a launch intent is ignored, in Dart as well
+  /// as natively.
+  static const Set<String> knownLaunchTargets = {
+    'bank_sms',
+    'add_reason',
+    'obligations',
+    'sync',
+  };
+
   static Future<String?> getLaunchTarget() async {
     if (!_isAndroid) {
       return null;
     }
     try {
-      return await _channel.invokeMethod<String>('getLaunchTarget');
+      final target = await _channel.invokeMethod<String>('getLaunchTarget');
+      return knownLaunchTargets.contains(target) ? target : null;
     } catch (_) {
       return null;
     }
@@ -224,7 +236,7 @@ class BackgroundService {
     _channel.setMethodCallHandler((call) async {
       if (call.method == 'launchTarget') {
         final target = call.arguments;
-        if (target is String && target.isNotEmpty) {
+        if (target is String && knownLaunchTargets.contains(target)) {
           simulateWarmLaunchTargetForTest(target);
         }
       }

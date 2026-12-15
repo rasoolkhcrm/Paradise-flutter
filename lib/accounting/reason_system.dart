@@ -80,9 +80,9 @@ enum ReasonKind {
     return null;
   }
 
-  /// Smallest plausible amount in Toman. Below this the option is
-  /// hidden as clearly implausible (rent at 1,000 Toman); at or
-  /// above it the option is always offered and only ranked.
+  /// Smallest plausible amount in Toman. Below this the option
+  /// is ranked last as implausible (rent at 1,000 Toman) but
+  /// never hidden (audit Low, batch 11).
   int get minToman => switch (this) {
         ReasonKind.fee ||
         ReasonKind.feeRefund ||
@@ -120,7 +120,8 @@ enum ReasonKind {
 
   /// Largest plausible amount in Toman, null when unbounded. A
   /// bank fee lives in a range — tens of Toman to roughly
-  /// 40,000 Toman — so above 50,000 Toman it stops being offered.
+  /// 40,000 Toman — so above 50,000 Toman it sinks in ranking
+  /// but stays offered (audit Low, batch 11).
   int? get maxToman => switch (this) {
         ReasonKind.fee || ReasonKind.feeRefund => 50000,
         // Daily shopping and utility bills stop being plausible
@@ -407,7 +408,17 @@ List<ReasonOption> reasonOptionsFor(
         dealId: obligation.dealId,
       );
     } else if (obligation.remainingRial > doc.amountRial.abs() &&
-        obligation.needsAlert) {
+        (obligation.needsAlert ||
+            // Receivables never needsAlert (that rule is about
+            // paying), so a partial repayment of money owed TO
+            // the owner was never suggested (audit Low, batch
+            // 11): suggest it when the receivable is overdue or
+            // due within a week, same window as payables.
+            (obligation.direction == 'receivable' &&
+                obligation.dueDateMillis != 0 &&
+                obligation.dueDateMillis <=
+                    DateTime.now().millisecondsSinceEpoch +
+                        7 * 24 * 60 * 60 * 1000))) {
       add(
         kind,
         60,
@@ -436,7 +447,12 @@ List<ReasonOption> reasonOptionsFor(
       }
     }
     for (final file in properties) {
-      if (file.monthlyRentRial == doc.amountRial) {
+      // Exact-match suggestions respect the file status (audit
+      // Low, batch 11): a sold file does not receive rent, an
+      // archived file receives nothing, and only an available
+      // file's price is sale proceeds.
+      if (file.status == 'archived') continue;
+      if (file.status != 'sold' && file.monthlyRentRial == doc.amountRial) {
         add(
           ReasonKind.rentReceived,
           90,
@@ -445,7 +461,7 @@ List<ReasonOption> reasonOptionsFor(
           propertyId: file.id,
         );
       }
-      if (file.rentDepositRial == doc.amountRial) {
+      if (file.status != 'sold' && file.rentDepositRial == doc.amountRial) {
         add(
           ReasonKind.depositReceived,
           90,
@@ -454,7 +470,7 @@ List<ReasonOption> reasonOptionsFor(
           propertyId: file.id,
         );
       }
-      if (file.totalPriceRial == doc.amountRial) {
+      if (file.status == 'available' && file.totalPriceRial == doc.amountRial) {
         add(
           ReasonKind.propertyProceeds,
           85,
@@ -466,13 +482,11 @@ List<ReasonOption> reasonOptionsFor(
     }
   }
 
-  // Base plausible set, ranked. Small amounts keep every
-  // plausible small option; only the clearly implausible hide.
+  // Base set, ranked. Every direction-appropriate option is
+  // offered; amount thresholds only move it in the ranking
+  // (audit Low, batch 11).
   for (final kind in ReasonKind.values) {
     if (kind.moneyIn != null && kind.moneyIn != moneyIn) continue;
-    if (toman < kind.minToman) continue;
-    final max = kind.maxToman;
-    if (max != null && toman >= max) continue;
     if (options.any((o) => o.kind == kind && o.suggested)) continue;
     var score = switch (kind) {
       ReasonKind.dailyPurchase => 50,
@@ -500,6 +514,13 @@ List<ReasonOption> reasonOptionsFor(
       if (toman >= 30000) score += 5;
     }
     if (kind == ReasonKind.dailyPurchase && toman < 50000) score += 10;
+    // Implausible-amount penalty: below the kind's floor or
+    // above its ceiling it sinks below every plausible option
+    // (and below سایر) but remains tappable.
+    final max = kind.maxToman;
+    if (toman < kind.minToman || (max != null && toman >= max)) {
+      score -= 100;
+    }
     add(kind, score);
   }
 

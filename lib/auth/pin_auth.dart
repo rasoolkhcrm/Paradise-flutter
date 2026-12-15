@@ -67,6 +67,13 @@ const int defaultPbkdf2Iterations = 600000;
 /// the old app's pin-auth function and the old default.
 const int legacyPbkdf2Iterations = 100000;
 
+/// Hard ceiling for a stored record's iteration count (audit
+/// Low, batch 11): a record claiming more is corrupt, never
+/// verified — 10^9 iterations would hang unlock for minutes.
+/// The ceiling is generous headroom over the 600,000 target so
+/// a future target raise still verifies old records.
+const int maxPbkdf2Iterations = 2000000;
+
 /// The record format version written by [PinRecord.toJson].
 /// A stored record with any other version is unreadable (F-02):
 /// it is treated as corrupt, never migrated silently.
@@ -228,7 +235,10 @@ class PinRecord {
     this.lastSeenMillis,
   });
 
-  factory PinRecord.fromJson(Map<String, dynamic> json) {
+  factory PinRecord.fromJson(
+    Map<String, dynamic> json, {
+    int minIterations = legacyPbkdf2Iterations,
+  }) {
     final version = json['version'];
     // An unknown record version is unreadable (F-02): a future
     // format must never be verified against this build's hash
@@ -239,14 +249,40 @@ class PinRecord {
     }
     final salt = json['saltHex'];
     final hash = json['hashHex'];
-    if (salt is! String || hash is! String) {
+    // Hex shape is validated here, at load (audit Low, batch
+    // 11): a non-hex salt used to throw inside verify and leave
+    // the keypad stuck instead of routing to the corrupt-PIN
+    // recovery flow. Salt is pinSaltBytes, hash pinKeyBytes.
+    final hex = RegExp(r'^[0-9a-fA-F]+$');
+    if (salt is! String ||
+        hash is! String ||
+        salt.length != pinSaltBytes * 2 ||
+        hash.length != pinKeyBytes * 2 ||
+        !hex.hasMatch(salt) ||
+        !hex.hasMatch(hash)) {
       throw const FormatException('bad PIN record');
     }
     final iters = json['iterations'];
+    // Iteration bounds (audit Low, batch 11): below the floor a
+    // record verifies trivially (iterations: 1), above the
+    // ceiling it hangs unlock. Both are corrupt, never
+    // verified. The floor is the legacy count in production;
+    // tests construct PinAuth with a small target and pass
+    // that as the floor for their own records.
+    if (iters != null &&
+        (iters is! int ||
+            iters < minIterations ||
+            iters > maxPbkdf2Iterations)) {
+      throw const FormatException('bad PIN iterations');
+    }
     final failed = json['failedAttempts'];
     final lockedUntil = json['lockedUntilMillis'];
     final lockouts = json['lockoutCount'];
     final length = json['pinLength'];
+    if (length != null &&
+        (length is! int || length < pinMinLength || length > pinMaxLength)) {
+      throw const FormatException('bad PIN length');
+    }
     final lastSeen = json['lastSeenMillis'];
     return PinRecord(
       saltHex: salt,
@@ -517,6 +553,31 @@ class PinAuth {
   final int iterations;
   final DateTime Function() _now;
 
+  /// Iteration floor for a stored record: the legacy count in
+  /// production, or this instance's (test) target when lower.
+  int get _minRecordIterations => iterations >= legacyPbkdf2Iterations
+      ? legacyPbkdf2Iterations
+      : (iterations < 100 ? iterations : 100);
+
+  /// In-memory failure/lockout state (audit Low, batch 11):
+  /// when persisting a wrong-attempt or lockout record fails,
+  /// the state is kept here for this process so the lockout
+  /// still engages instead of silently never counting. A
+  /// successful persist clears it (the store is authoritative
+  /// again). Restarting the app loses it — the stored record
+  /// then governs, exactly as before this fallback existed.
+  PinRecord? _volatileRecord;
+
+  Future<void> _persist(PinRecord record) async {
+    var ok = false;
+    try {
+      ok = await _store.writeRecord(jsonEncode(record.toJson()));
+    } catch (_) {
+      ok = false;
+    }
+    _volatileRecord = ok ? null : record;
+  }
+
   /// The effective "now" for a lockout decision (R-314): the
   /// wall clock, but never earlier than the latest time ever
   /// seen in the record. Turning the phone clock back cannot
@@ -541,6 +602,7 @@ class PinAuth {
   /// an unreadable store must fail closed, never open the setup
   /// form as if no PIN had ever been set.
   Future<PinStatus> get status async {
+    if (_volatileRecord != null) return PinStatus.valid;
     String? raw;
     try {
       raw = await _store.readRecord();
@@ -556,7 +618,7 @@ class PinAuth {
         return PinStatus.corrupt;
       }
       // Throws on a bad structure or an unknown version.
-      PinRecord.fromJson(decoded);
+      PinRecord.fromJson(decoded, minIterations: _minRecordIterations);
       return PinStatus.valid;
     } catch (_) {
       return PinStatus.corrupt;
@@ -685,7 +747,7 @@ class PinAuth {
           lastSeenMillis: nowMillis,
         );
       }
-      await _store.writeRecord(jsonEncode(migrated.toJson()));
+      await _persist(migrated);
       return const PinCheck(result: PinVerifyResult.ok);
     }
     final failures = current.failedAttempts + 1;
@@ -705,20 +767,16 @@ class PinAuth {
         lockoutCount: current.lockoutCount + 1,
         lastSeenMillis: nowMillis,
       );
-      await _store.writeRecord(jsonEncode(locked.toJson()));
+      await _persist(locked);
       return PinCheck(
         result: PinVerifyResult.locked,
         retryAfterSeconds: seconds,
       );
     }
-    await _store.writeRecord(
-      jsonEncode(
-        current
-            .copyWith(
-              failedAttempts: failures,
-              lastSeenMillis: nowMillis,
-            )
-            .toJson(),
+    await _persist(
+      current.copyWith(
+        failedAttempts: failures,
+        lastSeenMillis: nowMillis,
       ),
     );
     return PinCheck(
@@ -762,9 +820,13 @@ class PinAuth {
   /// Deletes the stored PIN record. There is no "forgot PIN"
   /// recovery in the app: this is only called from a deliberate
   /// reset path, never automatically.
-  Future<bool> clear() => _store.deleteRecord();
+  Future<bool> clear() async {
+    _volatileRecord = null;
+    return _store.deleteRecord();
+  }
 
   Future<PinRecord?> _load() async {
+    if (_volatileRecord != null) return _volatileRecord;
     // A storage read error is unreadable, not absent: callers
     // treat null as "no usable record" (verify reports notSet,
     // isSet is false), while [status] is what distinguishes
@@ -783,7 +845,7 @@ class PinAuth {
       if (decoded is! Map<String, dynamic>) {
         return null;
       }
-      return PinRecord.fromJson(decoded);
+      return PinRecord.fromJson(decoded, minIterations: _minRecordIterations);
     } catch (_) {
       return null;
     }

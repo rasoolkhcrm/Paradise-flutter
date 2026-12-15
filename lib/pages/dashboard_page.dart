@@ -1468,33 +1468,39 @@ class _DashboardPageState extends State<DashboardPage>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          phase5InfoRow(
-            'ملک شخصی',
-            toFaDigits(
-                '${_assets.where((a) => a.kind == 'other').length} مورد'),
-          ),
-          if (_kindTotalRial('gold') > 0)
+          // 'other'-kind value is a row too (audit Low, batch
+          // 11): the kind rows must sum to the personal-assets
+          // part of the hero, so no kind is count-only and a
+          // negative kind total is shown, not hidden.
+          if (_assets.any((a) => a.kind == 'other'))
+            phase5InfoRow(
+              'سایر دارایی‌ها',
+              _hideBalance
+                  ? '••••••'
+                  : formatTomanWithUnit(_kindTotalRial('other')),
+            ),
+          if (_kindTotalRial('gold') != 0)
             phase5InfoRow(
               'طلا',
               _hideBalance
                   ? '••••••'
                   : formatTomanWithUnit(_kindTotalRial('gold')),
             ),
-          if (_kindTotalRial('coin') > 0)
+          if (_kindTotalRial('coin') != 0)
             phase5InfoRow(
               'سکه',
               _hideBalance
                   ? '••••••'
                   : formatTomanWithUnit(_kindTotalRial('coin')),
             ),
-          if (_kindTotalRial('dollar') > 0)
+          if (_kindTotalRial('dollar') != 0)
             phase5InfoRow(
               'دلار',
               _hideBalance
                   ? '••••••'
                   : formatTomanWithUnit(_kindTotalRial('dollar')),
             ),
-          if (_kindTotalRial('cash') > 0)
+          if (_kindTotalRial('cash') != 0)
             phase5InfoRow(
               'نقد',
               _hideBalance

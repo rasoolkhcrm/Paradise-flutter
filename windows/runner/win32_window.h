@@ -13,9 +13,12 @@
 class Win32Window {
  public:
   struct Point {
-    unsigned int x;
-    unsigned int y;
-    Point(unsigned int x, unsigned int y) : x(x), y(y) {}
+    // Signed (audit Low, batch 11): a monitor left of/above
+    // the primary has negative coordinates; persisted
+    // geometry must round-trip them.
+    int x;
+    int y;
+    Point(int x, int y) : x(x), y(y) {}
   };
 
   struct Size {
@@ -89,6 +92,10 @@ class Win32Window {
 
   // Update the window frame's theme to match the system theme.
   static void UpdateTheme(HWND const window);
+
+  // Persists the normal-state window rect to
+  // HKCU\Software\Paradise\Window (audit Low, batch 11).
+  static void SaveWindowGeometry(HWND hwnd);
 
   bool quit_on_close_ = false;
 

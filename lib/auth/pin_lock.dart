@@ -1476,6 +1476,16 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
       if (!pinCleared) {
         failed = true;
       }
+      // The secure-storage device sync key must go too (audit
+      // Low, batch 11): prefs.clear() removed only the legacy
+      // prefs copy, leaving the active/pending/previous secure
+      // keys orphaned — a fresh setup would silently reuse the
+      // old device identity the reset was meant to destroy.
+      try {
+        await DeviceAuth().clearAllKeyMaterial();
+      } catch (_) {
+        failed = true;
+      }
     } catch (_) {
       failed = true;
     }

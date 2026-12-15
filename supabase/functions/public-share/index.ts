@@ -33,7 +33,9 @@
 // - GET ?token=<token>. A missing, disabled or expired token, or a
 //   link whose property is gone, returns the same JSON 404 for
 //   every failure, so a stranger cannot tell which part failed.
-// - Photos are served as signed URLs (one hour) created here with
+// - Photos are served as signed URLs (15 minutes, audit Low
+//   batch 11: a revoked link's already-issued photo URLs die
+//   within 15 minutes, not an hour) created here with
 //   the service_role key; the bucket stays private.
 // - Money is shown in Toman, truncated toward zero, never rounded
 //   (D-004): the Rial amounts are divided by 10 and the remainder
@@ -43,7 +45,7 @@
 //   no-referrer keeps the token out of the Referer header when
 //   the page links out (for example to OpenStreetMap).
 
-import { deviceAuthClient } from "../_shared/device_auth.ts";
+import { clientSourceKey, deviceAuthClient } from "../_shared/device_auth.ts";
 import { serveFunction } from "../_shared/http.ts";
 import { parsePropertyPhotoRef } from "../_shared/photo_guard.ts";
 
@@ -59,9 +61,13 @@ type JsonObject = Record<string, unknown>;
 /// zero, never rounded; Persian digits, thousands separated.
 function formatToman(rial: number | null | undefined): string {
   if (rial === null || rial === undefined) return "";
+  // A negative stored price is corrupt data, never a price
+  // (audit Low, batch 11): show nothing instead of the old
+  // absolute value, which displayed it as a positive price.
+  if (!Number.isFinite(rial) || rial < 0) return "";
   const toman = Math.trunc(rial / 10);
   const fa = "۰۱۲۳۴۵۶۷۸۹";
-  return Math.abs(toman).toString().replace(/\B(?=(\d{3})+(?!\d))/g, "٬")
+  return toman.toString().replace(/\B(?=(\d{3})+(?!\d))/g, "٬")
     .split("").map((c) => (c >= "0" && c <= "9" ? fa[Number(c)] : c)).join("") +
     " تومان";
 }
@@ -124,6 +130,44 @@ export async function handleRequest(
     return new Response(JSON.stringify({ error: "server is not configured" }), {
       status: 500,
       headers: jsonHeaders(),
+    });
+  }
+
+  // Rate limit (audit Low, batch 11): this is the one
+  // unauthenticated endpoint, so token guessing / scraping is
+  // capped per source (120/minute) through the same atomic
+  // rate_events RPC the authenticated functions use. A
+  // missing RPC (pre-migration server) allows and logs —
+  // deploy order is migration first — any other failure
+  // fails closed with the generic 404 shape's sibling, 429.
+  try {
+    const { data: allowed, error: rateError } = await supabase.rpc(
+      "check_and_record_rate",
+      {
+        p_kind: "public_share",
+        p_key: clientSourceKey(req),
+        p_limit: 120,
+        p_window_seconds: 60,
+      },
+    );
+    if (rateError) {
+      if (rateError.code !== "PGRST202" && rateError.code !== "42883") {
+        return new Response(JSON.stringify({ error: "too many requests" }), {
+          status: 429,
+          headers: { ...jsonHeaders(), "Retry-After": "60" },
+        });
+      }
+      console.error("check_and_record_rate missing (pre-migration)");
+    } else if (allowed !== true) {
+      return new Response(JSON.stringify({ error: "too many requests" }), {
+        status: 429,
+        headers: { ...jsonHeaders(), "Retry-After": "60" },
+      });
+    }
+  } catch (_) {
+    return new Response(JSON.stringify({ error: "too many requests" }), {
+      status: 429,
+      headers: { ...jsonHeaders(), "Retry-After": "60" },
     });
   }
 
@@ -194,7 +238,7 @@ export async function handleRequest(
     const objectPath = parsed.objectPath;
     const { data } = await supabase.storage
       .from(BUCKET)
-      .createSignedUrl(objectPath, 3600);
+      .createSignedUrl(objectPath, 900);
     if (data) photoUrls.push(data.signedUrl);
   }
 
@@ -227,25 +271,36 @@ export async function handleRequest(
   if (typeof p.floor === "number") {
     rows.push({ label: "طبقه", value: String(p.floor) });
   }
-  if (typeof p.total_price_rial === "number") {
+  if (
+    typeof p.total_price_rial === "number" && (p.total_price_rial as number) > 0
+  ) {
     rows.push({
       label: "قیمت",
       value: formatToman(p.total_price_rial as number),
     });
   }
-  if (typeof p.price_per_metre_rial === "number") {
+  if (
+    typeof p.price_per_metre_rial === "number" &&
+    (p.price_per_metre_rial as number) > 0
+  ) {
     rows.push({
       label: "قیمت هر متر",
       value: formatToman(p.price_per_metre_rial as number),
     });
   }
-  if (typeof p.rent_deposit_rial === "number") {
+  if (
+    typeof p.rent_deposit_rial === "number" &&
+    (p.rent_deposit_rial as number) > 0
+  ) {
     rows.push({
       label: "ودیعه",
       value: formatToman(p.rent_deposit_rial as number),
     });
   }
-  if (typeof p.monthly_rent_rial === "number") {
+  if (
+    typeof p.monthly_rent_rial === "number" &&
+    (p.monthly_rent_rial as number) > 0
+  ) {
     rows.push({
       label: "اجاره ماهانه",
       value: formatToman(p.monthly_rent_rial as number),

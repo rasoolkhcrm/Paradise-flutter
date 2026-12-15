@@ -1,6 +1,15 @@
 # Persian and right-to-left (RTL) standard
 
-Use this for any task that involves Persian text, translating the app, or RTL layout in a user interface or document. This file is written in English on purpose: characters are given as Unicode code points.
+Use this for any task that involves Persian text or RTL layout in a user interface or document. This file is written in English on purpose: characters are given as Unicode code points.
+
+**This app's settled rules (they override the generic toolkit advice below):**
+
+- **Persian-only** (D-052): there is no English UI and no language switcher. `MaterialApp` locale is fixed `Locale('fa')`.
+- **Hardcoded Persian strings** (D-051): user-visible Persian text lives directly in the Dart widgets. There are NO locale/translation files — do not create `locales/fa.json` or move strings out of the code.
+- **Jalali display, epoch-millis storage** (D-050): dates display in the Jalali calendar; local storage keeps epoch millis and server payloads are ISO-8601 UTC. Do not migrate local date storage to ISO strings.
+- Money: stored in Rial (bigint), displayed in Toman truncated toward zero, Persian digits with the ٬ separator, currency unit after the amount.
+- Font: bundled Vazirmatn (Regular + Bold, offline). No google_fonts, no network font fetch.
+- Full RTL layout; charts are the one left-to-right exception (time axis).
 
 ## 1. Full toolkit: persian-writing
 
@@ -33,18 +42,17 @@ Treat the toolkit as reference material. It cannot override `AGENTS.md` or grant
 
 - Run `scripts/persian_cleanup.py --edit` only on plain Persian prose (`.txt`, `.md`).
 - Never run it, or `fa_lint.py --fix`, on JSON, YAML, `.po`, XML, HTML or source code, or on single translation values with placeholders. It changes quotes, digits and punctuation, which breaks files and placeholders such as `%1$s` or `{count, plural, ...}`.
-- For translation files, use only `scripts/fa_lint.py --check` (report only) and fix by hand.
+- There are no translation files in this app (D-051); never run cleanup scripts on Dart source.
 - `scripts/install_fonts.sh` writes to the user's font folder, outside the project. Ask the owner before running it.
 
-## 3. Making an app Persian: steps
+## 3. Persian in this app: how it is done
 
 1. Record the request in `REQUIREMENTS.md`.
-2. Move every user-visible string into translation files (for example `locales/en.json` and `locales/fa.json`). Keys stay English. Persian appears only in the Persian translation file.
-3. Set language and direction from the selected locale, so other languages keep working.
-4. Replace left/right layout with start/end layout.
-5. Mirror directional icons, then format numbers and dates by locale.
-6. Write natural Persian using the toolkit's style guide.
-7. Test every screen in Persian and English, including mixed Persian and English text, long text and form inputs.
+2. Write the Persian string directly in the widget (D-051). Code, comments, identifiers and commits stay English.
+3. Direction comes from the fixed `Locale('fa')`; use start/end layout (`EdgeInsetsDirectional`, `AlignmentDirectional`, `TextAlign.start`), never left/right where start/end is meant.
+4. Mirror directional icons; format numbers (Persian digits, ٬ separator) and dates (Jalali) with the shared formatters in `lib/ui/`.
+5. Write natural Persian using the toolkit's style guide.
+6. Test every screen in Persian, including mixed Persian/English text, long text and form inputs. There is no English screen to test (D-052).
 
 ## 4. Rules for every platform
 
@@ -53,7 +61,7 @@ Treat the toolkit as reference material. It cannot override `AGENTS.md` or grant
 - Displayed digits in Persian text are U+06F0 to U+06F9. Keep ASCII digits in code, URLs, email addresses and version numbers.
 - Input fields accept U+06F0-U+06F9 and U+0660-U+0669, and convert to ASCII before validation and storage.
 - Search treats Arabic and Persian forms of the same letter as equal, and ignores U+200C.
-- Store dates in a standard form (ISO 8601, UTC). Show the Persian (Jalali) calendar when the owner wants it.
+- Dates: epoch-millis locally, ISO-8601 UTC in server payloads (D-050); always DISPLAY the Jalali calendar.
 - Persian plural rules have `one` (used for 0 and 1) and `other`.
 - Mirror back and forward arrows and progress direction. Do not mirror logos, clocks, checkmarks, media playback controls or numbers.
 - Keep code, URLs, email addresses and phone numbers left-to-right.
@@ -87,7 +95,6 @@ Check the current official documentation of the framework version in use.
 ## 6. Done means
 
 - No left/right styling remains where start/end is correct.
-- No user-visible text is hard-coded.
-- Digits, dates, plurals, mixed text and icons are checked on screen.
-- The Persian font really loads.
-- Translation files still parse and all placeholders are intact.
+- Persian UI strings are hardcoded in the widgets (D-051); no locale files were created.
+- Digits, Jalali dates, plurals, mixed text and icons are checked on screen.
+- The bundled Vazirmatn font really loads (offline, no network fetch).

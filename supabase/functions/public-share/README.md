@@ -7,18 +7,23 @@ a random 32-character secret, and the property id alone opens nothing.
 
 ## What it does
 
-- `GET ?token=<token>`. A missing, disabled or expired token, or a link whose
-  property is gone, returns the same plain 404 page, so a stranger cannot tell
-  which part failed.
+- `GET ?token=<token>` returns JSON ONLY (the customer page is the static
+  `docs/share/index.html` on GitHub Pages; new links carry the token in the URL
+  fragment `#token=`, old `?token=` links still work). A missing, disabled or
+  expired token, or a link whose property is gone, returns the same JSON 404, so
+  a stranger cannot tell which part failed.
+- Rate-limited per source (120/minute, `check_and_record_rate` kind
+  `public_share`, migration 20261215000007 — apply it before deploying this
+  function): over the limit is 429 with `Retry-After: 60`.
 - Shows the property type, purpose, title, province, city, area, rooms, floor,
-  prices and description, plus the photos the manager chose for this link. It
-  NEVER shows the owner, the file code, the street address, the coordinates or
-  the internal status. The coordinates (with an OpenStreetMap link) appear ONLY
-  when the link's `allow_location` is true.
-- Photos are served as signed URLs (one hour) created here with the service_role
-  key; the bucket stays private.
-- Money is shown in Toman, truncated toward zero, never rounded (D-004). All
-  text from the database is HTML-escaped before it is rendered.
+  prices, status badge and description, plus the photos the manager chose for
+  this link. It NEVER shows the owner, the file code, the street address or the
+  coordinates. The coordinates appear ONLY when the link's `allow_location` is
+  true. A negative stored price is corrupt data and is never displayed.
+- Photos are served as signed URLs (15 minutes, so a revoked link's issued URLs
+  die quickly) created here with the service_role key; the bucket stays private.
+- Money is shown in Toman, truncated toward zero, never rounded (D-004). The
+  JSON carries no markup; the static page renders with textContent.
 
 ## Required secret
 

@@ -91,7 +91,14 @@ object ServiceNotificationLogic {
     ): ServiceNotificationData {
         if (title == null) return DEFAULT_DATA
         val safeBody = body ?: DEFAULT_BODY
-        if (title.contains(BANNED_WORD) || safeBody.contains(BANNED_WORD)) {
+        // Banned-word defence covers EVERY field (audit Low,
+        // batch 11): status/warning/chips restore too, so a
+        // stored card carrying the word anywhere is dropped
+        // whole, never partially shown.
+        val fields = listOfNotNull(
+            title, safeBody, status, warning, dollarChip, goldChip
+        )
+        if (fields.any { it.contains(BANNED_WORD) }) {
             return DEFAULT_DATA
         }
         return ServiceNotificationData(
@@ -153,8 +160,16 @@ object ServiceNotificationLogic {
      * always applied: a missing title falls back to the app
      * name, a missing status to the body. Wrong-typed values
      * read as missing instead of crashing the channel. */
+    /** Strips the banned word from one notification field
+     * (audit Low, batch 11): every field Dart pushes, and
+     * every alert title/body, passes through here so the word
+     * cannot reach the shade through any field. */
+    fun sanitizeField(text: String?): String? =
+        text?.replace(BANNED_WORD, "سرور")
+
     fun fromArguments(arguments: Map<String, Any?>): ServiceNotificationData {
-        fun text(key: String): String? = arguments[key] as? String
+        fun text(key: String): String? =
+            sanitizeField(arguments[key] as? String)
         val body = text("body") ?: ""
         return ServiceNotificationData(
             title = text("title") ?: "پارادایس",
@@ -167,4 +182,24 @@ object ServiceNotificationLogic {
             pendingCount = (arguments["pending"] as? Number)?.toInt() ?: 0
         )
     }
+
+    /** Every deep-link target our own notifications may carry. */
+    val KNOWN_TARGETS: Set<String> = setOf(
+        TARGET_BANK_SMS, TARGET_ADD_REASON, TARGET_OBLIGATIONS, TARGET_SYNC
+    )
+
+    /** Validates a launch intent's navigation extra (audit
+     * Low, batch 11): MainActivity is exported, so any app can
+     * launch it with extras. Only the exact action+target pair
+     * our own notification PendingIntents mint
+     * (com.paradise.paradise.OPEN_<TARGET>) is honoured; a bare
+     * extra, an unknown target, or a mismatched action is
+     * ignored. (PIN/gate still come first regardless; this
+     * stops foreign apps steering navigation at all.) */
+    fun validatedLaunchTarget(action: String?, target: String?): String? {
+        if (target == null || target !in KNOWN_TARGETS) return null
+        val expected = "com.paradise.paradise.OPEN_" + target.uppercase()
+        return if (action == expected) target else null
+    }
+
 }

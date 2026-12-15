@@ -43,6 +43,28 @@ if (keystorePropertiesFile.exists()) {
 // sets it, so a release build without the keystore always fails there.
 val allowDebugSigning = (project.findProperty("allowDebugSigning") as String?) == "true"
 
+// The opt-in must never be committed (audit Low, batch 11):
+// findProperty also reads the PROJECT gradle.properties, so a
+// committed allowDebugSigning=true there would silently
+// debug-sign every release. Fail configuration if either
+// project properties file mentions it; the user-level
+// ~/.gradle/gradle.properties and -P flag stay available.
+for (propsFile in listOf(
+    rootProject.file("gradle.properties"),
+    file("gradle.properties")
+)) {
+    if (propsFile.exists() &&
+        propsFile.readText().contains("allowDebugSigning")
+    ) {
+        throw GradleException(
+            "allowDebugSigning must never be committed in " +
+                propsFile.path + " (audit Low, batch 11). Set it " +
+                "in ~/.gradle/gradle.properties or pass " +
+                "-PallowDebugSigning=true for local testing only."
+        )
+    }
+}
+
 // (Lambda, not a fun, so it captures the script scope reliably
 // under the Kotlin DSL.)
 val keystoreProperty = { name: String ->
@@ -133,8 +155,14 @@ android {
         applicationId = "com.paradise.paradise"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
-        minSdk = flutter.minSdkVersion
-        targetSdk = flutter.targetSdkVersion
+        // Pinned explicitly (audit Low, batch 11): these were
+        // flutter.minSdkVersion/targetSdkVersion, invisible in
+        // repo text, so a Flutter bump would silently change
+        // the install floor and runtime behaviour. Values are
+        // the Flutter 3.50 defaults the app already shipped
+        // with; raising either is a deliberate, reviewed edit.
+        minSdk = 24
+        targetSdk = 36
         // Uses the version code from pubspec.yaml. When using split APKs, 1000 * ABI_VERSION
         // is added automatically by Flutter. (https://developer.android.com/studio/build/configure-apk-splits#configure-APK-versions)
         // You can force using the value of versionCode by specifying the `-P force-version-code-ignoring-abi=true`
@@ -167,6 +195,18 @@ android {
             } else {
                 signingConfigs.getByName("debug")
             }
+            // Minify/shrink decision (audit Low, batch 11):
+            // deliberately OFF, explicitly. Flutter release is
+            // already AOT-compiled and tree-shaken; R8 resource/
+            // code shrinking risks breaking plugin reflection
+            // (notifications, secure storage, local_auth) in
+            // ways only a real phone would reveal, for a size
+            // saving the owner never asked for. Dart
+            // --obfuscate is likewise not used: it would make
+            // owner-reported stack traces unreadable. Revisit
+            // only with a device-tested release candidate.
+            isMinifyEnabled = false
+            isShrinkResources = false
         }
         create("internal") {
             // Local release-mode testing only (F-12): release-shaped

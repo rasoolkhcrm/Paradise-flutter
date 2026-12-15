@@ -28,29 +28,41 @@ class _FakeBackend implements AutostartBackend {
 }
 
 void main() {
-  test('stores the choice; the OS call is Windows-only', () async {
+  // Platform is injected (audit Low, batch 11): assertions no
+  // longer depend on the host OS the suite happens to run on.
+  test('on Windows the OS backend is called and stored', () async {
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();
     final backend = _FakeBackend();
-    final autostart = WindowsAutostart(backend: backend, prefs: prefs);
+    final autostart =
+        WindowsAutostart(backend: backend, prefs: prefs, isWindows: true);
     expect(await autostart.enabled, isFalse);
     expect((await autostart.setEnabled(true)).enabled, isTrue);
+    expect(backend.enableCalls, 1);
     expect(prefs.getBool(windowsAutostartKey), isTrue);
-    // This VM is Linux, so the OS registration is skipped here;
-    // on Windows the same call enables it (see the Windows-only
-    // guard in WindowsAutostart.setEnabled).
-    expect(backend.enableCalls, 0);
     expect((await autostart.setEnabled(false)).enabled, isFalse);
+    expect(backend.disableCalls, 1);
     expect(prefs.getBool(windowsAutostartKey), isFalse);
   });
 
-  test('applyOnStart re-enables when stored as enabled', () async {
-    SharedPreferences.setMockInitialValues({windowsAutostartKey: true});
+  test('off Windows the OS backend is never called', () async {
+    SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();
     final backend = _FakeBackend();
-    final autostart = WindowsAutostart(backend: backend, prefs: prefs);
-    // The VM is Linux, so applyOnStart is a no-op here; the stored
-    // choice is what the test proves on this platform.
+    final autostart =
+        WindowsAutostart(backend: backend, prefs: prefs, isWindows: false);
+    await autostart.setEnabled(true);
+    expect(backend.enableCalls, 0);
+    await autostart.applyOnStart();
+    expect(backend.enableCalls, 0);
+  });
+
+  test('applyOnStart refreshes the OS entry when stored enabled', () async {
+    SharedPreferences.setMockInitialValues({windowsAutostartKey: true});
+    final prefs = await SharedPreferences.getInstance();
+    final backend = _FakeBackend()..enabled = true;
+    final autostart =
+        WindowsAutostart(backend: backend, prefs: prefs, isWindows: true);
     await autostart.applyOnStart();
     expect(await autostart.enabled, isTrue);
   });

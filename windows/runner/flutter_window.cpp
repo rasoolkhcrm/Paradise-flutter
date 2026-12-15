@@ -63,7 +63,12 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
 
   switch (message) {
     case WM_FONTCHANGE:
-      flutter_controller_->engine()->ReloadSystemFonts();
+      // Null guard (audit Low, batch 11): a font-change
+      // broadcast can arrive after OnDestroy nulled the
+      // controller; dereferencing it crashed the runner.
+      if (flutter_controller_ && flutter_controller_->engine()) {
+        flutter_controller_->engine()->ReloadSystemFonts();
+      }
       break;
   }
 

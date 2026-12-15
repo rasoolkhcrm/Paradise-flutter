@@ -64,8 +64,15 @@ object ParadiseBackgroundChannel {
      * carries one. Called from MainActivity.onCreate/onNewIntent.
      * An intent without the extra leaves the stored target alone. */
     fun setLaunchTarget(intent: Intent?) {
-        val target = intent?.getStringExtra(
-            ParadiseForegroundService.EXTRA_OPEN_TARGET
+        // Only our own notifications' action+target pair is
+        // honoured (audit Low, batch 11): MainActivity is
+        // exported, so a foreign app's bare extra must not
+        // steer navigation.
+        val target = ServiceNotificationLogic.validatedLaunchTarget(
+            intent?.action,
+            intent?.getStringExtra(
+                ParadiseForegroundService.EXTRA_OPEN_TARGET
+            )
         )
         if (target != null) {
             val channel = backgroundChannel

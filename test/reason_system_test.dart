@@ -78,16 +78,25 @@ void main() {
       expect(options.map((o) => o.kind), contains(ReasonKind.fee));
     });
 
-    test('tiny amounts hide implausible options, keep plausible ones', () {
+    test('tiny amounts rank implausible options last, never hide them', () {
+      // Audit Low (batch 11): a threshold must not hide the correct
+      // classification. Implausible options sink below the plausible
+      // ones (and below سایر) but stay tappable.
       final doc = _doc(amountRial: -10000); // ۱٬۰۰۰ تومان
-      final kinds =
-          reasonOptionsFor(doc, documents: [doc]).map((o) => o.kind).toSet();
+      final options = reasonOptionsFor(doc, documents: [doc]);
+      final kinds = options.map((o) => o.kind).toSet();
       expect(kinds, contains(ReasonKind.fee));
       expect(kinds, contains(ReasonKind.dailyPurchase));
-      expect(kinds, isNot(contains(ReasonKind.rentPaid)));
-      expect(kinds, isNot(contains(ReasonKind.installmentPaid)));
-      expect(kinds, isNot(contains(ReasonKind.chequePaid)));
-      expect(kinds, isNot(contains(ReasonKind.commissionPaid)));
+      expect(kinds, contains(ReasonKind.rentPaid));
+      expect(kinds, contains(ReasonKind.installmentPaid));
+      expect(kinds, contains(ReasonKind.chequePaid));
+      expect(kinds, contains(ReasonKind.commissionPaid));
+      final daily = options.indexWhere(
+        (o) => o.kind == ReasonKind.dailyPurchase,
+      );
+      final rent = options.indexWhere((o) => o.kind == ReasonKind.rentPaid);
+      expect(rent, greaterThan(daily));
+      expect(options[rent].suggested, isFalse);
     });
 
     test('direction sets never mix', () {

@@ -1,5 +1,7 @@
 # Screenshot Review — Paradise-Flutter UI/UX, second pass
 
+> **SUPERSEDED (2026-12-15, audit Low):** this 2026-12-10 review predates the R-332 redesign, Vazirmatn, unmasked bank numbers and several releases. Its open findings are historical; the current visual contract is docs/DESIGN_SYSTEM.md and the owner's phone screenshots.
+
 Date: 2026-12-10. Reviewer: PØKI (Muse). Method: real rendered
 pixels from the widget-test golden harness
 (`test/screenshots_test.dart`, goldens in `test/goldens/`),

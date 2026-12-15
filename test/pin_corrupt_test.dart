@@ -10,6 +10,7 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:paradise/auth/pin_auth.dart';
 import 'package:paradise/auth/pin_lock.dart';
@@ -55,6 +56,42 @@ class ThrowingPinStore implements PinStore {
 
 void main() {
   PinAuth auth(PinStore store) => PinAuth(store: store, iterations: 100);
+
+  setUp(() {
+    // Corrupt-PIN reset also clears secure device key material
+    // (audit Low batch 11); mock the secure-storage channel.
+    final secureValues = <String, String>{};
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+      const MethodChannel('plugins.it_nomads.com/flutter_secure_storage'),
+      (MethodCall call) async {
+        final args = (call.arguments as Map?) ?? {};
+        switch (call.method) {
+          case 'write':
+            secureValues[args['key'] as String] = args['value'] as String;
+            return null;
+          case 'read':
+            return secureValues[args['key']];
+          case 'delete':
+            secureValues.remove(args['key']);
+            return null;
+          case 'containsKey':
+            return secureValues.containsKey(args['key']);
+          case 'readAll':
+            return secureValues;
+          default:
+            return null;
+        }
+      },
+    );
+    addTearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+        const MethodChannel('plugins.it_nomads.com/flutter_secure_storage'),
+        null,
+      );
+    });
+  });
 
   group('PinStatus', () {
     test('absent when no record is stored', () async {

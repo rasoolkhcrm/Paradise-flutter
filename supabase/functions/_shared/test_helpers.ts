@@ -265,6 +265,8 @@ class FakeQuery {
   #patch: Row | null = null;
   #rowsIn: Row[] = [];
   #upsertOptions: { onConflict?: string; ignoreDuplicates?: boolean } = {};
+  #rangeFrom: number | null = null;
+  #rangeTo: number | null = null;
   #orderColumn: string | null = null;
   #orderAscending = true;
   #selectColumns = "*";
@@ -336,6 +338,12 @@ class FakeQuery {
   order(column: string, options: { ascending?: boolean } = {}): this {
     this.#orderColumn = column;
     this.#orderAscending = options.ascending !== false;
+    return this;
+  }
+
+  range(from: number, to: number): this {
+    this.#rangeFrom = from;
+    this.#rangeTo = to;
     return this;
   }
 
@@ -475,6 +483,9 @@ class FakeQuery {
           ? direction
           : 0
       );
+    }
+    if (this.#rangeFrom !== null && this.#rangeTo !== null) {
+      rows = rows.slice(this.#rangeFrom, this.#rangeTo + 1);
     }
     return { data: rows.map((row) => ({ ...row })), error: null };
   }

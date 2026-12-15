@@ -1876,7 +1876,11 @@ class _AssetsPageState extends State<AssetsPage> {
 
   /// The allocation donut card content (R-329): the donut with the
   /// live-priced total in its heart and the per-kind legend
-  /// beside it. Segments only for kinds with a positive value.
+  /// beside it. Ring segments only for kinds with a positive
+  /// net value (a ring cannot draw a negative slice), but the
+  /// LEGEND lists every kind with its signed net (audit Low,
+  /// batch 11), so legend rows sum exactly to the heart total
+  /// even when a kind is zero or negative.
   Widget _allocationCard(ParadisePalette palette) {
     final kindTotals = <String, int>{};
     for (final asset in _assets) {
@@ -1884,7 +1888,6 @@ class _AssetsPageState extends State<AssetsPage> {
           asset.currentValueRial(_prices?.priceRialFor(asset.rateKey)) ??
               asset.purchaseValueRial() ??
               0;
-      if (value <= 0) continue;
       kindTotals[asset.kind] = (kindTotals[asset.kind] ?? 0) + value;
     }
     final segmentColor = {
@@ -1894,7 +1897,9 @@ class _AssetsPageState extends State<AssetsPage> {
       'cash': ParadiseColors.pine600,
       'other': palette.textTertiary,
     };
-    final segments = kindTotals.entries
+    final legendEntries = kindTotals.entries.toList();
+    final segments = legendEntries
+        .where((e) => e.value > 0)
         .map(
           (e) => ParadiseDonutSegment(
             label: _kindLabels[e.key] ?? e.key,
@@ -1942,7 +1947,7 @@ class _AssetsPageState extends State<AssetsPage> {
         Expanded(
           child: Column(
             children: [
-              for (final segment in segments)
+              for (final entry in legendEntries)
                 Padding(
                   padding: const EdgeInsets.symmetric(
                     vertical: ParadiseSpacing.xs,
@@ -1953,14 +1958,15 @@ class _AssetsPageState extends State<AssetsPage> {
                         width: 10,
                         height: 10,
                         decoration: BoxDecoration(
-                          color: segment.color,
+                          color:
+                              segmentColor[entry.key] ?? palette.textTertiary,
                           shape: BoxShape.circle,
                         ),
                       ),
                       const SizedBox(width: ParadiseSpacing.sm),
                       Expanded(
                         child: Text(
-                          segment.label,
+                          _kindLabels[entry.key] ?? entry.key,
                           style: ParadiseTypography.label(palette).copyWith(
                             fontWeight: FontWeight.w700,
                             color: palette.textHeading,
@@ -1970,7 +1976,7 @@ class _AssetsPageState extends State<AssetsPage> {
                         ),
                       ),
                       Text(
-                        formatToman(segment.valueRial),
+                        formatToman(entry.value),
                         style: ParadiseTypography.label(palette).copyWith(
                           fontWeight: FontWeight.w800,
                         ),
