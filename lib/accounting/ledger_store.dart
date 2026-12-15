@@ -532,18 +532,31 @@ class LedgerStore {
 
   /// Short stable hash used to build deterministic identifiers for
   /// entities derived from an SMS. Deterministic ids make ledger writes
-  /// idempotent across devices and retries: the same SMS (or the same
-  /// sender and account clue) always produces the same id, so syncing
-  /// or re-applying can never create a second copy of the same row.
+  /// idempotent across devices and retries: the same SMS always
+  /// produces the same id, so syncing or re-applying can never create
+  /// a second copy of the same row.
   static String _stableHash(String input) {
     return sha256.convert(utf8.encode(input)).toString().substring(0, 16);
   }
 
-  /// Deterministic account id for a confirmed sender. One sender can
-  /// have several accounts when the account clue differs (R-036), so
-  /// the clue is part of the identity.
-  static String accountIdForSender(String sender, String? clue) {
-    return 'acc-${_stableHash('$sender|${clue ?? ''}')}';
+  /// Deterministic account id for a bank + account clue (audit
+  /// F-05). Identity comes from the message BODY alone (owner
+  /// rule): the old id hashed the SENDER, so the same account
+  /// discovered under two sender forms (short code vs +98 form, a
+  /// gateway change) became two accounts that synced as distinct
+  /// rows. One bank can have several accounts when the clue
+  /// differs (R-036), so the clue is part of the identity; a
+  /// clue-less bank (Blu) keys on the bank alone, matching the
+  /// discovery identity.
+  ///
+  /// Transition: accounts created before this change keep their
+  /// existing (sender-based) ids forever — creation first looks
+  /// the account up by bank + clue ([findAccountByBankAndClue])
+  /// and returns the existing row, so this id is only ever minted
+  /// for a genuinely new account. Two devices confirming the same
+  /// new account now mint the same id whatever sender each saw.
+  static String accountIdForBank(String bankName, String? clue) {
+    return 'acc-${_stableHash('v2|$bankName|${clue ?? ''}')}';
   }
 
   /// Deterministic id for the opening document of an account.
@@ -551,14 +564,118 @@ class LedgerStore {
     return 'doc-open-$accountIdSuffix';
   }
 
+  /// Sender-free identity hash of one SMS (audit F-05): date +
+  /// body + the bank/clue it booked to. The old hash included the
+  /// sender, so the same SMS re-delivered under a different sender
+  /// string was a different processed-mark and a different
+  /// document — a double booking. Bank + clue are included so two
+  /// accounts receiving byte-identical bodies at the same moment
+  /// (own-transfer sides) still get distinct documents.
+  String _smsHash(
+    int smsDateMillis,
+    String body, {
+    required String bankName,
+    required String clue,
+  }) {
+    final bytes = utf8.encode('v2|$bankName|$clue|$smsDateMillis|$body');
+    return sha256.convert(bytes).toString();
+  }
+
+  /// The pre-F-05 identity hash, which included the sender. Kept
+  /// ONLY for the upgrade transition: processed-marks and
+  /// documents written by older versions carry this form, and the
+  /// apply path checks both forms (and reuses an existing legacy
+  /// document id) so an SMS booked before the upgrade can never
+  /// book a second time after it. Never mint new identity from
+  /// this.
+  String _legacySmsHash(String sender, int smsDateMillis, String body) {
+    final bytes = utf8.encode('$sender|$smsDateMillis|$body');
+    return sha256.convert(bytes).toString();
+  }
+
   /// Deterministic id for the transaction document of one SMS.
-  String transactionDocId(String sender, int smsDateMillis, String body) {
-    return 'doc-${_smsHash(sender, smsDateMillis, body)}';
+  String transactionDocId(
+    int smsDateMillis,
+    String body, {
+    required String bankName,
+    required String clue,
+  }) {
+    return 'doc-${_smsHash(smsDateMillis, body, bankName: bankName, clue: clue)}';
+  }
+
+  /// Legacy (sender-based) transaction document id, for the
+  /// upgrade transition only — see [_legacySmsHash].
+  String legacyTransactionDocId(String sender, int smsDateMillis, String body) {
+    return 'doc-${_legacySmsHash(sender, smsDateMillis, body)}';
   }
 
   /// Deterministic id for the bank-wins adjustment document of one SMS.
-  String adjustmentDocId(String sender, int smsDateMillis, String body) {
-    return 'doc-adj-${_smsHash(sender, smsDateMillis, body)}';
+  String adjustmentDocId(
+    int smsDateMillis,
+    String body, {
+    required String bankName,
+    required String clue,
+  }) {
+    return 'doc-adj-${_smsHash(smsDateMillis, body, bankName: bankName, clue: clue)}';
+  }
+
+  /// Legacy (sender-based) adjustment document id, for the
+  /// upgrade transition only — see [_legacySmsHash].
+  String legacyAdjustmentDocId(String sender, int smsDateMillis, String body) {
+    return 'doc-adj-${_legacySmsHash(sender, smsDateMillis, body)}';
+  }
+
+  /// Resolves which document id one SMS books under (audit F-05
+  /// transition). Preference: an existing document under the new
+  /// sender-free id; then an existing document under the legacy
+  /// sender-based id (written before the upgrade — its id stays
+  /// stable on the phone and the server, so sync never sees a
+  /// second row); then an existing document that is plainly the
+  /// same SMS booked under a sender form this device cannot
+  /// recompute (same account, same SMS moment, same kind, and —
+  /// when known — same amount and stated balance). Only when none
+  /// exists is the new sender-free id minted.
+  String _resolveSmsDocId(
+    List<LedgerDocument> documents, {
+    required String newId,
+    required String legacyId,
+    required String accountId,
+    required String kind,
+    required int smsDateMillis,
+    int? amountRial,
+    int? statedBalanceRial,
+  }) {
+    if (documents.any((d) => d.id == newId)) {
+      return newId;
+    }
+    if (documents.any((d) => d.id == legacyId)) {
+      return legacyId;
+    }
+    for (final doc in documents) {
+      if (doc.accountId == accountId &&
+          doc.kind == kind &&
+          doc.smsDateMillis == smsDateMillis &&
+          (amountRial == null || doc.amountRial == amountRial) &&
+          doc.statedBalanceRial == statedBalanceRial) {
+        return doc.id;
+      }
+    }
+    return newId;
+  }
+
+  /// The id a held balance check for one SMS should carry: an
+  /// existing check under the legacy sender-based adjustment id
+  /// keeps that id (audit F-05 transition), so the upgrade never
+  /// enqueues a second check for the same SMS.
+  Future<String> _resolvePendingCheckId(
+    String resolvedId,
+    String legacyId,
+  ) async {
+    if (resolvedId == legacyId) {
+      return resolvedId;
+    }
+    final checks = await loadPendingBalanceChecks();
+    return checks.any((c) => c.id == legacyId) ? legacyId : resolvedId;
   }
 
   Future<List<BankAccount>> loadAccounts() async {
@@ -1393,7 +1510,7 @@ class LedgerStore {
       return existing;
     }
     final now = DateTime.now().millisecondsSinceEpoch;
-    final id = accountIdForSender(sender, clue);
+    final id = accountIdForBank(bankName, clue);
     final account = BankAccount(
       id: id,
       bankName: bankName,
@@ -1477,11 +1594,6 @@ class LedgerStore {
     }
   }
 
-  String _smsHash(String sender, int smsDateMillis, String body) {
-    final bytes = utf8.encode('$sender|$smsDateMillis|$body');
-    return sha256.convert(bytes).toString();
-  }
-
   /// Finds the due-posted document an incoming bank SMS confirms
   /// (R-126): source 'due', same account, same signed amount, and
   /// the SMS arrived within [dueSmsMatchWindow] of the posting.
@@ -1534,7 +1646,8 @@ class LedgerStore {
   ///
   /// - OTP and advertising messages are ignored and never create a
   ///   transaction or an account.
-  /// - A message already processed (same sender, date and body) is
+  /// - A message already processed (same date and body, whatever
+  ///   sender form delivered it — audit F-05) is
   ///   skipped, so a re-scan never records a transaction twice.
   /// - A message strictly older than the newest SMS already applied to
   ///   this account ([BankAccount.lastSmsDateMillis]) is skipped: a
@@ -1596,8 +1709,24 @@ class LedgerStore {
     int? statedBalance,
   }) async {
     final processed = await _loadProcessedSms();
-    final hash = _smsHash(sender, smsDateMillis, body);
-    if (processed.contains(hash)) {
+    // Audit F-05: identity is sender-free (bank + clue + date +
+    // body). The legacy sender-based mark is also honoured, so an
+    // SMS processed before the upgrade is never booked twice; the
+    // new mark is added alongside it, migrating the list forward.
+    // [sender] is used ONLY to recompute that legacy mark/id for
+    // the transition — never to decide the bank or the account.
+    final hash = _smsHash(
+      smsDateMillis,
+      body,
+      bankName: account.bankName,
+      clue: account.accountClue,
+    );
+    final legacyHash = _legacySmsHash(sender, smsDateMillis, body);
+    if (processed.contains(hash) || processed.contains(legacyHash)) {
+      if (!processed.contains(hash)) {
+        processed.add(hash);
+        await _saveProcessedSms(processed);
+      }
       return account;
     }
     // Stale-message guard: never apply anything older than the newest
@@ -1667,7 +1796,21 @@ class LedgerStore {
     // overwrites the same document and must not enqueue it again,
     // or the banner would reappear for an already-handled
     // transaction.
-    final transactionId = transactionDocId(sender, smsDateMillis, body);
+    final transactionId = _resolveSmsDocId(
+      documents,
+      newId: transactionDocId(
+        smsDateMillis,
+        body,
+        bankName: account.bankName,
+        clue: account.accountClue,
+      ),
+      legacyId: legacyTransactionDocId(sender, smsDateMillis, body),
+      accountId: account.id,
+      kind: 'transaction',
+      smsDateMillis: smsDateMillis,
+      amountRial: parsedAmount,
+      statedBalanceRial: statedBalance,
+    );
     final isNewTransaction = parsedAmount != null &&
         parsedAmount != 0 &&
         !documents.any((d) => d.id == transactionId);
@@ -1707,6 +1850,20 @@ class LedgerStore {
       );
     }
     var sum = balanceOf(documents, account.id);
+    final adjustmentId = _resolveSmsDocId(
+      documents,
+      newId: adjustmentDocId(
+        smsDateMillis,
+        body,
+        bankName: account.bankName,
+        clue: account.accountClue,
+      ),
+      legacyId: legacyAdjustmentDocId(sender, smsDateMillis, body),
+      accountId: account.id,
+      kind: 'adjustment',
+      smsDateMillis: smsDateMillis,
+      statedBalanceRial: statedBalance,
+    );
     if (statedBalance != null && statedBalance != sum) {
       // R-116: a balance that looks wrong is held for the owner
       // instead of applied. The transaction above still lands; only
@@ -1723,7 +1880,10 @@ class LedgerStore {
       )) {
         await enqueuePendingBalanceCheck(
           PendingBalanceCheck(
-            id: adjustmentDocId(sender, smsDateMillis, body),
+            id: await _resolvePendingCheckId(
+              adjustmentId,
+              legacyAdjustmentDocId(sender, smsDateMillis, body),
+            ),
             accountId: account.id,
             statedBalanceRial: statedBalance,
             previousBalanceRial: account.balanceRial,
@@ -1734,7 +1894,7 @@ class LedgerStore {
         _upsertDocById(
           documents,
           LedgerDocument(
-            id: adjustmentDocId(sender, smsDateMillis, body),
+            id: adjustmentId,
             accountId: account.id,
             kind: 'adjustment',
             amountRial: statedBalance - sum,
@@ -1852,7 +2012,20 @@ class LedgerStore {
     )) {
       await enqueuePendingBalanceCheck(
         PendingBalanceCheck(
-          id: adjustmentDocId(sender, smsDateMillis, body),
+          id: _resolveSmsDocId(
+            documents,
+            newId: adjustmentDocId(
+              smsDateMillis,
+              body,
+              bankName: account.bankName,
+              clue: account.accountClue,
+            ),
+            legacyId: legacyAdjustmentDocId(sender, smsDateMillis, body),
+            accountId: account.id,
+            kind: 'adjustment',
+            smsDateMillis: smsDateMillis,
+            statedBalanceRial: statedBalance,
+          ),
           accountId: account.id,
           statedBalanceRial: statedBalance,
           previousBalanceRial: account.balanceRial,
@@ -1867,7 +2040,20 @@ class LedgerStore {
     // new amount is therefore computed against the sum of the other
     // documents, not the total: the replaced adjustment's amount must
     // not be subtracted twice.
-    final id = adjustmentDocId(sender, smsDateMillis, body);
+    final id = _resolveSmsDocId(
+      documents,
+      newId: adjustmentDocId(
+        smsDateMillis,
+        body,
+        bankName: account.bankName,
+        clue: account.accountClue,
+      ),
+      legacyId: legacyAdjustmentDocId(sender, smsDateMillis, body),
+      accountId: account.id,
+      kind: 'adjustment',
+      smsDateMillis: smsDateMillis,
+      statedBalanceRial: statedBalance,
+    );
     var base = sum;
     for (final doc in documents) {
       if (doc.id == id &&

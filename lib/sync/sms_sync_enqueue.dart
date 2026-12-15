@@ -37,17 +37,40 @@ Future<void> enqueueSmsSync({
     // below can still queue.
   }
   try {
-    final docId = ledger.transactionDocId(
-      message.sender,
-      message.dateMillis,
-      message.body,
-    );
+    // Audit F-05: document identity is sender-free; the legacy
+    // sender-based id is also checked so a document booked before
+    // the upgrade (its id stays stable) is still found and queued.
+    final docIds = {
+      ledger.transactionDocId(
+        message.dateMillis,
+        message.body,
+        bankName: account.bankName,
+        clue: account.accountClue,
+      ),
+      ledger.legacyTransactionDocId(
+        message.sender,
+        message.dateMillis,
+        message.body,
+      ),
+    };
     final docs = await ledger.loadDocuments();
     LedgerDocument? doc;
     for (final candidate in docs) {
-      if (candidate.id == docId && candidate.kind == 'transaction') {
+      if (docIds.contains(candidate.id) && candidate.kind == 'transaction') {
         doc = candidate;
         break;
+      }
+    }
+    // Same SMS booked under a sender form this device cannot
+    // recompute: same account and SMS moment.
+    if (doc == null) {
+      for (final candidate in docs) {
+        if (candidate.accountId == account.id &&
+            candidate.kind == 'transaction' &&
+            candidate.smsDateMillis == message.dateMillis) {
+          doc = candidate;
+          break;
+        }
       }
     }
     if (doc != null) {

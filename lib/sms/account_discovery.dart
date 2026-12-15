@@ -178,11 +178,10 @@ class DiscoveredAccount {
   /// date range and count follow the stored messages.
   DiscoveredAccount mergedWith(SmsRecord message) {
     final merged = List<SmsRecord>.from(messages);
+    // Audit F-05: the same message under a different sender form
+    // is the same message — identity is date + body, never sender.
     final duplicate = merged.any(
-      (m) =>
-          m.sender == message.sender &&
-          m.dateMillis == message.dateMillis &&
-          m.body == message.body,
+      (m) => m.dateMillis == message.dateMillis && m.body == message.body,
     );
     if (!duplicate) {
       merged.add(message);

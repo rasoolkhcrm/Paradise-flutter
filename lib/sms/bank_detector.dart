@@ -163,39 +163,262 @@ bool _isPersianLetter(String ch) {
   return code >= 0x0600 && code <= 0x06FF;
 }
 
-/// True when the Persian [keyword] occurs in [text] as its own word,
-/// not embedded inside a longer Persian word.
-bool _containsPersianWord(String text, String keyword) {
+const Set<String> _commonNounBanks = {
+  'Melli',
+  'Mellat',
+  'Saderat',
+  'Tejarat',
+  'Sepah',
+  'Saman',
+  'Dey',
+  'Keshavarzi',
+  'Maskan',
+  'Refah',
+  'Sina',
+  'Shahr',
+  'Gardeshgari',
+  'Ansar',
+  'Karafarin',
+  'Sarmaye',
+};
+
+/// Words that mark the bank named next to them as the OTHER side of
+/// a transfer (destination/source/counterparty), not the bank that
+/// sent the message. Audit F-06: a Tejarat transfer naming the
+/// destination «بانک ملی» was detected as Melli, and a Blu transfer
+/// mentioning «بانک ملی» lost to Melli despite Blu's header.
+const List<String> _counterpartyMarkers = [
+  'مقصد',
+  'مبدا',
+  'مبدأ',
+  'گیرنده',
+  'فرستنده',
+  'به حساب',
+  'از حساب',
+  'به کارت',
+  'از کارت',
+  'انتقال به',
+  'واریز به',
+  'حواله به',
+  'destination',
+  'beneficiary',
+];
+
+/// All start offsets of the Persian [keyword] standing as its own
+/// word in [text]: a Persian letter immediately before or after
+/// disqualifies the match, so 'دی' (Dey) never matches inside
+/// 'اردیبهشت' (SMS-PACK 2026-12-09: that stole a Refah pension
+/// message for Dey).
+List<int> _persianWordOffsets(String text, String keyword) {
+  final offsets = <int>[];
   var start = 0;
   while (true) {
     final at = text.indexOf(keyword, start);
     if (at < 0) {
-      return false;
+      return offsets;
     }
     final beforeOk = at == 0 || !_isPersianLetter(text[at - 1]);
     final afterAt = at + keyword.length;
     final afterOk = afterAt >= text.length || !_isPersianLetter(text[afterAt]);
     if (beforeOk && afterOk) {
-      return true;
+      offsets.add(at);
     }
     start = at + 1;
   }
 }
 
-bool _mentionsBank(String text, BankEntry bank) {
-  final lower = text.toLowerCase();
-  return bank.keywords.any((keyword) {
-    if (keyword.contains(RegExp(r'[a-z]'))) {
-      return lower.contains(keyword.toLowerCase());
+/// All start offsets of the Latin [keyword] as a WHOLE word/token
+/// in [lowerText] (already lower-cased). Audit F-06: Latin
+/// keywords were substring-matched, so 'dey' matched inside other
+/// Latin words and 'sina' inside longer tokens. A match must not
+/// be flanked by a Latin letter or digit; brand tokens such as
+/// 'bankmelli' / 'blubank' / 'enbank' are keywords of their own.
+List<int> _latinWordOffsets(String lowerText, String keyword) {
+  final offsets = <int>[];
+  var start = 0;
+  while (true) {
+    final at = lowerText.indexOf(keyword, start);
+    if (at < 0) {
+      return offsets;
     }
-    // SMS-PACK (2026-12-09): a Persian keyword matched as a plain
-    // substring also matches inside longer words — 'دی' (Dey) matched
-    // inside 'اردیبهشت' and stole a Refah pension message
-    // ("تفاوت افزایش مستمری اردیبهشت ماه 1405") for Dey. A Persian
-    // keyword must stand as its own word: a Persian letter
-    // immediately before or after it disqualifies the match.
-    return _containsPersianWord(text, keyword);
-  });
+    bool isLatinAlnum(String ch) {
+      final code = ch.codeUnitAt(0);
+      return (code >= 0x61 && code <= 0x7A) || (code >= 0x30 && code <= 0x39);
+    }
+
+    final beforeOk = at == 0 || !isLatinAlnum(lowerText[at - 1]);
+    final afterAt = at + keyword.length;
+    final afterOk =
+        afterAt >= lowerText.length || !isLatinAlnum(lowerText[afterAt]);
+    if (beforeOk && afterOk) {
+      offsets.add(at);
+    }
+    start = at + 1;
+  }
+}
+
+/// True when the mention at [offset] sits in a counterparty phrase:
+/// a marker such as مقصد/گیرنده/به حساب within the ~40 characters
+/// before it (or «بانک مقصد»-style wording right around it). The
+/// sending bank names ITSELF in a header/signature; the other bank
+/// is named as the destination or source of the money.
+bool _isCounterpartyMention(String body, int offset) {
+  final from = offset - 40 < 0 ? 0 : offset - 40;
+  final window = body.substring(from, offset).toLowerCase();
+  return _counterpartyMarkers.any(window.contains);
+}
+
+/// True when [line] (trimmed) is just the bank's name, optionally
+/// decorated: «بلو», «بلو 💙», «*بانک تجارت*», «Bank Melli». This is
+/// the header/footer signature shape. Audit F-29: Blu's header had
+/// to be EXACTLY «بلو» as the first line; a decorated header now
+/// counts too, as long as the name leads the line as its own word.
+bool _isBankNameLine(String line, BankEntry bank) {
+  var text = line.trim();
+  // Strip decorative wrapping banks put around headers.
+  text = text.replaceAll(RegExp(r'^[\*\-\=\#\s]+'), '');
+  text = text.replaceAll(RegExp(r'[\*\-\=\#\s]+$'), '');
+  if (text.isEmpty) {
+    return false;
+  }
+  final lower = text.toLowerCase();
+  for (final name in [bank.persianName, ...bank.keywords]) {
+    final candidate = name.toLowerCase();
+    if (lower == candidate || lower == 'بانک $candidate') {
+      return true;
+    }
+    // Name leads the line and what follows is not a letter of a
+    // longer word («بلو 💙», «بلو:», «Tejarat Bank» is handled by
+    // the adjacency rule, not here).
+    if (lower.startsWith(candidate) && lower.length > candidate.length) {
+      final next = lower[candidate.length];
+      if (!_isPersianLetter(next) && !RegExp(r'[a-z0-9]').hasMatch(next)) {
+        // «بلو 💙» / «بلو:» count; «بلو عزیز …» (a sentence that
+        // merely starts with the name) does not: after a space the
+        // rest of the line must carry no letters at all.
+        if (next != ' ' ||
+            !RegExp(r'[\u0600-\u06FFa-zA-Z]')
+                .hasMatch(lower.substring(candidate.length))) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+/// Scores how strongly [body] names [bank] as the SENDING bank
+/// (audit F-06). Structural signals beat passing mentions, and a
+/// counterparty mention never beats a header/signature:
+///
+/// - 100: first line is the bank's name (header, e.g. Blu «بلو»)
+/// -  95: last line is the bank's name (signature/footer)
+/// -  90: «بانک X» / «X بانک» adjacency (or Latin "Bank X"/"X Bank")
+/// -  80: the name alone on any line
+/// -  50: a distinctive (non-common-noun) name mentioned as a word
+///   while «بانک» appears somewhere, or a Latin brand keyword
+/// -  10: any of the above but in a counterparty phrase
+///   (مقصد/گیرنده/به حساب …) — the other side of a transfer
+/// -   0: no usable evidence. In particular a bare common-noun
+///   mention («دی ماه», «شهر تهران», «سرمایه‌گذاری») scores 0.
+///
+/// Returns the best score and the offset of the mention that
+/// earned it (earliest wins ties between banks).
+({int score, int offset}) _bankScore(String body, BankEntry bank) {
+  var bestScore = 0;
+  var bestOffset = body.length + 1;
+  void offer(int score, int offset) {
+    if (score > bestScore || (score == bestScore && offset < bestOffset)) {
+      bestScore = score;
+      bestOffset = offset;
+    }
+  }
+
+  final lines = body.split('\n');
+  var lineStart = 0;
+  final nonEmpty = <({String text, int offset})>[];
+  for (final line in lines) {
+    if (line.trim().isNotEmpty) {
+      nonEmpty.add((text: line.trim(), offset: lineStart));
+    }
+    lineStart += line.length + 1;
+  }
+  if (nonEmpty.isNotEmpty) {
+    if (_isBankNameLine(nonEmpty.first.text, bank)) {
+      offer(100, nonEmpty.first.offset);
+    }
+    if (nonEmpty.length > 1 && _isBankNameLine(nonEmpty.last.text, bank)) {
+      offer(95, nonEmpty.last.offset);
+    }
+    for (final line in nonEmpty) {
+      if (_isBankNameLine(line.text, bank)) {
+        offer(80, line.offset);
+      }
+    }
+  }
+
+  final lower = body.toLowerCase();
+  // Adjacency: «بانک X», «X بانک» (پست بانک), with space or ZWNJ,
+  // and the Latin forms. The mention offset points at the name.
+  for (final name in {bank.persianName, ...bank.keywords}) {
+    final isLatin = name.contains(RegExp(r'[a-z]'));
+    final needle = isLatin ? name.toLowerCase() : name;
+    final haystack = isLatin ? lower : body;
+    for (final prefix
+        in isLatin ? const ['bank ', 'bank-'] : const ['بانک ', 'بانک‌']) {
+      var start = 0;
+      while (true) {
+        final at = haystack.indexOf('$prefix$needle', start);
+        if (at < 0) break;
+        final nameAt = at + prefix.length;
+        final afterAt = nameAt + needle.length;
+        final afterOk = afterAt >= haystack.length ||
+            (isLatin
+                ? !RegExp(r'[a-z0-9]').hasMatch(haystack[afterAt])
+                : !_isPersianLetter(haystack[afterAt]));
+        if (afterOk) {
+          offer(_isCounterpartyMention(body, at) ? 10 : 90, nameAt);
+        }
+        start = at + 1;
+      }
+    }
+    for (final suffix in isLatin ? const [' bank'] : const [' بانک']) {
+      var start = 0;
+      while (true) {
+        final at = haystack.indexOf('$needle$suffix', start);
+        if (at < 0) break;
+        final beforeOk = at == 0 ||
+            (isLatin
+                ? !RegExp(r'[a-z0-9]').hasMatch(haystack[at - 1])
+                : !_isPersianLetter(haystack[at - 1]));
+        if (beforeOk) {
+          offer(_isCounterpartyMention(body, at) ? 10 : 90, at);
+        }
+        start = at + 1;
+      }
+    }
+  }
+
+  // Bare mentions: only distinctive names and Latin brand keywords
+  // count, and only when «بانک»/bank appears somewhere (the old
+  // rule), so an ordinary sentence naming e.g. پاسارگاد as a place
+  // in a non-bank text still needs the transaction keyword gate in
+  // detectBank plus the word بانک.
+  final mentionsBankWord = body.contains('بانک') || lower.contains('bank');
+  if (mentionsBankWord) {
+    for (final keyword in bank.keywords) {
+      if (keyword.contains(RegExp(r'[a-z]'))) {
+        for (final at in _latinWordOffsets(lower, keyword.toLowerCase())) {
+          offer(_isCounterpartyMention(body, at) ? 10 : 50, at);
+        }
+      } else if (!_commonNounBanks.contains(bank.englishName)) {
+        for (final at in _persianWordOffsets(body, keyword)) {
+          offer(_isCounterpartyMention(body, at) ? 10 : 50, at);
+        }
+      }
+    }
+  }
+  return (score: bestScore, offset: bestOffset);
 }
 
 /// The display name of a bank for a saved account, for the locale.
@@ -230,50 +453,53 @@ String bankDisplayName(String storedName, String locale) {
   return trimmed;
 }
 
-/// True when the first line of the body is exactly the bank's name.
-/// Some banks head their messages with the bare bank name and never
-/// write the word "بانک" (Blu starts every message with "بلو"), so the
-/// بانک-plus-name rule cannot see them. A bare-name first line is a
-/// bank header, not a passing mention inside a sentence.
-bool _isBankHeader(String body, BankEntry bank) {
-  final firstLine = body
-      .split('\n')
-      .map((line) => line.trim())
-      .firstWhere((line) => line.isNotEmpty, orElse: () => '');
-  if (firstLine.isEmpty) {
-    return false;
-  }
-  if (firstLine == bank.persianName) {
-    return true;
-  }
-  return firstLine.toLowerCase() == bank.englishName.toLowerCase();
-}
-
 /// Detects the bank behind one SMS from the BODY alone (owner
 /// rule: never the sender — SMS sender identity is
 /// unauthenticated, so a misleading sender is ignored entirely).
-/// A match needs بانک plus a bank name in the body, or the bank's
-/// name as the first line of the body (a bank header), AND a
-/// transaction keyword (مانده، موجودی، برداشت، واریز، مبلغ،
-/// تراکنش) in the body. Messages without a transaction keyword —
-/// OTP codes, ads — never detect a bank. Returns null when no
-/// bank matches. [sender] is accepted only so existing call sites
-/// keep compiling; it is never read.
+/// [sender] is accepted only so existing call sites keep
+/// compiling; it is never read.
 ///
-/// When no rule above matches, the Mellat bare-format fallback
+/// Audit F-06: detection used to return the first bank in list
+/// order whose name appeared as a word anywhere (provided «بانک»
+/// appeared anywhere), so a counterparty mention («به بانک ملی» in
+/// a Tejarat transfer) or a common noun («دی ماه» in a Refah
+/// pension SMS) stole the message — and a clue-less message then
+/// booked onto the wrong bank's single account. Now every bank is
+/// scored by [_bankScore]: header/signature lines and «بانک X»
+/// adjacency beat bare mentions, counterparty mentions score
+/// lowest, common-noun bank names need a structural signal, and
+/// Latin keywords match as whole words. The highest score wins;
+/// ties go to the earliest mention. A transaction keyword
+/// (مانده، موجودی، برداشت، واریز، مبلغ، تراکنش) is still required,
+/// so OTP codes and ads never detect a bank from a name alone —
+/// except that a header/signature still identifies the bank of an
+/// OTP/ad message for candidate grouping, exactly as before: the
+/// keyword gate below is what the samples rely on, and booking is
+/// separately refused for OTP/ad bodies.
+///
+/// When no bank scores, the Mellat bare-format fallback
 /// ([_isMellatBareFormat]) runs last: it can only add a Mellat
 /// match, never override a body match found earlier.
 BankEntry? detectBank(String sender, String body) {
   if (!transactionKeywords.any(body.contains)) {
     return null;
   }
+  BankEntry? best;
+  var bestScore = 0;
+  var bestOffset = body.length + 1;
   for (final bank in iranianBanks) {
-    if (body.contains('بانک') && _mentionsBank(body, bank)) {
-      return bank;
+    final scored = _bankScore(body, bank);
+    if (scored.score > bestScore ||
+        (scored.score == bestScore &&
+            scored.score > 0 &&
+            scored.offset < bestOffset)) {
+      best = bank;
+      bestScore = scored.score;
+      bestOffset = scored.offset;
     }
-    if (_isBankHeader(body, bank)) {
-      return bank;
-    }
+  }
+  if (best != null) {
+    return best;
   }
   if (_isMellatBareFormat(body)) {
     return iranianBanks.firstWhere((bank) => bank.englishName == 'Mellat');
@@ -294,11 +520,16 @@ BankEntry? detectBank(String sender, String body) {
 /// Only Mellat is known to send this shape,
 /// and the fallback runs only after every other rule has failed, so
 /// it cannot steal a message that names another bank.
+///
+/// Audit F-29: the shape was ASCII-digit-only, so the same format
+/// with Persian digits was invisible. Digits are normalised first,
+/// and an optional colon after the label is accepted; the shape
+/// (three bare lines, no «بانک») is unchanged.
 bool _isMellatBareFormat(String body) {
   if (body.contains('بانک')) {
     return false;
   }
-  final lines = body
+  final lines = toLatinDigits(body)
       .split('\n')
       .map((line) => line.trim())
       .where((line) => line.isNotEmpty)
@@ -306,11 +537,11 @@ bool _isMellatBareFormat(String body) {
   if (lines.length < 3) {
     return false;
   }
-  final hasAccountLine = RegExp(r'^حساب\s+\d{7,13}$').hasMatch(lines[0]);
+  final hasAccountLine = RegExp(r'^حساب[:：]?\s+\d{7,13}$').hasMatch(lines[0]);
   final hasAmountLine =
-      RegExp(r'^(برداشت|واریز)\s+[0-9][0-9,٬، ]*$').hasMatch(lines[1]);
+      RegExp(r'^(برداشت|واریز)[:：]?\s+[0-9][0-9,٬، ]*$').hasMatch(lines[1]);
   final hasBalanceLine = lines.any(
-    (line) => RegExp(r'^مانده\s+[0-9][0-9,٬، ]*$').hasMatch(line),
+    (line) => RegExp(r'^مانده[:：]?\s+[0-9][0-9,٬، ]*$').hasMatch(line),
   );
   return hasAccountLine && hasAmountLine && hasBalanceLine;
 }
@@ -333,36 +564,36 @@ class DetectedSender {
   final int messageCount;
 }
 
-/// Groups inbox messages by sender and builds the candidate senders:
-/// senders whose messages detect a bank. OTP/ad-only senders are never
-/// candidates. The newest message of each sender is the sample, and
-/// candidates are sorted newest first.
+/// Groups inbox messages by the bank detected from their BODIES
+/// and builds the candidate senders: banks whose messages detect
+/// a bank. Audit F-05: grouping used to key on the sender string,
+/// so the same bank arriving under two sender forms (short code
+/// vs +98 form, a gateway change) produced two candidates for one
+/// bank. The sender is now only recorded (from the newest
+/// message) for the monitored-senders list; identity is the bank
+/// from the body. OTP/ad-only groups are never candidates. The
+/// newest message of each bank is the sample, and candidates are
+/// sorted newest first.
 List<DetectedSender> buildCandidates(List<SmsRecord> messages) {
-  final bySender = <String, List<SmsRecord>>{};
+  final byBank = <String, List<SmsRecord>>{};
   for (final message in messages) {
-    bySender.putIfAbsent(message.sender, () => []).add(message);
+    final bank = detectBank('', message.body);
+    if (bank == null) {
+      continue;
+    }
+    byBank.putIfAbsent(bank.englishName, () => []).add(message);
   }
   final candidates = <DetectedSender>[];
-  for (final entry in bySender.entries) {
+  for (final entry in byBank.entries) {
     final group = List<SmsRecord>.of(entry.value)
       ..sort((a, b) => b.dateMillis.compareTo(a.dateMillis));
     if (group.every((m) => isOtpOrAd(m.body))) {
       continue;
     }
-    BankEntry? bank;
-    for (final message in group) {
-      bank = detectBank(message.sender, message.body);
-      if (bank != null) {
-        break;
-      }
-    }
-    if (bank == null) {
-      continue;
-    }
     candidates.add(
       DetectedSender(
-        sender: entry.key,
-        bankName: bank.englishName,
+        sender: group.first.sender,
+        bankName: entry.key,
         sampleBody: group.first.body,
         sampleDateMillis: group.first.dateMillis,
         messageCount: group.length,

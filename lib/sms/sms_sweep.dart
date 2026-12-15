@@ -184,6 +184,8 @@ class SmsSweep {
     return fresh;
   }
 
+  // Audit F-05: identity is date + body, never the sender — the
+  // same SMS under a different sender form is the same message.
   static String _identity(SmsRecord message) =>
-      '${message.sender}\n${message.dateMillis}\n${message.body}';
+      '${message.dateMillis}\n${message.body}';
 }
