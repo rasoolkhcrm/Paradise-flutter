@@ -538,7 +538,7 @@ class SupabaseService {
   void _dropLegacyEntries(SyncOutbox outbox) {
     for (final entry in List.of(outbox.entries)) {
       if (isLegacyDroppedEntry(entry)) {
-        outbox.removeConfirmed(entry.id);
+        outbox.removeConfirmedExact(entry);
       }
     }
   }
@@ -563,7 +563,9 @@ class SupabaseService {
           skipped is int &&
           applied + skipped >= batch.length) {
         for (final entry in batch) {
-          outbox.removeConfirmed(entry.id);
+          // Exact-payload confirmation (audit F-11): an edit
+          // made during the flight stays queued.
+          outbox.removeConfirmedExact(entry);
         }
         return (confirmed: batch.length, newlyRepeated: 0, stopped: false);
       }
@@ -583,7 +585,11 @@ class SupabaseService {
       // and the run stops. A 401 while the clock skew is beyond
       // the proof window is recorded as a clock problem (P-11).
       _noteClockSkewIf401(e);
-      await outbox.markFailed(batch.first.id, e.toString());
+      await outbox.markFailed(
+        batch.first.id,
+        e.toString(),
+        expectedPayloadJson: batch.first.payloadJson,
+      );
       final repeated =
           reachesRepeatedFailureThreshold(batch.first.attempts) ? 1 : 0;
       return (confirmed: 0, newlyRepeated: repeated, stopped: true);
@@ -591,7 +597,11 @@ class SupabaseService {
       // Offline or any other failure before a response: same as
       // above — the head entry takes the failed attempt and the
       // run stops.
-      await outbox.markFailed(batch.first.id, e.toString());
+      await outbox.markFailed(
+        batch.first.id,
+        e.toString(),
+        expectedPayloadJson: batch.first.payloadJson,
+      );
       final repeated =
           reachesRepeatedFailureThreshold(batch.first.attempts) ? 1 : 0;
       return (confirmed: 0, newlyRepeated: repeated, stopped: true);
@@ -632,7 +642,7 @@ class SupabaseService {
             entrySpecific: true,
           );
         }
-        outbox.removeConfirmed(entry.id);
+        outbox.removeConfirmedExact(entry);
         confirmed++;
       } catch (e) {
         // Keep the entry queued for a later retry. Never delete
@@ -646,6 +656,7 @@ class SupabaseService {
           entry.id,
           e.toString(),
           entrySpecific: entrySpecific,
+          expectedPayloadJson: entry.payloadJson,
         );
         if (reachesRepeatedFailureThreshold(entry.attempts) || quarantined) {
           newlyRepeated++;
@@ -663,7 +674,7 @@ class SupabaseService {
           );
         }
         if (entrySpecific) {
-          attemptedThisRun.add(entry.id);
+          attemptedThisRun.add('${entry.id}|${entry.payloadHash}');
           continue;
         }
         return (

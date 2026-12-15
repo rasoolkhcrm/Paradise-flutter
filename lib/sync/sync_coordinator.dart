@@ -89,73 +89,119 @@ class SyncCoordinator {
   static const String bankIdentifierWatermarkKey =
       'bank_identifier_sync_watermark_millis';
 
+  /// Parity enqueue (R-352/R-353, audit F-13/F-16).
+  ///
+  /// Every run scans the local stores and enqueues each record
+  /// whose current payload is not exactly the payload the
+  /// server already confirmed (confirmed-payload hashes in the
+  /// outbox). Selection therefore does not depend on the
+  /// device clock or on a watermark: a clock set backwards
+  /// cannot suppress an edit, a pulled record whose payload
+  /// round-trips identically does not echo back, and a record
+  /// whose payload failed to build is retried next run
+  /// instead of being skipped forever by an advanced
+  /// watermark. Per-record failures are isolated — one bad
+  /// obligation/asset/reminder/account/document never aborts
+  /// the pass or blocks the others — and the watermarks (kept
+  /// for diagnostics/back-compat) advance only when every
+  /// record enqueued and the queue write is durable
+  /// (lastSaveError checked after flush).
   Future<void> _parityEnqueue() async {
     final prefs = await SharedPreferences.getInstance();
-    // A corrupt outbox document loses queued uploads; rebuild in
-    // full from the local stores, ignoring the watermark (L4).
+    await prefs.reload();
     final box0 = outbox;
     final rebuildAll = box0 is PersistentOutbox && box0.recoveredFromCorruption;
-    final watermark = rebuildAll ? 0 : (prefs.getInt(parityWatermarkKey) ?? 0);
-    final identifierWatermark = prefs.getInt(bankIdentifierWatermarkKey) ?? 0;
     final now = DateTime.now().millisecondsSinceEpoch;
+    var failures = 0;
+
+    void consider(OutboxEntry Function() build) {
+      try {
+        final entry = build();
+        if (outbox.isConfirmedPayload(entry)) return;
+        outbox.upsert(entry);
+      } catch (_) {
+        failures++;
+      }
+    }
+
+    Future<void> scan<T>(
+      Future<List<T>> Function() load,
+      OutboxEntry Function(T) build,
+    ) async {
+      final List<T> records;
+      try {
+        records = await load();
+      } catch (_) {
+        failures++;
+        return;
+      }
+      for (final record in records) {
+        consider(() => build(record));
+      }
+    }
+
     final ledger = LedgerStore(backend: JsonStore());
-    for (final account in await ledger.loadAccounts()) {
-      if (watermark == 0 ||
-          identifierWatermark == 0 ||
-          account.updatedAtMillis > watermark ||
-          account.updatedAtMillis > identifierWatermark) {
-        try {
-          outbox.upsert(bankAccountOutboxEntry(account));
-        } catch (_) {}
+    await scan(ledger.loadAccounts, bankAccountOutboxEntry);
+    // Opening/adjustment documents sync too (audit F-17).
+    await scan(
+      () async => (await ledger.loadDocuments())
+          .where((d) =>
+              const {'transaction', 'opening', 'adjustment'}.contains(d.kind))
+          .toList(),
+      transactionOutboxEntry,
+    );
+    await scan(_phase5Store.loadProperties, propertySyncEntry);
+    await scan(_phase5Store.loadDeals, dealSyncEntry);
+    await scan(_phase5Store.loadObligations, obligationSyncEntry);
+    await scan(_phase5Store.loadAssets, personalAssetSyncEntry);
+    await scan(_phase5Store.loadJournal, journalEntrySyncEntry);
+    await scan(_phase5Store.loadTrash, trashRecordSyncEntry);
+    await scan(_phase5Store.loadReminders, reminderSyncEntry);
+
+    // Photo-queue corruption rebuild (audit F-16): re-queue
+    // every local property photo that is not already uploaded
+    // and registered, instead of silently dropping the queue.
+    final photoQueue = _photoQueue;
+    if (photoQueue.recoveredFromCorruption) {
+      try {
+        for (final file in await _phase5Store.loadProperties()) {
+          await photoQueue.enqueueForProperty(file);
+        }
+        await photoQueue.flush();
+        if (photoQueue.lastSaveError == null) {
+          photoQueue.clearRecoveredFromCorruption();
+        } else {
+          failures++;
+        }
+      } catch (_) {
+        failures++;
       }
     }
-    for (final doc in await ledger.loadDocuments()) {
-      if (doc.kind != 'transaction') continue;
-      if (watermark == 0 || doc.updatedAtMillis > watermark) {
-        try {
-          outbox.upsert(transactionOutboxEntry(doc));
-        } catch (_) {}
-      }
-    }
-    for (final obligation in await _phase5Store.loadObligations()) {
-      if (watermark == 0 || obligation.updatedAtMillis > watermark) {
-        outbox.upsert(obligationSyncEntry(obligation));
-      }
-    }
-    for (final asset in await _phase5Store.loadAssets()) {
-      if (watermark == 0 || asset.updatedAtMillis > watermark) {
-        outbox.upsert(personalAssetSyncEntry(asset));
-      }
-    }
-    for (final reminder in await _phase5Store.loadReminders()) {
-      if (watermark == 0 || reminder.updatedAtMillis > watermark) {
-        outbox.upsert(reminderSyncEntry(reminder));
-      }
-    }
-    // Full rebuild (first sync or corrupt-outbox recovery) also
-    // re-enqueues the entity kinds the watermark path does not
-    // track, so a lost queue cannot silently drop them (L4).
-    // Deletes cannot rebuild — the record is already gone locally.
-    if (watermark == 0) {
-      for (final file in await _phase5Store.loadProperties()) {
-        outbox.upsert(propertySyncEntry(file));
-      }
-      for (final deal in await _phase5Store.loadDeals()) {
-        outbox.upsert(dealSyncEntry(deal));
-      }
-      for (final entry in await _phase5Store.loadJournal()) {
-        outbox.upsert(journalEntrySyncEntry(entry));
-      }
-      for (final record in await _phase5Store.loadTrash()) {
-        outbox.upsert(trashRecordSyncEntry(record));
-      }
-    }
+
     final box = outbox;
     if (box is PersistentOutbox) {
       await box.flush();
+      if (box.lastSaveError != null) {
+        // Not durable: watermarks stay, recovery stays on, and
+        // the next run retries the whole pass (audit F-13).
+        failures++;
+      }
     }
-    await prefs.setInt(parityWatermarkKey, now);
-    await prefs.setInt(bankIdentifierWatermarkKey, now);
+    if (failures == 0) {
+      // Advance only past durably enqueued work, and never
+      // backwards when the device clock was set back.
+      final parity = prefs.getInt(parityWatermarkKey) ?? 0;
+      if (now > parity) await prefs.setInt(parityWatermarkKey, now);
+      final identifier = prefs.getInt(bankIdentifierWatermarkKey) ?? 0;
+      if (now > identifier) {
+        await prefs.setInt(bankIdentifierWatermarkKey, now);
+      }
+      if (rebuildAll && box is PersistentOutbox) {
+        // Recovery switches OFF after one successful rebuild
+        // (audit F-16) — no permanent full re-upload loop.
+        box.clearRecoveredFromCorruption();
+      }
+    }
   }
 
   static SyncCoordinator? _instance;

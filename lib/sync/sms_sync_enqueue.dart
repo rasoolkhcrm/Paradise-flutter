@@ -76,6 +76,17 @@ Future<void> enqueueSmsSync({
     if (doc != null) {
       outbox.upsert(transactionOutboxEntry(doc));
     }
+    // Opening/adjustment documents for this SMS sync too
+    // (audit F-17), so Windows history and ledger sum match.
+    for (final candidate in docs) {
+      if (candidate.accountId == account.id &&
+          (candidate.kind == 'adjustment' || candidate.kind == 'opening') &&
+          candidate.smsDateMillis == message.dateMillis) {
+        try {
+          outbox.upsert(transactionOutboxEntry(candidate));
+        } catch (_) {}
+      }
+    }
   } catch (_) {
     // The account entry above is already queued; the snapshot
     // after the next re-scan picks up the transaction.

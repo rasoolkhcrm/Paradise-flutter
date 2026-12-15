@@ -1444,6 +1444,19 @@ class _AssetsPageState extends State<AssetsPage> {
         : candidate.accountNumber;
     final shownNumber =
         number.isEmpty ? '' : formatBankIdentifier(number, 'fa');
+    // Duplicate warning (audit F-18): this candidate may be an
+    // account that already exists under its other number form.
+    final possibleDuplicate = _bankAccounts.any(
+      (account) =>
+          account.bankName == candidate.bankName &&
+          (LedgerStore.accountMatchesClue(account, candidate.clue) ||
+              (candidate.cardNumber.isNotEmpty &&
+                  LedgerStore.accountMatchesClue(
+                      account, candidate.cardNumber)) ||
+              (candidate.accountNumber.isNotEmpty &&
+                  LedgerStore.accountMatchesClue(
+                      account, candidate.accountNumber))),
+    );
     return ParadiseCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1508,6 +1521,13 @@ class _AssetsPageState extends State<AssetsPage> {
                 ),
             ],
           ),
+          if (possibleDuplicate) ...[
+            const SizedBox(height: ParadiseSpacing.sm),
+            Text(
+              'ممکن است همین حساب موجود باشد؛ با تایید، تراکنش‌ها روی همان حساب ثبت می‌شود و حساب تکراری ساخته نمی‌شود.',
+              style: ParadiseTypography.caption(palette),
+            ),
+          ],
           const SizedBox(height: ParadiseSpacing.md),
           Row(
             children: [

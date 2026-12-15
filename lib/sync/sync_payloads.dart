@@ -90,17 +90,15 @@ String? last4Digits(String cardNumber, String accountNumber) {
 /// The sync-ingest payload for one bank account. The balance is the
 /// ledger sum in Rial; it is sent as-is and never converted to Toman.
 ///
-/// Throws [ArgumentError] when the account cannot be a valid server
-/// row (empty bank name, negative balance), so a bad row is never
-/// queued — a queued bad row would reject the whole upload batch.
+/// Throws [ArgumentError] only when the account cannot be a
+/// valid server row at all (empty bank name). A negative
+/// balance is legitimate (overdraft / fees ahead of a deposit)
+/// and syncs as-is (audit F-13): throwing it away here used to
+/// skip the account — including its full-number backfill —
+/// forever while the watermark advanced past it.
 Map<String, dynamic> bankAccountSyncPayload(BankAccount account) {
   if (account.bankName.trim().isEmpty) {
     throw ArgumentError('Bank account has no bank name: ${account.id}');
-  }
-  if (account.balanceRial < 0) {
-    throw ArgumentError(
-      'Bank account has a negative balance: ${account.id}',
-    );
   }
   return {
     'id': syncUuidForLocalId(account.id),
@@ -139,21 +137,58 @@ Map<String, dynamic> bankAccountSyncPayload(BankAccount account) {
     // balance upload carries an equal clock and still applies.
     // Null when no SMS has been applied yet (the balance then
     // applies clocklessly, exactly as before).
-    'balance_updated_at': account.lastSmsDateMillis != null &&
-            account.lastSmsDateMillis! > 0
+    'balance_updated_at': account.balanceClockMillis > 0
         ? DateTime.fromMillisecondsSinceEpoch(
-            account.lastSmsDateMillis!,
+            account.balanceClockMillis,
+            isUtc: true,
+          ).toIso8601String()
+        : null,
+    // Details-edit clock + routing identity (audit F-17/F-18):
+    // details_updated_at is what lets a DELIBERATE clear
+    // (holder/expiry/threshold/identifier emptied in the edit
+    // sheet) propagate — the server only honours an empty
+    // value when this clock is present and winning, so a
+    // v1.9.12 wipe-shaped upload (no such clock) still cannot
+    // clear stored values. account_clue/sender/
+    // ledger_account_id/last_sms_at sync so a reinstalled or
+    // second device routes SMS exactly like this one (parity);
+    // sender is stored for parity only and is never used to
+    // detect the bank or route (owner text-only rule).
+    'details_updated_at': account.updatedAtMillis > 0
+        ? DateTime.fromMillisecondsSinceEpoch(
+            account.updatedAtMillis,
+            isUtc: true,
+          ).toIso8601String()
+        : null,
+    'account_clue': account.accountClue,
+    'sender': account.sender,
+    'ledger_account_id': account.ledgerAccountId,
+    'last_sms_at':
+        account.lastSmsDateMillis != null && account.lastSmsDateMillis! > 0
+            ? DateTime.fromMillisecondsSinceEpoch(
+                account.lastSmsDateMillis!,
+                isUtc: true,
+              ).toIso8601String()
+            : null,
+    'created_at': account.createdAtMillis > 0
+        ? DateTime.fromMillisecondsSinceEpoch(
+            account.createdAtMillis,
             isUtc: true,
           ).toIso8601String()
         : null,
   };
 }
 
-/// The sync-ingest payload for one ledger transaction document.
-/// Only kind == 'transaction' documents sync: opening documents only
-/// carry the balance the account upsert already sends, and adjustment
-/// documents only move the balance to a stated value the account
-/// upsert also sends — syncing either would double-count the money.
+/// The sync-ingest payload for one ledger document:
+/// transactions, opening balances and bank-wins adjustments
+/// all sync (audit F-17). Opening/adjustment documents are
+/// part of the visible history and of the ledger sum: without
+/// them Windows history was incomplete and any balance
+/// recompute from documents there collapsed the opening
+/// balance. They carry their kind so the other device books
+/// them as opening/adjustment, never as income/spending, and
+/// their deterministic document ids dedupe on sms_hash, so
+/// re-sends never double-count.
 ///
 /// [smsHash] is the dedup key the server uses: the document id
 /// itself (`doc-<sha256 of sender|date|body>`), unique per SMS and
@@ -161,18 +196,21 @@ Map<String, dynamic> bankAccountSyncPayload(BankAccount account) {
 /// duplicated. The amount is signed Rial (positive in, negative out)
 /// and the direction follows its sign.
 ///
-/// Throws [ArgumentError] when the document cannot be a valid server
-/// row (wrong kind, zero amount), so a bad row is never queued.
+/// Throws [ArgumentError] when the document cannot be a valid
+/// server row (unknown kind, or a zero-amount transaction). A
+/// zero opening/adjustment is legitimate (an account opened
+/// at zero, a reconcile that moved nothing) and syncs as-is
+/// (audit F-13).
 Map<String, dynamic> transactionSyncPayload(
   LedgerDocument doc, {
   required String smsHash,
 }) {
-  if (doc.kind != 'transaction') {
+  if (!const {'transaction', 'opening', 'adjustment'}.contains(doc.kind)) {
     throw ArgumentError(
-      'Only transaction documents sync, got kind ${doc.kind}: ${doc.id}',
+      'Document kind does not sync, got kind ${doc.kind}: ${doc.id}',
     );
   }
-  if (doc.amountRial == 0) {
+  if (doc.kind == 'transaction' && doc.amountRial == 0) {
     throw ArgumentError('Transaction amount is zero: ${doc.id}');
   }
   final occurredMillis = doc.smsDateMillis ?? doc.createdAtMillis;
@@ -181,7 +219,8 @@ Map<String, dynamic> transactionSyncPayload(
     'bank_account_id': syncUuidForLocalId(doc.accountId),
     'amount_rial': doc.amountRial,
     'balance_rial': doc.statedBalanceRial,
-    'direction': doc.amountRial > 0 ? 'in' : 'out',
+    'direction': doc.amountRial >= 0 ? 'in' : 'out',
+    'kind': doc.kind,
     'sms_hash': smsHash,
     'occurred_at': DateTime.fromMillisecondsSinceEpoch(
       occurredMillis,

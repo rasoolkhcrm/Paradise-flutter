@@ -49,6 +49,7 @@ class BankAccount {
     this.lastSmsDateMillis,
     this.updatedAtMillis = 0,
     this.lowBalanceThresholdRial,
+    this.balanceUpdatedAtMillis = 0,
   });
 
   final String bankName;
@@ -92,6 +93,20 @@ class BankAccount {
   /// (defaultLowBalanceThresholdRial). Editable in the card details.
   final int? lowBalanceThresholdRial;
 
+  /// When the cached balance last moved (audit F-17): the
+  /// balance-as-of clock sync compares, distinct from the
+  /// details-edit clock [updatedAtMillis] and from
+  /// [lastSmsDateMillis] (a manual entry, opening or adjustment
+  /// moves the balance without any SMS). 0 in rows written
+  /// before this field existed; [balanceClockMillis] then
+  /// falls back to the newest applied SMS date.
+  final int balanceUpdatedAtMillis;
+
+  /// Effective balance-as-of clock for sync merges.
+  int get balanceClockMillis => balanceUpdatedAtMillis > 0
+      ? balanceUpdatedAtMillis
+      : (lastSmsDateMillis ?? 0);
+
   factory BankAccount.fromJson(Map<String, dynamic> json) {
     return BankAccount(
       bankName: json['bankName'] as String? ?? '',
@@ -117,6 +132,8 @@ class BankAccount {
         'lowBalanceThresholdRial',
         'lowBalanceThresholdToman',
       ),
+      balanceUpdatedAtMillis:
+          (json['balanceUpdatedAtMillis'] as num?)?.toInt() ?? 0,
     );
   }
 
@@ -138,6 +155,8 @@ class BankAccount {
       if (lastSmsDateMillis != null) 'lastSmsDateMillis': lastSmsDateMillis,
       if (lowBalanceThresholdRial != null)
         'lowBalanceThresholdRial': lowBalanceThresholdRial,
+      if (balanceUpdatedAtMillis > 0)
+        'balanceUpdatedAtMillis': balanceUpdatedAtMillis,
     };
   }
 
@@ -154,6 +173,7 @@ class BankAccount {
   BankAccount withCachedBalanceRial(
     int balanceRial, {
     int? lastSmsDateMillis,
+    int? balanceUpdatedAtMillis,
   }) {
     return BankAccount(
       bankName: bankName,
@@ -171,6 +191,8 @@ class BankAccount {
       lastSmsDateMillis: lastSmsDateMillis ?? this.lastSmsDateMillis,
       updatedAtMillis: updatedAtMillis,
       lowBalanceThresholdRial: lowBalanceThresholdRial,
+      balanceUpdatedAtMillis:
+          balanceUpdatedAtMillis ?? this.balanceUpdatedAtMillis,
     );
   }
 
@@ -193,6 +215,7 @@ class BankAccount {
     int? updatedAtMillis,
     int? lowBalanceThresholdRial,
     bool clearLowBalanceThreshold = false,
+    int? balanceUpdatedAtMillis,
   }) {
     return BankAccount(
       bankName: bankName ?? this.bankName,
@@ -212,6 +235,8 @@ class BankAccount {
       lowBalanceThresholdRial: clearLowBalanceThreshold
           ? null
           : (lowBalanceThresholdRial ?? this.lowBalanceThresholdRial),
+      balanceUpdatedAtMillis:
+          balanceUpdatedAtMillis ?? this.balanceUpdatedAtMillis,
     );
   }
 }

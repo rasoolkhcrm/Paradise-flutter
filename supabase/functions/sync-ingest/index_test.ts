@@ -1230,3 +1230,106 @@ Deno.test("UUID case is normalised: upper/lower duplicates deduplicate (F-25)", 
   assertEquals(db.rows("properties")[0].id, PROPERTY_ID, "id lowercased");
   assertEquals(db.rows("properties")[0].title, "upper", "last entry wins");
 });
+
+Deno.test("details clock: deliberate clear propagates, clockless wipe does not (F-17)", async () => {
+  const db = new FakeDb();
+  await ingest(db, [
+    fullBankAccountEntry({
+      holder_name: "Holder",
+      details_updated_at: "2026-12-14T10:00:00.000Z",
+      account_clue: "1234567890",
+      ledger_account_id: "ledger-1",
+      last_sms_at: "2026-12-14T09:00:00.000Z",
+    }),
+  ]);
+  assertEquals(
+    db.rows("bank_accounts")[0].account_clue,
+    "1234567890",
+    "batch5",
+  );
+  // Deliberate clear with a newer details clock.
+  await ingest(db, [
+    fullBankAccountEntry({
+      holder_name: "",
+      expiry: "",
+      low_balance_threshold_rial: null,
+      card_number: "",
+      identifiers_updated_at: "2026-12-14T12:00:00.000Z",
+      details_updated_at: "2026-12-14T12:00:00.000Z",
+      account_clue: "1234567890",
+      ledger_account_id: "ledger-1",
+    }),
+  ]);
+  const cleared = db.rows("bank_accounts")[0];
+  assertEquals(cleared.holder_name, "", "holder clear propagated");
+  assertEquals(cleared.expiry, "", "expiry clear propagated");
+  assertEquals(
+    cleared.low_balance_threshold_rial,
+    null,
+    "threshold clear propagated",
+  );
+  assertEquals(cleared.card_number, "", "card clear propagated");
+  // A clockless v1.9.12 wipe-shaped upload cannot clear the
+  // values a current client then sets.
+  await ingest(db, [
+    fullBankAccountEntry({
+      holder_name: "Holder Again",
+      details_updated_at: "2026-12-14T13:00:00.000Z",
+      identifiers_updated_at: "2026-12-14T13:00:00.000Z",
+    }),
+  ]);
+  const legacy = fullBankAccountEntry({
+    holder_name: "",
+    expiry: "",
+    low_balance_threshold_rial: null,
+    card_number: "",
+    identifiers_updated_at: "2026-12-14T14:00:00.000Z",
+  });
+  await ingest(db, [legacy]);
+  assertEquals(
+    db.rows("bank_accounts")[0].holder_name,
+    "Holder Again",
+    "clockless empty never clobbers",
+  );
+});
+
+Deno.test("negative balance and zero opening document sync (F-13/F-17)", async () => {
+  const db = new FakeDb();
+  const account = await ingest(db, [
+    fullBankAccountEntry({ balance_rial: -5000 }),
+  ]);
+  assertEquals(account.status, 200, "negative balance accepted");
+  assertEquals(db.rows("bank_accounts")[0].balance_rial, -5000, "batch5");
+  const opening = transactionEntry(uuid(40), "doc-open-acc-1");
+  (opening.payload as Row).kind = "opening";
+  (opening.payload as Row).amount_rial = 0;
+  (opening.payload as Row).direction = "in";
+  const result = await ingest(db, [opening]);
+  assertEquals(result.status, 200, "zero opening accepted");
+  assertEquals(db.rows("transactions")[0].kind, "opening", "batch5");
+  // A zero transaction is still poison.
+  const zeroTx = transactionEntry(uuid(41), "doc-zero");
+  (zeroTx.payload as Row).amount_rial = 0;
+  const rejected = await ingest(db, [zeroTx]);
+  assertEquals(rejected.status, 400, "zero transaction rejected");
+});
+
+Deno.test("journal updated_at clock: deal-link clear wins, stale loses (F-12)", async () => {
+  const db = new FakeDb();
+  const created = journalEntry(null, "2026-12-14T10:00:00.000Z");
+  (created.payload as Row).deal_id = null;
+  (created.payload as Row).updated_at = "2026-12-14T10:00:00.000Z";
+  await ingest(db, [created]);
+  const cleared = journalEntry(null, "2026-12-14T10:00:00.000Z");
+  (cleared.payload as Row).description = "cleared";
+  (cleared.payload as Row).updated_at = "2026-12-14T12:00:00.000Z";
+  const applied = await ingest(db, [cleared]);
+  assertEquals(applied.json.applied, 1, "newer journal edit applied");
+  assertEquals(db.rows("journal_entries")[0].description, "cleared", "batch5");
+  const stale = journalEntry(null, "2026-12-14T10:00:00.000Z");
+  (stale.payload as Row).description = "stale";
+  (stale.payload as Row).updated_at = "2026-12-14T11:00:00.000Z";
+  const skipped = await ingest(db, [stale]);
+  assertEquals(skipped.json.applied, 0, "stale journal edit skipped");
+  assertEquals(db.rows("journal_entries")[0].description, "cleared", "batch5");
+});

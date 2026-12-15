@@ -256,8 +256,9 @@ Future<SharedPreferences> _seedData() async {
       createdAtMillis: now,
     ),
   );
+  await outbox.flush();
   final photoQueue = PhotoUploadQueue(prefs: prefs);
-  photoQueue.enqueue('prop1', '/tmp/photo1.jpg');
+  await photoQueue.enqueue('prop1', '/tmp/photo1.jpg');
   await prefs.setString(
     'discovered_bank_accounts',
     jsonEncode([

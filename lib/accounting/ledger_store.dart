@@ -62,6 +62,7 @@ import 'package:crypto/crypto.dart';
 import 'package:paradise/sms/bank_detector.dart';
 import 'package:paradise/sms/sms_parser.dart';
 import 'package:paradise/accounting/accounting_models.dart';
+import 'package:paradise/accounting/bank_identifiers.dart';
 import 'package:paradise/accounting/storage.dart';
 import 'package:paradise/accounting/store_write_lock.dart';
 
@@ -692,10 +693,37 @@ class LedgerStore {
   /// Persists the accounts and reports whether the write really reached
   /// storage, so callers that must not lose data (the SMS pipeline,
   /// account creation) can check it.
-  Future<bool> saveAccounts(List<BankAccount> accounts) {
+  /// Saves the accounts list. With [mergeConcurrent] (every
+  /// internal read-modify-write pass), the freshly stored list
+  /// is re-read and union-merged first (audit F-15): an account
+  /// the background isolate added or balance-refreshed during
+  /// this pass survives instead of being overwritten by this
+  /// pass's older whole-list snapshot. Accounts are never
+  /// deleted locally, so union merge cannot resurrect one.
+  /// The plain form remains for seeding/tests that replace the
+  /// list wholesale.
+  Future<bool> saveAccounts(
+    List<BankAccount> accounts, {
+    bool mergeConcurrent = false,
+  }) async {
+    var toSave = accounts;
+    if (mergeConcurrent) {
+      try {
+        toSave = mergeConcurrentList<BankAccount>(
+          incoming: accounts,
+          fresh: await loadAccounts(),
+          idOf: (a) => a.id,
+          updatedOf: (a) => a.updatedAtMillis > a.balanceClockMillis
+              ? a.updatedAtMillis
+              : a.balanceClockMillis,
+        );
+      } on CorruptStoreException {
+        return false;
+      }
+    }
     return _backend.saveList(
       accountsKey,
-      accounts.map((a) => a.toJson()).toList(),
+      toSave.map((a) => a.toJson()).toList(),
     );
   }
 
@@ -719,12 +747,42 @@ class LedgerStore {
   Future<bool> _updateAccountLocked(BankAccount updated) async {
     final accounts = await loadAccounts();
     final index = accounts.indexWhere((a) => a.id == updated.id);
-    if (index < 0) {
-      accounts.add(updated);
+    var toSave = updated;
+    if (index >= 0) {
+      // Editing the full numbers updates the routing clue
+      // (audit F-18): otherwise SMS stating the new number
+      // would not route to this account and discovery would
+      // offer it as a second, duplicate account.
+      final stored = accounts[index];
+      String? clue;
+      if (updated.accountNumber != stored.accountNumber &&
+          bankIdentifierDigits(updated.accountNumber).length >= 8) {
+        clue = bankIdentifierDigits(updated.accountNumber);
+      } else if (updated.cardNumber != stored.cardNumber &&
+          bankIdentifierDigits(updated.cardNumber).length >= 8) {
+        clue = bankIdentifierDigits(updated.cardNumber);
+      } else if (updated.accountClue.isNotEmpty &&
+          !bankClueMatchesIdentifier(updated.accountClue, updated.cardNumber) &&
+          !bankClueMatchesIdentifier(
+              updated.accountClue, updated.accountNumber) &&
+          !bankClueMatchesIdentifier(updated.accountClue, updated.iban)) {
+        // The old clue names none of the edited numbers (both
+        // were cleared or replaced): re-derive from what
+        // remains, or clear it so clue-less routing applies.
+        final accountDigits = bankIdentifierDigits(updated.accountNumber);
+        final cardDigits = bankIdentifierDigits(updated.cardNumber);
+        clue = accountDigits.length >= 8
+            ? accountDigits
+            : (cardDigits.length >= 8 ? cardDigits : '');
+      }
+      if (clue != null) {
+        toSave = updated.copyWith(accountClue: clue);
+      }
+      accounts[index] = toSave;
     } else {
-      accounts[index] = updated;
+      accounts.add(toSave);
     }
-    return saveAccounts(accounts);
+    return saveAccounts(accounts, mergeConcurrent: true);
   }
 
   Future<List<LedgerDocument>> loadDocuments() async {
@@ -742,10 +800,32 @@ class LedgerStore {
   /// Persists the documents and reports whether the write really
   /// reached storage; the SMS pipeline refuses to mark a message
   /// processed when this returns false.
-  Future<bool> saveDocuments(List<LedgerDocument> documents) {
+  /// Saves the documents list; [mergeConcurrent] union-merges
+  /// with the freshly stored list first (audit F-15), exactly
+  /// like [saveAccounts]. Documents are never deleted locally,
+  /// so union merge cannot resurrect one; a reason edit the
+  /// other isolate just saved (newer updatedAtMillis) wins
+  /// over this pass's older copy of the same document.
+  Future<bool> saveDocuments(
+    List<LedgerDocument> documents, {
+    bool mergeConcurrent = false,
+  }) async {
+    var toSave = documents;
+    if (mergeConcurrent) {
+      try {
+        toSave = mergeConcurrentList<LedgerDocument>(
+          incoming: documents,
+          fresh: await loadDocuments(),
+          idOf: (d) => d.id,
+          updatedOf: (d) => d.updatedAtMillis,
+        );
+      } on CorruptStoreException {
+        return false;
+      }
+    }
     return _backend.saveList(
       documentsKey,
-      documents.map((d) => d.toJson()).toList(),
+      toSave.map((d) => d.toJson()).toList(),
     );
   }
 
@@ -781,17 +861,47 @@ class LedgerStore {
     return unlinkedCommissionTransactions(await loadDocuments());
   }
 
+  /// True when [clue] names [account] through ANY of its
+  /// stored identifiers (audit F-18): the routing clue, the
+  /// full card number, the full account number or the Sheba.
+  /// A bank that states the card number in one SMS and the
+  /// account number in another therefore routes both to the
+  /// one real account instead of discovering a duplicate.
+  static bool accountMatchesClue(BankAccount account, String clue) {
+    if (clue.isEmpty) return account.accountClue.isEmpty;
+    return bankClueMatchesIdentifier(clue, account.accountClue) ||
+        bankClueMatchesIdentifier(clue, account.cardNumber) ||
+        bankClueMatchesIdentifier(clue, account.accountNumber) ||
+        bankClueMatchesIdentifier(clue, account.iban);
+  }
+
   Future<BankAccount?> findAccountByBankAndClue(
     String bankName,
     String? clue,
   ) async {
     final accounts = await loadAccounts();
-    for (final account in accounts) {
-      if (account.bankName == bankName && account.accountClue == (clue ?? '')) {
-        return account;
-      }
-    }
-    return null;
+    final matches = accounts
+        .where(
+            (a) => a.bankName == bankName && accountMatchesClue(a, clue ?? ''))
+        .toList();
+    // Ambiguous (duplicate accounts, or a masked clue matching
+    // several): never guess — the caller holds the message as
+    // a candidate instead of booking it onto the wrong account
+    // (audit F-18).
+    return matches.length == 1 ? matches.first : null;
+  }
+
+  /// Every same-bank account [clue] could name (duplicate
+  /// detection for discovery/confirm, audit F-18).
+  Future<List<BankAccount>> findAccountsByBankAndClue(
+    String bankName,
+    String? clue,
+  ) async {
+    final accounts = await loadAccounts();
+    return accounts
+        .where(
+            (a) => a.bankName == bankName && accountMatchesClue(a, clue ?? ''))
+        .toList();
   }
 
   /// Routes one SMS to its account from the message BODY alone
@@ -822,9 +932,27 @@ class LedgerStore {
     if (bank == null) {
       return null;
     }
-    final clue = extractAccountClue(body);
-    if (clue != null) {
-      return findAccountByBankAndClue(bank.englishName, clue);
+    final clues = extractAccountClues(body);
+    if (clues.isNotEmpty) {
+      // Any stated number (card or account) may name the
+      // account (audit F-18); all clues must agree on ONE
+      // account, otherwise the message is held as a candidate.
+      BankAccount? found;
+      for (final clue in clues) {
+        final match = await findAccountByBankAndClue(bank.englishName, clue);
+        if (match == null) return null;
+        if (found != null && found.id != match.id) return null;
+        found = match;
+      }
+      return found;
+    }
+    final masked = extractMaskedAccountClue(body);
+    if (masked != null) {
+      // A masked number must never fall through to the
+      // clue-less single-account guess (audit F-18): it routes
+      // only to a unique same-bank account ending in those
+      // digits, otherwise it is held as a candidate.
+      return findAccountByBankAndClue(bank.englishName, masked);
     }
     final accounts = await loadAccounts();
     final sameBank =
@@ -926,7 +1054,7 @@ class LedgerStore {
       dueId: dueId,
       updatedAtMillis: DateTime.now().millisecondsSinceEpoch,
     );
-    final saved = await saveDocuments(documents);
+    final saved = await saveDocuments(documents, mergeConcurrent: true);
     if (saved) _notifyMetadataChanged();
     return saved;
   }
@@ -958,7 +1086,7 @@ class LedgerStore {
       dueId: dueId ?? current.dueId,
       updatedAtMillis: DateTime.now().millisecondsSinceEpoch,
     );
-    final saved = await saveDocuments(documents);
+    final saved = await saveDocuments(documents, mergeConcurrent: true);
     if (saved) _notifyMetadataChanged();
     return saved;
   }
@@ -1004,7 +1132,7 @@ class LedgerStore {
     if (changed == 0) {
       return 0;
     }
-    if (!await saveDocuments(documents)) {
+    if (!await saveDocuments(documents, mergeConcurrent: true)) {
       return -1;
     }
     _notifyMetadataChanged();
@@ -1030,7 +1158,7 @@ class LedgerStore {
       rejected: rejected,
       updatedAtMillis: DateTime.now().millisecondsSinceEpoch,
     );
-    final saved = await saveDocuments(documents);
+    final saved = await saveDocuments(documents, mergeConcurrent: true);
     if (saved && rejected) {
       await removePendingReason(docId);
     }
@@ -1419,7 +1547,7 @@ class LedgerStore {
         createdAtMillis: now,
       ),
     );
-    if (!await saveDocuments(documents)) {
+    if (!await saveDocuments(documents, mergeConcurrent: true)) {
       return false;
     }
     checks.removeAt(index);
@@ -1498,8 +1626,43 @@ class LedgerStore {
     required int openingBalance,
     required int smsDateMillis,
   }) async {
-    final existing = await findAccountByBankAndClue(bankName, clue);
+    var existing = await findAccountByBankAndClue(bankName, clue);
+    // Cross-number duplicate guard (audit F-18): a candidate
+    // stating the account number of an account known by its
+    // card number (or vice versa) is the SAME real account —
+    // confirming it must never create a second account that
+    // double-counts the balance in total assets.
+    if (existing == null) {
+      for (final number in [cardNumber, accountNumber]) {
+        if (number == null || number.isEmpty) continue;
+        existing = await findAccountByBankAndClue(bankName, number);
+        if (existing != null) break;
+      }
+    }
+    if (existing == null && (clue == null || clue.isEmpty)) {
+      // Clue-less candidate (a bank that states no number):
+      // when exactly one account of this bank exists it is
+      // that account — creating a second would double-count.
+      final sameBank =
+          (await loadAccounts()).where((a) => a.bankName == bankName).toList();
+      if (sameBank.length == 1) existing = sameBank.single;
+    }
     if (existing != null) {
+      // Learn the newly stated number onto the existing
+      // account so future SMS in either form route directly.
+      var learned = existing;
+      if ((cardNumber ?? '').isNotEmpty && learned.cardNumber.isEmpty) {
+        learned = learned.copyWith(cardNumber: cardNumber);
+      }
+      if ((accountNumber ?? '').isNotEmpty && learned.accountNumber.isEmpty) {
+        learned = learned.copyWith(accountNumber: accountNumber);
+      }
+      if (!identical(learned, existing)) {
+        await _updateAccountLocked(learned.copyWith(
+          updatedAtMillis: DateTime.now().millisecondsSinceEpoch,
+        ));
+        existing = learned;
+      }
       // The account already exists — but a previous creation may have
       // saved the account and then failed to save its opening
       // document, leaving a balance of 0 forever. Backfill the
@@ -1524,6 +1687,7 @@ class LedgerStore {
       createdAtMillis: now,
       lastSmsDateMillis: smsDateMillis,
       updatedAtMillis: now,
+      balanceUpdatedAtMillis: smsDateMillis,
     );
     final opening = LedgerDocument(
       id: openingDocIdFor(id),
@@ -1546,12 +1710,12 @@ class LedgerStore {
       return linked;
     }
     accounts.add(account);
-    if (!await saveAccounts(accounts)) {
+    if (!await saveAccounts(accounts, mergeConcurrent: true)) {
       throw StateError('bank account could not be persisted');
     }
     final documents = await loadDocuments();
     _upsertDocById(documents, opening);
-    if (!await saveDocuments(documents)) {
+    if (!await saveDocuments(documents, mergeConcurrent: true)) {
       throw StateError('opening document could not be persisted');
     }
     return account;
@@ -1589,7 +1753,7 @@ class LedgerStore {
         createdAtMillis: now,
       ),
     );
-    if (!await saveDocuments(documents)) {
+    if (!await saveDocuments(documents, mergeConcurrent: true)) {
       throw StateError('opening document could not be persisted');
     }
   }
@@ -1778,7 +1942,7 @@ class LedgerStore {
         // transaction, no second balance move.
         if (statedBalance == null ||
             statedBalance == balanceOf(documents, account.id)) {
-          if (await saveDocuments(documents)) {
+          if (await saveDocuments(documents, mergeConcurrent: true)) {
             processed.add(hash);
             await _saveProcessedSms(processed);
             return _withRefreshedBalance(documents, account);
@@ -1911,7 +2075,7 @@ class LedgerStore {
     // failed save leaves the SMS unmarked, so the next scan retries it
     // and the deterministic ids keep the retry a no-op when the data
     // did land despite the reported failure.
-    if (!await saveDocuments(documents)) {
+    if (!await saveDocuments(documents, mergeConcurrent: true)) {
       return account;
     }
     // R-088: enqueue the new SMS transaction for the reason banner.
@@ -2075,7 +2239,7 @@ class LedgerStore {
         createdAtMillis: now + 1,
       ),
     );
-    if (!await saveDocuments(documents)) {
+    if (!await saveDocuments(documents, mergeConcurrent: true)) {
       return account;
     }
     return _refreshAccountCache(
@@ -2159,7 +2323,7 @@ class LedgerStore {
     );
     final documents = await loadDocuments();
     _upsertDocById(documents, document);
-    if (!await saveDocuments(documents)) {
+    if (!await saveDocuments(documents, mergeConcurrent: true)) {
       throw StateError('manual transaction could not be persisted');
     }
     return _refreshAccountCache(account, balanceOf(documents, account.id));
@@ -2215,12 +2379,26 @@ class LedgerStore {
     if (sum == stored.balanceRial && nextLast == currentLast) {
       return stored;
     }
+    // Balance-as-of clock (audit F-17): an SMS-driven move is
+    // as of the SMS date; any other move (manual, opening,
+    // adjustment, reconcile) is as of now. The clock only ever
+    // advances, so a stale refresh cannot make a newer balance
+    // look old to the sync merge.
+    final balanceClock = newestAppliedSmsDate != null &&
+            newestAppliedSmsDate > stored.balanceClockMillis
+        ? newestAppliedSmsDate
+        : (sum != stored.balanceRial
+            ? DateTime.now().millisecondsSinceEpoch
+            : stored.balanceClockMillis);
     // A balance refresh is not a details edit: the sync timestamp
     // stays untouched so caches never look like changes (R-026) —
     // withCachedBalanceRial carries it, and everything else, over.
     final updated = stored.withCachedBalanceRial(
       sum,
       lastSmsDateMillis: nextLast > 0 ? nextLast : stored.lastSmsDateMillis,
+      balanceUpdatedAtMillis: balanceClock > stored.balanceClockMillis
+          ? balanceClock
+          : stored.balanceUpdatedAtMillis,
     );
     if (index >= 0) {
       accounts[index] = updated;
@@ -2228,7 +2406,7 @@ class LedgerStore {
       // balance stale — the documents are already persisted and
       // the next refresh recomputes the cache from them — so it
       // is not thrown into the SMS path.
-      await saveAccounts(accounts);
+      await saveAccounts(accounts, mergeConcurrent: true);
     }
     return updated;
   }

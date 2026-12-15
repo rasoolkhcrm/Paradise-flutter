@@ -72,6 +72,7 @@ import 'package:paradise/phase5/phase5_store.dart';
 import 'package:paradise/supabase/clock_skew.dart';
 import 'package:paradise/supabase/edge_functions.dart';
 import 'package:paradise/sync/phase5_payloads.dart';
+import 'package:paradise/sync/phase5_sync.dart';
 import 'package:paradise/sync/sync_outbox.dart';
 import 'package:paradise/sync/sync_payloads.dart';
 
@@ -151,7 +152,9 @@ PropertyFile propertyFromServerRow(Map<String, dynamic> row) {
     status: row['status'] as String? ?? 'available',
     photoUrls: _stringList(row['photo_urls']),
     createdAtMillis: _millis(row['created_at'] as String?),
-    updatedAtMillis: _conflictMillis(row),
+    updatedAtMillis: _millis(row['updated_at'] as String?) > 0
+        ? _millis(row['updated_at'] as String?)
+        : _conflictMillis(row),
   );
 }
 
@@ -175,7 +178,9 @@ Deal dealFromServerRow(Map<String, dynamic> row) {
         .toList(),
     completedAtMillis: _millisOrNull(row['completed_at'] as String?),
     createdAtMillis: _millis(row['created_at'] as String?),
-    updatedAtMillis: _conflictMillis(row),
+    updatedAtMillis: _millis(row['updated_at'] as String?) > 0
+        ? _millis(row['updated_at'] as String?)
+        : _conflictMillis(row),
   );
 }
 
@@ -214,7 +219,9 @@ Obligation obligationFromServerRow(Map<String, dynamic> row) {
         .toList(),
     direction: direction,
     createdAtMillis: _millis(row['created_at'] as String?),
-    updatedAtMillis: _conflictMillis(row),
+    updatedAtMillis: _millis(row['updated_at'] as String?) > 0
+        ? _millis(row['updated_at'] as String?)
+        : _conflictMillis(row),
   );
 }
 
@@ -234,7 +241,9 @@ PersonalAsset personalAssetFromServerRow(Map<String, dynamic> row) {
     estimatedSalePriceRial: (row['estimated_sale_price_rial'] as num?)?.toInt(),
     propertyKind: row['property_kind'] as String? ?? '',
     createdAtMillis: _millis(row['created_at'] as String?),
-    updatedAtMillis: _conflictMillis(row),
+    updatedAtMillis: _millis(row['updated_at'] as String?) > 0
+        ? _millis(row['updated_at'] as String?)
+        : _conflictMillis(row),
   );
 }
 
@@ -249,6 +258,9 @@ JournalEntry journalEntryFromServerRow(Map<String, dynamic> row) {
         .toList(),
     dealId: row['deal_id'] as String? ?? '',
     createdAtMillis: _millis(row['created_at'] as String?),
+    updatedAtMillis: _millis(row['updated_at'] as String?) > 0
+        ? _millis(row['updated_at'] as String?)
+        : _conflictMillis(row),
   );
 }
 
@@ -259,7 +271,9 @@ Reminder reminderFromServerRow(Map<String, dynamic> row) {
     dueDateMillis: _millis(row['due_date'] as String?),
     done: row['done'] as bool? ?? false,
     createdAtMillis: _millis(row['created_at'] as String?),
-    updatedAtMillis: _conflictMillis(row),
+    updatedAtMillis: _millis(row['updated_at'] as String?) > 0
+        ? _millis(row['updated_at'] as String?)
+        : _conflictMillis(row),
   );
 }
 
@@ -411,6 +425,10 @@ class SyncPullService {
     var updated = 0;
     var deleted = 0;
     var skipped = 0;
+    // Server ids applied from this snapshot (audit F-16):
+    // their exact local payloads are recorded as confirmed
+    // after the merge so parity never echoes them back.
+    final appliedServerIds = <String>{};
 
     List<Map<String, dynamic>> rowsOf(String key) {
       final value = snapshot[key];
@@ -422,6 +440,7 @@ class SyncPullService {
     if (phase5 != null) {
       // Properties: last-write-wins, keeping local photo files.
       final properties = await phase5.loadProperties();
+      final baseProperties = List<PropertyFile>.of(properties);
       for (final row in rowsOf('properties')) {
         try {
           final server = propertyFromServerRow(row);
@@ -435,12 +454,15 @@ class SyncPullService {
           if (index < 0) {
             properties.add(server);
             inserted++;
-          } else if (server.updatedAtMillis >=
-              properties[index].updatedAtMillis) {
+            appliedServerIds.add(server.id);
+          } else if ((_conflictMillis(row) >=
+                  properties[index].updatedAtMillis ||
+              server.updatedAtMillis >= properties[index].updatedAtMillis)) {
             properties[index] = server.copyWith(
               photoPaths: properties[index].photoPaths,
             );
             updated++;
+            appliedServerIds.add(server.id);
           } else {
             skipped++;
           }
@@ -448,10 +470,11 @@ class SyncPullService {
           skipped++;
         }
       }
-      await phase5.saveProperties(properties);
+      await phase5.saveProperties(properties, base: baseProperties);
 
       // Deals, obligations, personal assets: same rule.
       final deals = await phase5.loadDeals();
+      final baseDeals = List<Deal>.of(deals);
       for (final row in rowsOf('deals')) {
         try {
           final server = dealFromServerRow(row);
@@ -463,9 +486,13 @@ class SyncPullService {
           if (index < 0) {
             deals.add(server);
             inserted++;
-          } else if (server.updatedAtMillis >= deals[index].updatedAtMillis) {
+            appliedServerIds.add(server.id);
+          } else if ((_conflictMillis(row) >= deals[index].updatedAtMillis ||
+              (_conflictMillis(row) >= deals[index].updatedAtMillis ||
+                  server.updatedAtMillis >= deals[index].updatedAtMillis))) {
             deals[index] = server;
             updated++;
+            appliedServerIds.add(server.id);
           } else {
             skipped++;
           }
@@ -473,9 +500,10 @@ class SyncPullService {
           skipped++;
         }
       }
-      await phase5.saveDeals(deals);
+      await phase5.saveDeals(deals, base: baseDeals);
 
       final obligations = await phase5.loadObligations();
+      final baseObligations = List<Obligation>.of(obligations);
       for (final row in rowsOf('obligations')) {
         try {
           final server = obligationFromServerRow(row);
@@ -489,10 +517,13 @@ class SyncPullService {
           if (index < 0) {
             obligations.add(server);
             inserted++;
-          } else if (server.updatedAtMillis >=
-              obligations[index].updatedAtMillis) {
+            appliedServerIds.add(server.id);
+          } else if ((_conflictMillis(row) >=
+                  obligations[index].updatedAtMillis ||
+              server.updatedAtMillis >= obligations[index].updatedAtMillis)) {
             obligations[index] = server;
             updated++;
+            appliedServerIds.add(server.id);
           } else {
             skipped++;
           }
@@ -500,9 +531,10 @@ class SyncPullService {
           skipped++;
         }
       }
-      await phase5.saveObligations(obligations);
+      await phase5.saveObligations(obligations, base: baseObligations);
 
       final assets = await phase5.loadAssets();
+      final baseAssets = List<PersonalAsset>.of(assets);
       for (final row in rowsOf('personal_assets')) {
         try {
           final server = personalAssetFromServerRow(row);
@@ -514,9 +546,12 @@ class SyncPullService {
           if (index < 0) {
             assets.add(server);
             inserted++;
-          } else if (server.updatedAtMillis >= assets[index].updatedAtMillis) {
+            appliedServerIds.add(server.id);
+          } else if ((_conflictMillis(row) >= assets[index].updatedAtMillis ||
+              server.updatedAtMillis >= assets[index].updatedAtMillis)) {
             assets[index] = server;
             updated++;
+            appliedServerIds.add(server.id);
           } else {
             skipped++;
           }
@@ -524,10 +559,14 @@ class SyncPullService {
           skipped++;
         }
       }
-      await phase5.saveAssets(assets);
+      await phase5.saveAssets(assets, base: baseAssets);
 
-      // Journal entries never change: add only what is missing.
+      // Journal entries merge last-write-wins on their
+      // modification clock (audit F-12): a deal-link clear or
+      // restore on the other device propagates instead of the
+      // old add-only merge keeping the stale link forever.
       final journal = await phase5.loadJournal();
+      final baseJournal = List<JournalEntry>.of(journal);
       for (final row in rowsOf('journal_entries')) {
         try {
           final server = journalEntryFromServerRow(row);
@@ -535,20 +574,41 @@ class SyncPullService {
             skipped++;
             continue;
           }
-          if (journal.any((e) => _sameRecord(e.id, server.id))) {
+          final index = journal.indexWhere(
+            (e) => _sameRecord(e.id, server.id),
+          );
+          if (index < 0) {
+            journal.add(server);
+            inserted++;
+            appliedServerIds.add(server.id);
+          } else if (_conflictMillis(row) >= journal[index].updatedAtMillis ||
+              (_conflictMillis(row) >= journal[index].updatedAtMillis ||
+                  server.updatedAtMillis >= journal[index].updatedAtMillis)) {
+            // Keep the local id form; take the server content.
+            journal[index] = JournalEntry(
+              id: journal[index].id,
+              dateMillis: server.dateMillis,
+              description: server.description,
+              kind: server.kind,
+              lines: server.lines,
+              dealId: server.dealId,
+              createdAtMillis: server.createdAtMillis,
+              updatedAtMillis: server.updatedAtMillis,
+            );
+            updated++;
+            appliedServerIds.add(server.id);
+          } else {
             skipped++;
-            continue;
           }
-          journal.add(server);
-          inserted++;
         } catch (_) {
           skipped++;
         }
       }
-      await phase5.saveJournal(journal);
+      await phase5.saveJournal(journal, base: baseJournal);
 
       // Reminders (R-352 parity): same last-write-wins rule.
       final reminders = await phase5.loadReminders();
+      final baseReminders = List<Reminder>.of(reminders);
       for (final row in rowsOf('reminders')) {
         try {
           final server = reminderFromServerRow(row);
@@ -562,10 +622,13 @@ class SyncPullService {
           if (index < 0) {
             reminders.add(server);
             inserted++;
-          } else if (server.updatedAtMillis >=
-              reminders[index].updatedAtMillis) {
+            appliedServerIds.add(server.id);
+          } else if ((_conflictMillis(row) >=
+                  reminders[index].updatedAtMillis ||
+              server.updatedAtMillis >= reminders[index].updatedAtMillis)) {
             reminders[index] = server;
             updated++;
+            appliedServerIds.add(server.id);
           } else {
             skipped++;
           }
@@ -573,11 +636,12 @@ class SyncPullService {
           skipped++;
         }
       }
-      await phase5.saveReminders(reminders);
+      await phase5.saveReminders(reminders, base: baseReminders);
 
       // Trash rows: add what is missing, then apply deletions whose
       // trash is at least as new as the record itself.
       final trash = await phase5.loadTrash();
+      final baseTrash = List<TrashRecord>.of(trash);
       final serverTrash = <TrashRecord>[];
       for (final row in rowsOf('phase5_trash')) {
         try {
@@ -607,7 +671,7 @@ class SyncPullService {
             !_hasPending(t.id) &&
             !_hasPending(syncUuidForLocalId(t.id)),
       );
-      await phase5.saveTrash(trash);
+      await phase5.saveTrash(trash, base: baseTrash);
       // Apply the deletions, latest trash first, using the live
       // lists (they may have changed above).
       for (final record in serverTrash) {
@@ -630,12 +694,20 @@ class SyncPullService {
 
     final ledger = ledgerStore;
     if (ledger != null) {
-      final counts = await _applyLedger(snapshot, rowsOf, ledger);
+      final counts =
+          await _applyLedger(snapshot, rowsOf, ledger, appliedServerIds);
       inserted += counts.inserted;
       updated += counts.updated;
       skipped += counts.skipped;
     }
 
+    // Echo suppression (audit F-16): record the exact payload
+    // of every record this pull applied as server-confirmed,
+    // so the parity pass does not re-upload pulled records.
+    final queue = outbox;
+    if (queue != null && appliedServerIds.isNotEmpty) {
+      await _markAppliedConfirmed(appliedServerIds);
+    }
     return PullApplyResult(
       inserted: inserted,
       updated: updated,
@@ -648,74 +720,114 @@ class SyncPullService {
   /// record when the trash is at least as new as the record.
   /// Returns true when a record was removed.
   Future<bool> _applyServerTrash(Phase5Store phase5, TrashRecord record) async {
-    // The entity id in a trash row is the ORIGINAL local id
-    // ('prop-...'), not the server uuid, so match it directly and
-    // also through the uuid mapping (a pulled record keeps the
-    // server uuid as its local id).
     final target = record.entityId;
     if (target.isEmpty) return false;
     final targetUuid = syncUuidForLocalId(target);
-    bool matches(String id) => id == target || id == targetUuid;
+    // A record edited/restored after the trash was created is
+    // newer than the deletion and survives it (audit F-12
+    // tombstone clock, client side).
+    int? localUpdated;
+    String? localId;
     switch (record.kind) {
       case 'property':
-        {
-          final list = await phase5.loadProperties();
-          final index = list.indexWhere((p) => matches(p.id));
-          if (index < 0) return false;
-          if (list[index].updatedAtMillis > record.deletedAtMillis) {
-            return false;
+        for (final v in await phase5.loadProperties()) {
+          if (v.id == target || v.id == targetUuid) {
+            localId = v.id;
+            localUpdated = v.updatedAtMillis;
           }
-          list.removeAt(index);
-          await phase5.saveProperties(list);
-          return true;
         }
+        break;
       case 'deal':
-        {
-          final list = await phase5.loadDeals();
-          final index = list.indexWhere((d) => matches(d.id));
-          if (index < 0) return false;
-          if (list[index].updatedAtMillis > record.deletedAtMillis) {
-            return false;
+        for (final v in await phase5.loadDeals()) {
+          if (v.id == target || v.id == targetUuid) {
+            localId = v.id;
+            localUpdated = v.updatedAtMillis;
           }
-          list.removeAt(index);
-          await phase5.saveDeals(list);
-          return true;
         }
+        break;
       case 'obligation':
-        {
-          final list = await phase5.loadObligations();
-          final index = list.indexWhere((o) => matches(o.id));
-          if (index < 0) return false;
-          if (list[index].updatedAtMillis > record.deletedAtMillis) {
-            return false;
+        for (final v in await phase5.loadObligations()) {
+          if (v.id == target || v.id == targetUuid) {
+            localId = v.id;
+            localUpdated = v.updatedAtMillis;
           }
-          list.removeAt(index);
-          await phase5.saveObligations(list);
-          return true;
         }
+        break;
       case 'asset':
-        {
-          final list = await phase5.loadAssets();
-          final index = list.indexWhere((a) => matches(a.id));
-          if (index < 0) return false;
-          if (list[index].updatedAtMillis > record.deletedAtMillis) {
-            return false;
+        for (final v in await phase5.loadAssets()) {
+          if (v.id == target || v.id == targetUuid) {
+            localId = v.id;
+            localUpdated = v.updatedAtMillis;
           }
-          list.removeAt(index);
-          await phase5.saveAssets(list);
-          return true;
         }
+        break;
       case 'journal':
-        {
-          final list = await phase5.loadJournal();
-          final index = list.indexWhere((e) => matches(e.id));
-          if (index < 0) return false;
-          list.removeAt(index);
-          await phase5.saveJournal(list);
-          return true;
+        for (final v in await phase5.loadJournal()) {
+          if (v.id == target || v.id == targetUuid) {
+            localId = v.id;
+            localUpdated = v.updatedAtMillis;
+          }
         }
+        break;
+      default:
+        return false;
     }
-    return false;
+    if (localId == null) return false;
+    if (localUpdated != null && localUpdated > record.deletedAtMillis) {
+      return false;
+    }
+    return phase5.removeRecordByKindAndId(record.kind, localId);
+  }
+
+  /// Records exact payloads of pull-applied records as
+  /// server-confirmed (audit F-16 echo suppression).
+  Future<void> _markAppliedConfirmed(Set<String> appliedServerIds) async {
+    final queue = outbox;
+    if (queue == null) return;
+    final confirmed = <OutboxEntry>[];
+    void consider(OutboxEntry Function() build) {
+      try {
+        final entry = build();
+        if (appliedServerIds.contains(entry.entityId)) {
+          confirmed.add(entry);
+        }
+      } catch (_) {}
+    }
+
+    final phase5 = phase5Store;
+    if (phase5 != null) {
+      for (final v in await phase5.loadProperties()) {
+        consider(() => propertySyncEntry(v));
+      }
+      for (final v in await phase5.loadDeals()) {
+        consider(() => dealSyncEntry(v));
+      }
+      for (final v in await phase5.loadObligations()) {
+        consider(() => obligationSyncEntry(v));
+      }
+      for (final v in await phase5.loadAssets()) {
+        consider(() => personalAssetSyncEntry(v));
+      }
+      for (final v in await phase5.loadJournal()) {
+        consider(() => journalEntrySyncEntry(v));
+      }
+      for (final v in await phase5.loadTrash()) {
+        consider(() => trashRecordSyncEntry(v));
+      }
+      for (final v in await phase5.loadReminders()) {
+        consider(() => reminderSyncEntry(v));
+      }
+    }
+    final ledger = ledgerStore;
+    if (ledger != null) {
+      for (final v in await ledger.loadAccounts()) {
+        consider(() => bankAccountOutboxEntry(v));
+      }
+      for (final v in await ledger.loadDocuments()) {
+        consider(() => transactionOutboxEntry(v));
+      }
+    }
+    queue.markPayloadsConfirmed(confirmed);
   }
 
   /// Merges bank accounts and transactions into the ledger.
@@ -724,6 +836,7 @@ class SyncPullService {
     Map<String, dynamic> snapshot,
     List<Map<String, dynamic>> Function(String key) rowsOf,
     LedgerStore ledger,
+    Set<String> appliedServerIds,
   ) async {
     var inserted = 0;
     var updated = 0;
@@ -773,6 +886,14 @@ class SyncPullService {
         final identifiersMillis = _millis(
           row['identifiers_updated_at'] as String?,
         );
+        // Details clock (audit F-17): present only on rows a
+        // current client wrote. It decides rename/clear
+        // propagation; rows without it (v1.9.12 era) keep the
+        // empty-never-clobbers protection.
+        final detailsMillis = _millis(row['details_updated_at'] as String?);
+        final hasDetailsClock = row['details_updated_at'] is String;
+        final balanceMillis = _millis(row['balance_updated_at'] as String?);
+        final lastSmsMillis = _millisOrNull(row['last_sms_at'] as String?);
         final index = accounts.indexWhere(
           (a) => syncUuidForLocalId(a.id) == serverId || a.id == serverId,
         );
@@ -781,10 +902,6 @@ class SyncPullService {
             BankAccount(
               bankName: row['bank_name'] as String? ?? '',
               cardNumber: remoteCard,
-              // The last-4 tail is stored as the account number
-              // only when no fuller identifier exists; once a
-              // full card/account number is known, the tail must
-              // not pose as the account number.
               accountNumber: remoteAccount.isNotEmpty
                   ? remoteAccount
                   : (remoteCard.isEmpty ? (last4 ?? '') : ''),
@@ -795,40 +912,55 @@ class SyncPullService {
               lowBalanceThresholdRial:
                   (row['low_balance_threshold_rial'] as num?)?.toInt(),
               id: serverId,
-              createdAtMillis: DateTime.now().millisecondsSinceEpoch,
-              updatedAtMillis: identifiersMillis,
+              // Routing identity syncs (audit F-17): a pulled
+              // account routes SMS by clue exactly like the
+              // device that created it.
+              sender: row['sender'] as String? ?? '',
+              accountClue: row['account_clue'] as String? ?? '',
+              ledgerAccountId: row['ledger_account_id'] as String? ?? '',
+              createdAtMillis: _millis(row['created_at'] as String?) > 0
+                  ? _millis(row['created_at'] as String?)
+                  : DateTime.now().millisecondsSinceEpoch,
+              lastSmsDateMillis: lastSmsMillis,
+              updatedAtMillis:
+                  detailsMillis > 0 ? detailsMillis : identifiersMillis,
+              balanceUpdatedAtMillis: balanceMillis,
             ),
           );
           inserted++;
+          appliedServerIds.add(serverId);
         } else {
-          // The server balance is the uploading device's ledger
-          // sum; the pulled transactions below rebuild the same
-          // sum here, so the cached copy is set to it through
-          // withCachedBalanceRial + copyWith, which carry every
-          // unmerged field over (audit F-02: a hand rebuild here
-          // is how fields get dropped).
           final current = accounts[index];
-          var mergedCard = mergeBankIdentifier(
-            local: current.cardNumber,
-            remote: remoteCard,
-            localUpdatedMillis: current.updatedAtMillis,
-            remoteUpdatedMillis: identifiersMillis,
-          );
-          var mergedAccount = mergeBankIdentifier(
-            local: current.accountNumber,
-            remote: remoteAccount,
-            localUpdatedMillis: current.updatedAtMillis,
-            remoteUpdatedMillis: identifiersMillis,
-          );
-          final mergedSheba = mergeBankIdentifier(
-            local: current.iban,
-            remote: remoteSheba,
-            localUpdatedMillis: current.updatedAtMillis,
-            remoteUpdatedMillis: identifiersMillis,
-          );
-          // A last-4 tail parked in one field by an older pull
-          // is not that field's number once the other field's
-          // full number (ending in the same tail) is known.
+          // Details merge by clock (audit F-17): a rename on
+          // Windows reaches the phone, and a deliberate clear
+          // (empty holder/expiry, null threshold, emptied
+          // identifier) propagates when the remote details
+          // clock is present and at least the local one. An
+          // older remote snapshot, or a clockless v1.9.12 row,
+          // can fill empty local fields but never clear or
+          // revert a local value.
+          final detailsWin =
+              hasDetailsClock && detailsMillis >= current.updatedAtMillis;
+          String mergeDetail(String local, String remote) {
+            if (detailsWin) return remote;
+            return local.isNotEmpty ? local : remote;
+          }
+
+          String mergeIdentifier(String local, String remote) {
+            if (detailsWin && remote.isEmpty) return '';
+            return mergeBankIdentifier(
+              local: local,
+              remote: remote,
+              localUpdatedMillis: current.updatedAtMillis,
+              remoteUpdatedMillis:
+                  detailsMillis > 0 ? detailsMillis : identifiersMillis,
+            );
+          }
+
+          var mergedCard = mergeIdentifier(current.cardNumber, remoteCard);
+          var mergedAccount =
+              mergeIdentifier(current.accountNumber, remoteAccount);
+          final mergedSheba = mergeIdentifier(current.iban, remoteSheba);
           bool isTailOf(String tail, String full) {
             final tailDigits =
                 normalizeBankIdentifier(tail).replaceAll(RegExp(r'\D'), '');
@@ -840,41 +972,71 @@ class SyncPullService {
                 fullDigits.endsWith(tailDigits);
           }
 
-          if (isTailOf(mergedAccount, mergedCard)) {
+          if (!detailsWin && isTailOf(mergedAccount, mergedCard)) {
             mergedAccount = '';
           }
-          if (isTailOf(mergedCard, mergedAccount)) {
+          if (!detailsWin && isTailOf(mergedCard, mergedAccount)) {
             mergedCard = '';
           }
-          final identifiersChanged = normalizeBankIdentifier(mergedCard) !=
-                  normalizeBankIdentifier(current.cardNumber) ||
-              normalizeBankIdentifier(mergedAccount) !=
-                  normalizeBankIdentifier(current.accountNumber) ||
-              normalizeBankIdentifier(mergedSheba) !=
-                  normalizeBankIdentifier(current.iban);
-          // copyWith keeps the local threshold when the remote
-          // value is null, exactly the merge intended here.
-          accounts[index] = current.withCachedBalanceRial(balance).copyWith(
-                bankName: current.bankName.isNotEmpty
-                    ? current.bankName
-                    : (row['bank_name'] as String? ?? ''),
+          // Balance by its own clock (audit F-17): a strictly
+          // older server balance never overwrites a newer
+          // local one. A clockless server balance (v1.9.12
+          // upload) still applies — a pending local upload
+          // already skipped this account above.
+          final balanceWin =
+              balanceMillis == 0 || balanceMillis >= current.balanceClockMillis;
+          final remoteThreshold =
+              (row['low_balance_threshold_rial'] as num?)?.toInt();
+          final mergedLastSms = lastSmsMillis != null &&
+                  (current.lastSmsDateMillis == null ||
+                      lastSmsMillis > current.lastSmsDateMillis!)
+              ? lastSmsMillis
+              : current.lastSmsDateMillis;
+          accounts[index] = current
+              .withCachedBalanceRial(
+                balanceWin ? balance : current.balanceRial,
+                lastSmsDateMillis: mergedLastSms,
+                balanceUpdatedAtMillis: balanceWin && balanceMillis > 0
+                    ? balanceMillis
+                    : current.balanceUpdatedAtMillis,
+              )
+              .copyWith(
+                bankName: detailsWin
+                    ? (row['bank_name'] as String? ?? current.bankName)
+                    : mergeDetail(
+                        current.bankName,
+                        row['bank_name'] as String? ?? '',
+                      ),
                 cardNumber: mergedCard,
                 accountNumber: mergedAccount,
                 iban: mergedSheba,
-                holderName: current.holderName.isNotEmpty
-                    ? current.holderName
-                    : (row['holder_name'] as String? ?? ''),
-                expiry: (row['expiry'] as String? ?? '').isNotEmpty
-                    ? row['expiry'] as String
-                    : current.expiry,
-                updatedAtMillis: identifiersChanged &&
-                        identifiersMillis > current.updatedAtMillis
-                    ? identifiersMillis
-                    : current.updatedAtMillis,
-                lowBalanceThresholdRial:
-                    (row['low_balance_threshold_rial'] as num?)?.toInt(),
+                holderName: mergeDetail(
+                  current.holderName,
+                  row['holder_name'] as String? ?? '',
+                ),
+                expiry: mergeDetail(
+                  current.expiry,
+                  row['expiry'] as String? ?? '',
+                ),
+                sender:
+                    mergeDetail(current.sender, row['sender'] as String? ?? ''),
+                accountClue: mergeDetail(
+                  current.accountClue,
+                  row['account_clue'] as String? ?? '',
+                ),
+                ledgerAccountId: mergeDetail(
+                  current.ledgerAccountId,
+                  row['ledger_account_id'] as String? ?? '',
+                ),
+                updatedAtMillis:
+                    detailsWin ? detailsMillis : current.updatedAtMillis,
+                lowBalanceThresholdRial: detailsWin
+                    ? remoteThreshold
+                    : (remoteThreshold ?? current.lowBalanceThresholdRial),
+                clearLowBalanceThreshold: detailsWin && remoteThreshold == null,
               );
           updated++;
+          appliedServerIds.add(serverId);
         }
       } catch (_) {
         skipped++;
@@ -923,7 +1085,20 @@ class SyncPullService {
           continue;
         }
         final metadataMillis = _millis(row['metadata_updated_at'] as String?);
-        final index = documents.indexWhere((d) => d.id == smsHash);
+        final docKind = row['kind'] as String? ?? 'transaction';
+        var index = documents.indexWhere((d) => d.id == smsHash);
+        if (index < 0 && docKind == 'opening') {
+          // One opening document per account (audit F-17): the
+          // same opening may carry a different deterministic id
+          // on the device that created the account vs a pulled
+          // uuid account — merge into the existing opening
+          // instead of double-counting the opening balance.
+          final serverAccountId = row['bank_account_id'] as String? ?? '';
+          final localId = localAccountIdFor(serverAccountId);
+          index = documents.indexWhere(
+            (d) => d.kind == 'opening' && d.accountId == localId,
+          );
+        }
         if (index >= 0) {
           final local = documents[index];
           if (metadataMillis == 0 || metadataMillis < local.updatedAtMillis) {
@@ -931,6 +1106,13 @@ class SyncPullService {
             continue;
           }
           documents[index] = local.copyWith(
+            // Opening/adjustment amount is the money column
+            // that may legitimately be corrected by a newer
+            // metadata clock; transaction amounts never move.
+            amountRial: docKind == 'transaction'
+                ? local.amountRial
+                : ((row['amount_rial'] as num?)?.toInt() ?? local.amountRial),
+            kind: docKind,
             reason: row['reason'] as String? ?? '',
             reasonKind: row['reason_kind'] as String? ?? '',
             reasonPersonName: row['reason_person_name'] as String? ?? '',
@@ -945,6 +1127,7 @@ class SyncPullService {
             updatedAtMillis: metadataMillis,
           );
           updated++;
+          appliedServerIds.add(serverId);
           continue;
         }
         final occurred = _millis(row['occurred_at'] as String?);
@@ -953,7 +1136,7 @@ class SyncPullService {
           LedgerDocument(
             id: smsHash,
             accountId: localAccountIdFor(serverAccountId),
-            kind: 'transaction',
+            kind: docKind,
             amountRial: (row['amount_rial'] as num?)?.toInt() ?? 0,
             statedBalanceRial: (row['balance_rial'] as num?)?.toInt(),
             smsDateMillis: occurred == 0 ? null : occurred,
@@ -974,6 +1157,7 @@ class SyncPullService {
           ),
         );
         inserted++;
+        appliedServerIds.add(serverId);
       } catch (_) {
         skipped++;
       }
@@ -992,6 +1176,7 @@ class SyncPullService {
     // through is only the save call itself — whole-list
     // storage offers no cross-isolate atomicity beyond that.
     await ledger.saveAccounts(
+      mergeConcurrent: true,
       _preserveConcurrent<BankAccount>(
         base: baseAccounts,
         merged: accounts,
@@ -1002,6 +1187,7 @@ class SyncPullService {
       ),
     );
     await ledger.saveDocuments(
+      mergeConcurrent: true,
       _preserveConcurrent<LedgerDocument>(
         base: baseDocuments,
         merged: documents,

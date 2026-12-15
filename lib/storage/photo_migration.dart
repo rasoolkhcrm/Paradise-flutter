@@ -155,7 +155,7 @@ Future<PhotoMigrationResult> migrateLegacyPhotos({
         recordsUpdated++;
       }
       if (!changed) return true;
-      return store.saveProperties(properties);
+      return store.saveProperties(properties, mergeConcurrent: true);
     });
   } catch (_) {
     recordsSaved = false;

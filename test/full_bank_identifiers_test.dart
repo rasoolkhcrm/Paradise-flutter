@@ -173,7 +173,7 @@ void main() {
       final emptyRow = _serverRow(
         _bank(cardNumber: '', accountNumber: '7890', iban: '')
             .copyWith(updatedAtMillis: 9000),
-      );
+      )..remove('details_updated_at');
       await pull.applySnapshot({
         'bank_accounts': [emptyRow],
       });

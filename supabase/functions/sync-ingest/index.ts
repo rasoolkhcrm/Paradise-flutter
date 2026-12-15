@@ -183,6 +183,15 @@ const BANK_ACCOUNT_KEYS = [
   // still applies; when both sides carry one, an older balance
   // never overwrites a newer stored balance.
   "balance_updated_at",
+  // Audit F-17/F-18: details-edit clock (deliberate-clear
+  // propagation) and routing identity parity. Optional: a
+  // v1.9.12 payload omits them and stored values are kept.
+  "details_updated_at",
+  "account_clue",
+  "sender",
+  "ledger_account_id",
+  "last_sms_at",
+  "created_at",
 ] as const;
 const BANK_ACCOUNT_REQUIRED = [
   "id",
@@ -313,6 +322,18 @@ const JOURNAL_ENTRY_KEYS = [
   "lines",
   "deal_id",
   "created_at",
+  // Modification clock (audit F-12), optional for older
+  // clients: absent means created_at.
+  "updated_at",
+] as const;
+const JOURNAL_ENTRY_REQUIRED = [
+  "id",
+  "date",
+  "description",
+  "kind",
+  "lines",
+  "deal_id",
+  "created_at",
 ] as const;
 const TRASH_RECORD_KEYS = [
   "id",
@@ -366,6 +387,9 @@ const TRANSACTION_KEYS = [
   "source",
   "description",
   "metadata_updated_at",
+  // Document kind (audit F-17): transaction (default),
+  // opening, adjustment.
+  "kind",
 ] as const;
 const TRANSACTION_REQUIRED = [
   "id",
@@ -391,6 +415,7 @@ const TRANSACTION_METADATA_KEYS = [
   "source",
   "description",
   "metadata_updated_at",
+  "kind",
 ] as const;
 
 type JsonObject = Record<string, unknown>;
@@ -602,8 +627,9 @@ function validateBankAccount(
   if (last4 !== null && !(typeof last4 === "string" && LAST4_RE.test(last4))) {
     return `${where}: account_number_last4 must be null or exactly 4 digits`;
   }
-  if (!isIntIn(payload.balance_rial, 0, MAX_SAFE_INT)) {
-    return `${where}: balance_rial must be an integer >= 0`;
+  // Negative balance is legitimate (overdraft, audit F-13).
+  if (!isIntIn(payload.balance_rial, -MAX_SAFE_INT, MAX_SAFE_INT)) {
+    return `${where}: balance_rial must be an integer`;
   }
   if (
     payload.holder_name !== undefined &&
@@ -657,6 +683,19 @@ function validateBankAccount(
     !isClockTimestamp(payload.balance_updated_at)
   ) {
     return `${where}: balance_updated_at must be an ISO timestamp or null`;
+  }
+  for (const key of ["details_updated_at", "last_sms_at", "created_at"]) {
+    if (
+      payload[key] !== undefined && payload[key] !== null &&
+      !isClockTimestamp(payload[key])
+    ) {
+      return `${where}: ${key} must be an ISO timestamp or null`;
+    }
+  }
+  for (const key of ["account_clue", "sender", "ledger_account_id"]) {
+    if (payload[key] !== undefined && !isText(payload[key], MAX_SHORT_CHARS)) {
+      return `${where}: ${key} must be text`;
+    }
   }
   return null;
 }
@@ -714,8 +753,16 @@ export function mergeBankAccountRow(
   // later correction.
   const clampClock = (value: unknown): number | null =>
     typeof value === "string" ? Math.min(Date.parse(value), serverNowMs) : null;
-  const incomingClock = clampClock(incoming.identifiers_updated_at);
-  const existingClock = clampClock(existing?.identifiers_updated_at);
+  // Details clock (audit F-17): details_updated_at when the
+  // client sends it, else the identifiers clock. Only a
+  // payload WITH a details clock may deliberately clear.
+  const hasDetailsClock = typeof incoming.details_updated_at === "string";
+  const incomingClock = clampClock(
+    incoming.details_updated_at ?? incoming.identifiers_updated_at,
+  );
+  const existingClock = clampClock(
+    existing?.details_updated_at ?? existing?.identifiers_updated_at,
+  );
   // The details clock wins ties; a missing incoming clock
   // (older client) never overwrites a stored detail, but may
   // fill an empty one.
@@ -726,18 +773,46 @@ export function mergeBankAccountRow(
   // holder/expiry/threshold; and a non-empty stale value with
   // an older clock must not revert a newer edit. Only a
   // brand-new row (no stored value) keeps the incoming empty.
-  for (const key of ["holder_name", "expiry"]) {
+  for (
+    const key of [
+      "holder_name",
+      "expiry",
+      "account_clue",
+      "sender",
+      "ledger_account_id",
+    ]
+  ) {
     const sent = typeof incoming[key] === "string" ? incoming[key] : "";
     const stored = typeof existing?.[key] === "string"
       ? existing[key] as string
       : "";
-    merged[key] = sent === "" || (stored !== "" && !clockWins) ? stored : sent;
+    merged[key] = (sent === "" && !(hasDetailsClock && clockWins)) ||
+        (stored !== "" && sent !== stored && !clockWins)
+      ? stored
+      : sent;
+  }
+  // Details clock advances when a current client's details win.
+  merged.details_updated_at = hasDetailsClock && clockWins
+    ? clampFutureTimestamp(incoming.details_updated_at as string, serverNowMs)
+    : existing?.details_updated_at ?? null;
+  // Newest applied SMS only ever advances.
+  const incomingLastSms = clampClock(incoming.last_sms_at);
+  const existingLastSms = clampClock(existing?.last_sms_at);
+  merged.last_sms_at = incomingLastSms !== null &&
+      (existingLastSms === null || incomingLastSms >= existingLastSms)
+    ? incoming.last_sms_at
+    : existing?.last_sms_at ?? incoming.last_sms_at ?? null;
+  // Creation time is the stored one once the row exists.
+  if (existing?.created_at !== undefined) {
+    merged.created_at = existing.created_at;
   }
   const sentThreshold = incoming.low_balance_threshold_rial;
   const storedThreshold = existing?.low_balance_threshold_rial;
   if (
-    sentThreshold === undefined || sentThreshold === null ||
-    (typeof storedThreshold === "number" && !clockWins)
+    ((sentThreshold === undefined || sentThreshold === null) &&
+      !(hasDetailsClock && clockWins)) ||
+    (typeof storedThreshold === "number" && !clockWins &&
+      sentThreshold !== storedThreshold)
   ) {
     merged.low_balance_threshold_rial = typeof storedThreshold === "number"
       ? storedThreshold
@@ -766,6 +841,12 @@ export function mergeBankAccountRow(
   for (const key of ["card_number", "account_number", "sheba"]) {
     const stored = (existing?.[key] as string | undefined) ?? "";
     const sent = incoming[key] as string | undefined;
+    if (sent === "" && hasDetailsClock && clockWins) {
+      // Deliberate identifier clear (audit F-17).
+      merged[key] = "";
+      landedFullIdentifier = true;
+      continue;
+    }
     if (sent === undefined || identifierDigitCount(sent) <= 4) {
       merged[key] = stored;
       continue;
@@ -818,12 +899,19 @@ function validateTransaction(
   if (!isUuid(payload.bank_account_id)) {
     return `${where}: bank_account_id must be a uuid`;
   }
-  if (!isInt(payload.amount_rial) || payload.amount_rial === 0) {
-    return `${where}: amount_rial must be a non-zero integer`;
+  const docKind = payload.kind ?? "transaction";
+  if (!["transaction", "opening", "adjustment"].includes(docKind as string)) {
+    return `${where}: kind must be transaction, opening or adjustment`;
+  }
+  if (
+    !isInt(payload.amount_rial) ||
+    (docKind === "transaction" && payload.amount_rial === 0)
+  ) {
+    return `${where}: amount_rial must be a non-zero integer for transactions`;
   }
   const balance = payload.balance_rial;
-  if (balance !== null && !isIntIn(balance, 0, MAX_SAFE_INT)) {
-    return `${where}: balance_rial must be an integer >= 0 or null`;
+  if (balance !== null && !isIntIn(balance, -MAX_SAFE_INT, MAX_SAFE_INT)) {
+    return `${where}: balance_rial must be an integer or null`;
   }
   if (payload.direction !== "in" && payload.direction !== "out") {
     return `${where}: direction must be 'in' or 'out'`;
@@ -833,6 +921,7 @@ function validateTransaction(
   // mismatch is poison that would flip money on the other
   // device.
   if (
+    payload.amount_rial !== 0 &&
     (payload.amount_rial > 0) !== (payload.direction === "in")
   ) {
     return `${where}: direction must match the sign of amount_rial`;
@@ -1227,9 +1316,20 @@ function validateJournalEntry(
   payload: JsonObject,
   where: string,
 ): string | null {
-  const keyError = checkKeys(payload, JOURNAL_ENTRY_KEYS, where);
+  const keyError = checkKeys(
+    payload,
+    JOURNAL_ENTRY_KEYS,
+    where,
+    JOURNAL_ENTRY_REQUIRED,
+  );
   if (keyError) return keyError;
   if (!isUuid(payload.id)) return `${where}: id must be a uuid`;
+  if (
+    payload.updated_at !== undefined &&
+    !isClockTimestamp(payload.updated_at)
+  ) {
+    return `${where}: updated_at must be an ISO timestamp`;
+  }
   if (!isIsoTimestamp(payload.date)) {
     return `${where}: date must be an ISO timestamp`;
   }
@@ -1831,7 +1931,9 @@ async function handleRequestInner(
         "id, bank_name, balance_rial, balance_updated_at, " +
           "account_number_last4, holder_name, expiry, " +
           "low_balance_threshold_rial, " +
-          "card_number, account_number, sheba, identifiers_updated_at",
+          "card_number, account_number, sheba, identifiers_updated_at, " +
+          "details_updated_at, account_clue, sender, " +
+          "ledger_account_id, last_sms_at, created_at",
       )
       .in("id", ids);
     if (error && isRecord(error) && error.code === "42703") {
@@ -1846,12 +1948,23 @@ async function handleRequestInner(
       ({ data, error } = await supabase
         .from("bank_accounts")
         .select(
-          "id, bank_name, balance_rial, " +
+          "id, bank_name, balance_rial, balance_updated_at, " +
             "account_number_last4, holder_name, expiry, " +
             "low_balance_threshold_rial, " +
             "card_number, account_number, sheba, identifiers_updated_at",
         )
         .in("id", ids));
+      if (error && isRecord(error) && error.code === "42703") {
+        ({ data, error } = await supabase
+          .from("bank_accounts")
+          .select(
+            "id, bank_name, balance_rial, " +
+              "account_number_last4, holder_name, expiry, " +
+              "low_balance_threshold_rial, " +
+              "card_number, account_number, sheba, identifiers_updated_at",
+          )
+          .in("id", ids));
+      }
     }
     if (error) {
       logServerError("sync-ingest: failed to read bank accounts", error);
@@ -1912,6 +2025,8 @@ async function handleRequestInner(
   // a journal entry that wins forever.
   for (const row of journalEntries) {
     clampRow(row, "created_at");
+    row.updated_at ??= row.created_at;
+    clampRow(row, "updated_at");
     row.server_updated_at = serverNowIso;
   }
   for (const row of trashRecords) {
@@ -1921,7 +2036,14 @@ async function handleRequestInner(
   for (const row of bankAccounts) {
     clampRow(row, "identifiers_updated_at");
     clampRow(row, "balance_updated_at");
+    clampRow(row, "details_updated_at");
+    clampRow(row, "last_sms_at");
     row.balance_updated_at ??= null;
+    row.details_updated_at ??= null;
+    row.account_clue ??= "";
+    row.sender ??= "";
+    row.ledger_account_id ??= "";
+    row.last_sms_at ??= null;
     row.server_updated_at = serverNowIso;
     // Complete row for the atomic plan (jsonb_populate_recordset
     // fills missing keys with NULL): created_at is excluded
@@ -2126,11 +2248,19 @@ async function handleRequestInner(
       .map((tx) => tx.sms_hash as string | null)
       .filter((hash): hash is string => hash !== null);
     const existingSelect = "id, sms_hash, metadata_updated_at, " +
-      TRANSACTION_METADATA_KEYS.join(", ");
-    const byId = await supabase
+      "amount_rial, " + TRANSACTION_METADATA_KEYS.join(", ");
+    let byId = await supabase
       .from("transactions")
       .select(existingSelect)
       .in("id", txIds);
+    if (byId.error && isRecord(byId.error) && byId.error.code === "42703") {
+      // kind column missing (migration 20261215000003 not
+      // applied): read without it; kind then defaults.
+      byId = await supabase
+        .from("transactions")
+        .select(existingSelect.replace(", kind", ""))
+        .in("id", txIds);
+    }
     if (byId.error) {
       logServerError(
         "sync-ingest: failed to check existing transactions",
@@ -2140,10 +2270,19 @@ async function handleRequestInner(
     }
     let existingRows: JsonObject[] = byId.data ?? [];
     if (txHashes.length > 0) {
-      const byHash = await supabase
+      let byHash = await supabase
         .from("transactions")
         .select(existingSelect)
         .in("sms_hash", txHashes);
+      if (
+        byHash.error && isRecord(byHash.error) &&
+        byHash.error.code === "42703"
+      ) {
+        byHash = await supabase
+          .from("transactions")
+          .select(existingSelect.replace(", kind", ""))
+          .in("sms_hash", txHashes);
+      }
       if (byHash.error) {
         logServerError(
           "sync-ingest: failed to check existing transactions",
@@ -2200,6 +2339,17 @@ async function handleRequestInner(
         fields[key] = tx[key];
         if (existing[key] !== tx[key]) changed = true;
       }
+      // Opening/adjustment amount correction under the
+      // metadata clock (audit F-17); transaction money never
+      // changes. Direction follows the corrected sign.
+      if (
+        (tx.kind === "opening" || tx.kind === "adjustment") &&
+        typeof tx.amount_rial === "number"
+      ) {
+        fields.amount_rial = tx.amount_rial;
+        fields.direction = tx.amount_rial >= 0 ? "in" : "out";
+        if (existing.amount_rial !== tx.amount_rial) changed = true;
+      }
       if (!changed) {
         skipped += 1;
         continue;
@@ -2224,6 +2374,7 @@ async function handleRequestInner(
       tx.source ??= "sms";
       tx.description ??= "";
       tx.metadata_updated_at ??= null;
+      tx.kind ??= "transaction";
       tx.created_at = serverNowIso;
       tx.server_updated_at = serverNowIso;
     }
@@ -2301,11 +2452,25 @@ async function handleRequestInner(
   // and that strip is logged — never a silent default.
   // Bank-account created_at is always stripped so an upsert
   // can never rewrite it.
-  const stripStamps = (rows: JsonObject[]): JsonObject[] =>
+  const stripStamps = (
+    table: string,
+    rows: JsonObject[],
+  ): JsonObject[] =>
     rows.map((row) => {
       const copy = { ...row };
       delete copy.server_updated_at;
       delete copy.balance_updated_at;
+      // Batch-5 columns (migration 20261215000003): strip only
+      // the ones this table gained, never a real updated_at.
+      if (table === "bank_accounts") {
+        delete copy.details_updated_at;
+        delete copy.account_clue;
+        delete copy.sender;
+        delete copy.ledger_account_id;
+        delete copy.last_sms_at;
+      }
+      if (table === "journal_entries") delete copy.updated_at;
+      if (table === "transactions") delete copy.kind;
       return copy;
     });
   const fallbackUpsert = async (
@@ -2335,7 +2500,7 @@ async function handleRequestInner(
       );
       result = await supabase
         .from(table)
-        .upsert(prepare(stripStamps(rows)), options)
+        .upsert(prepare(stripStamps(table, rows)), options)
         .select("id");
     }
     return result;
@@ -2391,6 +2556,7 @@ async function handleRequestInner(
       );
       const fields = { ...update.fields };
       delete fields.server_updated_at;
+      delete fields.kind;
       ({ error } = await supabase
         .from("transactions")
         .update(fields)

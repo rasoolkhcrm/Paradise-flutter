@@ -85,6 +85,12 @@ void main() {
           'sheba',
           'identifiers_updated_at',
           'balance_updated_at',
+          'details_updated_at',
+          'account_clue',
+          'sender',
+          'ledger_account_id',
+          'last_sms_at',
+          'created_at',
         },
       );
       // No SMS applied yet: the balance clock is null and the
@@ -161,7 +167,7 @@ void main() {
       );
     });
 
-    test('rejects an empty bank name and a negative balance', () {
+    test('rejects an empty bank name; negative balance syncs (F-13)', () {
       final noBank = BankAccount(
         id: 'acc-1',
         bankName: '  ',
@@ -179,7 +185,7 @@ void main() {
         iban: '',
         balanceRial: -1,
       );
-      expect(() => bankAccountSyncPayload(negative), throwsArgumentError);
+      expect(bankAccountSyncPayload(negative)['balance_rial'], -1);
     });
   });
 
@@ -251,11 +257,12 @@ void main() {
           'source',
           'description',
           'metadata_updated_at',
+          'kind',
         },
       );
     });
 
-    test('rejects a zero amount and a non-transaction kind', () {
+    test('rejects a zero transaction; opening syncs (F-17)', () {
       expect(
         () => transactionSyncPayload(
           doc(amount: 0),
@@ -272,8 +279,8 @@ void main() {
         createdAtMillis: 1,
       );
       expect(
-        () => transactionSyncPayload(opening, smsHash: opening.id),
-        throwsArgumentError,
+        transactionSyncPayload(opening, smsHash: opening.id)['kind'],
+        'opening',
       );
     });
   });

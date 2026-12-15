@@ -196,12 +196,25 @@ class DiscoveredAccount {
       }
     }
     final newest = merged.isEmpty ? null : merged.last;
+    // Learn any fuller number a later message states, so the
+    // candidate converges on the real account identity.
+    var learnedCard = cardNumber;
+    var learnedAccount = accountNumber;
+    for (final stored in merged) {
+      for (final stated in extractAccountClues(stored.body)) {
+        if (stated.length == 16 && learnedCard.isEmpty) {
+          learnedCard = stated;
+        } else if (stated.length != 16 && learnedAccount.isEmpty) {
+          learnedAccount = stated;
+        }
+      }
+    }
     return DiscoveredAccount(
       key: key,
       bankName: bankName,
       clue: clue,
-      cardNumber: cardNumber,
-      accountNumber: accountNumber,
+      cardNumber: learnedCard,
+      accountNumber: learnedAccount,
       // The newest message's sender is the one the confirm path
       // passes to account creation, matching the old auto-create
       // behaviour for that message.
@@ -254,8 +267,24 @@ DiscoveredAccount? candidateFromMessage(SmsRecord message) {
   if (transaction == null && balance == null) {
     return null;
   }
-  final clue = extractAccountClue(message.body);
-  final isCard = clue != null && clue.length == 16;
+  final clues = extractAccountClues(message.body);
+  // Masked-only identity is held as a candidate with a '*dddd'
+  // clue (audit F-18), never booked by guesswork.
+  final clue =
+      clues.isEmpty ? extractMaskedAccountClue(message.body) : clues.first;
+  // Carry BOTH numbers when the message states both, so the
+  // confirmed account routes future SMS in either form and a
+  // second candidate in the other form is recognised as the
+  // same real account (audit F-18).
+  var cardNumber = '';
+  var accountNumber = '';
+  for (final stated in clues) {
+    if (stated.length == 16 && cardNumber.isEmpty) {
+      cardNumber = stated;
+    } else if (stated.length != 16 && accountNumber.isEmpty) {
+      accountNumber = stated;
+    }
+  }
   return DiscoveredAccount(
     key: discoveryKey(
       bankName: bank.englishName,
@@ -263,8 +292,8 @@ DiscoveredAccount? candidateFromMessage(SmsRecord message) {
     ),
     bankName: bank.englishName,
     clue: clue ?? '',
-    cardNumber: isCard ? clue : '',
-    accountNumber: isCard ? '' : (clue ?? ''),
+    cardNumber: cardNumber,
+    accountNumber: accountNumber,
     sender: message.sender,
     lastBalanceRial: balance,
     firstSmsDateMillis: message.dateMillis,
@@ -294,6 +323,8 @@ class AccountDiscoveryStore {
 
   Future<List<DiscoveredAccount>> load() async {
     final store = await _store();
+    // Cross-isolate freshness (audit F-15).
+    await store.reload();
     final raw = store.getString(storeKey);
     if (raw == null) {
       return [];
@@ -330,12 +361,30 @@ class AccountDiscoveryStore {
     }
   }
 
-  Future<bool> save(List<DiscoveredAccount> candidates) async {
+  Future<bool> save(
+    List<DiscoveredAccount> candidates, {
+    Set<String> removedKeys = const {},
+    bool mergeConcurrent = false,
+  }) async {
     final store = await _store();
+    var toSave = candidates;
+    if (mergeConcurrent) {
+      // Preserve candidates the other isolate stored during
+      // this pass (audit F-15); explicitly removed keys stay
+      // removed.
+      final fresh = await load();
+      final incomingKeys = candidates.map((c) => c.key).toSet();
+      toSave = [
+        ...candidates.where((c) => !removedKeys.contains(c.key)),
+        ...fresh.where(
+          (c) => !incomingKeys.contains(c.key) && !removedKeys.contains(c.key),
+        ),
+      ];
+    }
     try {
       return await store.setString(
         storeKey,
-        jsonEncode(candidates.map((c) => c.toJson()).toList()),
+        jsonEncode(toSave.map((c) => c.toJson()).toList()),
       );
     } catch (_) {
       return false;
@@ -369,10 +418,10 @@ class AccountDiscoveryStore {
         merged = merged.withStatus(DiscoveryStatus.skipped);
       }
       stored[index] = merged;
-      await save(stored);
+      await save(stored, mergeConcurrent: true);
       return merged;
     }
-    await save(stored);
+    await save(stored, mergeConcurrent: true);
     return candidate;
   }
 
@@ -384,7 +433,7 @@ class AccountDiscoveryStore {
   Future<void> _removeLocked(String key) async {
     final stored = await load();
     stored.removeWhere((c) => c.key == key);
-    await save(stored);
+    await save(stored, removedKeys: {key}, mergeConcurrent: true);
   }
 
   /// Drops candidates whose bank + clue now matches an existing
@@ -399,32 +448,30 @@ class AccountDiscoveryStore {
     final stored = await load();
     final before = stored.length;
     stored.removeWhere((candidate) {
+      // A candidate whose messages have not been booked yet is
+      // NEVER silently dropped (audit F-18): when it names an
+      // existing account through any stored number (card vs
+      // account form), it stays listed and confirming it books
+      // its messages onto that account instead of creating a
+      // duplicate. Only a candidate with no stored messages
+      // left to book is cleaned up here.
+      if (candidate.messages.isNotEmpty) return false;
       for (final account in accounts) {
-        if (account.bankName != candidate.bankName) {
-          continue;
-        }
-        if (account.accountClue == candidate.clue) {
-          return true;
-        }
-        // A clue-less candidate matches a clue-less account of the
-        // same bank (the sender never decides identity). With
-        // several clue-less accounts of that bank the candidate is
-        // ambiguous and stays listed rather than vanishing.
-        if (candidate.clue.isEmpty &&
-            account.accountClue.isEmpty &&
-            accounts
-                    .where((a) =>
-                        a.bankName == candidate.bankName &&
-                        a.accountClue.isEmpty)
-                    .length ==
-                1) {
+        if (account.bankName != candidate.bankName) continue;
+        if (LedgerStore.accountMatchesClue(account, candidate.clue) ||
+            (candidate.cardNumber.isNotEmpty &&
+                LedgerStore.accountMatchesClue(
+                    account, candidate.cardNumber)) ||
+            (candidate.accountNumber.isNotEmpty &&
+                LedgerStore.accountMatchesClue(
+                    account, candidate.accountNumber))) {
           return true;
         }
       }
       return false;
     });
     if (stored.length != before) {
-      await save(stored);
+      await save(stored, mergeConcurrent: true);
     }
   }
 }
@@ -594,18 +641,50 @@ Future<BankAccount> _confirmDiscoveredAccountLocked({
       break;
     }
   }
-  final account = await ledger.createAccountFromSender(
-    sender: candidate.sender,
-    bankName: candidate.bankName,
-    clue: candidate.clue.isEmpty ? null : candidate.clue,
-    cardNumber: candidate.cardNumber.isEmpty ? null : candidate.cardNumber,
-    accountNumber:
-        candidate.accountNumber.isEmpty ? null : candidate.accountNumber,
-    openingBalance: openingBalance,
-    smsDateMillis: messages.isEmpty
-        ? candidate.lastSmsDateMillis
-        : messages.first.dateMillis,
-  );
+  // Duplicate guard (audit F-18): if this candidate names an
+  // existing account through any number form, book onto that
+  // account; createAccountFromSender applies the same guard,
+  // this pre-check also covers a masked clue and a candidate
+  // whose clue form differs from the stored clue.
+  BankAccount? existing;
+  for (final number in [
+    candidate.clue,
+    candidate.cardNumber,
+    candidate.accountNumber,
+  ]) {
+    if (number.isEmpty) continue;
+    existing =
+        await ledger.findAccountByBankAndClue(candidate.bankName, number);
+    if (existing != null) break;
+  }
+  if (existing != null &&
+      ((candidate.cardNumber.isNotEmpty && existing.cardNumber.isEmpty) ||
+          (candidate.accountNumber.isNotEmpty &&
+              existing.accountNumber.isEmpty))) {
+    existing = existing.copyWith(
+      cardNumber: existing.cardNumber.isEmpty
+          ? candidate.cardNumber
+          : existing.cardNumber,
+      accountNumber: existing.accountNumber.isEmpty
+          ? candidate.accountNumber
+          : existing.accountNumber,
+      updatedAtMillis: DateTime.now().millisecondsSinceEpoch,
+    );
+    await ledger.updateAccount(existing);
+  }
+  final account = existing ??
+      await ledger.createAccountFromSender(
+        sender: candidate.sender,
+        bankName: candidate.bankName,
+        clue: candidate.clue.isEmpty ? null : candidate.clue,
+        cardNumber: candidate.cardNumber.isEmpty ? null : candidate.cardNumber,
+        accountNumber:
+            candidate.accountNumber.isEmpty ? null : candidate.accountNumber,
+        openingBalance: openingBalance,
+        smsDateMillis: messages.isEmpty
+            ? candidate.lastSmsDateMillis
+            : messages.first.dateMillis,
+      );
   for (final message in messages) {
     try {
       final transaction = parseTransaction(message.body);

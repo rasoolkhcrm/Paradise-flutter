@@ -525,6 +525,7 @@ void main() {
       // The run stopped (later entries would fail the same
       // way), both entries stay, and the head is NOT
       // quarantined: the failure was not about its payload.
+      // Account + transaction + opening/adjustment document.
       expect(outbox.pendingCount, 2);
       expect(outbox.entries.first.attempts, 5);
       expect(outbox.entries.first.quarantinedUntilMillis, 0);
@@ -622,7 +623,7 @@ void main() {
         outbox: outbox,
       );
       expect(again, 0);
-      expect(outbox.pendingCount, 2);
+      expect(outbox.pendingCount, 3);
     });
   });
 

@@ -582,8 +582,13 @@ function mergeBankRowForFake(incoming: Row, existing: Row): Row {
   const merged: Row = { ...existing, ...incoming };
   const clamp = (value: unknown): number | null =>
     typeof value === "string" ? Math.min(Date.parse(value), Date.now()) : null;
-  const incomingClock = clamp(incoming.identifiers_updated_at);
-  const existingClock = clamp(existing.identifiers_updated_at);
+  const hasDetailsClock = typeof incoming.details_updated_at === "string";
+  const incomingClock = clamp(
+    incoming.details_updated_at ?? incoming.identifiers_updated_at,
+  );
+  const existingClock = clamp(
+    existing.details_updated_at ?? existing.identifiers_updated_at,
+  );
   const clockWins = incomingClock !== null &&
     (existingClock === null || incomingClock >= existingClock);
   const digits = (value: unknown): number =>
@@ -592,7 +597,10 @@ function mergeBankRowForFake(incoming: Row, existing: Row): Row {
   for (const key of ["card_number", "account_number", "sheba"]) {
     const sent = (incoming[key] as string | undefined) ?? "";
     const stored = (existing[key] as string | undefined) ?? "";
-    if (digits(sent) <= 4) {
+    if (sent === "" && hasDetailsClock && clockWins) {
+      merged[key] = "";
+      landed = true;
+    } else if (digits(sent) <= 4) {
       merged[key] = stored;
     } else if (digits(stored) <= 4 || clockWins) {
       merged[key] = sent;
@@ -605,16 +613,38 @@ function mergeBankRowForFake(incoming: Row, existing: Row): Row {
       (existingClock === null || incomingClock > existingClock)
     ? incoming.identifiers_updated_at
     : existing.identifiers_updated_at ?? null;
-  for (const key of ["holder_name", "expiry"]) {
+  for (
+    const key of [
+      "holder_name",
+      "expiry",
+      "account_clue",
+      "sender",
+      "ledger_account_id",
+    ]
+  ) {
     const sent = typeof incoming[key] === "string" ? incoming[key] : "";
     const stored = typeof existing[key] === "string" ? existing[key] : "";
-    merged[key] = sent === "" || (stored !== "" && !clockWins) ? stored : sent;
+    merged[key] = (sent === "" && !(hasDetailsClock && clockWins)) ||
+        (stored !== "" && sent !== stored && !clockWins)
+      ? stored
+      : sent;
   }
+  merged.details_updated_at = hasDetailsClock && clockWins
+    ? incoming.details_updated_at
+    : existing.details_updated_at ?? null;
+  const incomingLastSms = clamp(incoming.last_sms_at);
+  const existingLastSms = clamp(existing.last_sms_at);
+  merged.last_sms_at = incomingLastSms !== null &&
+      (existingLastSms === null || incomingLastSms >= existingLastSms)
+    ? incoming.last_sms_at
+    : existing.last_sms_at ?? incoming.last_sms_at ?? null;
   const sentThreshold = incoming.low_balance_threshold_rial;
   const storedThreshold = existing.low_balance_threshold_rial;
   if (
-    sentThreshold === undefined || sentThreshold === null ||
-    (typeof storedThreshold === "number" && !clockWins)
+    ((sentThreshold === undefined || sentThreshold === null) &&
+      !(hasDetailsClock && clockWins)) ||
+    (typeof storedThreshold === "number" && !clockWins &&
+      sentThreshold !== storedThreshold)
   ) {
     merged.low_balance_threshold_rial = typeof storedThreshold === "number"
       ? storedThreshold
@@ -881,7 +911,7 @@ export class FakeDb {
       deals: "updated_at",
       obligations: "updated_at",
       personal_assets: "updated_at",
-      journal_entries: "created_at",
+      journal_entries: "updated_at",
       phase5_trash: "deleted_at",
       reminders: "updated_at",
     };

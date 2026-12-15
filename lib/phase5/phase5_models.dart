@@ -1292,7 +1292,8 @@ class JournalEntry {
     required this.lines,
     this.dealId = '',
     this.createdAtMillis = 0,
-  });
+    int? updatedAtMillis,
+  }) : updatedAtMillis = updatedAtMillis ?? createdAtMillis;
 
   final String id;
   final int dateMillis;
@@ -1304,6 +1305,11 @@ class JournalEntry {
   final List<JournalLine> lines;
   final String dealId;
   final int createdAtMillis;
+
+  /// Last modification (deal-link clear, restore): the
+  /// last-write-wins clock for sync (audit F-12). Rows written
+  /// before this field existed fall back to [createdAtMillis].
+  final int updatedAtMillis;
 
   factory JournalEntry.fromJson(Map<String, dynamic> json) {
     return JournalEntry(
@@ -1319,6 +1325,7 @@ class JournalEntry {
           const [],
       dealId: json['dealId'] as String? ?? '',
       createdAtMillis: (json['createdAtMillis'] as num?)?.toInt() ?? 0,
+      updatedAtMillis: (json['updatedAtMillis'] as num?)?.toInt(),
     );
   }
 
@@ -1331,6 +1338,7 @@ class JournalEntry {
       'lines': lines.map((l) => l.toJson()).toList(),
       'dealId': dealId,
       'createdAtMillis': createdAtMillis,
+      'updatedAtMillis': updatedAtMillis,
     };
   }
 
@@ -1352,7 +1360,11 @@ class JournalEntry {
     return true;
   }
 
-  JournalEntry copyWith({String? dealId, String? description}) {
+  JournalEntry copyWith({
+    String? dealId,
+    String? description,
+    int? updatedAtMillis,
+  }) {
     return JournalEntry(
       id: id,
       dateMillis: dateMillis,
@@ -1361,6 +1373,7 @@ class JournalEntry {
       lines: lines,
       dealId: dealId ?? this.dealId,
       createdAtMillis: createdAtMillis,
+      updatedAtMillis: updatedAtMillis ?? this.updatedAtMillis,
     );
   }
 

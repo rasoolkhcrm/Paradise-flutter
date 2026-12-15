@@ -856,28 +856,69 @@ ParsedTransaction? _parseBySignalPair(
   return null;
 }
 
-/// Finds a card or account number in the body: a 16-digit card number
-/// (digits may be separated by spaces or dashes), or a number of 8 or
-/// more digits after حساب / شماره / کارت. Returns the digit string,
-/// or null when no clue is found.
-String? extractAccountClue(String body) {
+/// Every account clue the body states (audit F-18), labelled
+/// numbers first: a number after حساب / شماره حساب / کارت is
+/// the account identity the bank itself labels, so it wins
+/// over any bare 16-digit run elsewhere in the text (a
+/// tracking/reference number must not pose as the card). Bare
+/// 16-digit card numbers are accepted only with digit
+/// boundaries — not as a slice of a longer digit run. The
+/// list is deduplicated, labelled clues before bare ones, so
+/// a message stating both card and account numbers carries
+/// both and either form can route to the one real account.
+List<String> extractAccountClues(String body) {
   final latin = toLatinDigits(body);
-  final card = RegExp(r'[0-9](?:[\s\-]?[0-9]){15}').firstMatch(latin);
-  if (card != null) {
-    final digits = card.group(0)!.replaceAll(RegExp(r'\D'), '');
-    if (digits.length == 16) {
-      return digits;
+  final clues = <String>[];
+  void add(String digits) {
+    if (digits.length >= 8 && !clues.contains(digits)) {
+      clues.add(digits);
     }
   }
-  final keyed = RegExp(r'(?:حساب|شماره|کارت)[^0-9]{0,30}?([0-9][0-9\s\-]{7,})')
-      .firstMatch(latin);
-  if (keyed != null) {
-    final digits = keyed.group(1)!.replaceAll(RegExp(r'\D'), '');
-    if (digits.length >= 8) {
-      return digits;
-    }
+
+  // Labelled: حساب/شماره/کارت followed (within a short gap) by
+  // a digit run. The run stops at the first non-digit
+  // separator group that is not between digits, and a run
+  // longer than 34 digits is not an account number.
+  for (final match in RegExp(
+    r'(?:حساب|شماره|کارت)[^0-9*]{0,30}?([0-9](?:[ \-]?[0-9]){7,33})(?![0-9])',
+  ).allMatches(latin)) {
+    final digits = match.group(1)!.replaceAll(RegExp(r'\D'), '');
+    // A labelled run that is really an amount/balance tail
+    // (very long) is not identity.
+    if (digits.length <= 34) add(digits);
   }
-  return null;
+  // Bare card numbers: exactly 16 digits, optionally grouped,
+  // with non-digit boundaries on both sides so a 16-digit
+  // slice of a longer reference number never matches.
+  for (final match in RegExp(
+    r'(?<![0-9])([0-9]{4}(?:[ \-][0-9]{4}){3}|[0-9]{16})(?![0-9])',
+  ).allMatches(latin)) {
+    add(match.group(1)!.replaceAll(RegExp(r'\D'), ''));
+  }
+  return clues;
+}
+
+/// The primary account clue: the first labelled number, else
+/// a bare card number, else null. See [extractAccountClues].
+String? extractAccountClue(String body) {
+  final clues = extractAccountClues(body);
+  return clues.isEmpty ? null : clues.first;
+}
+
+/// A masked account/card clue ('*1234') when the body states
+/// only a masked number (audit F-18): stars followed by the
+/// last four digits, or a partly shown number ending in four
+/// digits. Returns '*dddd' or null. Masked identity is weak:
+/// routing requires a unique same-bank account ending in
+/// those digits, otherwise the message is held as a
+/// candidate — it must never fall through to a clue-less
+/// guess onto a different account.
+String? extractMaskedAccountClue(String body) {
+  final latin = toLatinDigits(body);
+  final match = RegExp(r'\*{2,}[ \-]?([0-9]{4})(?![0-9])').firstMatch(latin) ??
+      RegExp(r'[0-9]{2,}\*{2,}([0-9]{4})(?![0-9])').firstMatch(latin);
+  if (match == null) return null;
+  return '*${match.group(1)}';
 }
 
 const List<String> _otpKeywords = [

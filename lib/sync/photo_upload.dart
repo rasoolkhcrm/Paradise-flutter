@@ -188,9 +188,12 @@ class PhotoUploadQueue {
 
   /// Instance form of [clearInstanceForWipe].
   Future<void> clearForWipe() async {
+    _wipeInProgress = true;
+    _explicitlyRemoved.addAll(_pending);
     _pending.clear();
     _uploaded.clear();
     _writer.discardQueued();
+    await _saveChain;
     await _writer.flush();
   }
 
@@ -202,8 +205,30 @@ class PhotoUploadQueue {
   /// The last save failure, if any (see [SerialPrefsWriter]).
   String? get lastSaveError => _writer.lastError;
 
-  /// Completes when every write started so far is durable.
-  Future<void> flush() => _writer.flush();
+  /// Completes when every write started so far is durable
+  /// (including merge-on-save passes still in the save chain).
+  Future<void> flush() async {
+    await _saveChain;
+    await _writer.flush();
+  }
+
+  bool _recoveredFromCorruption = false;
+
+  /// True when the stored queue document (or one row in it)
+  /// could not be read, so queued uploads may have been lost
+  /// (audit F-16). The sync coordinator rebuilds the queue
+  /// from the properties' local photo paths and then clears
+  /// this via [clearRecoveredFromCorruption].
+  bool get recoveredFromCorruption => _recoveredFromCorruption;
+
+  void clearRecoveredFromCorruption() {
+    _recoveredFromCorruption = false;
+  }
+
+  /// Pending entries explicitly removed in this isolate: the
+  /// cross-isolate merge-on-save must not resurrect them.
+  final Set<PendingPhotoUpload> _explicitlyRemoved = {};
+  bool _wipeInProgress = false;
 
   final List<PendingPhotoUpload> _pending = [];
 
@@ -225,12 +250,24 @@ class PhotoUploadQueue {
       final raw = prefs.getString(storageKey);
       if (raw == null || raw.isEmpty) return;
       final decoded = jsonDecode(raw);
-      if (decoded is! Map<String, dynamic>) return;
-      if (decoded['version'] != storageVersion) return;
+      if (decoded is! Map<String, dynamic>) {
+        _recoveredFromCorruption = true;
+        return;
+      }
+      if (decoded['version'] != storageVersion) {
+        _recoveredFromCorruption = true;
+        return;
+      }
       final items = decoded['items'];
-      if (items is! List) return;
+      if (items is! List) {
+        _recoveredFromCorruption = true;
+        return;
+      }
       for (final item in items) {
-        if (item is! Map<String, dynamic>) continue;
+        if (item is! Map<String, dynamic>) {
+          _recoveredFromCorruption = true;
+          continue;
+        }
         try {
           final stored = PendingPhotoUpload.fromJson(item);
           // R-340: entries written by older builds carry the
@@ -246,6 +283,7 @@ class PhotoUploadQueue {
             _pending.add(pending);
           }
         } catch (_) {
+          _recoveredFromCorruption = true;
           continue;
         }
       }
@@ -275,6 +313,7 @@ class PhotoUploadQueue {
         }
       }
     } catch (_) {
+      _recoveredFromCorruption = true;
       return;
     }
   }
@@ -289,8 +328,74 @@ class PhotoUploadQueue {
     });
   }
 
-  /// Persists the current queue through the serial writer (F-09).
-  Future<void> _save() => _writer.save(_encode());
+  Future<void> _saveChain = Future.value();
+
+  /// Persists the current queue through the serial writer
+  /// (F-09), merging the stored document first (audit F-15):
+  /// entries queued by the other isolate are preserved,
+  /// explicitly removed entries stay removed, and the
+  /// uploaded registry unions. Residual: simultaneous writes
+  /// from both isolates can still interleave at the platform
+  /// store; the corruption/rebuild pass heals a lost entry.
+  Future<void> _save() {
+    final run = _saveChain.then((_) async {
+      await _mergeStoredBeforeSave();
+      await _writer.save(_encode());
+    });
+    _saveChain = run.catchError((_) {});
+    return run;
+  }
+
+  Future<void> _mergeStoredBeforeSave() async {
+    final prefs = _prefs;
+    if (prefs == null || _wipeInProgress) return;
+    try {
+      await prefs.reload();
+      final raw = prefs.getString(storageKey);
+      if (raw == null || raw.isEmpty) return;
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map<String, dynamic> ||
+          decoded['version'] != storageVersion) {
+        return;
+      }
+      final items = decoded['items'];
+      if (items is List) {
+        for (final item in items) {
+          if (item is! Map<String, dynamic>) continue;
+          final stored = PendingPhotoUpload.fromJson(item);
+          final pending = PendingPhotoUpload(
+            propertyId: syncUuidForLocalId(stored.propertyId),
+            localPath: stored.localPath,
+          );
+          if (stored.propertyId.isEmpty || pending.localPath.isEmpty) {
+            continue;
+          }
+          if (_explicitlyRemoved.contains(pending)) continue;
+          if (!_pending.contains(pending)) _pending.add(pending);
+        }
+      }
+      final uploadedItems = decoded['uploaded'];
+      if (uploadedItems is List) {
+        for (final item in uploadedItems) {
+          if (item is! Map<String, dynamic>) continue;
+          final stored = UploadedPhoto.fromJson(item);
+          final uploaded = UploadedPhoto(
+            propertyId: syncUuidForLocalId(stored.propertyId),
+            localPath: stored.localPath,
+            ref: stored.ref,
+          );
+          if (uploaded.ref.isEmpty) continue;
+          if (!_uploaded.any((u) =>
+              u.propertyId == uploaded.propertyId &&
+              u.localPath == uploaded.localPath)) {
+            _uploaded.add(uploaded);
+          }
+        }
+      }
+    } catch (_) {
+      // Merge failure never loses the in-memory queue.
+    }
+  }
 
   /// Queues a local photo for upload. A duplicate (same property
   /// and path) is ignored. The property is keyed by its stable
@@ -302,6 +407,7 @@ class PhotoUploadQueue {
       propertyId: syncUuidForLocalId(propertyId),
       localPath: localPath,
     );
+    _explicitlyRemoved.remove(pending);
     if (_pending.contains(pending)) {
       return Future.value();
     }
@@ -363,6 +469,7 @@ class PhotoUploadQueue {
   /// photo drain awaits it, so an uploaded photo is never
   /// re-uploaded after a kill in the gap.
   Future<void> remove(PendingPhotoUpload pending) {
+    _explicitlyRemoved.add(pending);
     _pending.remove(pending);
     return _save();
   }
@@ -502,22 +609,16 @@ class PhotoService {
           // update, so a kill in between cannot re-upload.
           await queue.recordUploaded(pending, ref);
         }
-        final properties = await store.loadProperties();
-        final index = properties.indexWhere(
-          (p) => syncUuidForLocalId(p.id) == pending.propertyId,
-        );
-        if (index < 0) {
+        // Targeted registration on the CURRENT stored property
+        // (audit F-15): never upsert a stale whole property
+        // over a concurrent edit, and remove the queue entry
+        // only when the reference actually landed — a missing
+        // property or failed save keeps the photo queued.
+        final registered =
+            await store.addPropertyPhotoUrl(pending.propertyId, ref);
+        if (!registered) {
           failed++;
           continue;
-        }
-        final file = properties[index];
-        if (!file.photoUrls.contains(ref)) {
-          await store.upsertProperty(
-            file.copyWith(
-              photoUrls: [...file.photoUrls, ref],
-              updatedAtMillis: DateTime.now().millisecondsSinceEpoch,
-            ),
-          );
         }
         // F-09: the removal is awaited, so the photo leaves the
         // durable queue before the drain reports success — a kill

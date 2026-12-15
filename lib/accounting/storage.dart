@@ -98,3 +98,97 @@ class MemoryLedgerBackend implements LedgerBackend {
     return true;
   }
 }
+
+/// Three-way concurrent-preserve merge for whole-list stores
+/// (audit F-15): [base] is what a pass loaded, [merged] is
+/// base + that pass's changes, [fresh] is what is stored right
+/// now (possibly written by the background isolate, which
+/// cannot take the StoreWriteLock). A record only in [fresh]
+/// is a concurrent addition and is kept; a record changed
+/// only in [fresh] keeps the fresh copy; changed in both, the
+/// newer [updatedOf] copy wins (ties to fresh, the local
+/// writer); a record deleted in [fresh] and unchanged by the
+/// pass stays deleted, while a record the pass inserted or
+/// changed is kept. [signatureOf] decides "changed".
+List<T> preserveConcurrentList<T>({
+  required List<T> base,
+  required List<T> merged,
+  required List<T> fresh,
+  required String Function(T) idOf,
+  required int Function(T) updatedOf,
+  required String Function(T) signatureOf,
+}) {
+  final baseById = {for (final v in base) idOf(v): v};
+  final mergedIds = {for (final v in merged) idOf(v)};
+  final freshById = {for (final v in fresh) idOf(v): v};
+  final result = <T>[];
+  for (final next in merged) {
+    final id = idOf(next);
+    final baseValue = baseById[id];
+    final freshValue = freshById[id];
+    if (freshValue == null) {
+      if (baseValue != null && signatureOf(next) == signatureOf(baseValue)) {
+        continue;
+      }
+      result.add(next);
+      continue;
+    }
+    if (baseValue == null) {
+      result.add(updatedOf(freshValue) > updatedOf(next) ? freshValue : next);
+      continue;
+    }
+    final freshChanged = signatureOf(freshValue) != signatureOf(baseValue);
+    final mergedChanged = signatureOf(next) != signatureOf(baseValue);
+    if (!freshChanged) {
+      result.add(next);
+    } else if (!mergedChanged) {
+      result.add(freshValue);
+    } else {
+      result.add(
+        updatedOf(freshValue) >= updatedOf(next) ? freshValue : next,
+      );
+    }
+  }
+  for (final freshValue in fresh) {
+    final id = idOf(freshValue);
+    if (mergedIds.contains(id) || baseById.containsKey(id)) continue;
+    result.add(freshValue);
+  }
+  return result;
+}
+
+/// Union merge for append/update-only lists (audit F-15):
+/// every record in [incoming] or [fresh] survives; for the
+/// same id the newer [updatedOf] copy wins, ties to
+/// [incoming] (the writer performing this save). Records in
+/// [removedIds] are excluded even when [fresh] still holds
+/// them — that is how a targeted delete saves through the
+/// merge without resurrecting its record.
+List<T> mergeConcurrentList<T>({
+  required List<T> incoming,
+  required List<T> fresh,
+  required String Function(T) idOf,
+  required int Function(T) updatedOf,
+  Set<String> removedIds = const {},
+}) {
+  final freshById = {for (final v in fresh) idOf(v): v};
+  final result = <T>[];
+  final seen = <String>{};
+  for (final next in incoming) {
+    final id = idOf(next);
+    if (removedIds.contains(id) || !seen.add(id)) continue;
+    final freshValue = freshById[id];
+    if (freshValue != null && updatedOf(freshValue) > updatedOf(next)) {
+      result.add(freshValue);
+    } else {
+      result.add(next);
+    }
+  }
+  for (final freshValue in fresh) {
+    final id = idOf(freshValue);
+    if (removedIds.contains(id) || seen.contains(id)) continue;
+    seen.add(id);
+    result.add(freshValue);
+  }
+  return result;
+}

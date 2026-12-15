@@ -109,3 +109,34 @@ String mergeBankIdentifier({
   }
   return local;
 }
+
+/// Digits only, canonical form.
+String bankIdentifierDigits(String number) =>
+    normalizeBankIdentifier(number).replaceAll(RegExp(r'\D'), '');
+
+/// True when an SMS [clue] names the same real account as one
+/// stored identifier value (audit F-18): exact match, or one
+/// side is a suffix of the other with at least 8 digits on the
+/// shorter side (a bank may state the full card number in one
+/// message and a shorter account number — or the account
+/// number inside the card digits — in another). A masked clue
+/// ('*1234') matches by its last four digits only; callers
+/// must require a UNIQUE masked match before booking, since
+/// last-four alone is weak identity.
+bool bankClueMatchesIdentifier(String clue, String identifier) {
+  if (clue.isEmpty || identifier.isEmpty) return false;
+  if (clue.startsWith('*')) {
+    final tail = bankIdentifierDigits(clue);
+    final digits = bankIdentifierDigits(identifier);
+    return tail.length == 4 && digits.length >= 4 && digits.endsWith(tail);
+  }
+  final clueDigits = bankIdentifierDigits(clue);
+  final digits = bankIdentifierDigits(identifier);
+  if (clueDigits.isEmpty || digits.isEmpty) {
+    return normalizeBankIdentifier(clue) == normalizeBankIdentifier(identifier);
+  }
+  if (clueDigits == digits) return true;
+  final shorter = clueDigits.length < digits.length ? clueDigits : digits;
+  if (shorter.length < 8) return false;
+  return clueDigits.endsWith(digits) || digits.endsWith(clueDigits);
+}

@@ -58,9 +58,9 @@ void main() {
     );
   });
 
-  test('write, restart, read back: the entry survives', () {
+  test('write, restart, read back: the entry survives', () async {
     final first = PersistentOutbox(prefs: prefs);
-    first.enqueue(entry());
+    await first.enqueue(entry());
     expect(first.pendingCount, 1);
 
     // A new instance on the same store is the restart.
@@ -125,7 +125,7 @@ void main() {
   test('a corrupt stored queue loads empty and never throws', () async {
     // One good row, one corrupt row: the good row survives.
     final first = PersistentOutbox(prefs: prefs);
-    first.enqueue(entry());
+    await first.enqueue(entry());
     final raw = prefs.getString(PersistentOutbox.storageKey)!;
     await prefs.setString(
       PersistentOutbox.storageKey,

@@ -138,9 +138,12 @@ void main() {
         DateTime.utc(2026, 12, 10).millisecondsSinceEpoch,
       );
       row['server_updated_at'] = '2026-12-12T00:00:00.000Z';
+      // The stored local clock stays the client updated_at so
+      // the payload round-trips and never echoes (audit
+      // F-16); the pull merge compares on the server stamp.
       expect(
         propertyFromServerRow(row).updatedAtMillis,
-        DateTime.utc(2026, 12, 12).millisecondsSinceEpoch,
+        DateTime.utc(2026, 12, 10).millisecondsSinceEpoch,
       );
     });
 

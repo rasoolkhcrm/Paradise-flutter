@@ -18,6 +18,8 @@
 // [restore] puts a trashed record back into its list.
 library;
 
+import 'dart:convert';
+
 import 'package:paradise/accounting/ledger_store.dart';
 import 'package:paradise/accounting/storage.dart';
 import 'package:paradise/accounting/store_write_lock.dart';
@@ -94,14 +96,81 @@ class Phase5Store {
     return rows.map(fromJson).toList();
   }
 
+  /// Merge-on-save for whole Phase 5 lists (audit F-15): the
+  /// background isolate cannot take the StoreWriteLock, so a
+  /// pass that loaded its list, then saves it whole, could
+  /// overwrite a record the other isolate added/edited in
+  /// between. With [base] (the pull) a three-way preserve
+  /// runs; with [mergeConcurrent] a union merge keeps
+  /// fresh-only records and the newer copy of shared ones;
+  /// [removedIds] are excluded even when fresh still holds
+  /// them, so a targeted delete/restore/purge saves through
+  /// the merge without resurrecting its record. The plain
+  /// form replaces the list wholesale (seeding/tests).
+  Future<bool> _saveMerged<T>({
+    required String key,
+    required List<T> rows,
+    required Future<List<T>> Function() load,
+    required String Function(T) idOf,
+    required int Function(T) updatedOf,
+    required Map<String, dynamic> Function(T) toJson,
+    List<T>? base,
+    bool mergeConcurrent = false,
+    Set<String> removedIds = const {},
+  }) async {
+    var toSave = rows;
+    if (base != null || mergeConcurrent) {
+      try {
+        final fresh = await load();
+        toSave = base != null
+            ? preserveConcurrentList<T>(
+                base: base,
+                merged: rows,
+                fresh: fresh,
+                idOf: idOf,
+                updatedOf: updatedOf,
+                signatureOf: (v) => jsonEncode(toJson(v)),
+              )
+            : mergeConcurrentList<T>(
+                incoming: rows,
+                fresh: fresh,
+                idOf: idOf,
+                updatedOf: updatedOf,
+                removedIds: removedIds,
+              );
+        if (removedIds.isNotEmpty) {
+          toSave = toSave.where((v) => !removedIds.contains(idOf(v))).toList();
+        }
+      } on CorruptStoreException {
+        return false;
+      }
+    }
+    return _save(key, toSave.map(toJson).toList());
+  }
+
   // -- properties ------------------------------------------------------
 
   Future<List<PropertyFile>> loadProperties() async {
     return _parse(await _load(propertiesKey), PropertyFile.fromJson);
   }
 
-  Future<bool> saveProperties(List<PropertyFile> files) async {
-    return _save(propertiesKey, files.map((f) => f.toJson()).toList());
+  Future<bool> saveProperties(
+    List<PropertyFile> files, {
+    List<PropertyFile>? base,
+    bool mergeConcurrent = false,
+    Set<String> removedIds = const {},
+  }) {
+    return _saveMerged<PropertyFile>(
+      key: propertiesKey,
+      rows: files,
+      load: loadProperties,
+      idOf: (v) => v.id,
+      updatedOf: (v) => v.updatedAtMillis,
+      toJson: (v) => v.toJson(),
+      base: base,
+      mergeConcurrent: mergeConcurrent,
+      removedIds: removedIds,
+    );
   }
 
   Future<bool> upsertProperty(PropertyFile file) {
@@ -116,7 +185,7 @@ class Phase5Store {
     } else {
       files.add(file);
     }
-    final saved = await saveProperties(files);
+    final saved = await saveProperties(files, mergeConcurrent: true);
     if (saved) _enqueue(propertySyncEntry(file));
     return saved;
   }
@@ -127,8 +196,23 @@ class Phase5Store {
     return _parse(await _load(dealsKey), Deal.fromJson);
   }
 
-  Future<bool> saveDeals(List<Deal> deals) async {
-    return _save(dealsKey, deals.map((d) => d.toJson()).toList());
+  Future<bool> saveDeals(
+    List<Deal> deals, {
+    List<Deal>? base,
+    bool mergeConcurrent = false,
+    Set<String> removedIds = const {},
+  }) {
+    return _saveMerged<Deal>(
+      key: dealsKey,
+      rows: deals,
+      load: loadDeals,
+      idOf: (v) => v.id,
+      updatedOf: (v) => v.updatedAtMillis,
+      toJson: (v) => v.toJson(),
+      base: base,
+      mergeConcurrent: mergeConcurrent,
+      removedIds: removedIds,
+    );
   }
 
   Future<bool> upsertDeal(Deal deal) {
@@ -143,7 +227,7 @@ class Phase5Store {
     } else {
       deals.add(deal);
     }
-    final saved = await saveDeals(deals);
+    final saved = await saveDeals(deals, mergeConcurrent: true);
     if (saved) _enqueue(dealSyncEntry(deal));
     return saved;
   }
@@ -217,8 +301,23 @@ class Phase5Store {
     return _parse(await _load(obligationsKey), Obligation.fromJson);
   }
 
-  Future<bool> saveObligations(List<Obligation> obligations) async {
-    return _save(obligationsKey, obligations.map((o) => o.toJson()).toList());
+  Future<bool> saveObligations(
+    List<Obligation> obligations, {
+    List<Obligation>? base,
+    bool mergeConcurrent = false,
+    Set<String> removedIds = const {},
+  }) {
+    return _saveMerged<Obligation>(
+      key: obligationsKey,
+      rows: obligations,
+      load: loadObligations,
+      idOf: (v) => v.id,
+      updatedOf: (v) => v.updatedAtMillis,
+      toJson: (v) => v.toJson(),
+      base: base,
+      mergeConcurrent: mergeConcurrent,
+      removedIds: removedIds,
+    );
   }
 
   Future<bool> upsertObligation(Obligation obligation) {
@@ -233,7 +332,7 @@ class Phase5Store {
     } else {
       obligations.add(obligation);
     }
-    final saved = await saveObligations(obligations);
+    final saved = await saveObligations(obligations, mergeConcurrent: true);
     if (saved) _enqueue(obligationSyncEntry(obligation));
     return saved;
   }
@@ -244,8 +343,23 @@ class Phase5Store {
     return _parse(await _load(assetsKey), PersonalAsset.fromJson);
   }
 
-  Future<bool> saveAssets(List<PersonalAsset> assets) async {
-    return _save(assetsKey, assets.map((a) => a.toJson()).toList());
+  Future<bool> saveAssets(
+    List<PersonalAsset> assets, {
+    List<PersonalAsset>? base,
+    bool mergeConcurrent = false,
+    Set<String> removedIds = const {},
+  }) {
+    return _saveMerged<PersonalAsset>(
+      key: assetsKey,
+      rows: assets,
+      load: loadAssets,
+      idOf: (v) => v.id,
+      updatedOf: (v) => v.updatedAtMillis,
+      toJson: (v) => v.toJson(),
+      base: base,
+      mergeConcurrent: mergeConcurrent,
+      removedIds: removedIds,
+    );
   }
 
   Future<bool> upsertAsset(PersonalAsset asset) {
@@ -260,7 +374,7 @@ class Phase5Store {
     } else {
       assets.add(asset);
     }
-    final saved = await saveAssets(assets);
+    final saved = await saveAssets(assets, mergeConcurrent: true);
     if (saved) _enqueue(personalAssetSyncEntry(asset));
     return saved;
   }
@@ -271,8 +385,23 @@ class Phase5Store {
     return _parse(await _load(journalKey), JournalEntry.fromJson);
   }
 
-  Future<bool> saveJournal(List<JournalEntry> entries) async {
-    return _save(journalKey, entries.map((e) => e.toJson()).toList());
+  Future<bool> saveJournal(
+    List<JournalEntry> entries, {
+    List<JournalEntry>? base,
+    bool mergeConcurrent = false,
+    Set<String> removedIds = const {},
+  }) {
+    return _saveMerged<JournalEntry>(
+      key: journalKey,
+      rows: entries,
+      load: loadJournal,
+      idOf: (v) => v.id,
+      updatedOf: (v) => v.updatedAtMillis,
+      toJson: (v) => v.toJson(),
+      base: base,
+      mergeConcurrent: mergeConcurrent,
+      removedIds: removedIds,
+    );
   }
 
   /// Adds a journal entry only when it is balanced; an unbalanced
@@ -285,7 +414,7 @@ class Phase5Store {
     if (!entry.isBalanced) return false;
     final entries = await loadJournal();
     entries.add(entry);
-    final saved = await saveJournal(entries);
+    final saved = await saveJournal(entries, mergeConcurrent: true);
     if (saved) _enqueue(journalEntrySyncEntry(entry));
     return saved;
   }
@@ -296,8 +425,23 @@ class Phase5Store {
     return _parse(await _load(remindersKey), Reminder.fromJson);
   }
 
-  Future<bool> saveReminders(List<Reminder> reminders) async {
-    return _save(remindersKey, reminders.map((r) => r.toJson()).toList());
+  Future<bool> saveReminders(
+    List<Reminder> reminders, {
+    List<Reminder>? base,
+    bool mergeConcurrent = false,
+    Set<String> removedIds = const {},
+  }) {
+    return _saveMerged<Reminder>(
+      key: remindersKey,
+      rows: reminders,
+      load: loadReminders,
+      idOf: (v) => v.id,
+      updatedOf: (v) => v.updatedAtMillis,
+      toJson: (v) => v.toJson(),
+      base: base,
+      mergeConcurrent: mergeConcurrent,
+      removedIds: removedIds,
+    );
   }
 
   Future<bool> upsertReminder(Reminder reminder) {
@@ -319,7 +463,7 @@ class Phase5Store {
     } else {
       reminders.add(stamped);
     }
-    final saved = await saveReminders(reminders);
+    final saved = await saveReminders(reminders, mergeConcurrent: true);
     if (saved) _enqueue(reminderSyncEntry(stamped));
     return saved;
   }
@@ -330,8 +474,23 @@ class Phase5Store {
     return _parse(await _load(trashKey), TrashRecord.fromJson);
   }
 
-  Future<bool> saveTrash(List<TrashRecord> trash) async {
-    return _save(trashKey, trash.map((t) => t.toJson()).toList());
+  Future<bool> saveTrash(
+    List<TrashRecord> trash, {
+    List<TrashRecord>? base,
+    bool mergeConcurrent = false,
+    Set<String> removedIds = const {},
+  }) {
+    return _saveMerged<TrashRecord>(
+      key: trashKey,
+      rows: trash,
+      load: loadTrash,
+      idOf: (v) => v.id,
+      updatedOf: (v) => v.deletedAtMillis,
+      toJson: (v) => v.toJson(),
+      base: base,
+      mergeConcurrent: mergeConcurrent,
+      removedIds: removedIds,
+    );
   }
 
   /// Moves a record into trash and returns the created trash
@@ -363,7 +522,7 @@ class Phase5Store {
       reason: reason,
     );
     trash.add(record);
-    if (!await saveTrash(trash)) return null;
+    if (!await saveTrash(trash, mergeConcurrent: true)) return null;
     return record;
   }
 
@@ -420,7 +579,7 @@ class Phase5Store {
         }
       }
       if (cleared.isEmpty) return;
-      if (await saveDeals(deals)) {
+      if (await saveDeals(deals, mergeConcurrent: true)) {
         for (final deal in cleared) {
           _enqueue(dealSyncEntry(deal));
         }
@@ -448,7 +607,8 @@ class Phase5Store {
           cleared.add(obligations[i]);
         }
       }
-      if (cleared.isNotEmpty && await saveObligations(obligations)) {
+      if (cleared.isNotEmpty &&
+          await saveObligations(obligations, mergeConcurrent: true)) {
         for (final obligation in cleared) {
           _enqueue(obligationSyncEntry(obligation));
         }
@@ -461,11 +621,12 @@ class Phase5Store {
       final cleared = <JournalEntry>[];
       for (var i = 0; i < journal.length; i++) {
         if (_references(journal[i].dealId, dealId)) {
-          journal[i] = journal[i].copyWith(dealId: '');
+          journal[i] = journal[i].copyWith(dealId: '', updatedAtMillis: now);
           cleared.add(journal[i]);
         }
       }
-      if (cleared.isNotEmpty && await saveJournal(journal)) {
+      if (cleared.isNotEmpty &&
+          await saveJournal(journal, mergeConcurrent: true)) {
         for (final entry in cleared) {
           _enqueue(journalEntrySyncEntry(entry));
         }
@@ -485,7 +646,10 @@ class Phase5Store {
   Future<bool> _deletePropertyLocked(PropertyFile file, String reason) async {
     final files = await loadProperties();
     files.removeWhere((f) => f.id == file.id);
-    if (!await saveProperties(files)) return false;
+    if (!await saveProperties(files,
+        mergeConcurrent: true, removedIds: {file.id})) {
+      return false;
+    }
     final record = await moveToTrash(
       'property',
       file.id,
@@ -506,7 +670,9 @@ class Phase5Store {
   Future<bool> _deleteDealLocked(Deal deal, String reason) async {
     final deals = await loadDeals();
     deals.removeWhere((d) => d.id == deal.id);
-    if (!await saveDeals(deals)) return false;
+    if (!await saveDeals(deals, mergeConcurrent: true, removedIds: {deal.id})) {
+      return false;
+    }
     final record = await moveToTrash('deal', deal.id, deal.toJson(), reason);
     if (record == null) return false;
     await _clearTransactionLinks(dealId: deal.id);
@@ -527,7 +693,10 @@ class Phase5Store {
   ) async {
     final obligations = await loadObligations();
     obligations.removeWhere((o) => o.id == obligation.id);
-    if (!await saveObligations(obligations)) return false;
+    if (!await saveObligations(obligations,
+        mergeConcurrent: true, removedIds: {obligation.id})) {
+      return false;
+    }
     final record = await moveToTrash(
       'obligation',
       obligation.id,
@@ -547,7 +716,10 @@ class Phase5Store {
   Future<bool> _deleteAssetLocked(PersonalAsset asset, String reason) async {
     final assets = await loadAssets();
     assets.removeWhere((a) => a.id == asset.id);
-    if (!await saveAssets(assets)) return false;
+    if (!await saveAssets(assets,
+        mergeConcurrent: true, removedIds: {asset.id})) {
+      return false;
+    }
     final record = await moveToTrash('asset', asset.id, asset.toJson(), reason);
     if (record == null) return false;
     _enqueueAll(deleteEntriesForTrash(record));
@@ -564,7 +736,10 @@ class Phase5Store {
   ) async {
     final entries = await loadJournal();
     entries.removeWhere((e) => e.id == entry.id);
-    if (!await saveJournal(entries)) return false;
+    if (!await saveJournal(entries,
+        mergeConcurrent: true, removedIds: {entry.id})) {
+      return false;
+    }
     final record = await moveToTrash(
       'journal',
       entry.id,
@@ -589,22 +764,35 @@ class Phase5Store {
     if (index < 0) return false;
     final record = trash[index];
     bool restored = false;
+    // Stamp the restore as the newest edit (audit F-12): the
+    // restored payload must win last-write-wins over the
+    // pre-delete server row and over link-clearing edits the
+    // delete made, in whichever order entries upload.
+    final now = DateTime.now().millisecondsSinceEpoch;
     switch (record.kind) {
       case 'property':
-        restored = await upsertProperty(PropertyFile.fromJson(record.data));
+        restored = await upsertProperty(
+          PropertyFile.fromJson(record.data).copyWith(updatedAtMillis: now),
+        );
         break;
       // 'person' records are NOT restorable any more: the People
       // section was removed by owner order. The old trashed rows
       // stay visible in the trash page and purge after 30 days
       // like every trash row.
       case 'deal':
-        restored = await upsertDeal(Deal.fromJson(record.data));
+        restored = await upsertDeal(
+          Deal.fromJson(record.data).copyWith(updatedAtMillis: now),
+        );
         break;
       case 'obligation':
-        restored = await upsertObligation(Obligation.fromJson(record.data));
+        restored = await upsertObligation(
+          Obligation.fromJson(record.data).copyWith(updatedAtMillis: now),
+        );
         break;
       case 'asset':
-        restored = await upsertAsset(PersonalAsset.fromJson(record.data));
+        restored = await upsertAsset(
+          PersonalAsset.fromJson(record.data).copyWith(updatedAtMillis: now),
+        );
         break;
       case 'journal':
         final entry = JournalEntry.fromJson(record.data);
@@ -617,13 +805,97 @@ class Phase5Store {
     // server trash row is left to enqueue (D-029).
     _enqueue(deleteSyncEntry('phase5_trash', record.id));
     trash.removeAt(index);
-    return saveTrash(trash);
+    return saveTrash(
+      trash,
+      mergeConcurrent: true,
+      removedIds: {record.id},
+    );
   }
 
   Future<bool> _appendJournal(JournalEntry entry) async {
+    // Restored journal entries enqueue like every other
+    // restore (audit F-12): previously the restored entry
+    // never reached the server, so Windows never saw it and
+    // a later pull could delete it again via the trash row.
+    final stamped = entry.copyWith(
+      updatedAtMillis: DateTime.now().millisecondsSinceEpoch,
+    );
     final entries = await loadJournal();
-    entries.add(entry);
-    return saveJournal(entries);
+    entries.removeWhere((e) => e.id == stamped.id);
+    entries.add(stamped);
+    final saved = await saveJournal(entries, mergeConcurrent: true);
+    if (saved) _enqueue(journalEntrySyncEntry(stamped));
+    return saved;
+  }
+
+  /// Records an uploaded photo reference on the CURRENT stored
+  /// property (audit F-15): the photo drain used to upsert its
+  /// possibly stale whole property copy over a concurrent
+  /// edit. This targeted pass reloads the list, appends only
+  /// the reference, and enqueues the fresh record. Returns
+  /// false when the property no longer exists or the save
+  /// failed — the caller then keeps the photo queued.
+  Future<bool> addPropertyPhotoUrl(String propertyUuid, String ref) {
+    return StoreWriteLock.run(() async {
+      final files = await loadProperties();
+      final index = files.indexWhere(
+        (f) => syncUuidForLocalId(f.id) == propertyUuid,
+      );
+      if (index < 0) return false;
+      final file = files[index];
+      if (file.photoUrls.contains(ref)) return true;
+      final updated = file.copyWith(
+        photoUrls: [...file.photoUrls, ref],
+        updatedAtMillis: DateTime.now().millisecondsSinceEpoch,
+      );
+      files[index] = updated;
+      final saved = await saveProperties(files, mergeConcurrent: true);
+      if (saved) _enqueue(propertySyncEntry(updated));
+      return saved;
+    });
+  }
+
+  /// Targeted removal by id for the pull's server-trash
+  /// application (audit F-15): removes only that record from
+  /// the freshly stored list instead of saving a stale whole
+  /// list. [kind] is the trash kind. Returns true when a
+  /// record was removed.
+  Future<bool> removeRecordByKindAndId(String kind, String id) {
+    return StoreWriteLock.run(() async {
+      switch (kind) {
+        case 'property':
+          final list = await loadProperties();
+          final before = list.length;
+          list.removeWhere((v) => v.id == id);
+          if (list.length == before) return false;
+          return saveProperties(list, mergeConcurrent: true, removedIds: {id});
+        case 'deal':
+          final list = await loadDeals();
+          final before = list.length;
+          list.removeWhere((v) => v.id == id);
+          if (list.length == before) return false;
+          return saveDeals(list, mergeConcurrent: true, removedIds: {id});
+        case 'obligation':
+          final list = await loadObligations();
+          final before = list.length;
+          list.removeWhere((v) => v.id == id);
+          if (list.length == before) return false;
+          return saveObligations(list, mergeConcurrent: true, removedIds: {id});
+        case 'asset':
+          final list = await loadAssets();
+          final before = list.length;
+          list.removeWhere((v) => v.id == id);
+          if (list.length == before) return false;
+          return saveAssets(list, mergeConcurrent: true, removedIds: {id});
+        case 'journal':
+          final list = await loadJournal();
+          final before = list.length;
+          list.removeWhere((v) => v.id == id);
+          if (list.length == before) return false;
+          return saveJournal(list, mergeConcurrent: true, removedIds: {id});
+      }
+      return false;
+    });
   }
 
   /// Permanently purges trash older than one month (old R-047).
@@ -642,7 +914,11 @@ class Phase5Store {
     if (purged > 0) {
       final purgedRecords =
           trash.where((t) => trashIsPurgeable(t.deletedAtMillis, now)).toList();
-      await saveTrash(kept);
+      await saveTrash(
+        kept,
+        mergeConcurrent: true,
+        removedIds: purgedRecords.map((r) => r.id).toSet(),
+      );
       for (final record in purgedRecords) {
         _enqueue(deleteSyncEntry('phase5_trash', record.id));
       }

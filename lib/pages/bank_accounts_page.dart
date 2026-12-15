@@ -686,18 +686,21 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
       final accounts = await _ledger.loadAccounts();
       for (final account in accounts) {
         try {
-          outbox.upsert(bankAccountOutboxEntry(account));
+          final entry = bankAccountOutboxEntry(account);
+          if (!outbox.isConfirmedPayload(entry)) outbox.upsert(entry);
         } catch (_) {
           continue;
         }
       }
       final docs = await _ledger.loadDocuments();
       for (final doc in docs) {
-        if (doc.kind != 'transaction') {
+        if (!const {'transaction', 'opening', 'adjustment'}
+            .contains(doc.kind)) {
           continue;
         }
         try {
-          outbox.upsert(transactionOutboxEntry(doc));
+          final entry = transactionOutboxEntry(doc);
+          if (!outbox.isConfirmedPayload(entry)) outbox.upsert(entry);
         } catch (_) {
           continue;
         }

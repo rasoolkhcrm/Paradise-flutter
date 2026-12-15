@@ -223,6 +223,23 @@ class PersistentOutbox extends SyncOutbox {
   /// trusting the parity watermark.
   bool get recoveredFromCorruption => _recoveredFromCorruption;
 
+  /// Switches the recovery flag off after a successful full
+  /// rebuild (audit F-16): without this every sync run for the
+  /// life of the process re-enqueued everything in a permanent
+  /// echo loop. The coordinator calls this only after the
+  /// rebuild enqueued durably with no per-record failures.
+  void clearRecoveredFromCorruption() {
+    _recoveredFromCorruption = false;
+  }
+
+  /// Entry ids explicitly removed in this isolate (confirmed,
+  /// cancelled, superseded): the cross-isolate merge-on-save
+  /// must not resurrect them from a stale stored snapshot,
+  /// while stored entries this isolate never saw (queued by
+  /// the background engine) are preserved (audit F-15).
+  final Set<String> _explicitlyRemovedIds = {};
+  bool _wipeInProgress = false;
+
   /// SharedPreferences key holding the whole queue as one JSON string.
   static const String storageKey = 'sync_outbox_v1';
 
@@ -276,8 +293,11 @@ class PersistentOutbox extends SyncOutbox {
 
   /// Instance form of [clearInstanceForWipe].
   Future<void> clearForWipe() async {
+    _wipeInProgress = true;
+    _explicitlyRemovedIds.addAll(entries.map((e) => e.id));
     super.clear();
     _writer.discardQueued();
+    await _saveChain;
     await _writer.flush();
   }
 
@@ -289,8 +309,12 @@ class PersistentOutbox extends SyncOutbox {
   /// The last save failure, if any (see [SerialPrefsWriter]).
   String? get lastSaveError => _writer.lastError;
 
-  /// Completes when every write started so far is durable.
-  Future<void> flush() => _writer.flush();
+  /// Completes when every write started so far is durable
+  /// (including merge-on-save passes still in the save chain).
+  Future<void> flush() async {
+    await _saveChain;
+    await _writer.flush();
+  }
 
   /// Reads the stored queue. A missing key means an empty queue. A
   /// corrupt document or an unknown version means an empty queue too
@@ -322,14 +346,25 @@ class PersistentOutbox extends SyncOutbox {
       }
       for (final item in entriesJson) {
         if (item is! Map<String, dynamic>) {
+          // A corrupt row is a lost queued upload (audit F-16):
+          // flag recovery so the coordinator rebuilds from the
+          // local stores instead of silently dropping it.
+          _recoveredFromCorruption = true;
           continue;
         }
         try {
           super.enqueue(OutboxEntry.fromJson(item));
         } on FormatException {
-          // One corrupt row: skip it, keep the rest.
+          _recoveredFromCorruption = true;
           continue;
         }
+      }
+      final confirmed = decoded['confirmed'];
+      if (confirmed is Map) {
+        restoreConfirmedPayloadHashes({
+          for (final e in confirmed.entries)
+            if (e.value is String) e.key.toString(): e.value as String,
+        });
       }
     } catch (_) {
       // A corrupt store must never stop the app from starting.
@@ -346,6 +381,7 @@ class PersistentOutbox extends SyncOutbox {
     return jsonEncode({
       'version': storageVersion,
       'entries': entries.map((e) => e.toJson()).toList(),
+      'confirmed': confirmedPayloadHashes,
     });
   }
 
@@ -353,21 +389,100 @@ class PersistentOutbox extends SyncOutbox {
   /// The returned Future completes only after the snapshot is
   /// durably written; a failure is logged and recorded in
   /// [lastSaveError], never swallowed and never thrown.
-  Future<void> _save() => _writer.save(_encode());
+  Future<void> _saveChain = Future.value();
+
+  Future<void> _save() {
+    // Serialised: merge-then-encode must not interleave with
+    // another mutation's merge-then-encode, or an older
+    // snapshot could be queued behind a newer one.
+    final run = _saveChain.then((_) async {
+      await _mergeStoredBeforeSave();
+      await _writer.save(_encode());
+    });
+    _saveChain = run.catchError((_) {});
+    return run;
+  }
+
+  /// Cross-isolate merge-on-save (audit F-15): the background
+  /// SMS engine is a second isolate with its own in-memory
+  /// queue and its own SharedPreferences cache. Before writing
+  /// the whole queue, reload the stored document and merge:
+  /// stored entries this isolate never saw are preserved,
+  /// explicitly removed ids stay removed, a stored entry whose
+  /// exact payload is already confirmed is dropped, and for
+  /// the same record the newer payload (updatedAtMillis) wins.
+  /// Residual (device confirmation): two isolates writing in
+  /// the same instant can still interleave at the platform
+  /// store; the merge shrinks the window to the write itself
+  /// and the confirmed-hash/full-rebuild parity pass heals any
+  /// entry lost that way on the next sync run.
+  Future<void> _mergeStoredBeforeSave() async {
+    final prefs = _prefs;
+    if (prefs == null || _wipeInProgress) return;
+    try {
+      await prefs.reload();
+      final raw = prefs.getString(storageKey);
+      if (raw == null || raw.isEmpty) return;
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map<String, dynamic> ||
+          decoded['version'] != storageVersion) {
+        return;
+      }
+      final confirmed = decoded['confirmed'];
+      if (confirmed is Map) {
+        restoreConfirmedPayloadHashes({
+          for (final e in confirmed.entries)
+            if (e.value is String) e.key.toString(): e.value as String,
+        });
+      }
+      final entriesJson = decoded['entries'];
+      if (entriesJson is! List) return;
+      for (final item in entriesJson) {
+        if (item is! Map<String, dynamic>) continue;
+        final OutboxEntry stored;
+        try {
+          stored = OutboxEntry.fromJson(item);
+        } on FormatException {
+          continue;
+        }
+        if (_explicitlyRemovedIds.contains(stored.id)) continue;
+        if (isConfirmedPayload(stored)) continue;
+        final existing = entries.where(
+          (e) => e.entity == stored.entity && e.entityId == stored.entityId,
+        );
+        if (existing.isEmpty) {
+          // Queued by the other isolate: preserve it (through
+          // super.enqueue so delete/upsert supersede applies).
+          super.enqueue(stored);
+        } else if (stored.updatedAtMillis > existing.first.updatedAtMillis) {
+          super.upsert(stored);
+        }
+      }
+    } catch (_) {
+      // A merge failure must never lose the in-memory queue:
+      // the save below still writes what this isolate holds.
+    }
+  }
 
   @override
   Future<void> enqueue(OutboxEntry entry) {
-    final before = pendingCount;
+    _explicitlyRemovedIds.remove(entry.id);
+    final beforeIds = entries.map((e) => e.id).toSet();
     super.enqueue(entry);
-    if (pendingCount != before) {
-      return _save();
-    }
-    return Future.value();
+    _explicitlyRemovedIds.addAll(
+      beforeIds.difference(entries.map((e) => e.id).toSet()),
+    );
+    return _save();
   }
 
   @override
   bool upsert(OutboxEntry entry) {
+    _explicitlyRemovedIds.remove(entry.id);
+    final beforeIds = entries.map((e) => e.id).toSet();
     final changed = super.upsert(entry);
+    _explicitlyRemovedIds.addAll(
+      beforeIds.difference(entries.map((e) => e.id).toSet()),
+    );
     if (changed) {
       // The base signature returns bool, so this stays synchronous
       // (a Future<bool> is not a valid override of bool). The save
@@ -383,12 +498,31 @@ class PersistentOutbox extends SyncOutbox {
 
   @override
   Future<void> removeConfirmed(String id) {
-    final before = pendingCount;
+    _explicitlyRemovedIds.add(id);
     super.removeConfirmed(id);
-    if (pendingCount != before) {
-      return _save();
-    }
-    return Future.value();
+    return _save();
+  }
+
+  @override
+  bool removeConfirmedExact(OutboxEntry sent) {
+    final removed = super.removeConfirmedExact(sent);
+    if (removed) _explicitlyRemovedIds.add(sent.id);
+    // Persist either way: the confirmed hash changed even when
+    // a newer edit kept the entry queued.
+    unawaited(_save());
+    return removed;
+  }
+
+  @override
+  void markPayloadConfirmed(OutboxEntry entry) {
+    super.markPayloadConfirmed(entry);
+    unawaited(_save());
+  }
+
+  @override
+  void markPayloadsConfirmed(Iterable<OutboxEntry> entries) {
+    super.markPayloadsConfirmed(entries);
+    unawaited(_save());
   }
 
   @override
@@ -397,12 +531,14 @@ class PersistentOutbox extends SyncOutbox {
     String error, {
     bool entrySpecific = false,
     int? nowMillis,
+    String? expectedPayloadJson,
   }) async {
     final quarantined = super.markFailed(
       id,
       error,
       entrySpecific: entrySpecific,
       nowMillis: nowMillis,
+      expectedPayloadJson: expectedPayloadJson,
     );
     await _save();
     return quarantined;
@@ -413,6 +549,8 @@ class PersistentOutbox extends SyncOutbox {
   /// [clearForWipe], which also waits out an in-flight write.
   @override
   void clear() {
+    _wipeInProgress = true;
+    _explicitlyRemovedIds.addAll(entries.map((e) => e.id));
     super.clear();
     _writer.discardQueued();
   }

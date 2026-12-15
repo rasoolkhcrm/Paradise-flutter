@@ -181,7 +181,7 @@ void main() {
       expect(stored.single.messageCount, 2);
     });
 
-    test('removeForAccounts drops a candidate whose account now exists',
+    test('removeForAccounts keeps unbooked candidate for confirm-merge',
         () async {
       final refah = candidateFromMessage(
         SmsRecord(
@@ -202,8 +202,10 @@ void main() {
       expect(await discovery.load(), hasLength(2));
 
       // The Tejarat account now exists (created elsewhere and
-      // synced in, for example): its candidate must never be
-      // offered again, while the Refah candidate stays.
+      // synced in, for example): its candidate still holds
+      // unbooked messages, so it is kept and confirming it
+      // books onto the existing account (audit F-18) instead
+      // of silently dropping the messages.
       await ledger.createAccountFromSender(
         sender: 'tejarat',
         bankName: 'Tejarat',
@@ -215,8 +217,7 @@ void main() {
       await discovery.removeForAccounts(await ledger.loadAccounts());
 
       final remaining = await discovery.load();
-      expect(remaining, hasLength(1));
-      expect(remaining.single.bankName, 'Refah');
+      expect(remaining, hasLength(2));
     });
   });
 

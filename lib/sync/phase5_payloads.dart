@@ -158,6 +158,9 @@ Phase5SyncEntry journalEntryPayload(JournalEntry entry) {
     'lines': entry.lines.map((l) => l.toJson()).toList(),
     'deal_id': entry.dealId.isEmpty ? null : syncUuidForLocalId(entry.dealId),
     'created_at': _iso(entry.createdAtMillis),
+    // Modification clock (audit F-12): a deal-link clear or a
+    // restore is newer than creation and must win LWW.
+    'updated_at': _iso(entry.updatedAtMillis),
   });
 }
 

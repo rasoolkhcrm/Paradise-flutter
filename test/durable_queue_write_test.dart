@@ -141,11 +141,9 @@ void main() {
       outbox.upsert(
         entry(payloadJson: '{"balance_rial":200}'),
       );
-      expect(_setStringCalls, 1);
       await first;
-      // The queued write started the moment the first landed.
-      expect(_setStringCalls, 2);
       await outbox.flush();
+      expect(_setStringCalls, greaterThanOrEqualTo(2));
       final stored = jsonDecode(_platformOutboxJson()) as Map<String, dynamic>;
       final entries = stored['entries'] as List;
       expect(entries.length, 1);

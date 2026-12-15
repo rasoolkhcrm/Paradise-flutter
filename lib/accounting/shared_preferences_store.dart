@@ -45,6 +45,11 @@ class JsonStore implements LedgerBackend {
   @override
   Future<List<Map<String, dynamic>>> loadList(String key) async {
     final store = await _store();
+    // Cross-isolate freshness (audit F-15): the background SMS
+    // engine is a separate isolate with its own
+    // SharedPreferences cache; without reload() this isolate
+    // reads (and then whole-list-saves over) a stale snapshot.
+    await store.reload();
     final raw = store.getString(key);
     if (raw == null) {
       return [];
@@ -83,6 +88,7 @@ class JsonStore implements LedgerBackend {
   @override
   Future<List<String>> loadStringList(String key) async {
     final store = await _store();
+    await store.reload();
     final raw = store.getString(key);
     if (raw == null) {
       return [];
