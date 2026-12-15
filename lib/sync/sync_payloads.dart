@@ -236,6 +236,8 @@ Map<String, dynamic> transactionSyncPayload(
     'reason': doc.reason,
     'reason_kind': doc.reasonKind,
     'reason_person_name': doc.reasonPersonName,
+    'reason_person_id': doc.reasonPersonId,
+    'reason_requested': doc.reasonRequested,
     'related_transaction_id': doc.relatedTransactionId,
     'property_id':
         doc.propertyId.isEmpty ? '' : syncUuidForLocalId(doc.propertyId),

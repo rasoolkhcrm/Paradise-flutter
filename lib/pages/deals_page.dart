@@ -775,7 +775,18 @@ class _DealFormPageState extends State<DealFormPage> {
           finalPriceRial: finalPrice,
           totalCommissionRial: commission,
           buyerName: _buyer.text.trim(),
+          // Rename keeps identity; first name mints it (F-28).
+          buyerPersonId: _buyer.text.trim().isEmpty
+              ? ''
+              : existing.buyerPersonId.isNotEmpty
+                  ? existing.buyerPersonId
+                  : personIdForName(_buyer.text.trim()),
           sellerName: _seller.text.trim(),
+          sellerPersonId: _seller.text.trim().isEmpty
+              ? ''
+              : existing.sellerPersonId.isNotEmpty
+                  ? existing.sellerPersonId
+                  : personIdForName(_seller.text.trim()),
           notes: _notes.text.trim(),
           // Saving a draft's supplementary info activates it
           // (R-351): a draft must never be a dead end.
@@ -792,7 +803,9 @@ class _DealFormPageState extends State<DealFormPage> {
           finalPriceRial: finalPrice,
           totalCommissionRial: commission,
           buyerName: _buyer.text.trim(),
+          buyerPersonId: personIdForName(_buyer.text.trim()),
           sellerName: _seller.text.trim(),
+          sellerPersonId: personIdForName(_seller.text.trim()),
           notes: _notes.text.trim(),
           status: 'active',
           receipts: receipts,
@@ -1120,88 +1133,114 @@ class _DealDetailPageState extends State<DealDetailPage> {
   Future<void> _addReceipt() async {
     final amountController = TextEditingController();
     String kind = 'receipt';
+    String? error;
     final saved = await showParadiseDialog<bool>(
       context: context,
+      barrierDismissible: false,
       builder: (context) => StatefulBuilder(
-        builder: (context, setDialogState) => ParadiseDialog(
-          title: 'ثبت دریافت کمیسیون',
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              ParadiseTextField(
-                label: 'مبلغ دریافتی (تومان)',
-                controller: amountController,
-                keyboardType: TextInputType.number,
-                normalizeDigits: true,
-              ),
-              const SizedBox(height: ParadiseSpacing.md),
-              Text(
-                'نوع دریافت',
-                style: ParadiseTypography.label(context.paradisePalette),
-              ),
-              const SizedBox(height: ParadiseSpacing.sm),
-              ParadiseChipRow(
-                children: [
-                  for (final option in const [
-                    ('receipt', 'نقد / رسید'),
-                    ('bank', 'بانکی'),
-                    ('cheque', 'چک'),
-                    ('installment', 'قسط'),
-                  ])
-                    ParadiseChip(
-                      label: option.$2,
-                      selected: kind == option.$1,
-                      onSelected: (_) => setDialogState(() => kind = option.$1),
+        builder: (context, setDialogState) => ParadiseDirtyGuard(
+          controllers: [amountController],
+          extraDirty: () => kind != 'receipt',
+          resultOnDiscard: false,
+          child: ParadiseDialog(
+            title: 'ثبت دریافت کمیسیون',
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                ParadiseTextField(
+                  label: 'مبلغ دریافتی (تومان)',
+                  controller: amountController,
+                  keyboardType: TextInputType.number,
+                  normalizeDigits: true,
+                ),
+                const SizedBox(height: ParadiseSpacing.md),
+                Text(
+                  'نوع دریافت',
+                  style: ParadiseTypography.label(context.paradisePalette),
+                ),
+                const SizedBox(height: ParadiseSpacing.sm),
+                ParadiseChipRow(
+                  children: [
+                    for (final option in const [
+                      ('receipt', 'نقد / رسید'),
+                      ('bank', 'بانکی'),
+                      ('cheque', 'چک'),
+                      ('installment', 'قسط'),
+                    ])
+                      ParadiseChip(
+                        label: option.$2,
+                        selected: kind == option.$1,
+                        onSelected: (_) =>
+                            setDialogState(() => kind = option.$1),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: ParadiseSpacing.sm),
+                Row(
+                  children: [
+                    Text(
+                      'ماندهٔ کمیسیون: ',
+                      style: ParadiseTypography.caption(
+                        context.paradisePalette,
+                      ),
                     ),
-                ],
-              ),
-              const SizedBox(height: ParadiseSpacing.sm),
-              Row(
-                children: [
+                    ParadiseBalanceText(
+                      amountRial: _deal.remainingCommissionRial,
+                      style: ParadiseTypography.body(
+                        context.paradisePalette,
+                      ),
+                    ),
+                  ],
+                ),
+                if (error != null) ...[
+                  const SizedBox(height: ParadiseSpacing.sm),
                   Text(
-                    'ماندهٔ کمیسیون: ',
+                    error!,
                     style: ParadiseTypography.caption(
                       context.paradisePalette,
-                    ),
-                  ),
-                  ParadiseBalanceText(
-                    amountRial: _deal.remainingCommissionRial,
-                    style: ParadiseTypography.body(
-                      context.paradisePalette,
-                    ),
+                    ).copyWith(color: context.paradisePalette.danger),
                   ),
                 ],
+              ],
+            ),
+            actions: [
+              ParadiseButton(
+                label: 'انصراف',
+                variant: ParadiseButtonVariant.secondary,
+                onPressed: () => popGuardedForm<bool>(
+                  context,
+                  dirty: kind != 'receipt' || amountController.text.isNotEmpty,
+                  result: false,
+                ),
+              ),
+              ParadiseButton(
+                label: 'ثبت',
+                onPressed: () {
+                  // Validate inside (audit F-20): invalid or
+                  // over-remaining keeps the form and its fields.
+                  final checked = validateTomanField(amountController);
+                  if (checked.error != null) {
+                    setDialogState(() => error = checked.error);
+                    return;
+                  }
+                  if (!_deal.canAddReceipt(checked.rial!)) {
+                    setDialogState(
+                        () => error = 'مبلغ بیشتر از ماندهٔ کمیسیون است.');
+                    return;
+                  }
+                  Navigator.of(context).pop(true);
+                },
               ),
             ],
           ),
-          actions: [
-            ParadiseButton(
-              label: 'انصراف',
-              variant: ParadiseButtonVariant.secondary,
-              onPressed: () => Navigator.of(context).pop(false),
-            ),
-            ParadiseButton(
-              label: 'ثبت',
-              onPressed: () => Navigator.of(context).pop(true),
-            ),
-          ],
         ),
       ),
     );
     if (saved != true) return;
     if (!mounted) return;
-    final amount = readTomanField(context, amountController);
+    final amount = validateTomanField(amountController).rial;
     if (amount == null) return;
-    if (!_deal.canAddReceipt(amount)) {
-      if (!mounted) return;
-      showParadiseSnackBar(
-        context,
-        'مبلغ بیشتر از ماندهٔ کمیسیون است.',
-        isError: true,
-      );
-      return;
-    }
     final now = DateTime.now().millisecondsSinceEpoch;
     final updated = _deal.copyWith(
       receipts: [
@@ -1225,67 +1264,78 @@ class _DealDetailPageState extends State<DealDetailPage> {
     if (_deal.remainingCommissionRial <= 0) return;
     String kind = 'cheque';
     DateTime due = DateTime.now().add(const Duration(days: 30));
+    final initialDue = due;
+    bool dirty() => kind != 'cheque' || due != initialDue;
     final saved = await showParadiseDialog<bool>(
       context: context,
+      barrierDismissible: false,
       builder: (context) => StatefulBuilder(
-        builder: (context, setDialogState) => ParadiseDialog(
-          title: 'زمان‌بندی ماندهٔ کمیسیون',
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              ParadiseSegmentedTabs(
-                tabs: const [
-                  ParadiseSegmentedTab(
-                    label: 'چک',
-                    icon: Icons.receipt_outlined,
+        builder: (context, setDialogState) => ParadiseDirtyGuard(
+          extraDirty: dirty,
+          resultOnDiscard: false,
+          child: ParadiseDialog(
+            title: 'زمان‌بندی ماندهٔ کمیسیون',
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                ParadiseSegmentedTabs(
+                  tabs: const [
+                    ParadiseSegmentedTab(
+                      label: 'چک',
+                      icon: Icons.receipt_outlined,
+                    ),
+                    ParadiseSegmentedTab(
+                      label: 'قسط',
+                      icon: Icons.calendar_month_outlined,
+                    ),
+                  ],
+                  selectedIndex: kind == 'installment' ? 1 : 0,
+                  onChanged: (index) => setDialogState(
+                    () => kind = index == 1 ? 'installment' : 'cheque',
                   ),
-                  ParadiseSegmentedTab(
-                    label: 'قسط',
-                    icon: Icons.calendar_month_outlined,
-                  ),
-                ],
-                selectedIndex: kind == 'installment' ? 1 : 0,
-                onChanged: (index) => setDialogState(
-                  () => kind = index == 1 ? 'installment' : 'cheque',
+                ),
+                const SizedBox(height: ParadiseSpacing.md),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'سررسید: ${phase5Date(due.millisecondsSinceEpoch)}',
+                      ),
+                    ),
+                    ParadiseTextButton(
+                      label: 'تغییر',
+                      onPressed: () async {
+                        final picked = await showDatePicker(
+                          context: context,
+                          initialDate: due,
+                          firstDate: DateTime.now(),
+                          lastDate:
+                              DateTime.now().add(const Duration(days: 3650)),
+                        );
+                        if (picked != null) setDialogState(() => due = picked);
+                      },
+                    ),
+                  ],
+                ),
+              ],
+            ),
+            actions: [
+              ParadiseButton(
+                label: 'انصراف',
+                variant: ParadiseButtonVariant.secondary,
+                onPressed: () => popGuardedForm<bool>(
+                  context,
+                  dirty: dirty(),
+                  result: false,
                 ),
               ),
-              const SizedBox(height: ParadiseSpacing.md),
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      'سررسید: ${phase5Date(due.millisecondsSinceEpoch)}',
-                    ),
-                  ),
-                  ParadiseTextButton(
-                    label: 'تغییر',
-                    onPressed: () async {
-                      final picked = await showDatePicker(
-                        context: context,
-                        initialDate: due,
-                        firstDate: DateTime.now(),
-                        lastDate:
-                            DateTime.now().add(const Duration(days: 3650)),
-                      );
-                      if (picked != null) setDialogState(() => due = picked);
-                    },
-                  ),
-                ],
+              ParadiseButton(
+                label: 'ثبت',
+                onPressed: () => Navigator.of(context).pop(true),
               ),
             ],
           ),
-          actions: [
-            ParadiseButton(
-              label: 'انصراف',
-              variant: ParadiseButtonVariant.secondary,
-              onPressed: () => Navigator.of(context).pop(false),
-            ),
-            ParadiseButton(
-              label: 'ثبت',
-              onPressed: () => Navigator.of(context).pop(true),
-            ),
-          ],
         ),
       ),
     );
@@ -1494,6 +1544,19 @@ class _DealDetailPageState extends State<DealDetailPage> {
                   _deal.receivedCommissionRial,
                   color: palette.success,
                 ),
+                if (_deal.overReceivedCommissionRial > 0)
+                  _moneyRow(
+                    context,
+                    'اضافه‌دریافتی',
+                    _deal.overReceivedCommissionRial,
+                    color: palette.warning,
+                  ),
+                if (_deal.paidCommissionRial > 0)
+                  _moneyRow(
+                    context,
+                    'پرداخت‌شده به همکار',
+                    _deal.paidCommissionRial,
+                  ),
                 _moneyRow(
                   context,
                   'مانده',
@@ -1555,7 +1618,9 @@ class _DealDetailPageState extends State<DealDetailPage> {
                                         ? 'قسط'
                                         : _deal.receipts[i].kind == 'bank'
                                             ? 'بانکی'
-                                            : 'رسید',
+                                            : _deal.receipts[i].kind == 'paid'
+                                                ? 'کمیسیون پرداخت‌شده'
+                                                : 'رسید',
                                 style: ParadiseTypography.cardTitle(palette),
                               ),
                               Text(
@@ -1568,7 +1633,9 @@ class _DealDetailPageState extends State<DealDetailPage> {
                         ParadiseBalanceText(
                           amountRial: _deal.receipts[i].amountRial,
                           style: ParadiseTypography.body(palette).copyWith(
-                            color: palette.success,
+                            color: _deal.receipts[i].kind == 'paid'
+                                ? palette.danger
+                                : palette.success,
                             fontWeight: FontWeight.w700,
                           ),
                         ),

@@ -102,7 +102,8 @@ void main() {
       expect(await ledger.loadPendingReasons(), hasLength(1));
     });
 
-    test('with no moment recorded, the old behaviour applies', () async {
+    test('with no moment recorded, it derives before judging (F-19)',
+        () async {
       final account = await seedAccount();
 
       await ledger.applyBankSms(
@@ -114,7 +115,13 @@ void main() {
         statedBalance: 10154839,
       );
 
-      expect(await ledger.loadPendingReasons(), hasLength(1));
+      // The moment derives from the account creation (5000), so
+      // the first historical scan stamps historical and asks no
+      // reason — the old behaviour stamped it new forever.
+      expect(await ledger.loadInstallMoment(), 5000);
+      expect(await ledger.loadPendingReasons(), isEmpty);
+      expect(await ledger.pendingReasonDocuments(), isEmpty);
+      expect(await ledger.historicalUnreasonedDocuments(), hasLength(1));
     });
   });
 

@@ -351,7 +351,7 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
 
   Future<void> _reloadAfterLiveSms() async {
     try {
-      final accounts = await _ledger.loadAccounts();
+      final accounts = await _ledger.reconcileCachedBalances();
       if (mounted) {
         setState(() {
           _accounts = accounts;
@@ -397,7 +397,7 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
       } catch (_) {
         // The moment is recorded again on the next load or scan.
       }
-      final accounts = await _ledger.loadAccounts();
+      final accounts = await _ledger.reconcileCachedBalances();
       if (mounted) {
         setState(() {
           _accounts = accounts;
@@ -417,7 +417,7 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
       } on TimeoutException {
         // Show the stored accounts; the re-scan stays pending.
       }
-      final refreshed = await _ledger.loadAccounts();
+      final refreshed = await _ledger.reconcileCachedBalances();
       if (mounted) {
         setState(() {
           _accounts = refreshed;
@@ -460,7 +460,7 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
       } on TimeoutException {
         // Keep the stored accounts; the re-scan stays pending.
       }
-      final refreshed = await _ledger.loadAccounts();
+      final refreshed = await _ledger.reconcileCachedBalances();
       if (mounted) {
         setState(() {
           _accounts = refreshed;
@@ -546,7 +546,28 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
         // account's newest balance SMS, re-parsed with the
         // current parser. The apply pass above skips
         // already-processed SMS, so it can never correct them.
-        await _reconcileBalances(inbox);
+        // The reconcile therefore reads the newest inbox page
+        // itself (audit F-08): the sweep batch only carries
+        // fresh messages, so reconciling from the batch alone
+        // could almost never fire for an account with no new
+        // SMS — exactly the stale-balance case R-144 exists
+        // for. The ledger's date guard keeps an older stated
+        // balance from dragging newer transactions backwards.
+        var reconcileInbox = inbox;
+        try {
+          final newestPage = await _sms.readInbox(limit: 500);
+          final seenKeys = {
+            for (final m in inbox) '${m.dateMillis}|${m.body}',
+          };
+          reconcileInbox = [
+            ...inbox,
+            for (final m in newestPage)
+              if (!seenKeys.contains('${m.dateMillis}|${m.body}')) m,
+          ];
+        } catch (_) {
+          // Fall back to the sweep batch alone.
+        }
+        await _reconcileBalances(reconcileInbox);
         // Sync snapshot (R-019, D-019): enqueue every account and
         // every transaction document, so the outbox always
         // carries the newest balances — including balances
@@ -575,7 +596,7 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
   /// reconciliation — no transaction is re-booked. One message that
   /// cannot be reconciled must not abort the rest.
   Future<void> _reconcileBalances(List<SmsRecord> inbox) async {
-    final accounts = await _ledger.loadAccounts();
+    final accounts = await _ledger.reconcileCachedBalances();
     if (accounts.isEmpty) {
       return;
     }
@@ -683,7 +704,7 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
   Future<void> _enqueueSyncSnapshot() async {
     final outbox = PersistentOutbox.instance;
     try {
-      final accounts = await _ledger.loadAccounts();
+      final accounts = await _ledger.reconcileCachedBalances();
       for (final account in accounts) {
         try {
           final entry = bankAccountOutboxEntry(account);
@@ -748,7 +769,7 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
       ),
     )
         .then((_) async {
-      final accounts = await _ledger.loadAccounts();
+      final accounts = await _ledger.reconcileCachedBalances();
       if (mounted) {
         setState(() => _accounts = accounts);
       }
@@ -1167,6 +1188,7 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
               doc: doc,
               accountLabel: _accountLabel(accountsById[doc.accountId]),
               locale: widget.locale,
+              isNew: _pendingReasons.any((d) => d.id == doc.id),
               onTap: () => _openReasonSheet(doc),
             ),
           );

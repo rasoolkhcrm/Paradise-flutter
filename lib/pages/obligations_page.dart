@@ -256,116 +256,168 @@ class _ObligationsPageState extends State<ObligationsPage> {
     final bankController = TextEditingController(text: widget.initialBankName);
     final installmentCountController = TextEditingController();
     DateTime due = DateTime.now().add(const Duration(days: 30));
+    final initialDue = due;
     var direction = 'payable';
+    String? error;
+    bool dirty() => direction != 'payable' || due != initialDue;
     final saved = await showParadiseDialog<bool>(
       context: context,
+      barrierDismissible: false,
       builder: (context) => StatefulBuilder(
-        builder: (context, setDialogState) => ParadiseDialog(
-          title: '${_kindLabels[kind]} جدید',
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                ParadiseChipRow(
-                  children: [
-                    ParadiseChip(
-                      label: 'بدهی من',
-                      selected: direction == 'payable',
-                      onSelected: (_) =>
-                          setDialogState(() => direction = 'payable'),
-                    ),
-                    ParadiseChip(
-                      label: 'طلب من',
-                      selected: direction == 'receivable',
-                      onSelected: (_) =>
-                          setDialogState(() => direction = 'receivable'),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: ParadiseSpacing.md),
-                ParadiseTextField(
-                  label: 'عنوان',
-                  controller: titleController,
-                ),
-                const SizedBox(height: ParadiseSpacing.md),
-                ParadiseTextField(
-                  label: 'طرف حساب',
-                  controller: personController,
-                ),
-                const SizedBox(height: ParadiseSpacing.md),
-                ParadiseTextField(
-                  label: 'مبلغ (تومان)',
-                  controller: amountController,
-                  keyboardType: TextInputType.number,
-                  normalizeDigits: true,
-                ),
-                if (kind == 'cheque') ...[
-                  const SizedBox(height: ParadiseSpacing.md),
-                  ParadiseTextField(
-                    label: 'شمارهٔ چک',
-                    controller: chequeNumberController,
-                    keyboardType: TextInputType.number,
-                    normalizeDigits: true,
-                  ),
-                  const SizedBox(height: ParadiseSpacing.md),
-                  ParadiseTextField(
-                    label: 'بانک',
-                    controller: bankController,
-                  ),
-                ],
-                if (kind == 'installment') ...[
-                  const SizedBox(height: ParadiseSpacing.md),
-                  ParadiseTextField(
-                    label: 'تعداد اقساط',
-                    controller: installmentCountController,
-                    keyboardType: TextInputType.number,
-                    normalizeDigits: true,
-                  ),
-                ],
-                const SizedBox(height: ParadiseSpacing.md),
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        'سررسید: ${phase5Date(due.millisecondsSinceEpoch)}',
-                      ),
-                    ),
-                    ParadiseTextButton(
-                      label: 'تغییر',
-                      onPressed: () async {
-                        final picked = await showDatePicker(
-                          context: context,
-                          initialDate: due,
-                          firstDate: DateTime.now(),
-                          lastDate:
-                              DateTime.now().add(const Duration(days: 3650)),
-                        );
-                        if (picked != null) setDialogState(() => due = picked);
-                      },
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            ParadiseButton(
-              label: 'انصراف',
-              variant: ParadiseButtonVariant.secondary,
-              onPressed: () => Navigator.of(context).pop(false),
-            ),
-            ParadiseButton(
-              label: 'ذخیره',
-              onPressed: () => Navigator.of(context).pop(true),
-            ),
+        builder: (context, setDialogState) => ParadiseDirtyGuard(
+          controllers: [
+            titleController,
+            personController,
+            amountController,
+            chequeNumberController,
+            bankController,
+            installmentCountController,
           ],
+          extraDirty: dirty,
+          resultOnDiscard: false,
+          child: ParadiseDialog(
+            title: '${_kindLabels[kind]} جدید',
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  ParadiseChipRow(
+                    children: [
+                      ParadiseChip(
+                        label: 'بدهی من',
+                        selected: direction == 'payable',
+                        onSelected: (_) =>
+                            setDialogState(() => direction = 'payable'),
+                      ),
+                      ParadiseChip(
+                        label: 'طلب من',
+                        selected: direction == 'receivable',
+                        onSelected: (_) =>
+                            setDialogState(() => direction = 'receivable'),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: ParadiseSpacing.md),
+                  ParadiseTextField(
+                    label: 'عنوان',
+                    controller: titleController,
+                  ),
+                  const SizedBox(height: ParadiseSpacing.md),
+                  ParadiseTextField(
+                    label: 'طرف حساب',
+                    controller: personController,
+                  ),
+                  const SizedBox(height: ParadiseSpacing.md),
+                  ParadiseTextField(
+                    label: 'مبلغ (تومان)',
+                    controller: amountController,
+                    keyboardType: TextInputType.number,
+                    normalizeDigits: true,
+                  ),
+                  if (kind == 'cheque') ...[
+                    const SizedBox(height: ParadiseSpacing.md),
+                    ParadiseTextField(
+                      label: 'شمارهٔ چک',
+                      controller: chequeNumberController,
+                      keyboardType: TextInputType.number,
+                      normalizeDigits: true,
+                    ),
+                    const SizedBox(height: ParadiseSpacing.md),
+                    ParadiseTextField(
+                      label: 'بانک',
+                      controller: bankController,
+                    ),
+                  ],
+                  if (kind == 'installment') ...[
+                    const SizedBox(height: ParadiseSpacing.md),
+                    ParadiseTextField(
+                      label: 'تعداد اقساط',
+                      controller: installmentCountController,
+                      keyboardType: TextInputType.number,
+                      normalizeDigits: true,
+                    ),
+                  ],
+                  const SizedBox(height: ParadiseSpacing.md),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'سررسید: ${phase5Date(due.millisecondsSinceEpoch)}',
+                        ),
+                      ),
+                      ParadiseTextButton(
+                        label: 'تغییر',
+                        onPressed: () async {
+                          final picked = await showDatePicker(
+                            context: context,
+                            initialDate: due,
+                            firstDate: DateTime.now(),
+                            lastDate:
+                                DateTime.now().add(const Duration(days: 3650)),
+                          );
+                          if (picked != null)
+                            setDialogState(() => due = picked);
+                        },
+                      ),
+                    ],
+                  ),
+                  if (error != null) ...[
+                    const SizedBox(height: ParadiseSpacing.sm),
+                    Text(
+                      error!,
+                      style: ParadiseTypography.caption(
+                        context.paradisePalette,
+                      ).copyWith(color: context.paradisePalette.danger),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            actions: [
+              ParadiseButton(
+                label: 'انصراف',
+                variant: ParadiseButtonVariant.secondary,
+                onPressed: () => popGuardedForm<bool>(
+                  context,
+                  dirty: dirty() ||
+                      titleController.text.isNotEmpty ||
+                      personController.text.isNotEmpty ||
+                      amountController.text.isNotEmpty ||
+                      chequeNumberController.text.isNotEmpty ||
+                      bankController.text != widget.initialBankName ||
+                      installmentCountController.text.isNotEmpty,
+                  result: false,
+                ),
+              ),
+              ParadiseButton(
+                label: 'ذخیره',
+                onPressed: () {
+                  final checked = validateTomanField(amountController);
+                  if (checked.error != null) {
+                    setDialogState(() => error = checked.error);
+                    return;
+                  }
+                  if (kind == 'installment' &&
+                      installmentCountController.text.trim().isNotEmpty) {
+                    final count = int.tryParse(normalizeDigits(
+                        installmentCountController.text.trim()));
+                    if (count == null || count < 1) {
+                      setDialogState(() => error = 'تعداد اقساط معتبر نیست.');
+                      return;
+                    }
+                  }
+                  Navigator.of(context).pop(true);
+                },
+              ),
+            ],
+          ),
         ),
       ),
     );
     if (saved != true) return;
     if (!mounted) return;
-    final amount = readTomanField(context, amountController);
+    final amount = validateTomanField(amountController).rial;
     if (amount == null) return;
     final installmentCount =
         int.tryParse(normalizeDigits(installmentCountController.text.trim()));
@@ -380,6 +432,7 @@ class _ObligationsPageState extends State<ObligationsPage> {
         amountRial: amount,
         dueDateMillis: due.millisecondsSinceEpoch,
         personName: personController.text.trim(),
+        personId: personIdForName(personController.text.trim()),
         chequeNumber: normalizeDigits(chequeNumberController.text.trim()),
         bankName: bankController.text.trim(),
         installmentCount: installmentCount != null && installmentCount > 0
@@ -439,7 +492,10 @@ class _ObligationsPageState extends State<ObligationsPage> {
       paidRial: paid,
       dueDateMillis: obligation.dueDateMillis,
       personName: obligation.personName,
+      personId: obligation.personId,
       dealId: obligation.dealId,
+      propertyId: obligation.propertyId,
+      sourceTransactionId: obligation.sourceTransactionId,
       status: paid > 0 ? 'partial' : 'pending',
       notes: obligation.notes,
       chequeNumber: obligation.chequeNumber,
@@ -457,53 +513,96 @@ class _ObligationsPageState extends State<ObligationsPage> {
   Future<void> _settle(Obligation obligation) async {
     final seededAmountText = (obligation.remainingRial ~/ 10).toString();
     final amountController = TextEditingController(text: seededAmountText);
+    String? error;
     final saved = await showParadiseDialog<bool>(
       context: context,
-      builder: (context) => ParadiseDialog(
-        title: 'تسویه',
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
+      barrierDismissible: false,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) => ParadiseDirtyGuard(
+          controllers: [amountController],
+          resultOnDiscard: false,
+          child: ParadiseDialog(
+            title: 'تسویه',
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                Row(
+                  children: [
+                    Text(
+                      'مانده: ',
+                      style: ParadiseTypography.caption(
+                        context.paradisePalette,
+                      ),
+                    ),
+                    ParadiseBalanceText(
+                      amountRial: obligation.remainingRial,
+                      style: ParadiseTypography.body(context.paradisePalette),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: ParadiseSpacing.md),
+                ParadiseTextField(
+                  label: 'مبلغ تسویه (تومان)',
+                  controller: amountController,
+                  keyboardType: TextInputType.number,
+                  normalizeDigits: true,
+                ),
+                const SizedBox(height: ParadiseSpacing.sm),
                 Text(
-                  'مانده: ',
-                  style: ParadiseTypography.caption(
-                    context.paradisePalette,
+                  'تسویهٔ کامل، تعهد را «تسویه‌شده» می‌کند؛ تسویهٔ جزئی مانده را زنده نگه می‌دارد.',
+                  style: ParadiseTypography.caption(context.paradisePalette),
+                ),
+                if (error != null) ...[
+                  const SizedBox(height: ParadiseSpacing.sm),
+                  Text(
+                    error!,
+                    style: ParadiseTypography.caption(
+                      context.paradisePalette,
+                    ).copyWith(color: context.paradisePalette.danger),
                   ),
-                ),
-                ParadiseBalanceText(
-                  amountRial: obligation.remainingRial,
-                  style: ParadiseTypography.body(context.paradisePalette),
-                ),
+                ],
               ],
             ),
-            const SizedBox(height: ParadiseSpacing.md),
-            ParadiseTextField(
-              label: 'مبلغ تسویه (تومان)',
-              controller: amountController,
-              keyboardType: TextInputType.number,
-              normalizeDigits: true,
-            ),
-            const SizedBox(height: ParadiseSpacing.sm),
-            Text(
-              'تسویهٔ کامل، تعهد را «تسویه‌شده» می‌کند؛ تسویهٔ جزئی مانده را زنده نگه می‌دارد.',
-              style: ParadiseTypography.caption(context.paradisePalette),
-            ),
-          ],
+            actions: [
+              ParadiseButton(
+                label: 'انصراف',
+                variant: ParadiseButtonVariant.secondary,
+                onPressed: () => popGuardedForm<bool>(
+                  context,
+                  dirty: amountController.text != seededAmountText,
+                  result: false,
+                ),
+              ),
+              ParadiseButton(
+                label: 'ثبت تسویه',
+                onPressed: () {
+                  // Validate inside (audit F-20): an invalid or
+                  // over-remaining amount keeps the dialog and its
+                  // field instead of closing then complaining.
+                  final int? amount;
+                  if (moneyFieldUnchanged(
+                      amountController.text, seededAmountText)) {
+                    amount = obligation.remainingRial;
+                  } else {
+                    final checked = validateTomanField(amountController);
+                    if (checked.error != null) {
+                      setDialogState(() => error = checked.error);
+                      return;
+                    }
+                    amount = checked.rial;
+                  }
+                  if (amount == null || amount > obligation.remainingRial) {
+                    setDialogState(
+                        () => error = 'مبلغ تسویه بیشتر از مانده است.');
+                    return;
+                  }
+                  Navigator.of(context).pop(true);
+                },
+              ),
+            ],
+          ),
         ),
-        actions: [
-          ParadiseButton(
-            label: 'انصراف',
-            variant: ParadiseButtonVariant.secondary,
-            onPressed: () => Navigator.of(context).pop(false),
-          ),
-          ParadiseButton(
-            label: 'ثبت تسویه',
-            onPressed: () => Navigator.of(context).pop(true),
-          ),
-        ],
       ),
     );
     if (saved != true) return;
@@ -1418,6 +1517,26 @@ class _ObligationsPageState extends State<ObligationsPage> {
               ),
             ],
           ),
+          if (obligation.overpaidRial > 0) ...[
+            const SizedBox(height: ParadiseSpacing.sm),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'اضافه‌پرداخت (طلب شما)',
+                    style: ParadiseTypography.caption(palette),
+                  ),
+                ),
+                ParadiseBalanceText(
+                  amountRial: obligation.overpaidRial,
+                  style: ParadiseTypography.body(palette).copyWith(
+                    color: palette.warning,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ],
+            ),
+          ],
           if (obligation.settlements.isNotEmpty) ...[
             const SizedBox(height: ParadiseSpacing.lg),
             Text(
@@ -1500,13 +1619,10 @@ class _ObligationsPageState extends State<ObligationsPage> {
       case 'delete':
         final confirmed = await confirmDelete(context, 'حذف تعهد');
         if (!confirmed) return;
-        final ledger = LedgerStore(backend: JsonStore());
-        for (final tx in transactionsForObligation(
-          await ledger.loadDocuments(),
-          obligation.id,
-        )) {
-          await ledger.setDocumentReason(tx.id, tx.reason, dueId: '');
-        }
+        // The store delete clears transaction links itself
+        // (link-only: reason, person and isOwnTransfer survive,
+        // audit F-28). The old loop here rewrote each reason
+        // with defaults and flipped own-transfer legs.
         await widget.store.deleteObligation(obligation, '');
         await _load();
     }

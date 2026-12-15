@@ -417,7 +417,7 @@ class _AssetsPageState extends State<AssetsPage> {
       } catch (_) {
         // The marks below are then the unpruned set, as before.
       }
-      final accounts = await _ledger.loadAccounts();
+      final accounts = await _ledger.reconcileCachedBalances();
       final docs = await _ledger.loadDocuments();
       final txs = docs.where((d) => d.kind == 'transaction').toList();
       txs.sort((a, b) {
@@ -568,188 +568,273 @@ class _AssetsPageState extends State<AssetsPage> {
     DateTime purchaseAt = existing?.purchaseAtMillis == null
         ? DateTime.now()
         : DateTime.fromMillisecondsSinceEpoch(existing!.purchaseAtMillis!);
+    String? error;
+    final initialKind = kind;
+    final initialCoinKey = coinKey;
+    final initialPropertyKind = propertyKind;
+    final initialPurchaseAt = purchaseAt;
+    bool extraDirty() =>
+        kind != initialKind ||
+        coinKey != initialCoinKey ||
+        propertyKind != initialPropertyKind ||
+        purchaseAt != initialPurchaseAt;
     final saved = await showParadiseSheet<bool>(
       context: context,
       title: existing == null ? 'دارایی جدید' : 'ویرایش دارایی',
+      isDismissible: false,
+      enableDrag: false,
       child: StatefulBuilder(
-        builder: (context, setDialogState) => Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              'نوع دارایی',
-              style: ParadiseTypography.label(context.paradisePalette),
-            ),
-            const SizedBox(height: ParadiseSpacing.sm),
-            ParadiseChipRow(
-              children: [
-                for (final entry in _kindLabels.entries)
-                  ParadiseChip(
-                    label: entry.value,
-                    selected: kind == entry.key,
-                    onSelected: (_) => setDialogState(() => kind = entry.key),
-                  ),
-              ],
-            ),
-            const SizedBox(height: ParadiseSpacing.md),
-            if (kind == 'coin') ...[
+        builder: (context, setDialogState) => ParadiseDirtyGuard(
+          controllers: [
+            nameController,
+            amountController,
+            unitController,
+            priceController,
+            reasonController,
+            descriptionController,
+            salePriceController,
+          ],
+          extraDirty: extraDirty,
+          resultOnDiscard: false,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
               Text(
-                'نوع سکه',
+                'نوع دارایی',
                 style: ParadiseTypography.label(context.paradisePalette),
               ),
               const SizedBox(height: ParadiseSpacing.sm),
               ParadiseChipRow(
                 children: [
-                  for (final entry in _coinLabels.entries)
+                  for (final entry in _kindLabels.entries)
                     ParadiseChip(
                       label: entry.value,
-                      selected: coinKey == entry.key,
-                      onSelected: (_) =>
-                          setDialogState(() => coinKey = entry.key),
+                      selected: kind == entry.key,
+                      onSelected: (_) => setDialogState(() => kind = entry.key),
                     ),
                 ],
               ),
-            ],
-            if (kind == 'coin') const SizedBox(height: ParadiseSpacing.md),
-            ParadiseTextField(
-              controller: nameController,
-              label: 'نام',
-            ),
-            const SizedBox(height: ParadiseSpacing.md),
-            ParadiseTextField(
-              controller: amountController,
-              label: kind == 'gold'
-                  ? 'مقدار (گرم)'
-                  : kind == 'coin'
-                      ? 'تعداد'
-                      : kind == 'dollar'
-                          ? 'مقدار (دلار)'
-                          : kind == 'cash'
-                              ? 'مبلغ (تومان)'
-                              : 'مقدار',
-              keyboardType: TextInputType.number,
-              normalizeDigits: true,
-              onChanged: (_) => setDialogState(() {}),
-            ),
-            const SizedBox(height: ParadiseSpacing.md),
-            ParadiseTextField(
-              controller: unitController,
-              label: 'واحد',
-            ),
-            const SizedBox(height: ParadiseSpacing.md),
-            ParadiseTextField(
-              controller: priceController,
-              label: 'قیمت خرید هر واحد (تومان)',
-              keyboardType: TextInputType.number,
-              normalizeDigits: true,
-            ),
-            const SizedBox(height: ParadiseSpacing.md),
-            ParadiseCard(
-              padding: const EdgeInsetsDirectional.symmetric(
-                horizontal: ParadiseSpacing.md,
-                vertical: ParadiseSpacing.sm,
-              ),
-              child: Row(
-                children: [
-                  const ParadiseIconTile(
-                    icon: Icons.calendar_month_outlined,
-                  ),
-                  const SizedBox(width: ParadiseSpacing.md),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'تاریخ خرید',
-                          style: ParadiseTypography.caption(
-                            context.paradisePalette,
-                          ),
-                        ),
-                        Text(
-                          phase5Date(purchaseAt.millisecondsSinceEpoch),
-                          style: ParadiseTypography.cardTitle(
-                            context.paradisePalette,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  ParadiseTextButton(
-                    label: 'تغییر',
-                    onPressed: () async {
-                      final picked = await showDatePicker(
-                        context: context,
-                        initialDate: purchaseAt,
-                        firstDate: DateTime(2000),
-                        lastDate: DateTime.now(),
-                      );
-                      if (picked != null) {
-                        setDialogState(() => purchaseAt = picked);
-                      }
-                    },
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: ParadiseSpacing.md),
-            ParadiseTextField(
-              controller: descriptionController,
-              label: 'توضیحات',
-              maxLines: 3,
-            ),
-            // A personal real-estate asset asks for the owner's
-            // intended sale price in addition to the purchase price,
-            // informational only, feeding no totals (old R-119).
-            if (kind == 'other') ...[
               const SizedBox(height: ParadiseSpacing.md),
-              Text(
-                'نوع ملک',
-                style: ParadiseTypography.label(context.paradisePalette),
-              ),
-              const SizedBox(height: ParadiseSpacing.sm),
-              ParadiseChipRow(
-                children: [
-                  for (final entry in _propertyKindLabels.entries)
-                    ParadiseChip(
-                      label: entry.value,
-                      selected: propertyKind == entry.key,
-                      onSelected: (_) =>
-                          setDialogState(() => propertyKind = entry.key),
-                    ),
-                ],
+              if (kind == 'coin') ...[
+                Text(
+                  'نوع سکه',
+                  style: ParadiseTypography.label(context.paradisePalette),
+                ),
+                const SizedBox(height: ParadiseSpacing.sm),
+                ParadiseChipRow(
+                  children: [
+                    for (final entry in _coinLabels.entries)
+                      ParadiseChip(
+                        label: entry.value,
+                        selected: coinKey == entry.key,
+                        onSelected: (_) =>
+                            setDialogState(() => coinKey = entry.key),
+                      ),
+                  ],
+                ),
+              ],
+              if (kind == 'coin') const SizedBox(height: ParadiseSpacing.md),
+              ParadiseTextField(
+                controller: nameController,
+                label: 'نام',
               ),
               const SizedBox(height: ParadiseSpacing.md),
               ParadiseTextField(
-                controller: salePriceController,
-                label: 'قیمت فروش موردنظر (تومان، اختیاری)',
+                controller: amountController,
+                label: kind == 'gold'
+                    ? 'مقدار (گرم)'
+                    : kind == 'coin'
+                        ? 'تعداد'
+                        : kind == 'dollar'
+                            ? 'مقدار (دلار)'
+                            : kind == 'cash'
+                                ? 'مبلغ (تومان)'
+                                : 'مقدار',
+                keyboardType: TextInputType.number,
+                normalizeDigits: true,
+                onChanged: (_) => setDialogState(() {}),
+              ),
+              const SizedBox(height: ParadiseSpacing.md),
+              ParadiseTextField(
+                controller: unitController,
+                label: 'واحد',
+              ),
+              const SizedBox(height: ParadiseSpacing.md),
+              ParadiseTextField(
+                controller: priceController,
+                label: 'قیمت خرید هر واحد (تومان)',
                 keyboardType: TextInputType.number,
                 normalizeDigits: true,
               ),
-            ],
-            // A quantity change requires a stated reason
-            // (old R-066) — but only when the quantity really
-            // changed (old R-238).
-            if (existing != null &&
-                amountController.text.trim() != existing.amount.toString()) ...[
+              const SizedBox(height: ParadiseSpacing.md),
+              ParadiseCard(
+                padding: const EdgeInsetsDirectional.symmetric(
+                  horizontal: ParadiseSpacing.md,
+                  vertical: ParadiseSpacing.sm,
+                ),
+                child: Row(
+                  children: [
+                    const ParadiseIconTile(
+                      icon: Icons.calendar_month_outlined,
+                    ),
+                    const SizedBox(width: ParadiseSpacing.md),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'تاریخ خرید',
+                            style: ParadiseTypography.caption(
+                              context.paradisePalette,
+                            ),
+                          ),
+                          Text(
+                            phase5Date(purchaseAt.millisecondsSinceEpoch),
+                            style: ParadiseTypography.cardTitle(
+                              context.paradisePalette,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    ParadiseTextButton(
+                      label: 'تغییر',
+                      onPressed: () async {
+                        final picked = await showDatePicker(
+                          context: context,
+                          initialDate: purchaseAt,
+                          firstDate: DateTime(2000),
+                          lastDate: DateTime.now(),
+                        );
+                        if (picked != null) {
+                          setDialogState(() => purchaseAt = picked);
+                        }
+                      },
+                    ),
+                  ],
+                ),
+              ),
               const SizedBox(height: ParadiseSpacing.md),
               ParadiseTextField(
-                controller: reasonController,
-                label: 'دلیل تغییر مقدار (الزامی)',
+                controller: descriptionController,
+                label: 'توضیحات',
+                maxLines: 3,
+              ),
+              // A personal real-estate asset asks for the owner's
+              // intended sale price in addition to the purchase price,
+              // informational only, feeding no totals (old R-119).
+              if (kind == 'other') ...[
+                const SizedBox(height: ParadiseSpacing.md),
+                Text(
+                  'نوع ملک',
+                  style: ParadiseTypography.label(context.paradisePalette),
+                ),
+                const SizedBox(height: ParadiseSpacing.sm),
+                ParadiseChipRow(
+                  children: [
+                    for (final entry in _propertyKindLabels.entries)
+                      ParadiseChip(
+                        label: entry.value,
+                        selected: propertyKind == entry.key,
+                        onSelected: (_) =>
+                            setDialogState(() => propertyKind = entry.key),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: ParadiseSpacing.md),
+                ParadiseTextField(
+                  controller: salePriceController,
+                  label: 'قیمت فروش موردنظر (تومان، اختیاری)',
+                  keyboardType: TextInputType.number,
+                  normalizeDigits: true,
+                ),
+              ],
+              // A quantity change requires a stated reason
+              // (old R-066) — but only when the quantity really
+              // changed (old R-238).
+              if (existing != null &&
+                  amountController.text.trim() !=
+                      existing.amount.toString()) ...[
+                const SizedBox(height: ParadiseSpacing.md),
+                ParadiseTextField(
+                  controller: reasonController,
+                  label: 'دلیل تغییر مقدار (الزامی)',
+                ),
+              ],
+              if (error != null) ...[
+                const SizedBox(height: ParadiseSpacing.sm),
+                Text(
+                  error!,
+                  style: ParadiseTypography.caption(context.paradisePalette)
+                      .copyWith(color: context.paradisePalette.danger),
+                ),
+              ],
+              const SizedBox(height: ParadiseSpacing.lg),
+              ParadiseButton(
+                label: 'ذخیره',
+                icon: Icons.check,
+                fullWidth: true,
+                onPressed: () {
+                  // Validate inside the sheet (audit F-20): the
+                  // form and every field survive a bad value.
+                  final amount = parseQuantityInput(amountController.text);
+                  if (amount == null) {
+                    setDialogState(() => error = 'مقدار معتبر نیست.');
+                    return;
+                  }
+                  if (existing != null &&
+                      amount != existing.amount &&
+                      reasonController.text.trim().isEmpty) {
+                    setDialogState(
+                        () => error = 'تغییر مقدار نیازمند ذکر دلیل است.');
+                    return;
+                  }
+                  if (priceController.text.trim().isNotEmpty &&
+                      parseTomanInput(priceController.text) == null) {
+                    setDialogState(() =>
+                        error = 'قیمت خرید معتبر نیست؛ فقط عدد وارد کنید.');
+                    return;
+                  }
+                  if (salePriceController.text.trim().isNotEmpty &&
+                      parseTomanInput(salePriceController.text) == null) {
+                    setDialogState(() => error =
+                        'قیمت فروش موردنظر معتبر نیست؛ فقط عدد وارد کنید.');
+                    return;
+                  }
+                  Navigator.of(context).pop(true);
+                },
+              ),
+              const SizedBox(height: ParadiseSpacing.sm),
+              ParadiseTextButton(
+                label: 'انصراف',
+                onPressed: () => popGuardedForm<bool>(
+                  context,
+                  dirty: extraDirty() ||
+                      nameController.text != (existing?.name ?? '') ||
+                      amountController.text !=
+                          (existing == null
+                              ? ''
+                              : existing.amount.toString()) ||
+                      unitController.text != (existing?.unit ?? '') ||
+                      priceController.text !=
+                          (existing?.purchasePriceRial == null
+                              ? ''
+                              : (existing!.purchasePriceRial! ~/ 10)
+                                  .toString()) ||
+                      reasonController.text.isNotEmpty ||
+                      descriptionController.text !=
+                          (existing?.description ?? '') ||
+                      salePriceController.text !=
+                          (existing?.estimatedSalePriceRial == null
+                              ? ''
+                              : (existing!.estimatedSalePriceRial! ~/ 10)
+                                  .toString()),
+                  result: false,
+                ),
               ),
             ],
-            const SizedBox(height: ParadiseSpacing.lg),
-            ParadiseButton(
-              label: 'ذخیره',
-              icon: Icons.check,
-              fullWidth: true,
-              onPressed: () => Navigator.of(context).pop(true),
-            ),
-            const SizedBox(height: ParadiseSpacing.sm),
-            ParadiseTextButton(
-              label: 'انصراف',
-              onPressed: () => Navigator.of(context).pop(false),
-            ),
-          ],
+          ),
         ),
       ),
     );
@@ -1030,11 +1115,11 @@ class _AssetsPageState extends State<AssetsPage> {
     final accountsById = {
       for (final account in _bankAccounts) account.id: account,
     };
-    final pendingCount = recent
-        .where(
-          (d) => d.reason.trim().isEmpty && !d.isOwnTransfer && !d.rejected,
-        )
-        .length;
+    // Canonical pending count over ALL transactions (audit
+    // F-19), from the same derived set the banner/notification
+    // count — never recomputed over only the newest 30 with a
+    // broader definition.
+    final pendingCount = _pendingReasonIds.length;
     final scopeLabel = _bankAccounts.length > 1 ? ' · همه حساب‌ها' : '';
     return ListView(
       key: const ValueKey('assets-bank-tab'),
@@ -1305,6 +1390,10 @@ class _AssetsPageState extends State<AssetsPage> {
     var countIn = 0;
     var countOut = 0;
     for (final doc in transactions) {
+      // Shared countable-money definition (audit F-09):
+      // rejected and own-transfer legs never count as monthly
+      // in/out, in sum or in count.
+      if (!countsAsIncomeExpense(doc)) continue;
       final millis = doc.smsDateMillis ?? doc.createdAtMillis;
       if (millis < range.startMillis || millis >= range.endMillis) {
         continue;

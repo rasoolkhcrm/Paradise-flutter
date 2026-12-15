@@ -87,14 +87,15 @@ class _DataWipePageState extends State<DataWipePage> {
     });
   }
 
-  /// Auto-submit the moment the typed PIN reaches the set PIN
-  /// length, like the lock screen does. With no length known
-  /// (legacy record) the owner submits with the keyboard action.
-  void _onPinChanged(String value) {
+  /// PIN typing never submits (audit F-20): this wipe is
+  /// irreversible, so reaching the PIN length — or the
+  /// keyboard action — must not fire it. Only the explicit
+  /// «پاک کردن همهٔ اطلاعات» button below submits, once the
+  /// typed PIN is long enough to be the real one.
+  bool get _pinReady {
     final expected = _expectedPinLength;
-    if (expected != null && value.length >= expected && !_busy) {
-      _submitPin();
-    }
+    final length = _pinController.text.length;
+    return !_busy && (expected != null ? length >= expected : length >= 4);
   }
 
   Future<void> _submitPin() async {
@@ -534,8 +535,16 @@ class _DataWipePageState extends State<DataWipePage> {
                 textInputAction: TextInputAction.done,
                 enabled: !_busy,
                 errorText: _error,
-                onChanged: _onPinChanged,
-                onSubmitted: (_) => _submitPin(),
+                onChanged: (_) => setState(() {}),
+                // Keyboard done only dismisses the keyboard;
+                // it never starts the wipe (audit F-20).
+                onSubmitted: (_) {},
+              ),
+              const SizedBox(height: ParadiseSpacing.md),
+              Text(
+                'با زدن دکمهٔ زیر، همهٔ اطلاعات این دستگاه و سرور برای همیشه پاک می‌شود.',
+                style: ParadiseTypography.caption(palette)
+                    .copyWith(color: palette.danger),
               ),
               if (_busy) ...[
                 const SizedBox(height: ParadiseSpacing.md),
@@ -574,6 +583,15 @@ class _DataWipePageState extends State<DataWipePage> {
           ),
         ],
         const SizedBox(height: ParadiseSpacing.lg),
+        ParadiseButton(
+          label: 'پاک کردن همهٔ اطلاعات',
+          icon: Icons.delete_forever_outlined,
+          variant: ParadiseButtonVariant.danger,
+          fullWidth: true,
+          loading: _busy,
+          onPressed: _pinReady ? _submitPin : null,
+        ),
+        const SizedBox(height: ParadiseSpacing.sm),
         ParadiseTextButton(
           label: 'بازگشت',
           onPressed:

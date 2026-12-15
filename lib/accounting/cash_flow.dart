@@ -17,6 +17,9 @@
 //   (bank-wins balance corrections) are never income or expense;
 // - own transfers are excluded from both sides (R-118): the
 //   money never left the owner's pocket;
+// - rejected transactions are excluded (audit F-09): the owner
+//   said not-mine/false, so they are not income or expense on
+//   any surface — the shared [countsAsIncomeExpense] decides;
 // - a transaction is dated by its SMS date, falling back to its
 //   creation time for hand-entered ones;
 // - income is the sum of positive amounts, expense the sum of
@@ -116,5 +119,4 @@ List<CashFlowDay> cumulativeDailyCashFlow(
   return series;
 }
 
-bool _counts(LedgerDocument doc) =>
-    doc.kind == 'transaction' && !doc.isOwnTransfer;
+bool _counts(LedgerDocument doc) => countsAsIncomeExpense(doc);

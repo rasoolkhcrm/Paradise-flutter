@@ -556,7 +556,9 @@ class DataWipe {
       photoFiles: photoFiles,
       priceHistoryEntries: priceHistory.length,
       processedSms: await countStringList(LedgerStore.processedSmsKey),
-      pendingReasons: await countStringList(LedgerStore.pendingReasonsKey),
+      // Derived from the transactions (audit F-19), not the
+      // legacy capped device-local list.
+      pendingReasons: await countList(ledger.pendingReasonDocuments),
       pendingBalanceChecks:
           await countStringList(LedgerStore.pendingBalanceChecksKey),
       dueAlerts: countJsonMap(DueAlertService.storageKey),

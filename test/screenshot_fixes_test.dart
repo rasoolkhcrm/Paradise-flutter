@@ -225,6 +225,7 @@ void main() {
               doc: doc,
               accountLabel: 'بانک تجارت',
               locale: 'fa',
+              isNew: true,
             ),
           ),
         ),

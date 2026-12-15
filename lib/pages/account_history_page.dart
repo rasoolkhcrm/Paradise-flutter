@@ -248,66 +248,121 @@ class _AccountHistoryPageState extends State<AccountHistoryPage> {
     final accountController =
         TextEditingController(text: _account.accountNumber);
     final ibanController = TextEditingController(text: _account.iban);
+    String? error;
+    bool dirty() =>
+        holderController.text != _account.holderName ||
+        bankController.text != _account.bankName ||
+        cardController.text != _account.cardNumber ||
+        accountController.text != _account.accountNumber ||
+        ibanController.text != _account.iban;
     final saved = await showParadiseSheet<bool>(
       context: context,
       title: 'ویرایش مشخصات حساب',
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          ParadiseTextField(
-            controller: holderController,
-            label: 'نام صاحب حساب',
+      isDismissible: false,
+      enableDrag: false,
+      child: StatefulBuilder(
+        builder: (context, setSheetState) => ParadiseDirtyGuard(
+          controllers: [
+            holderController,
+            bankController,
+            cardController,
+            accountController,
+            ibanController,
+          ],
+          resultOnDiscard: false,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              ParadiseTextField(
+                controller: holderController,
+                label: 'نام صاحب حساب',
+              ),
+              const SizedBox(height: ParadiseSpacing.sm),
+              ParadiseTextField(
+                controller: bankController,
+                label: 'نام بانک',
+              ),
+              const SizedBox(height: ParadiseSpacing.sm),
+              ParadiseTextField(
+                controller: cardController,
+                label: 'شماره کارت',
+                hint: '۱۶ رقم',
+                keyboardType: TextInputType.number,
+                normalizeDigits: true,
+              ),
+              const SizedBox(height: ParadiseSpacing.sm),
+              ParadiseTextField(
+                controller: accountController,
+                label: 'شماره حساب',
+                keyboardType: TextInputType.number,
+                normalizeDigits: true,
+              ),
+              const SizedBox(height: ParadiseSpacing.sm),
+              // Sheba is Latin letters + digits, so the field itself
+              // is LTR even though its label is Persian.
+              Directionality(
+                textDirection: TextDirection.ltr,
+                child: ParadiseTextField(
+                  controller: ibanController,
+                  label: 'شبا (IBAN)',
+                  hint: 'IR...',
+                ),
+              ),
+              const SizedBox(height: ParadiseSpacing.sm),
+              Text(
+                'موجودی فقط از راه پیامک بانکی تغییر می‌کند و اینجا قابل ویرایش نیست.',
+                style: ParadiseTypography.caption(context.paradisePalette),
+              ),
+              if (error != null) ...[
+                const SizedBox(height: ParadiseSpacing.sm),
+                Text(
+                  error!,
+                  style: ParadiseTypography.caption(context.paradisePalette)
+                      .copyWith(color: context.paradisePalette.danger),
+                ),
+              ],
+              const SizedBox(height: ParadiseSpacing.lg),
+              ParadiseButton(
+                label: 'ذخیره',
+                icon: Icons.check,
+                fullWidth: true,
+                onPressed: () {
+                  // Validate inside the sheet (audit F-20).
+                  final card =
+                      cardController.text.replaceAll(RegExp(r'\D'), '');
+                  final iban =
+                      ibanController.text.replaceAll(RegExp(r'\s'), '');
+                  if (bankController.text.trim().isEmpty) {
+                    setSheetState(() => error = 'نام بانک را وارد کنید.');
+                    return;
+                  }
+                  if (card.isNotEmpty && card.length != 16) {
+                    setSheetState(() => error = 'شماره کارت باید ۱۶ رقم باشد.');
+                    return;
+                  }
+                  if (iban.isNotEmpty &&
+                      !RegExp(r'^IR\d{24}$', caseSensitive: false)
+                          .hasMatch(iban)) {
+                    setSheetState(() => error =
+                        'شماره شبا معتبر نیست؛ باید با IR و ۲۴ رقم باشد.');
+                    return;
+                  }
+                  Navigator.of(context).pop(true);
+                },
+              ),
+              const SizedBox(height: ParadiseSpacing.sm),
+              ParadiseTextButton(
+                label: 'انصراف',
+                onPressed: () => popGuardedForm<bool>(
+                  context,
+                  dirty: dirty(),
+                  result: false,
+                ),
+              ),
+            ],
           ),
-          const SizedBox(height: ParadiseSpacing.sm),
-          ParadiseTextField(
-            controller: bankController,
-            label: 'نام بانک',
-          ),
-          const SizedBox(height: ParadiseSpacing.sm),
-          ParadiseTextField(
-            controller: cardController,
-            label: 'شماره کارت',
-            hint: '۱۶ رقم',
-            keyboardType: TextInputType.number,
-            normalizeDigits: true,
-          ),
-          const SizedBox(height: ParadiseSpacing.sm),
-          ParadiseTextField(
-            controller: accountController,
-            label: 'شماره حساب',
-            keyboardType: TextInputType.number,
-            normalizeDigits: true,
-          ),
-          const SizedBox(height: ParadiseSpacing.sm),
-          // Sheba is Latin letters + digits, so the field itself
-          // is LTR even though its label is Persian.
-          Directionality(
-            textDirection: TextDirection.ltr,
-            child: ParadiseTextField(
-              controller: ibanController,
-              label: 'شبا (IBAN)',
-              hint: 'IR...',
-            ),
-          ),
-          const SizedBox(height: ParadiseSpacing.sm),
-          Text(
-            'موجودی فقط از راه پیامک بانکی تغییر می‌کند و اینجا قابل ویرایش نیست.',
-            style: ParadiseTypography.caption(context.paradisePalette),
-          ),
-          const SizedBox(height: ParadiseSpacing.lg),
-          ParadiseButton(
-            label: 'ذخیره',
-            icon: Icons.check,
-            fullWidth: true,
-            onPressed: () => Navigator.of(context).pop(true),
-          ),
-          const SizedBox(height: ParadiseSpacing.sm),
-          ParadiseTextButton(
-            label: 'انصراف',
-            onPressed: () => Navigator.of(context).pop(false),
-          ),
-        ],
+        ),
       ),
     );
     if (saved != true || !mounted) return;

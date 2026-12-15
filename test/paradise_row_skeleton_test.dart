@@ -103,6 +103,7 @@ void main() {
         doc: testDoc(),
         accountLabel: 'بانک تجارت',
         locale: 'fa',
+        isNew: true,
       ),
     );
     expect(find.text('خرید'), findsOneWidget);

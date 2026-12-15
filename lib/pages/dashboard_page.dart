@@ -92,6 +92,7 @@ class _DashboardPageState extends State<DashboardPage>
   List<PersonalAsset> _assets = [];
   List<Reminder> _reminders = [];
   int _pendingReasons = 0;
+  Set<String> _pendingReasonIds = {};
   TgjuPrices? _prices;
   List<TgjuPrices> _priceHistory = [];
   bool _loading = true;
@@ -174,7 +175,7 @@ class _DashboardPageState extends State<DashboardPage>
     } catch (_) {
       // The count below is then the unpruned set, as before.
     }
-    final accounts = await _ledger.loadAccounts();
+    final accounts = await _ledger.reconcileCachedBalances();
     final documents = await _ledger.loadDocuments();
     final properties = await widget.store.loadProperties();
     final deals = await widget.store.loadDeals();
@@ -193,6 +194,7 @@ class _DashboardPageState extends State<DashboardPage>
       _assets = assets;
       _reminders = reminders;
       _pendingReasons = pending.length;
+      _pendingReasonIds = pending.map((d) => d.id).toSet();
       _priceHistory = history;
       _loading = false;
     });
@@ -243,7 +245,12 @@ class _DashboardPageState extends State<DashboardPage>
     }
   }
 
-  int get _bankTotalRial => _accounts.fold(0, (sum, a) => sum + a.balanceRial);
+  // Bank total derives from the documents (rejected money
+  // excluded, audit F-09), never from a possibly drifted cache.
+  int get _bankTotalRial => _accounts.fold(
+        0,
+        (sum, a) => sum + LedgerStore.effectiveBalanceRial(a, _documents),
+      );
 
   int get _assetsTotalRial {
     var total = 0;
@@ -397,12 +404,15 @@ class _DashboardPageState extends State<DashboardPage>
       );
     }
     final txs = _transactions;
-    // Own transfers are neither income nor expense (R-010,
-    // R-118), so the latest deposit/withdrawal skip them.
-    final latestIn =
-        txs.where((d) => d.amountRial > 0 && !d.isOwnTransfer).firstOrNull;
-    final latestOut =
-        txs.where((d) => d.amountRial < 0 && !d.isOwnTransfer).firstOrNull;
+    // Latest deposit/withdrawal use the shared countable-money
+    // definition (audit F-09): own transfers and rejected
+    // transactions are neither income nor expense.
+    final latestIn = txs
+        .where((d) => d.amountRial > 0 && countsAsIncomeExpense(d))
+        .firstOrNull;
+    final latestOut = txs
+        .where((d) => d.amountRial < 0 && countsAsIncomeExpense(d))
+        .firstOrNull;
     final needsAction = _needsAction;
     final pinnedNow = (widget.now ?? DateTime.now)();
     final nowJalali = jalaliFromMillis(pinnedNow.millisecondsSinceEpoch);
@@ -494,6 +504,7 @@ class _DashboardPageState extends State<DashboardPage>
                           doc: doc,
                           accountLabel: _txAccountLabel(doc),
                           locale: 'fa',
+                          isNew: _pendingReasonIds.contains(doc.id),
                           framed: false,
                           onTap: () => _openReasonSheet(doc),
                         ),
@@ -1636,93 +1647,106 @@ class _DashboardPageState extends State<DashboardPage>
     ];
     var selectedIndex = 0;
     DateTime? customDue;
+    bool dirty() =>
+        titleController.text.isNotEmpty ||
+        selectedIndex != 0 ||
+        customDue != null;
     final saved = await showParadiseSheet<({String title, DateTime due})>(
       context: context,
       title: 'یادآوری جدید',
+      isDismissible: false,
+      enableDrag: false,
       child: StatefulBuilder(
         builder: (sheetContext, setSheetState) {
           final palette = sheetContext.paradisePalette;
           final due = customDue ?? options[selectedIndex].due;
-          return Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                'زمان یادآوری را انتخاب کنید.',
-                style: ParadiseTypography.secondary(palette),
-              ),
-              const SizedBox(height: ParadiseSpacing.md),
-              ParadiseTextField(
-                controller: titleController,
-                label: 'عنوان',
-                onChanged: (_) => setSheetState(() {}),
-              ),
-              const SizedBox(height: ParadiseSpacing.md),
-              for (var i = 0; i < options.length; i++)
+          return ParadiseDirtyGuard(
+            controllers: [titleController],
+            extraDirty: () => selectedIndex != 0 || customDue != null,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'زمان یادآوری را انتخاب کنید.',
+                  style: ParadiseTypography.secondary(palette),
+                ),
+                const SizedBox(height: ParadiseSpacing.md),
+                ParadiseTextField(
+                  controller: titleController,
+                  label: 'عنوان',
+                  onChanged: (_) => setSheetState(() {}),
+                ),
+                const SizedBox(height: ParadiseSpacing.md),
+                for (var i = 0; i < options.length; i++)
+                  _sheetOption(
+                    sheetContext,
+                    label: options[i].label,
+                    selected: customDue == null && selectedIndex == i,
+                    onTap: () => setSheetState(() {
+                      selectedIndex = i;
+                      customDue = null;
+                    }),
+                  ),
                 _sheetOption(
                   sheetContext,
-                  label: options[i].label,
-                  selected: customDue == null && selectedIndex == i,
-                  onTap: () => setSheetState(() {
-                    selectedIndex = i;
-                    customDue = null;
-                  }),
-                ),
-              _sheetOption(
-                sheetContext,
-                label: customDue == null
-                    ? 'زمان دیگر…'
-                    : 'زمان دیگر: ${formatDateTimeMillis(customDue!.millisecondsSinceEpoch, 'fa')}',
-                selected: customDue != null,
-                onTap: () async {
-                  final pickedDate = await showDatePicker(
-                    context: sheetContext,
-                    initialDate: due,
-                    firstDate: DateTime.now(),
-                    lastDate: DateTime.now().add(const Duration(days: 3650)),
-                  );
-                  if (pickedDate == null || !sheetContext.mounted) return;
-                  final pickedTime = await showTimePicker(
-                    context: sheetContext,
-                    initialTime: TimeOfDay.fromDateTime(due),
-                  );
-                  if (pickedTime == null || !sheetContext.mounted) return;
-                  setSheetState(() {
-                    customDue = DateTime(
-                      pickedDate.year,
-                      pickedDate.month,
-                      pickedDate.day,
-                      pickedTime.hour,
-                      pickedTime.minute,
+                  label: customDue == null
+                      ? 'زمان دیگر…'
+                      : 'زمان دیگر: ${formatDateTimeMillis(customDue!.millisecondsSinceEpoch, 'fa')}',
+                  selected: customDue != null,
+                  onTap: () async {
+                    final pickedDate = await showDatePicker(
+                      context: sheetContext,
+                      initialDate: due,
+                      firstDate: DateTime.now(),
+                      lastDate: DateTime.now().add(const Duration(days: 3650)),
                     );
-                  });
-                },
-              ),
-              const SizedBox(height: ParadiseSpacing.md),
-              Row(
-                children: [
-                  Expanded(
-                    child: ParadiseButton(
-                      label: 'انصراف',
-                      variant: ParadiseButtonVariant.outline,
-                      onPressed: () => Navigator.of(sheetContext).pop(),
+                    if (pickedDate == null || !sheetContext.mounted) return;
+                    final pickedTime = await showTimePicker(
+                      context: sheetContext,
+                      initialTime: TimeOfDay.fromDateTime(due),
+                    );
+                    if (pickedTime == null || !sheetContext.mounted) return;
+                    setSheetState(() {
+                      customDue = DateTime(
+                        pickedDate.year,
+                        pickedDate.month,
+                        pickedDate.day,
+                        pickedTime.hour,
+                        pickedTime.minute,
+                      );
+                    });
+                  },
+                ),
+                const SizedBox(height: ParadiseSpacing.md),
+                Row(
+                  children: [
+                    Expanded(
+                      child: ParadiseButton(
+                        label: 'انصراف',
+                        variant: ParadiseButtonVariant.outline,
+                        onPressed: () => popGuardedForm(
+                          sheetContext,
+                          dirty: dirty(),
+                        ),
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: ParadiseSpacing.cardGap),
-                  Expanded(
-                    child: ParadiseButton(
-                      label: 'ثبت یادآوری',
-                      onPressed: titleController.text.trim().isEmpty
-                          ? null
-                          : () => Navigator.of(sheetContext).pop((
-                                title: titleController.text.trim(),
-                                due: due,
-                              )),
+                    const SizedBox(width: ParadiseSpacing.cardGap),
+                    Expanded(
+                      child: ParadiseButton(
+                        label: 'ثبت یادآوری',
+                        onPressed: titleController.text.trim().isEmpty
+                            ? null
+                            : () => Navigator.of(sheetContext).pop((
+                                  title: titleController.text.trim(),
+                                  due: due,
+                                )),
+                      ),
                     ),
-                  ),
-                ],
-              ),
-            ],
+                  ],
+                ),
+              ],
+            ),
           );
         },
       ),

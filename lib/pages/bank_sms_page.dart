@@ -2,10 +2,15 @@
 //
 // The review queue has its OWN page (Bank SMS, reached from the
 // Assets tab and from the Bank Accounts page), instead of living
-// at the bottom of the bank-accounts page. Three clear views:
-// needs review / recorded / rejected — with bank, date, amount
-// and narrative visible for pending items. The list is grouped
-// by Jalali day with per-day in/out sums; each row is a card.
+// at the bottom of the bank-accounts page. Four clear views:
+// needs review / recorded / historical / rejected — with bank,
+// date, amount and narrative visible for pending items. Only
+// SMS transactions live here (audit F-19): a manual entry is
+// never counted as a پیامک, and historical pre-install SMS
+// with no reason have their own tab instead of vanishing while
+// the subtitle claims everything was reviewed. The list is
+// grouped by Jalali day with per-day in/out sums (shared
+// countable-money definition); each row is a card.
 // Tapping a row opens the shared reason sheet (fast actions:
 // set the reason, link to a deal or an obligation, reject).
 library;
@@ -13,7 +18,9 @@ library;
 import 'package:flutter/material.dart';
 import 'package:paradise/accounting/ledger_store.dart';
 import 'package:paradise/accounting/shared_preferences_store.dart';
+import 'package:paradise/accounting/accounting_models.dart';
 import 'package:paradise/pages/reason_sheet.dart';
+import 'package:paradise/sms/bank_detector.dart' hide isFaLocale;
 import 'package:paradise/phase5/phase5_store.dart';
 import 'package:paradise/ui/paradise_ui.dart';
 
@@ -35,8 +42,9 @@ class BankSmsPage extends StatefulWidget {
   final Phase5Store? phase5Store;
 
   /// Which view opens first: 0 needs review, 1 recorded,
-  /// 2 rejected. The dashboard needs-action card opens 0 (R-184);
-  /// the notification deep-link (R-244) opens 0 too.
+  /// 2 historical, 3 rejected. The dashboard needs-action card
+  /// opens 0 (R-184); the notification deep-link (R-244) opens
+  /// 0 too.
   final int initialTab;
 
   /// Notification deep-link (R-345): when true, the reason sheet
@@ -58,6 +66,8 @@ class _BankSmsPageState extends State<BankSmsPage>
       widget.ledger ?? LedgerStore(backend: JsonStore());
   List<LedgerDocument> _documents = [];
   List<LedgerDocument> _pending = [];
+  List<LedgerDocument> _historical = [];
+  Map<String, BankAccount> _accountsById = {};
   bool _loading = true;
 
   /// The R-345 auto-opened reason sheet fires once, not on
@@ -68,9 +78,9 @@ class _BankSmsPageState extends State<BankSmsPage>
   void initState() {
     super.initState();
     _tabs = TabController(
-      length: 3,
+      length: 4,
       vsync: this,
-      initialIndex: widget.initialTab.clamp(0, 2),
+      initialIndex: widget.initialTab.clamp(0, 3),
     );
     _tabs.addListener(() {
       if (mounted) setState(() {});
@@ -87,16 +97,23 @@ class _BankSmsPageState extends State<BankSmsPage>
   Future<void> _load() async {
     final docs = await _ledger.loadDocuments();
     final pending = await _ledger.pendingReasonDocuments();
-    final txs = docs.where((d) => d.kind == 'transaction').toList()
-      ..sort(
-        (a, b) => (b.smsDateMillis ?? b.createdAtMillis).compareTo(
-          a.smsDateMillis ?? a.createdAtMillis,
-        ),
-      );
+    final historical = await _ledger.historicalUnreasonedDocuments();
+    final accounts = await _ledger.loadAccounts();
+    // SMS transactions only (audit F-19): manual entries are
+    // not پیامک and never enter these tabs or the count.
+    final txs =
+        docs.where((d) => d.kind == 'transaction' && d.source == 'sms').toList()
+          ..sort(
+            (a, b) => (b.smsDateMillis ?? b.createdAtMillis).compareTo(
+              a.smsDateMillis ?? a.createdAtMillis,
+            ),
+          );
     if (!mounted) return;
     setState(() {
       _documents = txs;
       _pending = pending;
+      _historical = historical;
+      _accountsById = {for (final a in accounts) a.id: a};
       _loading = false;
     });
     // R-345: land directly on the add-reason sheet for the
@@ -120,17 +137,22 @@ class _BankSmsPageState extends State<BankSmsPage>
   }
 
   List<LedgerDocument> get _recorded {
+    final pendingIds = _pending.map((d) => d.id).toSet();
+    final historicalIds = _historical.map((d) => d.id).toSet();
     return _documents
         .where(
           (d) =>
               !d.rejected &&
-              (d.reason.isNotEmpty ||
-                  d.reasonKind.isNotEmpty ||
-                  d.isOwnTransfer ||
-                  d.dealId.isNotEmpty ||
-                  d.dueId.isNotEmpty),
+              !pendingIds.contains(d.id) &&
+              !historicalIds.contains(d.id),
         )
         .toList();
+  }
+
+  String _bankLabel(LedgerDocument doc) {
+    final account = _accountsById[doc.accountId];
+    if (account == null) return '';
+    return bankDisplayName(account.bankName, 'fa');
   }
 
   List<LedgerDocument> get _rejected {
@@ -173,9 +195,14 @@ class _BankSmsPageState extends State<BankSmsPage>
         title: 'پیامک‌های بانکی',
         subtitle: _loading
             ? null
-            : _needsReview.isEmpty
-                ? 'همهٔ تراکنش‌ها بررسی شده‌اند'
-                : '${toFaDigits('${_needsReview.length}')} تراکنش در انتظار دلیل',
+            : _needsReview.isNotEmpty
+                ? '${toFaDigits('${_needsReview.length}')} تراکنش در انتظار دلیل'
+                : _historical.isNotEmpty
+                    // Honest subtitle (audit F-19): historical
+                    // unreasoned SMS exist, so never claim all
+                    // reviewed while they sit in their tab.
+                    ? 'تراکنش جدیدی در انتظار دلیل نیست؛ ${toFaDigits('${_historical.length}')} تراکنش قدیمی بدون دلیل است'
+                    : 'همهٔ تراکنش‌ها بررسی شده‌اند',
       ),
       body: _loading
           // Skeleton mirroring the grouped list (one day card +
@@ -221,10 +248,13 @@ class _BankSmsPageState extends State<BankSmsPage>
                     tabs: [
                       ParadiseSegmentedTab(
                         label:
-                            'نیازمند بررسی (${toFaDigits('${_needsReview.length}')})',
+                            'بررسی (${toFaDigits('${_needsReview.length}')})',
                       ),
                       ParadiseSegmentedTab(
                         label: 'ثبت‌شده (${toFaDigits('${_recorded.length}')})',
+                      ),
+                      ParadiseSegmentedTab(
+                        label: 'قدیمی (${toFaDigits('${_historical.length}')})',
                       ),
                       ParadiseSegmentedTab(
                         label: 'ردشده (${toFaDigits('${_rejected.length}')})',
@@ -243,6 +273,10 @@ class _BankSmsPageState extends State<BankSmsPage>
                         'تراکنشی در انتظار بررسی نیست.',
                       ),
                       _reviewList(_recorded, 'هنوز تراکنشی ثبت نشده است.'),
+                      _reviewList(
+                        _historical,
+                        'تراکنش قدیمی بدون دلیلی نیست.',
+                      ),
                       _reviewList(_rejected, 'تراکنش ردشده‌ای نیست.'),
                     ],
                   ),
@@ -270,10 +304,10 @@ class _BankSmsPageState extends State<BankSmsPage>
         var inRial = 0;
         var outRial = 0;
         for (final doc in dayDocs) {
-          // Own transfers are neither income nor expense (R-010,
-          // R-118): money that only moved between the owner's own
-          // accounts must not inflate the day's in/out totals.
-          if (doc.isOwnTransfer) {
+          // Shared countable-money definition (audit F-09):
+          // own transfers and rejected transactions are neither
+          // income nor expense in the day sums.
+          if (!countsAsIncomeExpense(doc)) {
             continue;
           }
           if (doc.amountRial >= 0) {
@@ -336,8 +370,11 @@ class _BankSmsPageState extends State<BankSmsPage>
                 index: (groupIndex * 4 + docIndex) % 8,
                 child: ParadiseTransactionRow(
                   doc: doc,
-                  accountLabel: '',
+                  // The row names its bank (audit F-19): the page
+                  // promises bank + date + amount per row.
+                  accountLabel: _bankLabel(doc),
                   locale: 'fa',
+                  isNew: _pending.any((d) => d.id == doc.id),
                   onTap: () => _openReason(doc),
                 ),
               ),

@@ -258,6 +258,8 @@ void main() {
           'description',
           'metadata_updated_at',
           'kind',
+          'reason_person_id',
+          'reason_requested',
         },
       );
     });

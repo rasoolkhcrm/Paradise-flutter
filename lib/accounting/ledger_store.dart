@@ -88,8 +88,10 @@ class LedgerDocument {
     this.rejected = false,
     this.reasonKind = '',
     this.reasonPersonName = '',
+    this.reasonPersonId = '',
     this.relatedTransactionId = '',
     this.propertyId = '',
+    this.reasonRequested,
   }) : updatedAtMillis = updatedAtMillis ?? createdAtMillis;
 
   final String id;
@@ -153,12 +155,30 @@ class LedgerDocument {
   /// paid, who paid the owner, tenant, borrower, and so on.
   final String reasonPersonName;
 
+  /// Stable counterparty identity (audit F-28): minted once for a
+  /// person and kept across renames, so renaming a person never
+  /// splits their history. '' for legacy documents that only carry
+  /// the free-text [reasonPersonName]; identity then falls back to
+  /// the normalized name (see reason_system.dart).
+  final String reasonPersonId;
+
   /// For a bank fee, the larger transaction it belongs to (R-351).
   final String relatedTransactionId;
 
   /// Property file linked by rent/deposit/property-proceeds
   /// scenarios (R-351), '' when none.
   final String propertyId;
+
+  /// Whether this SMS transaction was judged new (at/after the
+  /// phone's install moment) when it was applied, and therefore
+  /// asks for a reason (audit F-19). Stamped at apply time and
+  /// synced, so Windows — whose own install moment is later than
+  /// the phone SMS — shows the same pending count as the phone,
+  /// and a restored/synced pending can never be hidden by the
+  /// old device-local pending list. Null on legacy documents:
+  /// the install-moment comparison decides, and the first
+  /// pending derivation stamps the value for sync.
+  final bool? reasonRequested;
 
   /// A copy with the given fields replaced. [reason] and [source]
   /// are covered so the reason flow (R-088) and manual entry
@@ -183,8 +203,10 @@ class LedgerDocument {
     bool? rejected,
     String? reasonKind,
     String? reasonPersonName,
+    String? reasonPersonId,
     String? relatedTransactionId,
     String? propertyId,
+    bool? reasonRequested,
   }) {
     return LedgerDocument(
       id: id ?? this.id,
@@ -204,8 +226,10 @@ class LedgerDocument {
       rejected: rejected ?? this.rejected,
       reasonKind: reasonKind ?? this.reasonKind,
       reasonPersonName: reasonPersonName ?? this.reasonPersonName,
+      reasonPersonId: reasonPersonId ?? this.reasonPersonId,
       relatedTransactionId: relatedTransactionId ?? this.relatedTransactionId,
       propertyId: propertyId ?? this.propertyId,
+      reasonRequested: reasonRequested ?? this.reasonRequested,
     );
   }
 
@@ -240,8 +264,10 @@ class LedgerDocument {
       rejected: json['rejected'] as bool? ?? false,
       reasonKind: json['reasonKind'] as String? ?? '',
       reasonPersonName: json['reasonPersonName'] as String? ?? '',
+      reasonPersonId: json['reasonPersonId'] as String? ?? '',
       relatedTransactionId: json['relatedTransactionId'] as String? ?? '',
       propertyId: json['propertyId'] as String? ?? '',
+      reasonRequested: json['reasonRequested'] as bool?,
     );
   }
 
@@ -271,9 +297,11 @@ class LedgerDocument {
       if (rejected) 'rejected': true,
       if (reasonKind.isNotEmpty) 'reasonKind': reasonKind,
       if (reasonPersonName.isNotEmpty) 'reasonPersonName': reasonPersonName,
+      if (reasonPersonId.isNotEmpty) 'reasonPersonId': reasonPersonId,
       if (relatedTransactionId.isNotEmpty)
         'relatedTransactionId': relatedTransactionId,
       if (propertyId.isNotEmpty) 'propertyId': propertyId,
+      if (reasonRequested != null) 'reasonRequested': reasonRequested,
     };
   }
 }
@@ -336,6 +364,18 @@ String normalizeReason(String reason) {
   final latin = toLatinDigits(trimmed);
   return latin.replaceAll(RegExp(r'\s+'), ' ');
 }
+
+/// THE shared definition of countable money (audit F-09). Every
+/// aggregation — cash flow, monthly in/out, day sums, latest
+/// deposit/withdrawal, summaries, donuts, Excel — counts a
+/// document as income/expense only through this predicate, so a
+/// rejected (not-mine/false) transaction and an own-transfer leg
+/// can never inflate one surface while another excludes them.
+/// Own transfers still move each account's balance per leg (see
+/// [LedgerStore.balanceOf]); they are only excluded here, where
+/// counting both legs would book one move as income AND expense.
+bool countsAsIncomeExpense(LedgerDocument doc) =>
+    doc.kind == 'transaction' && !doc.rejected && !doc.isOwnTransfer;
 
 /// A bank-stated balance held for the owner's decision (R-116,
 /// D-137). The SMS parsed a balance that looks wrong (see
@@ -467,10 +507,11 @@ class LedgerStore {
   /// key). Manual entries never appear here.
   static const String pendingReasonsKey = 'pending_transaction_reasons';
 
-  /// Most pending reasons kept. The list only grows by one entry per
-  /// new SMS transaction and shrinks on every handled banner, so
-  /// this bound is a safety net, never a normal path; the oldest
-  /// unhandled entries are dropped first.
+  /// Most pending-reason ids kept in the legacy device-local
+  /// list. The list no longer gates any surface (audit F-19:
+  /// pending is derived from the transactions); it is kept only
+  /// as a migration record for the install-moment fallback, so
+  /// this bound can drop ids without hiding any pending.
   static const int maxPendingReasons = 100;
 
   /// First-install moment of this app on this device (R-248):
@@ -518,7 +559,21 @@ class LedgerStore {
       return true;
     }
     if (previousBalance > suspiciousBalancePreviousMinRial) {
-      return statedBalance < previousBalance ~/ 100;
+      // Too low: under 1% of the previous balance.
+      if (statedBalance < previousBalance ~/ 100) {
+        return true;
+      }
+      // Too high (audit F-08): more than 10x the previous
+      // balance is held for the owner's decision exactly like a
+      // too-low balance. The classic cause is a unit mis-parse
+      // (a Rial balance read as Toman, 10x too high); a genuine
+      // deposit that large is confirmed once on the banner
+      // instead of silently bank-wins inflating the ledger.
+      // previousBalance ~/ 10 keeps the ratio comparison free
+      // of overflow on very large balances, like the 1% arm.
+      if (statedBalance ~/ 10 >= previousBalance) {
+        return true;
+      }
     }
     return false;
   }
@@ -829,15 +884,141 @@ class LedgerStore {
     );
   }
 
-  /// Pure sum of one account's documents. This is the account balance.
+  /// The account balance: the sum of its documents, with
+  /// rejected money excluded (audit F-09). Rejecting a false SMS
+  /// must fix the balance at once, not at the next stated-balance
+  /// SMS. Two subtleties keep the bank-stated anchor honest:
+  ///
+  /// - The adjustment written for the same SMS as a rejected
+  ///   transaction is excluded with it: that adjustment only
+  ///   exists to drag the ledger to the false SMS's stated
+  ///   balance, so keeping it would leave the balance at
+  ///   (false stated - transaction) instead of the pre-SMS sum.
+  /// - Once a LATER bank-stated anchor exists (an adjustment or
+  ///   opening stating a balance after the rejected SMS), the
+  ///   bank's own statement has already absorbed/corrected the
+  ///   false entry, so the rejected documents stay in the sum:
+  ///   excluding them then would subtract the correction twice
+  ///   and drag a correct balance backwards.
+  ///
+  /// Own-transfer legs count here in full, per account: the
+  /// money really left one account and entered the other. They
+  /// are excluded only from income/expense aggregations
+  /// ([countsAsIncomeExpense]).
   static int balanceOf(List<LedgerDocument> documents, String accountId) {
+    final own = documents.where((d) => d.accountId == accountId).toList();
     var sum = 0;
-    for (final doc in documents) {
-      if (doc.accountId == accountId) {
-        sum += doc.amountRial;
+    for (final doc in own) {
+      sum += doc.amountRial;
+    }
+    if (!own.any((d) => d.rejected)) {
+      return sum;
+    }
+    int when(LedgerDocument d) => d.smsDateMillis ?? d.createdAtMillis;
+    // Newest bank-stated anchor that actually landed: a document
+    // whose stated balance equals the running ledger sum at its
+    // point in time. An adjustment/opening qualifies by
+    // construction; a transaction qualifies when its stated
+    // balance matched the sum so no adjustment was written. A
+    // HELD suspicious balance does not qualify — its stated
+    // value never landed, so it absorbed nothing.
+    final ordered = [...own]..sort((a, b) {
+        final byWhen = when(a).compareTo(when(b));
+        return byWhen != 0
+            ? byWhen
+            : a.createdAtMillis.compareTo(b.createdAtMillis);
+      });
+    var anchorMillis = -1;
+    var running = 0;
+    for (final doc in ordered) {
+      running += doc.amountRial;
+      if (!doc.rejected &&
+          doc.statedBalanceRial != null &&
+          doc.smsDateMillis != null &&
+          running == doc.statedBalanceRial &&
+          doc.smsDateMillis! > anchorMillis) {
+        anchorMillis = doc.smsDateMillis!;
       }
     }
+    final excludedAdjustmentDates = <int>{};
+    for (final doc in own) {
+      if (!doc.rejected) continue;
+      // A later stated anchor already corrected this entry.
+      if (anchorMillis > when(doc)) continue;
+      sum -= doc.amountRial;
+      if (doc.kind == 'transaction' && doc.smsDateMillis != null) {
+        excludedAdjustmentDates.add(doc.smsDateMillis!);
+      }
+    }
+    for (final doc in own) {
+      if (doc.rejected || doc.kind != 'adjustment') continue;
+      final date = doc.smsDateMillis;
+      if (date == null || !excludedAdjustmentDates.contains(date)) {
+        continue;
+      }
+      // The same-SMS adjustment of a rejected transaction, with
+      // no later anchor absorbing it (an anchor at this very
+      // date IS this adjustment, so only a strictly later
+      // anchor counts as absorption, handled above).
+      if (anchorMillis > date) continue;
+      sum -= doc.amountRial;
+    }
     return sum;
+  }
+
+  /// The newest SMS date already reflected in [account]'s
+  /// ledger: the account marker and the documents themselves,
+  /// whichever is later. A pulled/restored account may carry no
+  /// marker while its documents prove a newer SMS landed, and a
+  /// stale account snapshot may carry an old marker — the
+  /// documents are the floor neither can go below (audit F-08).
+  static int newestAppliedSmsMillis(
+    BankAccount account,
+    List<LedgerDocument> documents,
+  ) {
+    var newest = account.lastSmsDateMillis ?? 0;
+    for (final doc in documents) {
+      if (doc.accountId != account.id) continue;
+      final date = doc.smsDateMillis;
+      if (date != null && date > newest) newest = date;
+    }
+    return newest;
+  }
+
+  /// The balance a surface should show/total for [account]
+  /// (audit F-09): derived from the documents (rejected money
+  /// excluded) whenever the account's opening document is
+  /// present, so cache drift can never move total assets. An
+  /// account with no opening document locally (a legacy pulled
+  /// row whose opening never synced) keeps its cached balance:
+  /// summing its transactions alone would collapse the opening
+  /// balance the cache still carries.
+  static int effectiveBalanceRial(
+    BankAccount account,
+    List<LedgerDocument> documents,
+  ) {
+    final hasOpening =
+        documents.any((d) => d.accountId == account.id && d.kind == 'opening');
+    return hasOpening ? balanceOf(documents, account.id) : account.balanceRial;
+  }
+
+  /// Refreshes every account's cached balance from its
+  /// documents and returns the accounts. Surfaces that show
+  /// balances/totals call this on load so a rejection, a pull,
+  /// or any cache drift is reflected everywhere at once.
+  Future<List<BankAccount>> reconcileCachedBalances() {
+    return StoreWriteLock.run(() async {
+      final accounts = await loadAccounts();
+      final documents = await loadDocuments();
+      final refreshed = <BankAccount>[];
+      for (final account in accounts) {
+        final effective = effectiveBalanceRial(account, documents);
+        refreshed.add(effective == account.balanceRial
+            ? account
+            : await _refreshAccountCache(account, effective));
+      }
+      return refreshed;
+    });
   }
 
   Future<int> accountBalance(String accountId) async {
@@ -1002,6 +1183,7 @@ class LedgerStore {
     bool isOwnTransfer = false,
     String? reasonKind,
     String? reasonPersonName,
+    String? reasonPersonId,
     String? relatedTransactionId,
     String? propertyId,
     String? dealId,
@@ -1017,6 +1199,7 @@ class LedgerStore {
         isOwnTransfer: isOwnTransfer,
         reasonKind: reasonKind,
         reasonPersonName: reasonPersonName,
+        reasonPersonId: reasonPersonId,
         relatedTransactionId: relatedTransactionId,
         propertyId: propertyId,
         dealId: dealId,
@@ -1031,6 +1214,7 @@ class LedgerStore {
     bool isOwnTransfer = false,
     String? reasonKind,
     String? reasonPersonName,
+    String? reasonPersonId,
     String? relatedTransactionId,
     String? propertyId,
     String? dealId,
@@ -1048,6 +1232,7 @@ class LedgerStore {
       isOwnTransfer: isOwnTransfer,
       reasonKind: reasonKind,
       reasonPersonName: reasonPersonName,
+      reasonPersonId: reasonPersonId,
       relatedTransactionId: relatedTransactionId,
       propertyId: propertyId,
       dealId: dealId,
@@ -1121,10 +1306,47 @@ class LedgerStore {
       if (!clearProperty && !clearDeal && !clearDue) {
         continue;
       }
+      // A cleared primary link also clears the classification
+      // that pointed at it (audit F-28): a transaction whose
+      // obligation was deleted must not keep an installment/
+      // cheque/debt reasonKind naming a record that no longer
+      // exists, and likewise for a deleted deal/property. The
+      // owner's reason TEXT, person and own-transfer flag are
+      // never touched by a link clear — flipping isOwnTransfer
+      // here used to resurrect an own transfer as income/expense.
+      const obligationKinds = {
+        'installmentPaid',
+        'installmentReceived',
+        'chequePaid',
+        'chequeReceived',
+        'debtPaid',
+        'debtRepaymentReceived',
+        'loanReceived',
+        'loanRepaid',
+      };
+      const dealKinds = {
+        'commissionReceived',
+        'commissionPaid',
+        'propertyProceeds',
+        'propertyPayment',
+      };
+      const propertyKinds = {
+        'rentReceived',
+        'rentPaid',
+        'depositReceived',
+        'depositReturned',
+        'propertyProceeds',
+        'propertyPayment',
+      };
+      final clearKind =
+          (clearDue && obligationKinds.contains(doc.reasonKind)) ||
+              (clearDeal && dealKinds.contains(doc.reasonKind)) ||
+              (clearProperty && propertyKinds.contains(doc.reasonKind));
       documents[i] = doc.copyWith(
         propertyId: clearProperty ? '' : doc.propertyId,
         dealId: clearDeal ? '' : doc.dealId,
         dueId: clearDue ? '' : doc.dueId,
+        reasonKind: clearKind ? '' : doc.reasonKind,
         updatedAtMillis: now,
       );
       changed++;
@@ -1162,7 +1384,22 @@ class LedgerStore {
     if (saved && rejected) {
       await removePendingReason(docId);
     }
-    if (saved) _notifyMetadataChanged();
+    if (saved) {
+      // Rejection moves the balance at once (audit F-09):
+      // balanceOf excludes the rejected money, so the cached
+      // balance total assets reads must move with it, not wait
+      // for the next bank SMS.
+      final accounts = await loadAccounts();
+      final accountIndex =
+          accounts.indexWhere((a) => a.id == documents[index].accountId);
+      if (accountIndex >= 0) {
+        await _refreshAccountCache(
+          accounts[accountIndex],
+          balanceOf(documents, documents[index].accountId),
+        );
+      }
+      _notifyMetadataChanged();
+    }
     return saved;
   }
 
@@ -1247,13 +1484,20 @@ class LedgerStore {
       return false;
     }
     if (doc.dealId.isNotEmpty || doc.dueId.isNotEmpty) return false;
-    // Fail closed when the install moment is unknown (never
-    // recorded, or storage corrupt): without it a pre-install
-    // historical SMS cannot be told apart from a new one, and
-    // historical transactions must never ask for a reason
-    // (R-248). Callers that count pending reasons record the
-    // moment first (see [pendingReasonDocuments]), so this only
-    // suppresses the count until the moment exists.
+    // The stamped judgement wins (audit F-19): the phone that
+    // applied the SMS recorded whether it was new, and that
+    // stamp syncs, so Windows/restored devices count exactly
+    // the phone's pendings even though their own install
+    // moment is later than the SMS.
+    if (doc.reasonRequested != null) return doc.reasonRequested!;
+    // Legacy documents carry no stamp: fail closed when the
+    // install moment is unknown (never recorded, or storage
+    // corrupt): without it a pre-install historical SMS cannot
+    // be told apart from a new one, and historical transactions
+    // must never ask for a reason (R-248). Callers that count
+    // pending reasons record the moment first (see
+    // [pendingReasonDocuments]), so this only suppresses the
+    // count until the moment exists.
     if (installMomentMillis == null) return false;
     if ((doc.smsDateMillis ?? 0) < installMomentMillis) {
       return false;
@@ -1261,40 +1505,84 @@ class LedgerStore {
     return true;
   }
 
-  /// Pending SMS transactions, resolved against the ledger at
-  /// display time (R-088, D-086, R-355): only documents that
-  /// still exist and still [needsReason], in pending order,
-  /// each id once. A stale id — reason recorded on another
-  /// device and synced in, rejected, historical, deleted —
-  /// resolves to nothing here instead of raising a phantom
-  /// banner; manual documents are never returned even if their
-  /// id somehow reached the pending list.
-  Future<List<LedgerDocument>> pendingReasonDocuments() async {
-    final pending = await loadPendingReasons();
-    if (pending.isEmpty) {
-      return [];
-    }
+  /// Pending SMS transactions, derived from the transactions
+  /// themselves (audit F-19): every document that still
+  /// [needsReason], oldest first. The old device-local pending
+  /// id list (cap 100, oldest dropped) gated every surface, so
+  /// a synced/restored pending, a cap-evicted pending, and every
+  /// phone pending viewed on Windows were invisible. Derivation
+  /// has no cap and no device locality: the same documents give
+  /// the same count on phone and Windows (the reasonRequested
+  /// stamp carries the phone's new/historical judgement).
+  ///
+  /// Legacy documents without the stamp are stamped here, once,
+  /// from this device's install moment, and the stamp syncs —
+  /// so a legacy pending judged on the phone stays pending on
+  /// Windows instead of turning historical there. A stamp
+  /// failure never blocks the count.
+  Future<List<LedgerDocument>> pendingReasonDocuments() {
+    return StoreWriteLock.run(_pendingReasonDocumentsLocked);
+  }
+
+  Future<List<LedgerDocument>> _pendingReasonDocumentsLocked() async {
     final documents = await loadDocuments();
     // Record the install moment before counting: on a first run
     // (or after storage corruption) it may not exist yet, and
-    // [needsReason] fails closed without it, which would hide
-    // genuinely new transactions instead of only historical ones.
-    // Recording derives the moment from the oldest account, or
-    // failing that the oldest queued pending transaction, so a
-    // moment recorded only now never retroactively reclassifies
-    // already-queued pending entries as historical.
+    // [needsReason] fails closed without it for legacy
+    // documents, which would hide genuinely new transactions
+    // instead of only historical ones.
     final installMoment = await recordInstallMomentIfAbsent();
-    final byId = {for (final doc in documents) doc.id: doc};
-    final resolved = <LedgerDocument>[];
-    final seen = <String>{};
-    for (final id in pending) {
-      if (!seen.add(id)) continue;
-      final doc = byId[id];
-      if (doc != null && needsReason(doc, installMomentMillis: installMoment)) {
-        resolved.add(doc);
+    var stampedAny = false;
+    for (var i = 0; i < documents.length; i++) {
+      final doc = documents[i];
+      if (doc.kind == 'transaction' &&
+          doc.source == 'sms' &&
+          doc.reasonRequested == null) {
+        documents[i] = doc.copyWith(
+          reasonRequested: (doc.smsDateMillis ?? 0) >= installMoment,
+        );
+        stampedAny = true;
       }
     }
-    return resolved;
+    if (stampedAny) {
+      try {
+        if (await saveDocuments(documents, mergeConcurrent: true)) {
+          _notifyMetadataChanged();
+        }
+      } catch (_) {
+        // The derived count below is still correct locally.
+      }
+    }
+    final pending = documents
+        .where((d) => needsReason(d, installMomentMillis: installMoment))
+        .toList()
+      ..sort((a, b) => (a.smsDateMillis ?? a.createdAtMillis)
+          .compareTo(b.smsDateMillis ?? b.createdAtMillis));
+    return pending;
+  }
+
+  /// Historical SMS transactions with no reason recorded
+  /// (pre-install, R-248): they never ask for a reason, but they
+  /// must be visible somewhere honest instead of vanishing from
+  /// every review tab while the subtitle claims all reviewed
+  /// (audit F-19). Newest first.
+  Future<List<LedgerDocument>> historicalUnreasonedDocuments() async {
+    final documents = await loadDocuments();
+    final installMoment = await recordInstallMomentIfAbsent();
+    final historical = documents.where((d) {
+      if (d.kind != 'transaction' || d.source != 'sms') return false;
+      if (d.rejected || d.isOwnTransfer) return false;
+      if (d.reason.trim().isNotEmpty || d.reasonKind.isNotEmpty) {
+        return false;
+      }
+      if (d.dealId.isNotEmpty || d.dueId.isNotEmpty) return false;
+      final requested =
+          d.reasonRequested ?? ((d.smsDateMillis ?? 0) >= installMoment);
+      return !requested;
+    }).toList()
+      ..sort((a, b) => (b.smsDateMillis ?? b.createdAtMillis)
+          .compareTo(a.smsDateMillis ?? a.createdAtMillis));
+    return historical;
   }
 
   /// The recorded first-install moment (R-248), or null when the
@@ -1497,8 +1785,17 @@ class LedgerStore {
       return [];
     }
     final accounts = await loadAccounts();
-    final ids = {for (final a in accounts) a.id};
-    return checks.where((c) => ids.contains(c.accountId)).toList();
+    final byId = {for (final a in accounts) a.id: a};
+    final documents = await loadDocuments();
+    // A check a newer SMS has overtaken is stale (audit F-08):
+    // it is never shown, because accepting it would drag the
+    // balance back to an old stated value. It stays stored
+    // until accept/ignore drops it, but no surface offers it.
+    return checks.where((c) {
+      final account = byId[c.accountId];
+      if (account == null) return false;
+      return c.smsDateMillis >= newestAppliedSmsMillis(account, documents);
+    }).toList();
   }
 
   /// Accepts a held balance check (R-116): writes the adjustment
@@ -1528,6 +1825,17 @@ class LedgerStore {
       return true;
     }
     final documents = await loadDocuments();
+    final account = accounts.firstWhere((a) => a.id == check.accountId);
+    // Stale held balance (audit F-08): a newer SMS has moved
+    // the ledger since this balance was stated. Applying the
+    // held value now would adjustment-erase that newer
+    // transaction, so the check is dropped unapplied — the
+    // newer bank statement already superseded it.
+    if (check.smsDateMillis < newestAppliedSmsMillis(account, documents)) {
+      checks.removeAt(index);
+      await _savePendingBalanceChecks(checks);
+      return true;
+    }
     final sum = balanceOf(documents, check.accountId);
     if (sum == check.statedBalanceRial) {
       checks.removeAt(index);
@@ -1895,9 +2203,20 @@ class LedgerStore {
     }
     // Stale-message guard: never apply anything older than the newest
     // SMS already reflected in this account's ledger. The mark below
-    // keeps the skip cheap on later scans.
-    final lastApplied = account.lastSmsDateMillis;
-    if (lastApplied != null && smsDateMillis < lastApplied) {
+    // keeps the skip cheap on later scans. The guard reads the
+    // STORED account and the documents, not only the caller's
+    // snapshot (audit F-08): a delayed older balance SMS in a
+    // fresh batch, applied with a snapshot taken before a newer
+    // no-balance transaction landed, used to pass this guard and
+    // adjustment-erase that transaction.
+    final storedAccounts = await loadAccounts();
+    final storedAccount =
+        storedAccounts.where((a) => a.id == account.id).firstOrNull;
+    final effectiveAccount = storedAccount ?? account;
+    final existingDocuments = await loadDocuments();
+    final lastApplied =
+        newestAppliedSmsMillis(effectiveAccount, existingDocuments);
+    if (lastApplied > 0 && smsDateMillis < lastApplied) {
       processed.add(hash);
       await _saveProcessedSms(processed);
       return account;
@@ -1913,7 +2232,7 @@ class LedgerStore {
       return account;
     }
     final now = DateTime.now().millisecondsSinceEpoch;
-    final documents = await loadDocuments();
+    final documents = existingDocuments;
     // R-126 double-count protection: a bank SMS that matches a
     // transaction the mark-as-paid flow already posted (source 'due'
     // with a dueId, same account, same signed amount, arrived within
@@ -1978,6 +2297,14 @@ class LedgerStore {
     final isNewTransaction = parsedAmount != null &&
         parsedAmount != 0 &&
         !documents.any((d) => d.id == transactionId);
+    // Stamp the new/historical judgement on the document itself
+    // (audit F-19) so it syncs: Windows counts the phone's
+    // pendings from the stamp, not from its own install moment.
+    // Record the moment first if absent (derived from the
+    // oldest account, R-248): an SMS applied by the first
+    // historical scan must stamp historical, never new.
+    final installMoment = await _recordInstallMomentIfAbsentLocked();
+    final reasonRequested = smsDateMillis >= installMoment;
     if (parsedAmount != null && parsedAmount != 0) {
       // C-S01: a re-application rebuilds the document from scratch,
       // so the reason the owner already typed would be wiped with
@@ -2007,9 +2334,13 @@ class LedgerStore {
           reasonKind: existing.isEmpty ? '' : existing.first.reasonKind,
           reasonPersonName:
               existing.isEmpty ? '' : existing.first.reasonPersonName,
+          reasonPersonId: existing.isEmpty ? '' : existing.first.reasonPersonId,
           relatedTransactionId:
               existing.isEmpty ? '' : existing.first.relatedTransactionId,
           propertyId: existing.isEmpty ? '' : existing.first.propertyId,
+          reasonRequested: existing.isEmpty
+              ? reasonRequested
+              : (existing.first.reasonRequested ?? reasonRequested),
         ),
       );
     }
@@ -2040,7 +2371,7 @@ class LedgerStore {
       // with what the owner saw before this message arrived.
       if (isSuspiciousBalance(
         statedBalance: statedBalance,
-        previousBalance: account.balanceRial,
+        previousBalance: effectiveAccount.balanceRial,
       )) {
         await enqueuePendingBalanceCheck(
           PendingBalanceCheck(
@@ -2050,7 +2381,7 @@ class LedgerStore {
             ),
             accountId: account.id,
             statedBalanceRial: statedBalance,
-            previousBalanceRial: account.balanceRial,
+            previousBalanceRial: effectiveAccount.balanceRial,
             smsDateMillis: smsDateMillis,
           ),
         );
@@ -2095,11 +2426,8 @@ class LedgerStore {
     // No install moment recorded yet means the old behaviour:
     // enqueue, so a caller that applies SMS before the first
     // launch (tests, mainly) is unaffected.
-    if (isNewTransaction) {
-      final moment = await loadInstallMoment();
-      if (moment == null || smsDateMillis >= moment) {
-        await enqueuePendingReason(transactionId);
-      }
+    if (isNewTransaction && reasonRequested) {
+      await enqueuePendingReason(transactionId);
     }
     processed.add(hash);
     if (!await _saveProcessedSms(processed)) {
@@ -2165,6 +2493,17 @@ class LedgerStore {
     required int statedBalance,
   }) async {
     final documents = await loadDocuments();
+    final storedAccounts = await loadAccounts();
+    final storedAccount =
+        storedAccounts.where((a) => a.id == account.id).firstOrNull ?? account;
+    // Date guard (audit F-08): a stated balance older than the
+    // newest SMS already reflected in the ledger must never
+    // drag the balance backwards over newer transactions. The
+    // newest balance SMS itself (equal date) still reconciles —
+    // that is the R-144 stale-10x correction this exists for.
+    if (smsDateMillis < newestAppliedSmsMillis(storedAccount, documents)) {
+      return storedAccount;
+    }
     final sum = balanceOf(documents, account.id);
     if (statedBalance == sum) {
       return account;
@@ -2172,7 +2511,7 @@ class LedgerStore {
     final now = DateTime.now().millisecondsSinceEpoch;
     if (isSuspiciousBalance(
       statedBalance: statedBalance,
-      previousBalance: account.balanceRial,
+      previousBalance: storedAccount.balanceRial,
     )) {
       await enqueuePendingBalanceCheck(
         PendingBalanceCheck(
@@ -2192,11 +2531,11 @@ class LedgerStore {
           ),
           accountId: account.id,
           statedBalanceRial: statedBalance,
-          previousBalanceRial: account.balanceRial,
+          previousBalanceRial: storedAccount.balanceRial,
           smsDateMillis: smsDateMillis,
         ),
       );
-      return account;
+      return storedAccount;
     }
     // The adjustment reuses the deterministic id of the SMS it comes
     // from, so it replaces any stale adjustment written for the same

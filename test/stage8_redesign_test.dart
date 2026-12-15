@@ -198,7 +198,7 @@ void main() {
       expect(find.byType(ParadiseSegmentedTabs), findsOneWidget);
       expect(find.byType(TabBar), findsNothing);
       expect(find.text('به‌روزرسانی لحظه‌ای'), findsOneWidget);
-      expect(find.textContaining('نیازمند بررسی'), findsOneWidget);
+      expect(find.textContaining('بررسی ('), findsOneWidget);
     });
 
     testWidgets('app bar title sits at the reading start (right in RTL)',

@@ -161,6 +161,7 @@ void main() {
             accountLabel: 'بانک ملت',
             locale: 'fa_IR',
             framed: false,
+            isNew: true,
           ),
         ]),
       ],

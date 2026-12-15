@@ -307,7 +307,7 @@ void main() {
       expect(transactionsForProperty([saved], 'file1'), hasLength(1));
     });
 
-    test('commission paid links the deal without faking a receipt', () async {
+    test('commission paid records a real payment link (F-28)', () async {
       await phase5.upsertProperty(_file());
       final deal = Deal(
         id: 'deal1',
@@ -332,8 +332,15 @@ void main() {
         ),
       );
       final stored = (await phase5.loadDeals()).single;
-      expect(stored.receipts, isEmpty);
-      expect(stored.notes, contains('کمیسیون پرداخت‌شده'));
+      // A real 'paid' payment record linked to the transaction,
+      // not only a note (audit F-28); it never counts as a
+      // receipt of money in.
+      expect(stored.receipts, hasLength(1));
+      expect(stored.receipts.single.kind, 'paid');
+      expect(stored.receipts.single.transactionId, doc.id);
+      expect(stored.receipts.single.note, contains('کمیسیون پرداخت‌شده'));
+      expect(stored.receivedCommissionRial, 0);
+      expect(stored.paidCommissionRial, 100000000);
       expect((await ledger.loadDocuments()).single.dealId, 'deal1');
     });
 

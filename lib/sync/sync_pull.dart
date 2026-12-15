@@ -147,6 +147,7 @@ PropertyFile propertyFromServerRow(Map<String, dynamic> row) {
     latitude: (row['latitude'] as num?)?.toDouble(),
     longitude: (row['longitude'] as num?)?.toDouble(),
     ownerName: row['owner_name'] as String? ?? '',
+    ownerPersonId: row['owner_person_id'] as String? ?? '',
     ownerPhone: row['owner_phone'] as String? ?? '',
     description: row['description'] as String? ?? '',
     status: row['status'] as String? ?? 'available',
@@ -167,7 +168,9 @@ Deal dealFromServerRow(Map<String, dynamic> row) {
     finalPriceRial: (row['final_price_rial'] as num?)?.toInt() ?? 0,
     totalCommissionRial: (row['total_commission_rial'] as num?)?.toInt() ?? 0,
     buyerName: row['buyer_name'] as String? ?? '',
+    buyerPersonId: row['buyer_person_id'] as String? ?? '',
     sellerName: row['seller_name'] as String? ?? '',
+    sellerPersonId: row['seller_person_id'] as String? ?? '',
     notes: row['notes'] as String? ?? '',
     status: row['status'] as String? ?? 'active',
     receipts: ((row['receipts'] as List?) ?? const [])
@@ -206,7 +209,10 @@ Obligation obligationFromServerRow(Map<String, dynamic> row) {
     paidRial: (row['paid_rial'] as num?)?.toInt() ?? 0,
     dueDateMillis: _millis(row['due_date'] as String?),
     personName: row['person_name'] as String? ?? '',
+    personId: row['person_id'] as String? ?? '',
     dealId: row['deal_id'] as String? ?? '',
+    propertyId: row['property_id'] as String? ?? '',
+    sourceTransactionId: row['source_transaction_id'] as String? ?? '',
     status: row['status'] as String? ?? 'pending',
     notes: notes,
     chequeNumber: row['cheque_number'] as String? ?? '',
@@ -257,6 +263,7 @@ JournalEntry journalEntryFromServerRow(Map<String, dynamic> row) {
         .map((e) => JournalLine.fromJson(Map<String, dynamic>.from(e as Map)))
         .toList(),
     dealId: row['deal_id'] as String? ?? '',
+    transactionId: row['transaction_id'] as String? ?? '',
     createdAtMillis: _millis(row['created_at'] as String?),
     updatedAtMillis: _millis(row['updated_at'] as String?) > 0
         ? _millis(row['updated_at'] as String?)
@@ -592,6 +599,7 @@ class SyncPullService {
               kind: server.kind,
               lines: server.lines,
               dealId: server.dealId,
+              transactionId: server.transactionId,
               createdAtMillis: server.createdAtMillis,
               updatedAtMillis: server.updatedAtMillis,
             );
@@ -1116,6 +1124,8 @@ class SyncPullService {
             reason: row['reason'] as String? ?? '',
             reasonKind: row['reason_kind'] as String? ?? '',
             reasonPersonName: row['reason_person_name'] as String? ?? '',
+            reasonPersonId: row['reason_person_id'] as String? ?? '',
+            reasonRequested: row['reason_requested'] as bool?,
             relatedTransactionId:
                 row['related_transaction_id'] as String? ?? '',
             propertyId: localEntityId(row['property_id']),
@@ -1151,6 +1161,8 @@ class SyncPullService {
             rejected: row['rejected'] as bool? ?? false,
             reasonKind: row['reason_kind'] as String? ?? '',
             reasonPersonName: row['reason_person_name'] as String? ?? '',
+            reasonPersonId: row['reason_person_id'] as String? ?? '',
+            reasonRequested: row['reason_requested'] as bool?,
             relatedTransactionId:
                 row['related_transaction_id'] as String? ?? '',
             propertyId: localEntityId(row['property_id']),

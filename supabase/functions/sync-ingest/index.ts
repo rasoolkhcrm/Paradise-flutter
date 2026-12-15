@@ -225,6 +225,9 @@ const PROPERTY_KEYS = [
   "latitude",
   "longitude",
   "owner_name",
+  // Stable person identity (audit F-28), optional for older
+  // clients.
+  "owner_person_id",
   "owner_phone",
   "description",
   "status",
@@ -240,7 +243,9 @@ const DEAL_KEYS = [
   "final_price_rial",
   "total_commission_rial",
   "buyer_name",
+  "buyer_person_id",
   "seller_name",
+  "seller_person_id",
   "notes",
   "status",
   "receipts",
@@ -267,6 +272,11 @@ const OBLIGATION_KEYS = [
   "installment_count",
   "settlements",
   "direction",
+  // Person identity + rent-schedule links (audit F-28),
+  // optional for older clients.
+  "person_id",
+  "property_id",
+  "source_transaction_id",
 ] as const;
 const OBLIGATION_REQUIRED = [
   "id",
@@ -321,6 +331,9 @@ const JOURNAL_ENTRY_KEYS = [
   "kind",
   "lines",
   "deal_id",
+  // Bank transaction this entry books (audit F-28 journal
+  // reconciliation), optional for older clients.
+  "transaction_id",
   "created_at",
   // Modification clock (audit F-12), optional for older
   // clients: absent means created_at.
@@ -390,6 +403,12 @@ const TRANSACTION_KEYS = [
   // Document kind (audit F-17): transaction (default),
   // opening, adjustment.
   "kind",
+  // Stable person identity + needs-reason stamp (audit
+  // F-19/F-28), optional for older clients. The stamp is
+  // nullable: null means legacy/unknown and never overwrites
+  // a stored stamp.
+  "reason_person_id",
+  "reason_requested",
 ] as const;
 const TRANSACTION_REQUIRED = [
   "id",
@@ -406,6 +425,8 @@ const TRANSACTION_METADATA_KEYS = [
   "reason",
   "reason_kind",
   "reason_person_name",
+  "reason_person_id",
+  "reason_requested",
   "related_transaction_id",
   "property_id",
   "deal_id",
@@ -939,6 +960,7 @@ function validateTransaction(
       "reason",
       "reason_kind",
       "reason_person_name",
+      "reason_person_id",
       "related_transaction_id",
       "property_id",
       "deal_id",
@@ -978,6 +1000,13 @@ function validateTransaction(
     }
   }
   if (
+    payload.reason_requested !== undefined &&
+    payload.reason_requested !== null &&
+    typeof payload.reason_requested !== "boolean"
+  ) {
+    return `${where}: reason_requested must be a boolean or null`;
+  }
+  if (
     payload.metadata_updated_at !== undefined &&
     payload.metadata_updated_at !== null &&
     !isClockTimestamp(payload.metadata_updated_at)
@@ -988,7 +1017,12 @@ function validateTransaction(
 }
 
 function validateProperty(payload: JsonObject, where: string): string | null {
-  const keyError = checkKeys(payload, PROPERTY_KEYS, where);
+  const keyError = checkKeys(
+    payload,
+    PROPERTY_KEYS,
+    where,
+    PROPERTY_KEYS.filter((k) => k !== "owner_person_id"),
+  );
   if (keyError) return keyError;
   if (!isUuid(payload.id)) return `${where}: id must be a uuid`;
   if (!isNonEmptyText(payload.code, MAX_SHORT_CHARS)) {
@@ -1023,6 +1057,12 @@ function validateProperty(payload: JsonObject, where: string): string | null {
     if (!isText(payload[key])) {
       return `${where}: ${key} must be text`;
     }
+  }
+  if (
+    payload.owner_person_id !== undefined &&
+    !isText(payload.owner_person_id, MAX_SHORT_CHARS)
+  ) {
+    return `${where}: owner_person_id must be text`;
   }
   if (!isOptNumberIn(payload.area_sqm, 0, 1e9)) {
     return `${where}: area_sqm must be a number >= 0 or null`;
@@ -1075,7 +1115,14 @@ function validateProperty(payload: JsonObject, where: string): string | null {
 }
 
 function validateDeal(payload: JsonObject, where: string): string | null {
-  const keyError = checkKeys(payload, DEAL_KEYS, where);
+  const keyError = checkKeys(
+    payload,
+    DEAL_KEYS,
+    where,
+    DEAL_KEYS.filter(
+      (k) => k !== "buyer_person_id" && k !== "seller_person_id",
+    ),
+  );
   if (keyError) return keyError;
   if (!isUuid(payload.id)) return `${where}: id must be a uuid`;
   if (!isOptUuid(payload.property_id)) {
@@ -1097,6 +1144,11 @@ function validateDeal(payload: JsonObject, where: string): string | null {
   ) return `${where}: status is not a known deal status`;
   for (const key of ["property_code", "buyer_name", "seller_name", "notes"]) {
     if (!isText(payload[key])) {
+      return `${where}: ${key} must be text`;
+    }
+  }
+  for (const key of ["buyer_person_id", "seller_person_id"]) {
+    if (payload[key] !== undefined && !isText(payload[key], MAX_SHORT_CHARS)) {
       return `${where}: ${key} must be text`;
     }
   }
@@ -1127,7 +1179,7 @@ function validateDeal(payload: JsonObject, where: string): string | null {
     }
     if (
       receipt.kind !== undefined &&
-      !["receipt", "cheque", "installment", "bank"].includes(
+      !["receipt", "cheque", "installment", "bank", "paid"].includes(
         receipt.kind as string,
       )
     ) return `${where}: receipt kind is not a known receipt kind`;
@@ -1180,6 +1232,25 @@ function validateObligation(payload: JsonObject, where: string): string | null {
   }
   if (!isOptUuid(payload.deal_id)) {
     return `${where}: deal_id must be a uuid or null`;
+  }
+  if (
+    payload.property_id !== undefined && !isOptUuid(payload.property_id)
+  ) {
+    return `${where}: property_id must be a uuid or null`;
+  }
+  if (
+    payload.person_id !== undefined &&
+    !isText(payload.person_id, MAX_SHORT_CHARS)
+  ) {
+    return `${where}: person_id must be text`;
+  }
+  if (
+    payload.source_transaction_id !== undefined &&
+    !(isText(payload.source_transaction_id, MAX_SHORT_CHARS) &&
+      (payload.source_transaction_id === "" ||
+        isValidSmsHash(payload.source_transaction_id)))
+  ) {
+    return `${where}: source_transaction_id must be a doc- document id or empty text`;
   }
   if (
     !["pending", "partial", "settled", "bounced"].includes(
@@ -1338,6 +1409,14 @@ function validateJournalEntry(
   }
   if (!isOptUuid(payload.deal_id)) {
     return `${where}: deal_id must be a uuid or null`;
+  }
+  if (
+    payload.transaction_id !== undefined &&
+    !(isText(payload.transaction_id, MAX_SHORT_CHARS) &&
+      (payload.transaction_id === "" ||
+        isValidSmsHash(payload.transaction_id)))
+  ) {
+    return `${where}: transaction_id must be a doc- document id or empty text`;
   }
   if (!isText(payload.description)) {
     return `${where}: description must be text`;
@@ -2258,7 +2337,12 @@ async function handleRequestInner(
       // applied): read without it; kind then defaults.
       byId = await supabase
         .from("transactions")
-        .select(existingSelect.replace(", kind", ""))
+        .select(
+          existingSelect.replace(", kind", "").replace(
+            ", reason_person_id, reason_requested",
+            "",
+          ),
+        )
         .in("id", txIds);
     }
     if (byId.error) {
@@ -2280,7 +2364,12 @@ async function handleRequestInner(
       ) {
         byHash = await supabase
           .from("transactions")
-          .select(existingSelect.replace(", kind", ""))
+          .select(
+            existingSelect.replace(", kind", "").replace(
+              ", reason_person_id, reason_requested",
+              "",
+            ),
+          )
           .in("sms_hash", txHashes);
       }
       if (byHash.error) {
@@ -2336,6 +2425,9 @@ async function handleRequestInner(
       let changed = false;
       for (const key of TRANSACTION_METADATA_KEYS) {
         if (tx[key] === undefined) continue;
+        // A null needs-reason stamp means legacy/unknown
+        // (audit F-19): it must never erase a stored stamp.
+        if (key === "reason_requested" && tx[key] === null) continue;
         fields[key] = tx[key];
         if (existing[key] !== tx[key]) changed = true;
       }
@@ -2365,6 +2457,8 @@ async function handleRequestInner(
       tx.reason ??= "";
       tx.reason_kind ??= "";
       tx.reason_person_name ??= "";
+      tx.reason_person_id ??= "";
+      tx.reason_requested ??= null;
       tx.related_transaction_id ??= "";
       tx.property_id ??= "";
       tx.deal_id ??= "";
@@ -2469,8 +2563,25 @@ async function handleRequestInner(
         delete copy.ledger_account_id;
         delete copy.last_sms_at;
       }
-      if (table === "journal_entries") delete copy.updated_at;
-      if (table === "transactions") delete copy.kind;
+      if (table === "journal_entries") {
+        delete copy.updated_at;
+        delete copy.transaction_id;
+      }
+      if (table === "transactions") {
+        delete copy.kind;
+        delete copy.reason_person_id;
+        delete copy.reason_requested;
+      }
+      if (table === "properties") delete copy.owner_person_id;
+      if (table === "deals") {
+        delete copy.buyer_person_id;
+        delete copy.seller_person_id;
+      }
+      if (table === "obligations") {
+        delete copy.person_id;
+        delete copy.property_id;
+        delete copy.source_transaction_id;
+      }
       return copy;
     });
   const fallbackUpsert = async (
@@ -2557,6 +2668,8 @@ async function handleRequestInner(
       const fields = { ...update.fields };
       delete fields.server_updated_at;
       delete fields.kind;
+      delete fields.reason_person_id;
+      delete fields.reason_requested;
       ({ error } = await supabase
         .from("transactions")
         .update(fields)

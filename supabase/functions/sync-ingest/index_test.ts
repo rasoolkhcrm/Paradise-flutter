@@ -1333,3 +1333,88 @@ Deno.test("journal updated_at clock: deal-link clear wins, stale loses (F-12)", 
   assertEquals(skipped.json.applied, 0, "stale journal edit skipped");
   assertEquals(db.rows("journal_entries")[0].description, "cleared", "batch5");
 });
+
+// Batch 6 (F-19/F-28): person identity + needs-reason stamp.
+Deno.test("person id and reason stamp store; null stamp never erases", async () => {
+  const db = new FakeDb();
+  const hash = `doc-${"ef".repeat(32)}`;
+  await ingest(db, [bankAccountEntry(), transactionEntry(uuid(30), hash)]);
+  const stamped = metadataTransactionEntry(
+    uuid(30),
+    hash,
+    "pending",
+    "2026-12-15T10:00:00.000Z",
+  );
+  Object.assign(stamped.payload as Row, {
+    reason_person_id: "person-abc",
+    reason_requested: true,
+  });
+  const first = await ingest(db, [stamped]);
+  assertEquals(first.status, 200, "stamped metadata accepted");
+  let row = db.rows("transactions")[0];
+  assertEquals(row.reason_person_id, "person-abc", "person id stored");
+  assertEquals(row.reason_requested, true, "stamp stored");
+
+  // A legacy/unknown null stamp with a newer clock must not
+  // erase the stored stamp.
+  const nullStamp = metadataTransactionEntry(
+    uuid(30),
+    hash,
+    "edited",
+    "2026-12-15T11:00:00.000Z",
+  );
+  Object.assign(nullStamp.payload as Row, {
+    reason_person_id: "person-abc",
+    reason_requested: null,
+  });
+  await ingest(db, [nullStamp]);
+  row = db.rows("transactions")[0];
+  assertEquals(row.reason, "edited", "newer metadata applied");
+  assertEquals(row.reason_requested, true, "stamp survives null");
+
+  // A non-boolean stamp is poison and rejected.
+  const bad = metadataTransactionEntry(
+    uuid(30),
+    hash,
+    "bad",
+    "2026-12-15T12:00:00.000Z",
+  );
+  Object.assign(bad.payload as Row, { reason_requested: "yes" });
+  const rejected = await ingest(db, [bad]);
+  assertEquals(rejected.status, 400, "bad stamp rejected");
+});
+
+Deno.test("obligation person/property/source links validate (F-28)", async () => {
+  const db = new FakeDb();
+  const obligation = {
+    entity: "obligation",
+    entity_id: uuid(31),
+    payload: {
+      id: uuid(31),
+      kind: "debt",
+      title: "Next rent",
+      amount_rial: 1000,
+      paid_rial: 0,
+      due_date: "2026-12-20T00:00:00.000Z",
+      person_name: "Tenant",
+      person_id: "person-abc",
+      deal_id: null,
+      property_id: null,
+      source_transaction_id: `doc-${"ab".repeat(32)}`,
+      status: "pending",
+      notes: "",
+      direction: "receivable",
+      created_at: "2026-12-15T00:00:00.000Z",
+      updated_at: "2026-12-15T00:00:00.000Z",
+    },
+  };
+  const result = await ingest(db, [obligation]);
+  assertEquals(result.status, 200, "linked obligation accepted");
+  const row = db.rows("obligations")[0];
+  assertEquals(row.person_id, "person-abc", "person id stored");
+  assertEquals(
+    row.source_transaction_id,
+    `doc-${"ab".repeat(32)}`,
+    "source transaction stored",
+  );
+});

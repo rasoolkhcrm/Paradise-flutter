@@ -54,6 +54,8 @@ void main() {
           smsDateMillis: now,
           createdAtMillis: now,
           source: 'sms',
+          reasonRequested: i == 0,
+          reasonKind: i == 0 ? '' : 'fee',
         ),
     ]);
     await ledger.enqueuePendingReason('doc0');

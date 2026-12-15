@@ -11,6 +11,9 @@
 library;
 
 import 'package:flutter/material.dart';
+import 'package:paradise/accounting/ledger_store.dart';
+import 'package:paradise/accounting/reason_system.dart';
+import 'package:paradise/accounting/shared_preferences_store.dart';
 import 'package:paradise/phase5/phase5_models.dart';
 import 'package:paradise/phase5/phase5_store.dart';
 import 'package:paradise/reports/excel_export.dart';
@@ -18,9 +21,13 @@ import 'package:paradise/ui/paradise_ui.dart';
 import 'package:paradise/pages/phase5_helpers.dart';
 
 class AccountingPage extends StatefulWidget {
-  const AccountingPage({super.key, required this.store, this.now});
+  const AccountingPage({super.key, required this.store, this.now, this.ledger});
 
   final Phase5Store store;
+
+  /// Bank ledger for journal reconciliation (audit F-28);
+  /// defaults to the shared local store like other pages.
+  final LedgerStore? ledger;
 
   /// Clock for the report period and the dues snapshot
   /// (screenshot review V2, clock drift): defaults to the real
@@ -40,6 +47,9 @@ class _AccountingPageState extends State<AccountingPage>
   List<JournalEntry> _entries = [];
   List<Deal> _deals = [];
   List<Obligation> _obligations = [];
+  List<LedgerDocument> _documents = [];
+  late final LedgerStore _ledger =
+      widget.ledger ?? LedgerStore(backend: JsonStore());
   bool _loading = true;
   // Selected period for the reports (old R-170): this month, last
   // month, the current Jalali fiscal year (Farvardin 1 to Esfand
@@ -200,12 +210,14 @@ class _AccountingPageState extends State<AccountingPage>
     final entries = await widget.store.loadJournal();
     final deals = await widget.store.loadDeals();
     final obligations = await widget.store.loadObligations();
+    final documents = await _ledger.loadDocuments();
     entries.sort((a, b) => b.dateMillis.compareTo(a.dateMillis));
     if (!mounted) return;
     setState(() {
       _entries = entries;
       _deals = deals;
       _obligations = obligations;
+      _documents = documents;
       _loading = false;
     });
   }
@@ -229,98 +241,204 @@ class _AccountingPageState extends State<AccountingPage>
 
   Future<void> _addEntry() async {
     String kind = 'income';
+    String linkedTransactionId = '';
+    String? error;
     final amountController = TextEditingController();
     final descriptionController = TextEditingController();
     final fromController = TextEditingController(text: 'بانک');
     final toController = TextEditingController(text: 'بانک');
+    bool dirty() =>
+        kind != 'income' ||
+        linkedTransactionId.isNotEmpty ||
+        amountController.text.trim().isNotEmpty ||
+        descriptionController.text.trim().isNotEmpty ||
+        fromController.text != 'بانک' ||
+        toController.text != 'بانک';
+    List<LedgerDocument> linkCandidates() {
+      final candidates = _documents.where((d) {
+        if (d.kind != 'transaction' || d.rejected) return false;
+        return switch (kind) {
+          'income' => d.amountRial > 0 && !d.isOwnTransfer,
+          'expense' => d.amountRial < 0 && !d.isOwnTransfer,
+          _ => d.isOwnTransfer,
+        };
+      }).toList()
+        ..sort((a, b) => (b.smsDateMillis ?? b.createdAtMillis)
+            .compareTo(a.smsDateMillis ?? a.createdAtMillis));
+      return candidates.take(8).toList();
+    }
+
     final saved = await showParadiseDialog<bool>(
       context: context,
+      // Form dialog (audit F-20): no barrier discard; invalid
+      // input validates inside and keeps every field.
+      barrierDismissible: false,
       builder: (context) => StatefulBuilder(
-        builder: (context, setDialogState) => ParadiseDialog(
-          title: 'تراکنش جدید',
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  'نوع',
-                  style: ParadiseTypography.label(context.paradisePalette),
-                ),
-                const SizedBox(height: ParadiseSpacing.sm),
-                ParadiseChipRow(
-                  children: [
-                    for (final option in const [
-                      ('income', 'درآمد'),
-                      ('expense', 'هزینه'),
-                      ('transfer', 'انتقال بین حساب‌های خودم'),
-                    ])
-                      ParadiseChip(
-                        label: option.$2,
-                        selected: kind == option.$1,
-                        onSelected: (_) =>
-                            setDialogState(() => kind = option.$1),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: ParadiseSpacing.md),
-                ParadiseTextField(
-                  label: 'مبلغ (تومان)',
-                  controller: amountController,
-                  keyboardType: TextInputType.number,
-                  normalizeDigits: true,
-                ),
-                const SizedBox(height: ParadiseSpacing.md),
-                ParadiseTextField(
-                  label: 'شرح',
-                  controller: descriptionController,
-                ),
-                const SizedBox(height: ParadiseSpacing.md),
-                if (kind == 'transfer') ...[
-                  ParadiseTextField(
-                    label: 'از حساب',
-                    controller: fromController,
+        builder: (context, setDialogState) => ParadiseDirtyGuard(
+          controllers: [
+            amountController,
+            descriptionController,
+            fromController,
+            toController,
+          ],
+          extraDirty: () => kind != 'income' || linkedTransactionId.isNotEmpty,
+          resultOnDiscard: false,
+          child: ParadiseDialog(
+            title: 'تراکنش جدید',
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    'نوع',
+                    style: ParadiseTypography.label(context.paradisePalette),
+                  ),
+                  const SizedBox(height: ParadiseSpacing.sm),
+                  ParadiseChipRow(
+                    children: [
+                      for (final option in const [
+                        ('income', 'درآمد'),
+                        ('expense', 'هزینه'),
+                        ('transfer', 'انتقال بین حساب‌های خودم'),
+                      ])
+                        ParadiseChip(
+                          label: option.$2,
+                          selected: kind == option.$1,
+                          onSelected: (_) => setDialogState(() {
+                            kind = option.$1;
+                            linkedTransactionId = '';
+                          }),
+                        ),
+                    ],
                   ),
                   const SizedBox(height: ParadiseSpacing.md),
                   ParadiseTextField(
-                    label: 'به حساب',
-                    controller: toController,
+                    label: 'مبلغ (تومان)',
+                    controller: amountController,
+                    keyboardType: TextInputType.number,
+                    normalizeDigits: true,
                   ),
-                ] else
+                  const SizedBox(height: ParadiseSpacing.md),
                   ParadiseTextField(
-                    label: 'حساب',
-                    controller:
-                        kind == 'income' ? toController : fromController,
+                    label: 'شرح',
+                    controller: descriptionController,
                   ),
-                if (kind == 'transfer') ...[
-                  const SizedBox(height: ParadiseSpacing.sm),
-                  Text(
-                    'انتقال بین حساب‌های خودم نه درآمد است و نه هزینه.',
-                    style: ParadiseTypography.caption(
-                      context.paradisePalette,
+                  const SizedBox(height: ParadiseSpacing.md),
+                  if (kind == 'transfer') ...[
+                    ParadiseTextField(
+                      label: 'از حساب',
+                      controller: fromController,
                     ),
-                  ),
+                    const SizedBox(height: ParadiseSpacing.md),
+                    ParadiseTextField(
+                      label: 'به حساب',
+                      controller: toController,
+                    ),
+                  ] else
+                    ParadiseTextField(
+                      label: 'حساب',
+                      controller:
+                          kind == 'income' ? toController : fromController,
+                    ),
+                  if (kind == 'transfer') ...[
+                    const SizedBox(height: ParadiseSpacing.sm),
+                    Text(
+                      'انتقال بین حساب‌های خودم نه درآمد است و نه هزینه.',
+                      style: ParadiseTypography.caption(
+                        context.paradisePalette,
+                      ),
+                    ),
+                  ],
+                  // Journal ↔ bank link (audit F-28): optionally
+                  // book this entry against the bank transaction
+                  // it records, so reconciliation can verify the
+                  // two books instead of double-counting.
+                  if (linkCandidates().isNotEmpty) ...[
+                    const SizedBox(height: ParadiseSpacing.md),
+                    Text(
+                      'اتصال به تراکنش بانکی (اختیاری)',
+                      style: ParadiseTypography.label(context.paradisePalette),
+                    ),
+                    const SizedBox(height: ParadiseSpacing.sm),
+                    ParadiseChipRow(
+                      children: [
+                        ParadiseChip(
+                          label: 'بدون اتصال',
+                          selected: linkedTransactionId.isEmpty,
+                          onSelected: (_) =>
+                              setDialogState(() => linkedTransactionId = ''),
+                        ),
+                        for (final doc in linkCandidates())
+                          ParadiseChip(
+                            label:
+                                '${formatJalaliDateMillis(doc.smsDateMillis ?? doc.createdAtMillis)} • ${formatTomanWithUnit(doc.amountRial.abs())}',
+                            selected: linkedTransactionId == doc.id,
+                            onSelected: (_) => setDialogState(
+                                () => linkedTransactionId = doc.id),
+                          ),
+                      ],
+                    ),
+                  ],
+                  if (error != null) ...[
+                    const SizedBox(height: ParadiseSpacing.sm),
+                    Text(
+                      error!,
+                      style: ParadiseTypography.caption(
+                        context.paradisePalette,
+                      ).copyWith(color: context.paradisePalette.danger),
+                    ),
+                  ],
                 ],
-              ],
+              ),
             ),
+            actions: [
+              ParadiseButton(
+                label: 'انصراف',
+                variant: ParadiseButtonVariant.secondary,
+                onPressed: () => popGuardedForm<bool>(
+                  context,
+                  dirty: dirty(),
+                  result: false,
+                ),
+              ),
+              ParadiseButton(
+                label: 'ثبت',
+                onPressed: () {
+                  final checked = validateTomanField(amountController);
+                  if (checked.error != null) {
+                    setDialogState(() => error = checked.error);
+                    return;
+                  }
+                  final from = fromController.text.trim();
+                  final to = toController.text.trim();
+                  if ((kind != 'income' && from.isEmpty) ||
+                      (kind != 'expense' && to.isEmpty)) {
+                    setDialogState(() => error = 'نام حساب را وارد کنید.');
+                    return;
+                  }
+                  if (linkedTransactionId.isNotEmpty) {
+                    final linked = _documents
+                        .where((d) => d.id == linkedTransactionId)
+                        .firstOrNull;
+                    if (linked == null ||
+                        linked.amountRial.abs() != checked.rial) {
+                      setDialogState(() => error =
+                          'مبلغ با تراکنش بانکی انتخاب‌شده یکی نیست؛ مبلغ را اصلاح کنید یا اتصال را بردارید.');
+                      return;
+                    }
+                  }
+                  Navigator.of(context).pop(true);
+                },
+              ),
+            ],
           ),
-          actions: [
-            ParadiseButton(
-              label: 'انصراف',
-              variant: ParadiseButtonVariant.secondary,
-              onPressed: () => Navigator.of(context).pop(false),
-            ),
-            ParadiseButton(
-              label: 'ثبت',
-              onPressed: () => Navigator.of(context).pop(true),
-            ),
-          ],
         ),
       ),
     );
     if (saved != true) return;
     if (!mounted) return;
-    final amount = readTomanField(context, amountController);
+    final amount = validateTomanField(amountController).rial;
     if (amount == null) return;
     final now = DateTime.now().millisecondsSinceEpoch;
     final description = descriptionController.text.trim().isEmpty
@@ -338,6 +456,7 @@ class _AccountingPageState extends State<AccountingPage>
         description: description,
         amountRial: amount,
         toAccount: toController.text.trim(),
+        transactionId: linkedTransactionId,
       );
     } else if (kind == 'expense') {
       entry = JournalEntry.expense(
@@ -346,6 +465,7 @@ class _AccountingPageState extends State<AccountingPage>
         description: description,
         amountRial: amount,
         fromAccount: fromController.text.trim(),
+        transactionId: linkedTransactionId,
       );
     } else {
       entry = JournalEntry.transfer(
@@ -355,6 +475,7 @@ class _AccountingPageState extends State<AccountingPage>
         amountRial: amount,
         fromAccount: fromController.text.trim(),
         toAccount: toController.text.trim(),
+        transactionId: linkedTransactionId,
       );
     }
     final ok = await widget.store.addJournalEntry(entry);
@@ -704,6 +825,23 @@ class _AccountingPageState extends State<AccountingPage>
                   ),
                 ),
               ),
+              if (commission.overReceivedRial > 0)
+                _moneyRow(
+                  context,
+                  'اضافه‌دریافتی',
+                  ParadiseBalanceText(
+                    amountRial: commission.overReceivedRial,
+                    style: ParadiseTypography.body(palette).copyWith(
+                      color: palette.warning,
+                    ),
+                  ),
+                ),
+              if (commission.paidRial > 0)
+                _moneyRow(
+                  context,
+                  'پرداخت‌شده به همکار',
+                  ParadiseBalanceText(amountRial: commission.paidRial),
+                ),
               _moneyRow(
                 context,
                 'مانده',
@@ -889,6 +1027,71 @@ class _AccountingPageState extends State<AccountingPage>
             ],
           ),
         ),
+        const SizedBox(height: ParadiseSpacing.cardGap),
+        // Journal ↔ bank reconciliation (audit F-28): the two
+        // books checked against each other for this period.
+        Builder(builder: (context) {
+          final recon = journalReconciliation(
+            _entries,
+            _documents,
+            range.startMillis,
+            range.endMillis,
+          );
+          final matched = recon.incomeDifferenceRial == 0 &&
+              recon.expenseDifferenceRial == 0 &&
+              recon.mismatchedLinkCount == 0;
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const ParadiseSectionHeader(
+                title: 'مطابقت دفتر روزنامه با تراکنش‌های بانکی',
+              ),
+              const SizedBox(height: ParadiseSpacing.sm),
+              ParadiseCard(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _moneyRow(
+                      context,
+                      'درآمد بانکی',
+                      ParadiseBalanceText(amountRial: recon.ledgerIncomeRial),
+                    ),
+                    _moneyRow(
+                      context,
+                      'هزینهٔ بانکی',
+                      ParadiseBalanceText(amountRial: recon.ledgerExpenseRial),
+                    ),
+                    _moneyRow(
+                      context,
+                      'اختلاف درآمد',
+                      ParadiseMoneyText(
+                        amountRial: recon.incomeDifferenceRial,
+                        withUnit: true,
+                      ),
+                    ),
+                    _moneyRow(
+                      context,
+                      'اختلاف هزینه',
+                      ParadiseMoneyText(
+                        amountRial: recon.expenseDifferenceRial,
+                        withUnit: true,
+                      ),
+                    ),
+                    const SizedBox(height: ParadiseSpacing.sm),
+                    Text(
+                      matched
+                          ? 'دفتر روزنامه با تراکنش‌های بانکی این دوره مطابق است.'
+                          : 'دفتر روزنامه با تراکنش‌های بانکی این دوره اختلاف دارد؛ '
+                              '${toFaDigits('${recon.unlinkedCount}')} ثبت بدون اتصال بانکی و '
+                              '${toFaDigits('${recon.mismatchedLinkCount}')} اتصال ناسازگار است.',
+                      style: ParadiseTypography.caption(palette),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          );
+        }),
         const SizedBox(height: ParadiseSpacing.cardGap),
         ParadiseSectionHeader(
           title: 'گزارش سررسیدها',

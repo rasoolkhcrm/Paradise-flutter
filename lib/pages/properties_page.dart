@@ -1411,6 +1411,12 @@ class _PropertyFormPageState extends State<PropertyFormPage> {
       latitude: _latitude,
       longitude: _longitude,
       ownerName: _ownerName.text.trim(),
+      // Rename keeps identity; first name mints it (F-28).
+      ownerPersonId: _ownerName.text.trim().isEmpty
+          ? ''
+          : (widget.existing?.ownerPersonId.isNotEmpty ?? false)
+              ? widget.existing!.ownerPersonId
+              : personIdForName(_ownerName.text.trim()),
       ownerPhone: normalizeDigits(_ownerPhone.text.trim()),
       description: _description.text.trim(),
       status: _status,

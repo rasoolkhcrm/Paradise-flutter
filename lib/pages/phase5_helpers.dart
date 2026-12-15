@@ -61,6 +61,32 @@ int? readTomanField(
   return rial;
 }
 
+/// In-dialog money validation (audit F-20): parses a Toman
+/// field to Rial WITHOUT closing anything or showing a
+/// snackbar, so the form dialog stays open with every field
+/// intact and shows [error] inline. Positive amounts only
+/// unless [allowZero].
+({int? rial, String? error}) validateTomanField(
+  TextEditingController controller, {
+  bool required = true,
+  bool allowZero = false,
+}) {
+  final text = controller.text.trim();
+  if (text.isEmpty) {
+    return required
+        ? (rial: null, error: 'مبلغ را وارد کنید.')
+        : (rial: null, error: null);
+  }
+  final rial = parseTomanInput(text);
+  if (rial == null || rial < 0 || (rial == 0 && !allowZero)) {
+    return (
+      rial: null,
+      error: 'مبلغ معتبر نیست؛ یک مبلغ بزرگ‌تر از صفر وارد کنید.'
+    );
+  }
+  return (rial: rial, error: null);
+}
+
 /// True when a money field still shows exactly the Toman text it
 /// was seeded with (digit-for-digit, ignoring separators and
 /// Persian/Latin digit choice): the owner did not edit it.
@@ -115,28 +141,61 @@ Future<bool> confirmDelete(BuildContext context, String title) async {
 /// characters). Returns null when the owner cancels.
 Future<String?> askDeleteReason(BuildContext context) async {
   final controller = TextEditingController();
+  String? error;
   final result = await showParadiseDialog<String>(
     context: context,
-    builder: (dialogContext) => ParadiseDialog(
-      title: 'دلیل حذف',
-      content: ParadiseTextField(
-        controller: controller,
-        hint: 'دلیل حذف را بنویسید',
-        maxLines: 3,
-        inputFormatters: [LengthLimitingTextInputFormatter(500)],
+    // Form dialog (audit F-20): barrier tap cannot discard the
+    // typed reason; validation happens inside, keeping the text.
+    barrierDismissible: false,
+    builder: (dialogContext) => StatefulBuilder(
+      builder: (dialogContext, setDialogState) => ParadiseDirtyGuard(
+        controllers: [controller],
+        child: ParadiseDialog(
+          title: 'دلیل حذف',
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              ParadiseTextField(
+                controller: controller,
+                hint: 'دلیل حذف را بنویسید',
+                maxLines: 3,
+                inputFormatters: [LengthLimitingTextInputFormatter(500)],
+              ),
+              if (error != null) ...[
+                const SizedBox(height: ParadiseSpacing.sm),
+                Text(
+                  error!,
+                  style: ParadiseTypography.caption(
+                    dialogContext.paradisePalette,
+                  ).copyWith(color: dialogContext.paradisePalette.danger),
+                ),
+              ],
+            ],
+          ),
+          actions: [
+            ParadiseButton(
+              label: 'انصراف',
+              variant: ParadiseButtonVariant.secondary,
+              onPressed: () => popGuardedForm<String>(
+                dialogContext,
+                dirty: controller.text.trim().isNotEmpty,
+              ),
+            ),
+            ParadiseButton(
+              label: 'تأیید',
+              onPressed: () {
+                final text = controller.text.trim();
+                if (text.isEmpty) {
+                  setDialogState(() => error = 'دلیل حذف را بنویسید.');
+                  return;
+                }
+                Navigator.of(dialogContext).pop(text);
+              },
+            ),
+          ],
+        ),
       ),
-      actions: [
-        ParadiseButton(
-          label: 'انصراف',
-          variant: ParadiseButtonVariant.secondary,
-          onPressed: () => Navigator.of(dialogContext).pop(null),
-        ),
-        ParadiseButton(
-          label: 'تأیید',
-          onPressed: () =>
-              Navigator.of(dialogContext).pop(controller.text.trim()),
-        ),
-      ],
     ),
   );
   return result;

@@ -65,6 +65,7 @@ Future<Phase5Store> _seedBankData() async {
       smsDateMillis: 3000,
       description: 'خرید',
       createdAtMillis: 3000,
+      reasonRequested: true,
     ),
     LedgerDocument(
       id: 'doc-old',
@@ -74,6 +75,7 @@ Future<Phase5Store> _seedBankData() async {
       smsDateMillis: 1000,
       description: 'واریز حقوق',
       createdAtMillis: 1000,
+      reasonRequested: false,
     ),
   ]);
   await ledger.enqueuePendingReason('doc-new');
@@ -202,10 +204,10 @@ void main() {
       expect(rows.first.isNew, isTrue);
       expect(rows.last.doc.id, 'doc-old');
       expect(rows.last.isNew, isFalse);
-      // R-332: every row still waiting for a reason carries the
-      // «در انتظار دلیل» badge (both seeded rows lack a reason;
-      // only the newer one is flagged isNew).
-      expect(find.text('در انتظار دلیل'), findsNWidgets(2));
+      // Canonical needs-reason (audit F-19): only the pending
+      // row carries the «در انتظار دلیل» badge; the historical
+      // unreasoned row does not.
+      expect(find.text('در انتظار دلیل'), findsOneWidget);
     });
 
     testWidgets('every transaction row shows its bank name', (tester) async {

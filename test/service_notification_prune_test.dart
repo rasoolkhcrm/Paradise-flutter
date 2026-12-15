@@ -111,7 +111,7 @@ void main() {
 
   test('post-install transactions without a reason ARE counted', () async {
     final ledger = LedgerStore(backend: MemoryLedgerBackend());
-    final account = await _seedAccount(ledger);
+    final account = await _seedAccount(ledger, createdAtMillis: 2000);
     // A historical entry from before the install moment...
     await _applySms(ledger, account, smsDateMillis: 1000);
     // ...and the install moment is recorded...

@@ -303,6 +303,7 @@ class PropertyFile {
     this.latitude,
     this.longitude,
     this.ownerName = '',
+    this.ownerPersonId = '',
     this.ownerPhone = '',
     this.description = '',
     this.status = 'available',
@@ -355,6 +356,10 @@ class PropertyFile {
   /// Main owner: name and phone only (old R-092). The owner never
   /// appears in the preview or a share payload.
   final String ownerName;
+
+  /// Stable owner identity (audit F-28): kept across renames so
+  /// the owner's history never splits. '' on legacy files.
+  final String ownerPersonId;
   final String ownerPhone;
   final String description;
   final String status;
@@ -392,6 +397,7 @@ class PropertyFile {
       latitude: (json['latitude'] as num?)?.toDouble(),
       longitude: (json['longitude'] as num?)?.toDouble(),
       ownerName: json['ownerName'] as String? ?? '',
+      ownerPersonId: json['ownerPersonId'] as String? ?? '',
       ownerPhone: json['ownerPhone'] as String? ?? '',
       description: json['description'] as String? ?? '',
       status: json['status'] as String? ?? 'available',
@@ -432,6 +438,7 @@ class PropertyFile {
       if (latitude != null) 'latitude': latitude,
       if (longitude != null) 'longitude': longitude,
       'ownerName': ownerName,
+      if (ownerPersonId.isNotEmpty) 'ownerPersonId': ownerPersonId,
       'ownerPhone': ownerPhone,
       'description': description,
       'status': status,
@@ -465,6 +472,7 @@ class PropertyFile {
     double? latitude,
     double? longitude,
     String? ownerName,
+    String? ownerPersonId,
     String? ownerPhone,
     String? description,
     String? status,
@@ -497,6 +505,7 @@ class PropertyFile {
       latitude: latitude ?? this.latitude,
       longitude: longitude ?? this.longitude,
       ownerName: ownerName ?? this.ownerName,
+      ownerPersonId: ownerPersonId ?? this.ownerPersonId,
       ownerPhone: ownerPhone ?? this.ownerPhone,
       description: description ?? this.description,
       status: status ?? this.status,
@@ -702,7 +711,9 @@ class Deal {
     required this.finalPriceRial,
     required this.totalCommissionRial,
     this.buyerName = '',
+    this.buyerPersonId = '',
     this.sellerName = '',
+    this.sellerPersonId = '',
     this.notes = '',
     this.status = 'active',
     this.receipts = const [],
@@ -725,7 +736,12 @@ class Deal {
   /// Buyer/seller are plain text names, not person records
   /// (old R-097).
   final String buyerName;
+
+  /// Stable counterparty identities (audit F-28), kept across
+  /// renames. '' on legacy deals.
+  final String buyerPersonId;
   final String sellerName;
+  final String sellerPersonId;
   final String notes;
 
   /// 'draft' | 'active' | 'completed' | 'cancelled'.
@@ -744,7 +760,9 @@ class Deal {
       finalPriceRial: (json['finalPriceRial'] as num?)?.toInt() ?? 0,
       totalCommissionRial: (json['totalCommissionRial'] as num?)?.toInt() ?? 0,
       buyerName: json['buyerName'] as String? ?? '',
+      buyerPersonId: json['buyerPersonId'] as String? ?? '',
       sellerName: json['sellerName'] as String? ?? '',
+      sellerPersonId: json['sellerPersonId'] as String? ?? '',
       notes: json['notes'] as String? ?? '',
       status: json['status'] as String? ?? 'active',
       receipts: (json['receipts'] as List?)
@@ -768,7 +786,9 @@ class Deal {
       'finalPriceRial': finalPriceRial,
       'totalCommissionRial': totalCommissionRial,
       'buyerName': buyerName,
+      if (buyerPersonId.isNotEmpty) 'buyerPersonId': buyerPersonId,
       'sellerName': sellerName,
+      if (sellerPersonId.isNotEmpty) 'sellerPersonId': sellerPersonId,
       'notes': notes,
       'status': status,
       'receipts': receipts.map((r) => r.toJson()).toList(),
@@ -787,8 +807,27 @@ class Deal {
   }
 
   /// Commission already received, summed over receipts.
-  int get receivedCommissionRial =>
-      receipts.fold(0, (sum, r) => sum + r.amountRial);
+  /// Paid-out commission records (kind 'paid', audit F-28) are
+  /// real payment links on the deal but are NOT receipts of
+  /// money in, so they never inflate the received total.
+  int get receivedCommissionRial => receipts
+      .where((r) => r.kind != 'paid')
+      .fold(0, (sum, r) => sum + r.amountRial);
+
+  /// Commission paid out to a colleague/partner, summed over
+  /// the 'paid' payment records (audit F-28).
+  int get paidCommissionRial => receipts
+      .where((r) => r.kind == 'paid')
+      .fold(0, (sum, r) => sum + r.amountRial);
+
+  /// Over-received commission (audit F-28): received beyond the
+  /// deal total. The total is never silently inflated to hide
+  /// it; the excess stays visible as a credit owed back / to
+  /// settle, and remaining clamps at zero.
+  int get overReceivedCommissionRial {
+    final excess = receivedCommissionRial - totalCommissionRial;
+    return excess > 0 ? excess : 0;
+  }
 
   /// Commission still outstanding. Never negative: over-receipts
   /// clamp to zero here; validation rejects them on entry.
@@ -816,7 +855,9 @@ class Deal {
     int? finalPriceRial,
     int? totalCommissionRial,
     String? buyerName,
+    String? buyerPersonId,
     String? sellerName,
+    String? sellerPersonId,
     String? notes,
     String? status,
     List<CommissionReceipt>? receipts,
@@ -832,7 +873,9 @@ class Deal {
       finalPriceRial: finalPriceRial ?? this.finalPriceRial,
       totalCommissionRial: totalCommissionRial ?? this.totalCommissionRial,
       buyerName: buyerName ?? this.buyerName,
+      buyerPersonId: buyerPersonId ?? this.buyerPersonId,
       sellerName: sellerName ?? this.sellerName,
+      sellerPersonId: sellerPersonId ?? this.sellerPersonId,
       notes: notes ?? this.notes,
       status: status ?? this.status,
       receipts: receipts ?? this.receipts,
@@ -898,7 +941,10 @@ class Obligation {
     this.paidRial = 0,
     required this.dueDateMillis,
     this.personName = '',
+    this.personId = '',
     this.dealId = '',
+    this.propertyId = '',
+    this.sourceTransactionId = '',
     this.status = 'pending',
     this.notes = '',
     this.chequeNumber = '',
@@ -921,7 +967,22 @@ class Obligation {
   final int paidRial;
   final int dueDateMillis;
   final String personName;
+
+  /// Stable counterparty identity (audit F-28), kept across
+  /// renames. '' on legacy obligations.
+  final String personId;
   final String dealId;
+
+  /// Property file this obligation belongs to (rent schedules,
+  /// audit F-28): the next-rent obligation links its file and
+  /// tenant instead of floating unlinked. '' when none.
+  final String propertyId;
+
+  /// Transaction that created this obligation (rent schedule /
+  /// reason-created record), '' when hand-created. The link
+  /// that lets unlink/reject reverse exactly what a reason
+  /// created, and re-saving never duplicate it.
+  final String sourceTransactionId;
 
   /// 'pending' | 'partial' | 'settled' | 'bounced'. Overdue is
   /// computed from the due date, never stored.
@@ -959,7 +1020,10 @@ class Obligation {
       paidRial: (json['paidRial'] as num?)?.toInt() ?? 0,
       dueDateMillis: (json['dueDateMillis'] as num?)?.toInt() ?? 0,
       personName: json['personName'] as String? ?? '',
+      personId: json['personId'] as String? ?? '',
       dealId: json['dealId'] as String? ?? '',
+      propertyId: json['propertyId'] as String? ?? '',
+      sourceTransactionId: json['sourceTransactionId'] as String? ?? '',
       status: json['status'] as String? ?? 'pending',
       notes: json['notes'] as String? ?? '',
       chequeNumber: json['chequeNumber'] as String? ?? '',
@@ -986,7 +1050,11 @@ class Obligation {
       'paidRial': paidRial,
       'dueDateMillis': dueDateMillis,
       'personName': personName,
+      if (personId.isNotEmpty) 'personId': personId,
       'dealId': dealId,
+      if (propertyId.isNotEmpty) 'propertyId': propertyId,
+      if (sourceTransactionId.isNotEmpty)
+        'sourceTransactionId': sourceTransactionId,
       'status': status,
       'notes': notes,
       if (chequeNumber.isNotEmpty) 'chequeNumber': chequeNumber,
@@ -1004,6 +1072,20 @@ class Obligation {
   int get remainingRial {
     final rest = amountRial - paidRial;
     return rest < 0 ? 0 : rest;
+  }
+
+  /// Overpayment credit (audit F-28): settlement money beyond
+  /// the obligation amount. Settlement records keep the FULL
+  /// amount paid (paidRial caps at the obligation total), so
+  /// the excess is derived here and never vanishes — it is a
+  /// credit the owner can see and settle against the next due.
+  int get overpaidRial {
+    final recorded =
+        settlements.fold(0, (sum, record) => sum + record.amountRial);
+    final excess = recorded - amountRial;
+    if (excess > 0) return excess;
+    final paidExcess = paidRial - amountRial;
+    return paidExcess > 0 ? paidExcess : 0;
   }
 
   bool get isSettled => remainingRial == 0;
@@ -1052,7 +1134,10 @@ class Obligation {
       paidRial: paid,
       dueDateMillis: dueDateMillis,
       personName: personName,
+      personId: personId,
       dealId: dealId,
+      propertyId: propertyId,
+      sourceTransactionId: sourceTransactionId,
       status: paid >= this.amountRial ? 'settled' : 'partial',
       notes: notes,
       chequeNumber: chequeNumber,
@@ -1081,7 +1166,10 @@ class Obligation {
     int? installmentCount,
     int? updatedAtMillis,
     String? personName,
+    String? personId,
     String? dealId,
+    String? propertyId,
+    String? sourceTransactionId,
     int? amountRial,
     int? paidRial,
     int? dueDateMillis,
@@ -1096,7 +1184,10 @@ class Obligation {
       paidRial: paidRial ?? this.paidRial,
       dueDateMillis: dueDateMillis ?? this.dueDateMillis,
       personName: personName ?? this.personName,
+      personId: personId ?? this.personId,
       dealId: dealId ?? this.dealId,
+      propertyId: propertyId ?? this.propertyId,
+      sourceTransactionId: sourceTransactionId ?? this.sourceTransactionId,
       status: status ?? this.status,
       notes: notes ?? this.notes,
       chequeNumber: chequeNumber ?? this.chequeNumber,
@@ -1231,6 +1322,28 @@ int monthlyObligationsRemaining(
 
 /// Gregorian epoch millis -> Jalali (year, month, day), the reverse
 /// of [jalaliToMillis]. Used by the due-range and monthly helpers.
+({int jy, int jm, int jd}) jalaliPartsFromMillis(int millis) =>
+    _millisToJalali(millis);
+
+/// Adds [months] Jalali calendar months to [millis], keeping the
+/// local time of day and clamping the day to the target month's
+/// length (31 Shahrivar + 1 month = 30 Mehr, never 1 Aban).
+/// Rent schedules use this (audit F-28): a fixed +30 days drifts
+/// against the Jalali month rent is actually paid by.
+int addJalaliMonths(int millis, int months) {
+  final j = _millisToJalali(millis);
+  final total = (j.jy * 12 + (j.jm - 1)) + months;
+  final jy = total ~/ 12;
+  final jm = total % 12 + 1;
+  final length = jalaliMonthLength(jy, jm);
+  final jd = j.jd > length ? length : j.jd;
+  final dayStart = jalaliToMillis(jy, jm, jd);
+  final original = DateTime.fromMillisecondsSinceEpoch(millis);
+  final originalDayStart = DateTime(original.year, original.month, original.day)
+      .millisecondsSinceEpoch;
+  return dayStart + (millis - originalDayStart);
+}
+
 ({int jy, int jm, int jd}) _millisToJalali(int millis) {
   final date = DateTime.fromMillisecondsSinceEpoch(millis);
   final jdn = _g2d(date.year, date.month, date.day);
@@ -1291,6 +1404,7 @@ class JournalEntry {
     required this.kind,
     required this.lines,
     this.dealId = '',
+    this.transactionId = '',
     this.createdAtMillis = 0,
     int? updatedAtMillis,
   }) : updatedAtMillis = updatedAtMillis ?? createdAtMillis;
@@ -1304,6 +1418,12 @@ class JournalEntry {
   final String kind;
   final List<JournalLine> lines;
   final String dealId;
+
+  /// Ledger transaction this journal entry books (audit F-28
+  /// journal reconciliation): the link that stops the journal
+  /// and the bank ledger double-counting the same money in
+  /// reports. '' for a pure journal entry with no bank leg.
+  final String transactionId;
   final int createdAtMillis;
 
   /// Last modification (deal-link clear, restore): the
@@ -1324,6 +1444,7 @@ class JournalEntry {
               .toList() ??
           const [],
       dealId: json['dealId'] as String? ?? '',
+      transactionId: json['transactionId'] as String? ?? '',
       createdAtMillis: (json['createdAtMillis'] as num?)?.toInt() ?? 0,
       updatedAtMillis: (json['updatedAtMillis'] as num?)?.toInt(),
     );
@@ -1337,6 +1458,7 @@ class JournalEntry {
       'kind': kind,
       'lines': lines.map((l) => l.toJson()).toList(),
       'dealId': dealId,
+      if (transactionId.isNotEmpty) 'transactionId': transactionId,
       'createdAtMillis': createdAtMillis,
       'updatedAtMillis': updatedAtMillis,
     };
@@ -1362,6 +1484,7 @@ class JournalEntry {
 
   JournalEntry copyWith({
     String? dealId,
+    String? transactionId,
     String? description,
     int? updatedAtMillis,
   }) {
@@ -1372,6 +1495,7 @@ class JournalEntry {
       kind: kind,
       lines: lines,
       dealId: dealId ?? this.dealId,
+      transactionId: transactionId ?? this.transactionId,
       createdAtMillis: createdAtMillis,
       updatedAtMillis: updatedAtMillis ?? this.updatedAtMillis,
     );
@@ -1386,6 +1510,7 @@ class JournalEntry {
     required String toAccount,
     String incomeAccount = 'income',
     String dealId = '',
+    String transactionId = '',
   }) {
     return JournalEntry(
       id: id,
@@ -1397,6 +1522,7 @@ class JournalEntry {
         JournalLine(account: incomeAccount, creditRial: amountRial),
       ],
       dealId: dealId,
+      transactionId: transactionId,
       createdAtMillis: dateMillis,
     );
   }
@@ -1409,6 +1535,7 @@ class JournalEntry {
     required int amountRial,
     required String fromAccount,
     String expenseAccount = 'expense',
+    String transactionId = '',
   }) {
     return JournalEntry(
       id: id,
@@ -1419,6 +1546,7 @@ class JournalEntry {
         JournalLine(account: expenseAccount, debitRial: amountRial),
         JournalLine(account: fromAccount, creditRial: amountRial),
       ],
+      transactionId: transactionId,
       createdAtMillis: dateMillis,
     );
   }
@@ -1433,6 +1561,7 @@ class JournalEntry {
     required int amountRial,
     required String fromAccount,
     required String toAccount,
+    String transactionId = '',
   }) {
     return JournalEntry(
       id: id,
@@ -1443,6 +1572,7 @@ class JournalEntry {
         JournalLine(account: toAccount, debitRial: amountRial),
         JournalLine(account: fromAccount, creditRial: amountRial),
       ],
+      transactionId: transactionId,
       createdAtMillis: dateMillis,
     );
   }
@@ -1519,18 +1649,34 @@ Map<String, ({int incomeRial, int expenseRial, int netRial})>
 
 /// Commission report (old R-170): received vs remaining, per deal
 /// and in total.
-({int receivedRial, int remainingRial, int totalRial}) commissionReport(
+({
+  int receivedRial,
+  int remainingRial,
+  int totalRial,
+  int overReceivedRial,
+  int paidRial
+}) commissionReport(
   List<Deal> deals,
 ) {
   var received = 0;
   var remaining = 0;
   var total = 0;
+  var overReceived = 0;
+  var paid = 0;
   for (final deal in deals) {
     received += deal.receivedCommissionRial;
     remaining += deal.remainingCommissionRial;
     total += deal.totalCommissionRial;
+    overReceived += deal.overReceivedCommissionRial;
+    paid += deal.paidCommissionRial;
   }
-  return (receivedRial: received, remainingRial: remaining, totalRial: total);
+  return (
+    receivedRial: received,
+    remainingRial: remaining,
+    totalRial: total,
+    overReceivedRial: overReceived,
+    paidRial: paid,
+  );
 }
 
 // ---------------------------------------------------------------------------

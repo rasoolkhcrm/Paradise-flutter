@@ -68,14 +68,23 @@ List<int> buildCommissionExcel({
     'Received (Toman)',
     'Remaining (Toman)',
     'Status',
+    // Appended (audit F-28): over-receipt is a visible credit,
+    // never folded into the total; paid-out commission is its
+    // own column, never a receipt.
+    'Over-received (Toman)',
+    'Paid out (Toman)',
   ]);
   var total = 0;
   var received = 0;
   var remaining = 0;
+  var overReceived = 0;
+  var paidOut = 0;
   for (final deal in deals) {
     total += deal.totalCommissionRial;
     received += deal.receivedCommissionRial;
     remaining += deal.remainingCommissionRial;
+    overReceived += deal.overReceivedCommissionRial;
+    paidOut += deal.paidCommissionRial;
     sheet.appendRow([
       TextCellValue(deal.propertyCode),
       TextCellValue(deal.kind),
@@ -84,6 +93,8 @@ List<int> buildCommissionExcel({
       IntCellValue(_toman(deal.receivedCommissionRial)),
       IntCellValue(_toman(deal.remainingCommissionRial)),
       TextCellValue(deal.status),
+      IntCellValue(_toman(deal.overReceivedCommissionRial)),
+      IntCellValue(_toman(deal.paidCommissionRial)),
     ]);
   }
   sheet.appendRow([
@@ -94,6 +105,8 @@ List<int> buildCommissionExcel({
     IntCellValue(_toman(received)),
     IntCellValue(_toman(remaining)),
     TextCellValue(''),
+    IntCellValue(_toman(overReceived)),
+    IntCellValue(_toman(paidOut)),
   ]);
   return _encode(excel);
 }
@@ -123,11 +136,15 @@ List<int> buildCashFlowExcel({
       .toList()
     ..sort((a, b) => a.dateMillis.compareTo(b.dateMillis));
   for (final entry in inRange) {
+    // Signed rows (audit F-09): income positive, expense
+    // negative, own-account transfer zero — the Amount column
+    // sums to the Net row instead of counting transfers as
+    // positive money.
     final amount = entry.kind == 'income'
         ? entry.totalCredits
         : entry.kind == 'expense'
-            ? entry.totalDebits
-            : entry.totalDebits;
+            ? -entry.totalDebits
+            : 0;
     sheet.appendRow([
       TextCellValue(_jalali(entry.dateMillis)),
       TextCellValue(entry.kind),
@@ -172,6 +189,8 @@ List<int> buildDuesExcel({
     'Paid (Toman)',
     'Remaining (Toman)',
     'Status',
+    // Appended (audit F-28): overpayment credit.
+    'Overpaid (Toman)',
   ]);
   final open = obligations.where((o) => !o.isSettled).toList()
     ..sort((a, b) => a.dueDateMillis.compareTo(b.dueDateMillis));
@@ -186,10 +205,12 @@ List<int> buildDuesExcel({
       IntCellValue(_toman(due.paidRial)),
       IntCellValue(_toman(due.remainingRial)),
       TextCellValue(due.status),
+      IntCellValue(_toman(due.overpaidRial)),
     ]);
   }
   sheet.appendRow([
     TextCellValue('Open dues ($periodLabel): ${open.length}'),
+    TextCellValue(''),
     TextCellValue(''),
     TextCellValue(''),
     TextCellValue(''),

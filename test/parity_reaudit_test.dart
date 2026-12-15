@@ -105,7 +105,7 @@ void main() {
         _wrap(
           BankSmsPage(
             ledger: LedgerStore(backend: MemoryLedgerBackend()),
-            initialTab: 2,
+            initialTab: 3,
           ),
         ),
       );
@@ -130,7 +130,7 @@ void main() {
       expect(find.text('پیامک‌های بانکی'), findsOneWidget);
       // The needs-review tab is open and shows the pending
       // transaction, not the empty state.
-      expect(find.textContaining('نیازمند بررسی'), findsOneWidget);
+      expect(find.textContaining('بررسی ('), findsOneWidget);
       expect(find.text('خرید'), findsOneWidget);
     });
   });

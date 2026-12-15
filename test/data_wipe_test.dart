@@ -145,7 +145,12 @@ Future<SharedPreferences> _seedData() async {
         amountRial: 100000,
         description: 'test',
         createdAtMillis: now,
+        smsDateMillis: now,
         source: 'sms',
+        // Derived pending count (F-19): only doc0 still needs
+        // a reason.
+        reasonRequested: i == 0,
+        reasonKind: i == 0 ? '' : 'fee',
       ),
   ]);
   await ledger.enqueuePendingReason('doc0');
@@ -638,15 +643,25 @@ void main() {
       await tester.tap(deleteButton);
       await tester.pumpAndSettle();
 
-      // Step 3: PIN entry, auto-submitting on the last digit.
+      // Step 3: PIN entry. Typing the full PIN never submits
+      // (audit F-20): only the explicit final button does.
       // verify runs on a worker isolate (P-09): the wipe
       // deletes the record only after it lands, so the record
       // going away is the signal to wait for.
       expect(find.text('رمز خود را وارد کنید'), findsOneWidget);
+      await tester.enterText(find.byType(TextField), _pin);
+      await tester.pumpAndSettle();
+      expect(find.text('همهٔ اطلاعات پاک شد'), findsNothing);
+      expect(pinStore.record, isNotNull);
       await runIsolateInteraction(
         tester,
         () async {
-          await tester.enterText(find.byType(TextField), _pin);
+          final wipeButton = find.widgetWithText(
+            ParadiseButton,
+            'پاک کردن همهٔ اطلاعات',
+          );
+          await tester.ensureVisible(wipeButton);
+          await tester.tap(wipeButton);
         },
         () => pinStore.record == null,
       );
@@ -686,10 +701,18 @@ void main() {
       // the record changing is the signal the isolate work
       // landed.
       final before = pinStore.record;
+      await tester.enterText(find.byType(TextField), '0000');
+      await tester.pumpAndSettle();
+      expect(pinStore.record, before);
       await runIsolateInteraction(
         tester,
         () async {
-          await tester.enterText(find.byType(TextField), '0000');
+          final wipeButton = find.widgetWithText(
+            ParadiseButton,
+            'پاک کردن همهٔ اطلاعات',
+          );
+          await tester.ensureVisible(wipeButton);
+          await tester.tap(wipeButton);
         },
         () => pinStore.record != before,
       );

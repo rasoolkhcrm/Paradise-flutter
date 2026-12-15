@@ -47,9 +47,11 @@ class ParadiseTransactionRow extends StatelessWidget {
   /// direction tint (the Dashboard and Bank Accounts rows).
   final (Color, Color)? bankGradient;
 
-  /// A NEW transaction (R-247): still waiting for a reason. It
-  /// shows the same «در انتظار دلیل» badge as any pending row.
-  /// False by default.
+  /// A transaction in the canonical pending-reason set
+  /// (LedgerStore.pendingReasonDocuments, audit F-19): shows
+  /// the «در انتظار دلیل» badge. Callers pass membership of
+  /// that derived set; the row never recomputes its own
+  /// definition. False by default.
   final bool isNew;
 
   /// Wrap the row in its own card (the standalone look). Default
@@ -79,11 +81,14 @@ class ParadiseTransactionRow extends StatelessWidget {
     // title ellipsizes at the correct (left) end.
     final title = displayTransactionTitle(doc.description, kind: doc.kind);
     final reason = doc.reason.trim();
-    // M-3 (screenshot review V2): a rejected transaction is no
-    // longer waiting for a reason — showing both "در انتظار دلیل"
-    // and "رد شده" contradicts itself. Only the rejected state
-    // shows below.
-    final pending = reason.isEmpty && !doc.isOwnTransfer && !doc.rejected;
+    // Canonical needs-reason only (audit F-19): the badge shows
+    // exactly when the caller marks the row from the derived
+    // pending set (LedgerStore.pendingReasonDocuments). The row
+    // used to recompute a broader definition — manual,
+    // historical and already-linked transactions badged here
+    // while no count included them. A rejected transaction
+    // never badges either (M-3): only «رد شده» shows below.
+    final pending = isNew && !doc.rejected;
     final detailLines = <String>[];
     if (reason.isNotEmpty) {
       detailLines.add('دلیل: $reason');
@@ -165,7 +170,7 @@ class ParadiseTransactionRow extends StatelessWidget {
                             textDirection: TextDirection.rtl,
                           ),
                         ),
-                        if (pending || isNew) ...[
+                        if (pending) ...[
                           const SizedBox(width: 7),
                           Container(
                             padding: const EdgeInsets.symmetric(

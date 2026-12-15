@@ -69,6 +69,7 @@ Phase5SyncEntry propertyPayload(PropertyFile file) {
     'latitude': file.latitude,
     'longitude': file.longitude,
     'owner_name': file.ownerName,
+    'owner_person_id': file.ownerPersonId,
     'owner_phone': file.ownerPhone,
     'description': file.description,
     'status': file.status,
@@ -88,7 +89,9 @@ Phase5SyncEntry dealPayload(Deal deal) {
     'final_price_rial': deal.finalPriceRial,
     'total_commission_rial': deal.totalCommissionRial,
     'buyer_name': deal.buyerName,
+    'buyer_person_id': deal.buyerPersonId,
     'seller_name': deal.sellerName,
+    'seller_person_id': deal.sellerPersonId,
     'notes': deal.notes,
     'status': deal.status,
     'receipts': deal.receipts.map((r) => r.toJson()).toList(),
@@ -113,9 +116,14 @@ Phase5SyncEntry obligationPayload(Obligation obligation) {
     'paid_rial': obligation.paidRial,
     'due_date': _iso(obligation.dueDateMillis),
     'person_name': obligation.personName,
+    'person_id': obligation.personId,
     'deal_id': obligation.dealId.isEmpty
         ? null
         : syncUuidForLocalId(obligation.dealId),
+    'property_id': obligation.propertyId.isEmpty
+        ? null
+        : syncUuidForLocalId(obligation.propertyId),
+    'source_transaction_id': obligation.sourceTransactionId,
     'status': obligation.status,
     // Direction is a real column since R-352; the notes marker
     // is only read back for rows written by older builds.
@@ -157,6 +165,7 @@ Phase5SyncEntry journalEntryPayload(JournalEntry entry) {
     'kind': entry.kind,
     'lines': entry.lines.map((l) => l.toJson()).toList(),
     'deal_id': entry.dealId.isEmpty ? null : syncUuidForLocalId(entry.dealId),
+    'transaction_id': entry.transactionId,
     'created_at': _iso(entry.createdAtMillis),
     // Modification clock (audit F-12): a deal-link clear or a
     // restore is newer than creation and must win LWW.
