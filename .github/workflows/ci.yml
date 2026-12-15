@@ -270,14 +270,13 @@ jobs:
 
       - name: Build internal build type (debug-signed, never published)
         # The internal type must not bit-rot unbuilt (audit
-        # Low, batch 11): CI compiles it every run. lintVital
-        # is excluded: it crashes inside the image_picker
-        # plugin (NoSuchMethodError in lint's JavaDocParser,
-        # CI 2026-12-15) and the Flutter release build does
-        # not run lintVital either; this step proves compile.
+        # Low, batch 11): CI compiles it every run. (lintVital
+        # is off via checkReleaseBuilds=false in
+        # android/app/build.gradle.kts: it crashes inside the
+        # image_picker plugin on this runner JDK, 2026-12-15.)
         if: matrix.target == 'android'
         working-directory: android
-        run: ./gradlew assembleInternal -x lintVitalAnalyzeInternal -x lintVitalReportInternal -x lintVitalInternal
+        run: ./gradlew assembleInternal
 
       - name: Audit merged Android manifest (permissions + exported)
         # Plugin-merged manifest entries are invisible in repo
