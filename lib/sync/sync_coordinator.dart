@@ -112,7 +112,7 @@ class SyncCoordinator {
   /// (lastSaveError checked after flush).
   Future<void> _parityEnqueue(int epoch) async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.reload();
+    await JsonStore.reloadCoalesced(prefs);
     final box0 = outbox;
     final rebuildAll = box0 is PersistentOutbox && box0.recoveredFromCorruption;
     final now = DateTime.now().millisecondsSinceEpoch;

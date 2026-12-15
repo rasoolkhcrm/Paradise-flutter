@@ -49,6 +49,8 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:paradise/accounting/shared_preferences_store.dart';
+
 import 'package:paradise/sync/sync_outbox.dart';
 
 /// Serial, awaited SharedPreferences writer (F-09), shared by the
@@ -245,6 +247,9 @@ class PersistentOutbox extends SyncOutbox {
   final Set<String> _explicitlyRemovedIds = {};
   bool _wipeInProgress = false;
 
+  /// Last stored document already merged (R-365 unchanged-skip).
+  String? _lastMergedRaw;
+
   /// SharedPreferences key holding the whole queue as one JSON string.
   static const String storageKey = 'sync_outbox_v1';
 
@@ -403,16 +408,34 @@ class PersistentOutbox extends SyncOutbox {
   /// [lastSaveError], never swallowed and never thrown.
   Future<void> _saveChain = Future.value();
 
+  int _saveGeneration = 0;
+  Future<void>? _saveScheduled;
+
   Future<void> _save() {
-    // Serialised: merge-then-encode must not interleave with
-    // another mutation's merge-then-encode, or an older
-    // snapshot could be queued behind a newer one.
+    // Coalesced (R-365): a burst of mutations (parity rebuild
+    // upserting every record, upload confirming entry by entry)
+    // schedules ONE merge+encode+write of the latest state,
+    // not one whole-queue save per mutation. A mutation that
+    // lands while a save runs bumps the generation and the
+    // loop runs once more with the newest state. Serialised
+    // as before: merge-then-encode never interleaves.
+    _saveGeneration++;
+    final scheduled = _saveScheduled;
+    if (scheduled != null) return scheduled;
     final run = _saveChain.then((_) async {
-      await _mergeStoredBeforeSave();
-      if (_unknownStoredVersion && !_wipeInProgress) return;
-      await _writer.save(_encode());
+      var generation = _saveGeneration;
+      while (true) {
+        await _mergeStoredBeforeSave();
+        if (_unknownStoredVersion && !_wipeInProgress) return;
+        final snapshot = _encode();
+        _lastMergedRaw = snapshot;
+        await _writer.save(snapshot);
+        if (_saveGeneration == generation) return;
+        generation = _saveGeneration;
+      }
     });
     _saveChain = run.catchError((_) {});
+    _saveScheduled = run.whenComplete(() => _saveScheduled = null);
     return run;
   }
 
@@ -433,9 +456,14 @@ class PersistentOutbox extends SyncOutbox {
     final prefs = _prefs;
     if (prefs == null || _wipeInProgress) return;
     try {
-      await prefs.reload();
+      await JsonStore.reloadCoalesced(prefs);
       final raw = prefs.getString(storageKey);
       if (raw == null || raw.isEmpty) return;
+      // R-365: unchanged stored document = nothing new to merge;
+      // decoding the whole queue on every save was O(queue) per
+      // mutation (O(n^2) across a parity rebuild).
+      if (raw == _lastMergedRaw) return;
+      _lastMergedRaw = raw;
       final decoded = jsonDecode(raw);
       if (decoded is! Map<String, dynamic>) return;
       if (decoded['version'] != storageVersion) {

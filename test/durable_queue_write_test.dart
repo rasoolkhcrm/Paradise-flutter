@@ -135,15 +135,17 @@ void main() {
         entry(payloadJson: '{"balance_rial":100}'),
       );
       // A second mutation while the first write is still in
-      // flight: its write is queued, not started. (upsert keeps
-      // the base class's sync bool signature, so its save is
-      // awaited through flush() below.)
+      // flight. Saves coalesce (R-365): the burst may land as
+      // ONE write carrying the latest state instead of one
+      // whole-queue write per mutation. (upsert keeps the base
+      // class's sync bool signature, so its save is awaited
+      // through flush() below.)
       outbox.upsert(
         entry(payloadJson: '{"balance_rial":200}'),
       );
       await first;
       await outbox.flush();
-      expect(_setStringCalls, greaterThanOrEqualTo(2));
+      expect(_setStringCalls, greaterThanOrEqualTo(1));
       final stored = jsonDecode(_platformOutboxJson()) as Map<String, dynamic>;
       final entries = stored['entries'] as List;
       expect(entries.length, 1);

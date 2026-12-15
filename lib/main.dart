@@ -165,7 +165,10 @@ Future<void> main() async {
     // run retries with backoff; a quarantined entry wakes the
     // scheduler when its quarantine expires.
     pendingWork: () =>
-        PersistentOutbox.instance.pendingCount > 0 ||
+        PersistentOutbox.instance.actionablePendingCountAt(
+              DateTime.now().millisecondsSinceEpoch,
+            ) >
+            0 ||
         PhotoUploadQueue.instance.pendingCount > 0,
     nextQuarantineExpiry: () {
       int? earliest;

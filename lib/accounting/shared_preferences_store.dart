@@ -21,6 +21,7 @@
 /// reads as an empty list.
 library;
 
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
@@ -32,6 +33,47 @@ import 'package:paradise/storage/local_schema.dart';
 /// key in SharedPreferences as one JSON string.
 class JsonStore implements LedgerBackend {
   JsonStore({SharedPreferences? prefs}) : _prefs = prefs;
+
+  /// Cross-isolate freshness without the v1.9.13 jank (R-365):
+  /// reload() re-fetches the WHOLE preferences map over the
+  /// platform channel, and the audit fix called it before every
+  /// single key read — one dashboard load paid 13-14 full
+  /// reloads. Reloads are now coalesced process-wide: at most
+  /// one real reload per [reloadWindow], concurrent callers
+  /// share the in-flight one. A background-isolate write is
+  /// still picked up by the first read after the window (and
+  /// every page load / resume / SMS apply happens well after
+  /// it), while a burst of reads in one load sequence pays
+  /// exactly one reload.
+  static const Duration reloadWindow = Duration(milliseconds: 250);
+  static DateTime? _lastReloadAt;
+  static Future<void>? _reloadInFlight;
+
+  /// Coalesced reload shared by every prefs reader in the app.
+  static Future<void> reloadCoalesced(SharedPreferences store) {
+    final inFlight = _reloadInFlight;
+    if (inFlight != null) return inFlight;
+    final last = _lastReloadAt;
+    if (last != null && DateTime.now().difference(last) < reloadWindow) {
+      return Future<void>.value();
+    }
+    final future = () async {
+      try {
+        await store.reload();
+      } finally {
+        _lastReloadAt = DateTime.now();
+        _reloadInFlight = null;
+      }
+    }();
+    _reloadInFlight = future;
+    return future;
+  }
+
+  /// Test hook: forget the coalescing window.
+  static void resetReloadCoalescingForTest() {
+    _lastReloadAt = null;
+    _reloadInFlight = null;
+  }
 
   /// When null, the instance is lazily obtained on first use, so a
   /// [JsonStore] can be constructed before the plugin is ready.
@@ -50,7 +92,7 @@ class JsonStore implements LedgerBackend {
     // engine is a separate isolate with its own
     // SharedPreferences cache; without reload() this isolate
     // reads (and then whole-list-saves over) a stale snapshot.
-    await store.reload();
+    await reloadCoalesced(store);
     final raw = store.getString(key);
     if (raw == null) {
       return [];
@@ -110,7 +152,7 @@ class JsonStore implements LedgerBackend {
   @override
   Future<List<String>> loadStringList(String key) async {
     final store = await _store();
-    await store.reload();
+    await reloadCoalesced(store);
     final raw = store.getString(key);
     if (raw == null) {
       return [];

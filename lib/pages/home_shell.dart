@@ -6,6 +6,7 @@
 library;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:paradise/accounting/shared_preferences_store.dart';
 import 'package:paradise/notifications/due_alerts.dart';
 import 'package:paradise/phase5/phase5_store.dart';
@@ -65,6 +66,33 @@ class HomeShell extends StatefulWidget {
 class _HomeShellState extends State<HomeShell>
     with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   int _index = 0;
+
+  /// Standard Android back model (R-365): back on a main tab
+  /// other than Home goes Home; back on Home asks once
+  /// («برای خروج دوباره بک بزن») and a second press inside
+  /// [exitWindow] exits. Sub-pages, dialogs and sheets are
+  /// routes above this shell, so their back closes them first
+  /// and never reaches here.
+  static const Duration exitWindow = Duration(seconds: 2);
+  DateTime? _lastHomeBackAt;
+
+  void _onBackPressed() {
+    if (_index != 0) {
+      _lastHomeBackAt = null;
+      _setIndex(0);
+      return;
+    }
+    final now = (widget.now ?? DateTime.now)();
+    final last = _lastHomeBackAt;
+    if (last != null && now.difference(last) <= exitWindow) {
+      _lastHomeBackAt = null;
+      SystemNavigator.pop();
+      return;
+    }
+    _lastHomeBackAt = now;
+    showParadiseSnackBar(context, 'برای خروج دوباره بک بزن',
+        duration: exitWindow);
+  }
 
   /// Assets section the shell asks for (R-332: the dashboard
   /// rate card's «جزئیات» lands on personal assets).
@@ -220,6 +248,7 @@ class _HomeShellState extends State<HomeShell>
         },
         scrollToTopSignal: _scrollToTopSignal,
         now: widget.now,
+        active: _index == 0,
       ),
       AssetsPage(
         store: _store,
@@ -235,45 +264,51 @@ class _HomeShellState extends State<HomeShell>
       ),
       MorePage(store: _store, scrollToTopSignal: _scrollToTopSignal),
     ];
-    return Scaffold(
-      // The tab change fades instead of snapping (the old
-      // IndexedStack switched instantly); the stack itself stays
-      // mounted, so every tab keeps its state and scroll position.
-      body: FadeTransition(
-        opacity: _tabFade,
-        child: IndexedStack(index: _index, children: pages),
-      ),
-      bottomNavigationBar: ParadiseBottomNav(
-        currentIndex: _index,
-        onTap: _setIndex,
-        items: [
-          const ParadiseBottomNavItem(
-            label: 'خانه',
-            icon: Icons.home_outlined,
-            activeIcon: Icons.home,
-          ),
-          const ParadiseBottomNavItem(
-            label: 'دارایی‌ها',
-            icon: Icons.account_balance_wallet_outlined,
-            activeIcon: Icons.account_balance_wallet,
-          ),
-          const ParadiseBottomNavItem(
-            label: 'فایل‌ها',
-            icon: Icons.folder_outlined,
-            activeIcon: Icons.folder,
-          ),
-          ParadiseBottomNavItem(
-            label: 'تعهدات',
-            icon: Icons.receipt_long_outlined,
-            activeIcon: Icons.receipt_long,
-            badgeCount: _dueBadgeCount,
-          ),
-          const ParadiseBottomNavItem(
-            label: 'بیشتر',
-            icon: Icons.more_horiz,
-            activeIcon: Icons.more_horiz,
-          ),
-        ],
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _onBackPressed();
+      },
+      child: Scaffold(
+        // The tab change fades instead of snapping (the old
+        // IndexedStack switched instantly); the stack itself stays
+        // mounted, so every tab keeps its state and scroll position.
+        body: FadeTransition(
+          opacity: _tabFade,
+          child: IndexedStack(index: _index, children: pages),
+        ),
+        bottomNavigationBar: ParadiseBottomNav(
+          currentIndex: _index,
+          onTap: _setIndex,
+          items: [
+            const ParadiseBottomNavItem(
+              label: 'خانه',
+              icon: Icons.home_outlined,
+              activeIcon: Icons.home,
+            ),
+            const ParadiseBottomNavItem(
+              label: 'دارایی‌ها',
+              icon: Icons.account_balance_wallet_outlined,
+              activeIcon: Icons.account_balance_wallet,
+            ),
+            const ParadiseBottomNavItem(
+              label: 'فایل‌ها',
+              icon: Icons.folder_outlined,
+              activeIcon: Icons.folder,
+            ),
+            ParadiseBottomNavItem(
+              label: 'تعهدات',
+              icon: Icons.receipt_long_outlined,
+              activeIcon: Icons.receipt_long,
+              badgeCount: _dueBadgeCount,
+            ),
+            const ParadiseBottomNavItem(
+              label: 'بیشتر',
+              icon: Icons.more_horiz,
+              activeIcon: Icons.more_horiz,
+            ),
+          ],
+        ),
       ),
     );
   }

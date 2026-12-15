@@ -33,6 +33,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:paradise/accounting/accounting_models.dart';
 import 'package:paradise/accounting/ledger_store.dart';
+import 'package:paradise/accounting/shared_preferences_store.dart';
 import 'package:paradise/accounting/store_write_lock.dart';
 import 'package:paradise/sms/bank_detector.dart' hide isFaLocale;
 import 'package:paradise/sms/sms_models.dart';
@@ -324,7 +325,7 @@ class AccountDiscoveryStore {
   Future<List<DiscoveredAccount>> load() async {
     final store = await _store();
     // Cross-isolate freshness (audit F-15).
-    await store.reload();
+    await JsonStore.reloadCoalesced(store);
     final raw = store.getString(storeKey);
     if (raw == null) {
       return [];

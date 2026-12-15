@@ -220,6 +220,7 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
   /// SMS transactions still waiting for a reason (R-088), in pending
   /// order, resolved against the ledger at display time.
   List<LedgerDocument> _pendingReasons = [];
+  Set<String> _pendingReasonIds = {};
 
   /// Re-reads the accounts, transactions and pending reasons. Exposed
   /// so a future sync layer (or a parent) can trigger a reload.
@@ -266,6 +267,7 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
       }
       setState(() {
         _pendingReasons = pending;
+        _pendingReasonIds = pending.map((d) => d.id).toSet();
       });
       // The persistent notification shows this same count as
       // "N تراکنش جدید" (R-244): refresh it whenever the queue
@@ -1188,7 +1190,7 @@ class _BankAccountsPageState extends State<BankAccountsPage> {
               doc: doc,
               accountLabel: _accountLabel(accountsById[doc.accountId]),
               locale: widget.locale,
-              isNew: _pendingReasons.any((d) => d.id == doc.id),
+              isNew: _pendingReasonIds.contains(doc.id),
               onTap: () => _openReasonSheet(doc),
             ),
           );

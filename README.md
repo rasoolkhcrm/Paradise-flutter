@@ -18,7 +18,7 @@ The single owner of Paradise: a real estate manager who tracks properties, trans
 
 ## Current status
 
-The live status is in `STATUS.md`. In one line: v1.9.13 published 2026-12-15 — https://github.com/rasoolkhcrm/Paradise-flutter/releases/tag/v1.9.13 (Windows Portable x64 zip + Android APK ARMv8, versionCode 32); `flutter analyze` 0 errors and the full Flutter + Deno test suites pass in CI (exact counts: the `flutter test` / `deno test` run output is the only authority — headline numbers in docs drifted before, 1099 vs 1095, so none is quoted here; count declarations plus loop expansion only as a cross-check). It ships the full deep-audit fix round R-358..R-364 (F-01..F-43 + every Low), superseding v1.9.12 (R-356/R-357 Batch 1+2). No newer release is built until the owner says so.
+The live status is in `STATUS.md`. In one line: v1.9.14 published 2026-12-15 — https://github.com/rasoolkhcrm/Paradise-flutter/releases/tag/v1.9.14 (Windows Portable x64 zip + Android APK ARMv8, versionCode 33); `flutter analyze` 0 errors and the full Flutter + Deno test suites pass in CI (exact counts: the `flutter test` / `deno test` run output is the only authority — headline numbers in docs drifted before, 1099 vs 1095, so none is quoted here; count declarations plus loop expansion only as a cross-check). It ships the R-365 performance/back/refresh-rate fix, superseding v1.9.13 (full deep-audit fix round R-358..R-364). No newer release is built until the owner says so.
 
 ## How to run it
 

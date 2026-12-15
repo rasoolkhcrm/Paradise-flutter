@@ -26,6 +26,7 @@ class MainActivity : FlutterFragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        requestHighestRefreshRate()
         applyStoredFlagSecure()
         // A tap on the persistent notification (or a transaction
         // alert) launches the app with the Bank SMS review target
@@ -71,6 +72,29 @@ class MainActivity : FlutterFragmentActivity() {
      * the key must stay in sync with screenshotBlockKey in
      * lib/ui/screen_security_store.dart. Toggling later goes
      * through ParadiseBackgroundChannel.setFlagSecure. */
+    /** No FPS cap (R-365): ask the window for the panel's
+     * highest-refresh display mode so Flutter follows the full
+     * 90/120 Hz rate where the device offers it instead of an
+     * OEM-default 60 Hz mode. Best-effort; any failure keeps
+     * the system default. */
+    private fun requestHighestRefreshRate() {
+        try {
+            val display = if (android.os.Build.VERSION.SDK_INT >= 30) {
+                display
+            } else {
+                @Suppress("DEPRECATION")
+                windowManager.defaultDisplay
+            }
+            val modes = display?.supportedModes ?: return
+            val best = modes.maxByOrNull { it.refreshRate } ?: return
+            val params = window.attributes
+            params.preferredDisplayModeId = best.modeId
+            window.attributes = params
+        } catch (_: Exception) {
+            // Best-effort only.
+        }
+    }
+
     private fun applyStoredFlagSecure() {
         try {
             val enabled = getSharedPreferences(

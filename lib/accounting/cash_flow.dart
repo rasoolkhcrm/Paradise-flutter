@@ -97,21 +97,47 @@ List<CashFlowDay> cumulativeDailyCashFlow(
   DateTime today, {
   int days = 30,
 }) {
+  // Single pass (R-365): bucket each document into its day once
+  // instead of rescanning all documents for every day
+  // (30 x N per dashboard build before).
+  final dayStarts = <int>[
+    for (var back = days - 1; back >= 0; back--)
+      DateTime(today.year, today.month, today.day - back)
+          .millisecondsSinceEpoch,
+  ];
+  final windowEnd =
+      DateTime(today.year, today.month, today.day + 1).millisecondsSinceEpoch;
+  final dailyIncome = List<int>.filled(days, 0);
+  final dailyExpense = List<int>.filled(days, 0);
+  for (final doc in documents) {
+    if (!_counts(doc)) continue;
+    final millis = doc.smsDateMillis ?? doc.createdAtMillis;
+    if (millis < dayStarts.first || millis >= windowEnd) continue;
+    // Binary search: last day start <= millis.
+    var lo = 0;
+    var hi = days - 1;
+    while (lo < hi) {
+      final mid = (lo + hi + 1) ~/ 2;
+      if (dayStarts[mid] <= millis) {
+        lo = mid;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    if (doc.amountRial > 0) {
+      dailyIncome[lo] += doc.amountRial;
+    } else if (doc.amountRial < 0) {
+      dailyExpense[lo] += -doc.amountRial;
+    }
+  }
   final series = <CashFlowDay>[];
   var income = 0;
   var expense = 0;
-  for (var back = days - 1; back >= 0; back--) {
-    final start = DateTime(today.year, today.month, today.day - back);
-    final end = DateTime(today.year, today.month, today.day - back + 1);
-    final totals = transactionCashFlow(
-      documents,
-      start.millisecondsSinceEpoch,
-      end.millisecondsSinceEpoch,
-    );
-    income += totals.incomeRial;
-    expense += totals.expenseRial;
+  for (var i = 0; i < days; i++) {
+    income += dailyIncome[i];
+    expense += dailyExpense[i];
     series.add((
-      dayStartMillis: start.millisecondsSinceEpoch,
+      dayStartMillis: dayStarts[i],
       incomeRial: income,
       expenseRial: expense,
     ));

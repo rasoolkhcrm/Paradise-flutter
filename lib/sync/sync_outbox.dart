@@ -344,6 +344,15 @@ class SyncOutbox {
   /// Number of entries waiting to be uploaded.
   int get pendingCount => _entries.length;
 
+  /// Entries the uploader would actually attempt right now
+  /// (not quarantined). The retry scheduler keys off this
+  /// (R-365): one quarantined entry must not keep a full
+  /// sync retrying every 30s-5min for its whole 24h
+  /// quarantine; the quarantine wake timer re-runs sync when
+  /// it expires.
+  int actionablePendingCountAt(int nowMillis) =>
+      _entries.where((e) => !e.isQuarantinedAt(nowMillis)).length;
+
   /// Removes an entry after Supabase confirmed it, recording
   /// its exact payload as confirmed. Prefer
   /// [removeConfirmedExact] from the uploader: an edit made

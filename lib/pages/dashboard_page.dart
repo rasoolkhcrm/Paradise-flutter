@@ -56,6 +56,7 @@ class DashboardPage extends StatefulWidget {
     this.onOpenRateDetails,
     this.scrollToTopSignal,
     this.now,
+    this.active = true,
   });
 
   final Phase5Store store;
@@ -68,6 +69,11 @@ class DashboardPage extends StatefulWidget {
   /// Bumped by the home shell whenever its tab is tapped
   /// (R-212f): the page scrolls its list to the top.
   final ValueNotifier<int>? scrollToTopSignal;
+
+  /// Whether the Home tab is the visible one (R-365): the full
+  /// reload runs when Home becomes visible (or is re-tapped),
+  /// not on every tap of every other tab.
+  final bool active;
 
   /// Clock for the badge / needs-action / current-month logic:
   /// defaults to the real clock. Tests pass a fixed "today" so
@@ -107,6 +113,12 @@ class _DashboardPageState extends State<DashboardPage>
   /// in dispose so no backoff timer can outlive the page.
   final _ratesRefresher = TgjuPriceRefresher();
 
+  /// Last successful live-rate fetch (R-365 throttle): tab
+  /// switches and resumes inside five minutes reuse the quote
+  /// already on screen instead of refetching TGJU + daily
+  /// history and rebuilding the page a second time.
+  DateTime? _lastRatesFetchAt;
+
   @override
   void initState() {
     super.initState();
@@ -130,7 +142,16 @@ class _DashboardPageState extends State<DashboardPage>
   /// after reasons were recorded elsewhere (R-355).
   void _onTabSignal() {
     _scrollToTop();
-    _load();
+    // R-365: only a Home re-tap reloads here; switching to
+    // another tab must not pay a full dashboard load, and
+    // switching back to Home reloads via didUpdateWidget.
+    if (widget.active) _load();
+  }
+
+  @override
+  void didUpdateWidget(DashboardPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.active && !oldWidget.active) _load();
   }
 
   @override
@@ -226,14 +247,23 @@ class _DashboardPageState extends State<DashboardPage>
     // from history, clearly marked offline (R-244). The fetch
     // retries with backoff (R-271), and once it settles the
     // notification is refreshed again with the rate summary.
-    final prices = await _ratesRefresher.fetch();
-    if (prices != null) {
+    final ratesFreshEnough = _prices != null &&
+        _lastRatesFetchAt != null &&
+        DateTime.now().difference(_lastRatesFetchAt!) <
+            const Duration(minutes: 5);
+    final prices = ratesFreshEnough ? _prices : await _ratesRefresher.fetch();
+    if (!ratesFreshEnough && prices != null) {
+      _lastRatesFetchAt = DateTime.now();
+    }
+    if (prices != null && !ratesFreshEnough) {
       await recordPriceHistory(prices);
       // Real trailing-30-day trend (R-354): merge TGJU daily
       // closes so the chart is not limited to the days this
       // device happened to fetch. Best-effort; offline keeps
       // the stored history.
-      final daily = await fetchTgjuDailyHistory();
+      final daily = ratesFreshEnough
+          ? const <TgjuPrices>[]
+          : await fetchTgjuDailyHistory();
       if (daily.isNotEmpty) {
         await mergeAndSaveDailyPriceHistory(daily);
       }
@@ -259,10 +289,24 @@ class _DashboardPageState extends State<DashboardPage>
 
   // Bank total derives from the documents (rejected money
   // excluded, audit F-09), never from a possibly drifted cache.
-  int get _bankTotalRial => _accounts.fold(
-        0,
-        (sum, a) => sum + LedgerStore.effectiveBalanceRial(a, _documents),
-      );
+  // Memoised per loaded lists (R-365): effectiveBalanceRial
+  // scans all documents per account, and the hero read it
+  // twice per build.
+  List<BankAccount>? _bankTotalForAccounts;
+  List<LedgerDocument>? _bankTotalForDocuments;
+  int _bankTotalCache = 0;
+  int get _bankTotalRial {
+    if (identical(_bankTotalForAccounts, _accounts) &&
+        identical(_bankTotalForDocuments, _documents)) {
+      return _bankTotalCache;
+    }
+    _bankTotalForAccounts = _accounts;
+    _bankTotalForDocuments = _documents;
+    return _bankTotalCache = _accounts.fold(
+      0,
+      (sum, a) => sum + LedgerStore.effectiveBalanceRial(a, _documents),
+    );
+  }
 
   int get _assetsTotalRial {
     var total = 0;
@@ -316,11 +360,17 @@ class _DashboardPageState extends State<DashboardPage>
     return total;
   }
 
+  List<LedgerDocument>? _transactionsForDocuments;
+  List<LedgerDocument> _transactionsCache = const [];
   List<LedgerDocument> get _transactions {
+    if (identical(_transactionsForDocuments, _documents)) {
+      return _transactionsCache;
+    }
+    _transactionsForDocuments = _documents;
     final docs = _documents.where((d) => d.kind == 'transaction').toList();
     docs.sort((a, b) => (b.smsDateMillis ?? b.createdAtMillis)
         .compareTo(a.smsDateMillis ?? a.createdAtMillis));
-    return docs;
+    return _transactionsCache = docs;
   }
 
   /// Needs-action banners, most urgent first. The pending-
