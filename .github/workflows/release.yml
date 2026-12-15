@@ -426,7 +426,7 @@ jobs:
           "$BT/aapt2" dump badging "$APK" > /tmp/badging.txt
           head -5 /tmp/badging.txt
           grep -q "package: name='com.paradise.paradise' versionCode='$VERSION_CODE' versionName='$VERSION_NAME'" /tmp/badging.txt
-          grep -q "sdkVersion:'24'" /tmp/badging.txt
+          grep -q "minSdkVersion:'24'" /tmp/badging.txt
           grep -q "targetSdkVersion:'36'" /tmp/badging.txt
           grep -q "native-code: 'arm64-v8a'" /tmp/badging.txt
           "$BT/aapt2" dump xmltree "$APK" --file AndroidManifest.xml > /tmp/manifest.txt
