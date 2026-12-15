@@ -803,10 +803,10 @@ class SyncPullService {
         } else {
           // The server balance is the uploading device's ledger
           // sum; the pulled transactions below rebuild the same
-          // sum here, so the cached copy is set to it.
-          // BankAccount.copyWith has no balance parameter (the
-          // balance is a cached ledger sum), so rebuild the
-          // account with the server balance.
+          // sum here, so the cached copy is set to it through
+          // withCachedBalanceRial + copyWith, which carry every
+          // unmerged field over (audit F-02: a hand rebuild here
+          // is how fields get dropped).
           final current = accounts[index];
           var mergedCard = mergeBankIdentifier(
             local: current.cardNumber,
@@ -852,34 +852,28 @@ class SyncPullService {
                   normalizeBankIdentifier(current.accountNumber) ||
               normalizeBankIdentifier(mergedSheba) !=
                   normalizeBankIdentifier(current.iban);
-          accounts[index] = BankAccount(
-            bankName: current.bankName.isNotEmpty
-                ? current.bankName
-                : (row['bank_name'] as String? ?? ''),
-            cardNumber: mergedCard,
-            accountNumber: mergedAccount,
-            iban: mergedSheba,
-            balanceRial: balance,
-            holderName: current.holderName.isNotEmpty
-                ? current.holderName
-                : (row['holder_name'] as String? ?? ''),
-            expiry: (row['expiry'] as String? ?? '').isNotEmpty
-                ? row['expiry'] as String
-                : current.expiry,
-            id: current.id,
-            sender: current.sender,
-            accountClue: current.accountClue,
-            ledgerAccountId: current.ledgerAccountId,
-            createdAtMillis: current.createdAtMillis,
-            lastSmsDateMillis: current.lastSmsDateMillis,
-            updatedAtMillis: identifiersChanged &&
-                    identifiersMillis > current.updatedAtMillis
-                ? identifiersMillis
-                : current.updatedAtMillis,
-            lowBalanceThresholdRial:
-                (row['low_balance_threshold_rial'] as num?)?.toInt() ??
-                    current.lowBalanceThresholdRial,
-          );
+          // copyWith keeps the local threshold when the remote
+          // value is null, exactly the merge intended here.
+          accounts[index] = current.withCachedBalanceRial(balance).copyWith(
+                bankName: current.bankName.isNotEmpty
+                    ? current.bankName
+                    : (row['bank_name'] as String? ?? ''),
+                cardNumber: mergedCard,
+                accountNumber: mergedAccount,
+                iban: mergedSheba,
+                holderName: current.holderName.isNotEmpty
+                    ? current.holderName
+                    : (row['holder_name'] as String? ?? ''),
+                expiry: (row['expiry'] as String? ?? '').isNotEmpty
+                    ? row['expiry'] as String
+                    : current.expiry,
+                updatedAtMillis: identifiersChanged &&
+                        identifiersMillis > current.updatedAtMillis
+                    ? identifiersMillis
+                    : current.updatedAtMillis,
+                lowBalanceThresholdRial:
+                    (row['low_balance_threshold_rial'] as num?)?.toInt(),
+              );
           updated++;
         }
       } catch (_) {

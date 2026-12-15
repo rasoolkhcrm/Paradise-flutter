@@ -515,9 +515,15 @@ function identifierDigitCount(value: string): number {
  * Merges one incoming bank-account row with the stored row
  * (R-353), exported for unit tests.
  *
- * - expiry / low_balance_threshold_rial: an older client omits
- *   them; the stored values are kept instead of being reset to
- *   defaults.
+ * - holder_name / expiry / low_balance_threshold_rial: an older
+ *   client omits them, and a v1.9.12 client whose SMS balance
+ *   refresh wiped them locally uploads empty/null (audit F-02);
+ *   in both cases the stored non-empty values are kept instead
+ *   of being reset. Empty/null therefore never clears a stored
+ *   value — the same rule as the identifiers below — so a
+ *   deliberate clear does not sync until a details-edit clock
+ *   exists to tell it apart from the wipe; a non-empty incoming
+ *   value always lands.
  * - card_number / account_number / sheba: absent, empty or
  *   last-4 incoming values never replace a stored full value.
  *   A fuller incoming value backfills even with an older clock;
@@ -535,13 +541,35 @@ export function mergeBankAccountRow(
   serverNowMs: number = Date.now(),
 ): JsonObject {
   const merged: JsonObject = { ...incoming };
-  if (merged.expiry === undefined) {
-    merged.expiry = (existing?.expiry as string | undefined) ?? "";
+  // Audit F-02: empty/null is what a wiped client uploads, so it
+  // must not clobber a stored holder/expiry/threshold. Only a
+  // brand-new row (no stored value) keeps the incoming empty.
+  if (
+    (merged.holder_name === undefined || merged.holder_name === "") &&
+    typeof existing?.holder_name === "string" &&
+    existing.holder_name !== ""
+  ) {
+    merged.holder_name = existing.holder_name;
+  } else if (merged.holder_name === undefined) {
+    merged.holder_name = "";
   }
-  if (merged.low_balance_threshold_rial === undefined) {
-    merged.low_balance_threshold_rial =
-      (existing?.low_balance_threshold_rial as number | null | undefined) ??
-        null;
+  if (
+    (merged.expiry === undefined || merged.expiry === "") &&
+    typeof existing?.expiry === "string" &&
+    existing.expiry !== ""
+  ) {
+    merged.expiry = existing.expiry;
+  } else if (merged.expiry === undefined) {
+    merged.expiry = "";
+  }
+  if (
+    (merged.low_balance_threshold_rial === undefined ||
+      merged.low_balance_threshold_rial === null) &&
+    typeof existing?.low_balance_threshold_rial === "number"
+  ) {
+    merged.low_balance_threshold_rial = existing.low_balance_threshold_rial;
+  } else if (merged.low_balance_threshold_rial === undefined) {
+    merged.low_balance_threshold_rial = null;
   }
   // Both clocks are clamped to server time (R-357): a skewed
   // device clock set ahead must not make its identifiers win
@@ -1364,7 +1392,8 @@ export async function handleRequest(
     const { data, error } = await supabase
       .from("bank_accounts")
       .select(
-        "id, account_number_last4, expiry, low_balance_threshold_rial, " +
+        "id, account_number_last4, holder_name, expiry, " +
+          "low_balance_threshold_rial, " +
           "card_number, account_number, sheba, identifiers_updated_at",
       )
       .in("id", ids);

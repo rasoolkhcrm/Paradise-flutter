@@ -581,6 +581,67 @@ Deno.test("identifier merge: newer correction wins, stale does not (R-353)", () 
   assertEquals(stale.card_number, FULL_CARD, "stale value does not resurrect");
 });
 
+Deno.test("empty holder/expiry and null threshold never wipe stored values (audit F-02)", async () => {
+  const db = new FakeDb();
+  await ingest(db, [
+    fullBankAccountEntry({ holder_name: "Holder Name" }),
+  ]);
+  let row = db.rows("bank_accounts")[0];
+  assertEquals(row.holder_name, "Holder Name", "holder stored");
+  assertEquals(row.expiry, "1407/01", "expiry stored");
+  assertEquals(row.low_balance_threshold_rial, 1000, "threshold stored");
+  // A v1.9.12 client whose SMS balance refresh wiped the three
+  // fields locally uploads exactly this shape; the stored values
+  // must survive it.
+  await ingest(db, [
+    fullBankAccountEntry({
+      holder_name: "",
+      expiry: "",
+      low_balance_threshold_rial: null,
+      balance_rial: 7000,
+    }),
+  ]);
+  row = db.rows("bank_accounts")[0];
+  assertEquals(row.balance_rial, 7000, "balance still updates");
+  assertEquals(row.holder_name, "Holder Name", "empty holder kept stored");
+  assertEquals(row.expiry, "1407/01", "empty expiry kept stored");
+  assertEquals(
+    row.low_balance_threshold_rial,
+    1000,
+    "null threshold kept stored",
+  );
+  // A non-empty incoming value always lands (a real edit).
+  await ingest(db, [
+    fullBankAccountEntry({
+      holder_name: "New Holder",
+      expiry: "1408/02",
+      low_balance_threshold_rial: 2000,
+    }),
+  ]);
+  row = db.rows("bank_accounts")[0];
+  assertEquals(row.holder_name, "New Holder", "holder edit lands");
+  assertEquals(row.expiry, "1408/02", "expiry edit lands");
+  assertEquals(row.low_balance_threshold_rial, 2000, "threshold edit lands");
+  // A brand-new row with empty values stays empty (nothing stored
+  // to preserve, no invented defaults).
+  const fresh = mergeBankAccountRow(
+    {
+      id: ACCOUNT_ID,
+      holder_name: "",
+      expiry: "",
+      low_balance_threshold_rial: null,
+    },
+    undefined,
+  );
+  assertEquals(fresh.holder_name, "", "new row holder stays empty");
+  assertEquals(fresh.expiry, "", "new row expiry stays empty");
+  assertEquals(
+    fresh.low_balance_threshold_rial,
+    null,
+    "new row threshold stays null",
+  );
+});
+
 Deno.test("atomic apply: a mid-batch failure applies NOTHING (R-357)", async () => {
   const db = new FakeDb();
   await ingest(db, [bankAccountEntry()]);

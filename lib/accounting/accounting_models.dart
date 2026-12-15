@@ -141,6 +141,39 @@ class BankAccount {
     };
   }
 
+  /// The same account with a refreshed cached ledger sum (and,
+  /// optionally, a newer applied-SMS marker). Every other field —
+  /// holder name, expiry, low-balance threshold, identifiers, clocks —
+  /// is carried over untouched. This is the ONLY way a balance-cache
+  /// refresh may rebuild an account (audit F-01/F-02): rebuilding by
+  /// hand from a field list silently dropped holderName (and, in the
+  /// SMS refresh, expiry and the threshold too), and the dropped
+  /// values then uploaded and wiped the server copy. Ledger code
+  /// only; details edits go through [copyWith], which deliberately
+  /// has no balance parameter.
+  BankAccount withCachedBalanceRial(
+    int balanceRial, {
+    int? lastSmsDateMillis,
+  }) {
+    return BankAccount(
+      bankName: bankName,
+      cardNumber: cardNumber,
+      accountNumber: accountNumber,
+      iban: iban,
+      balanceRial: balanceRial,
+      holderName: holderName,
+      expiry: expiry,
+      id: id,
+      sender: sender,
+      accountClue: accountClue,
+      ledgerAccountId: ledgerAccountId,
+      createdAtMillis: createdAtMillis,
+      lastSmsDateMillis: lastSmsDateMillis ?? this.lastSmsDateMillis,
+      updatedAtMillis: updatedAtMillis,
+      lowBalanceThresholdRial: lowBalanceThresholdRial,
+    );
+  }
+
   /// Copies the account with new details. There is deliberately no
   /// balanceRial parameter: the balance is the ledger sum and can only
   /// change through the ledger functions, never through an edit.

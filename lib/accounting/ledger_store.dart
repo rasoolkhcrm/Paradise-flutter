@@ -1514,37 +1514,20 @@ class LedgerStore {
   /// ledger sum) after a merge that added no new document. In the
   /// normal merge case the sum already equals the cached balance
   /// (mark-as-paid moved it when it posted), so the account returns
-  /// unchanged; any difference is left to the bank-wins stated
-  /// balance path, never silently patched here.
-  BankAccount _withRefreshedBalance(
+  /// unchanged. When the sum moved without the cached copy knowing
+  /// (the posted document landed between the cached read and this
+  /// SMS), the corrected cache is persisted through
+  /// [_refreshAccountCache] — the same load-replace-save-whole-list
+  /// path as every other refresh. Audit F-01: this used to call
+  /// `saveAccounts([updated])` unawaited, and because saveAccounts
+  /// replaces the WHOLE stored list, one due-matched SMS deleted
+  /// every other account from local storage (and dropped this
+  /// account's holder name). Never save a partial account list.
+  Future<BankAccount> _withRefreshedBalance(
     List<LedgerDocument> documents,
     BankAccount account,
   ) {
-    final sum = balanceOf(documents, account.id);
-    if (sum == account.balanceRial) {
-      return account;
-    }
-    // The ledger sum moved without the cached copy knowing (the
-    // posted document landed between the cached read and this SMS):
-    // persist the corrected cache the same way applyBankSms does.
-    final updated = BankAccount(
-      id: account.id,
-      bankName: account.bankName,
-      cardNumber: account.cardNumber,
-      accountNumber: account.accountNumber,
-      iban: account.iban,
-      balanceRial: sum,
-      sender: account.sender,
-      accountClue: account.accountClue,
-      ledgerAccountId: account.ledgerAccountId,
-      createdAtMillis: account.createdAtMillis,
-      lastSmsDateMillis: account.lastSmsDateMillis,
-      updatedAtMillis: account.updatedAtMillis,
-      lowBalanceThresholdRial: account.lowBalanceThresholdRial,
-      expiry: account.expiry,
-    );
-    saveAccounts([updated]);
-    return updated;
+    return _refreshAccountCache(account, balanceOf(documents, account.id));
   }
 
   /// Applies one bank SMS to an account. Reliability contract:
@@ -2014,40 +1997,51 @@ class LedgerStore {
 
   /// Updates the account's cached ledger sum and, when an SMS was
   /// actually applied, its newest-applied-SMS marker.
+  ///
+  /// The refreshed row is built from the STORED account, freshly
+  /// read, never from the caller's possibly stale snapshot, and
+  /// only the balance (and SMS marker) change: holder name, expiry,
+  /// low-balance threshold and every other field survive exactly
+  /// as stored. Audit F-02: the old hand rebuild omitted those
+  /// three fields, so every SMS/manual/reconcile refresh reset
+  /// them locally and the next upload wiped them on the server.
+  /// The whole freshly read list is saved back awaited, so no
+  /// other account can be dropped (audit F-01) and the write
+  /// cannot land after a later legitimate save. Callers already
+  /// hold the StoreWriteLock; this must not take it again.
   Future<BankAccount> _refreshAccountCache(
     BankAccount account,
     int sum, {
     int? newestAppliedSmsDate,
   }) async {
-    final currentLast = account.lastSmsDateMillis ?? 0;
-    final nextLast = newestAppliedSmsDate != null
-        ? (newestAppliedSmsDate > currentLast
-            ? newestAppliedSmsDate
-            : currentLast)
-        : currentLast;
-    if (sum == account.balanceRial && nextLast == account.lastSmsDateMillis) {
-      return account;
-    }
-    final updated = BankAccount(
-      id: account.id,
-      bankName: account.bankName,
-      cardNumber: account.cardNumber,
-      accountNumber: account.accountNumber,
-      iban: account.iban,
-      balanceRial: sum,
-      sender: account.sender,
-      accountClue: account.accountClue,
-      ledgerAccountId: account.ledgerAccountId,
-      createdAtMillis: account.createdAtMillis,
-      lastSmsDateMillis: nextLast > 0 ? nextLast : account.lastSmsDateMillis,
-      // A balance refresh is not a details edit: the sync timestamp
-      // stays untouched so caches never look like changes (R-026).
-      updatedAtMillis: account.updatedAtMillis,
-    );
     final accounts = await loadAccounts();
     final index = accounts.indexWhere((a) => a.id == account.id);
+    // The stored row is the truth for every field except the two
+    // this refresh owns. An account the store does not know (a
+    // snapshot of a since-deleted row) is refreshed in memory only:
+    // saving it would resurrect a deleted account.
+    final stored = index >= 0 ? accounts[index] : account;
+    final currentLast = stored.lastSmsDateMillis ?? 0;
+    final nextLast =
+        newestAppliedSmsDate != null && newestAppliedSmsDate > currentLast
+            ? newestAppliedSmsDate
+            : currentLast;
+    if (sum == stored.balanceRial && nextLast == currentLast) {
+      return stored;
+    }
+    // A balance refresh is not a details edit: the sync timestamp
+    // stays untouched so caches never look like changes (R-026) —
+    // withCachedBalanceRial carries it, and everything else, over.
+    final updated = stored.withCachedBalanceRial(
+      sum,
+      lastSmsDateMillis: nextLast > 0 ? nextLast : stored.lastSmsDateMillis,
+    );
     if (index >= 0) {
       accounts[index] = updated;
+      // Awaited on purpose. A failed write only leaves the cached
+      // balance stale — the documents are already persisted and
+      // the next refresh recomputes the cache from them — so it
+      // is not thrown into the SMS path.
       await saveAccounts(accounts);
     }
     return updated;
