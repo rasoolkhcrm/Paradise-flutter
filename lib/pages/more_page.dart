@@ -413,6 +413,7 @@ class TrashPage extends StatefulWidget {
 class _TrashPageState extends State<TrashPage> {
   List<TrashRecord> _trash = [];
   bool _loading = true;
+  String? _loadError;
   int _purged = 0;
 
   @override
@@ -422,6 +423,24 @@ class _TrashPageState extends State<TrashPage> {
   }
 
   Future<void> _load() async {
+    try {
+      await _loadInner();
+      if (mounted && _loadError != null) {
+        setState(() => _loadError = null);
+      }
+    } catch (_) {
+      // Error state, never skeleton-forever or fake zeros
+      // (audit F-41).
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _loadError = 'خطا در خواندن اطلاعات ذخیره‌شده';
+        });
+      }
+    }
+  }
+
+  Future<void> _loadInner() async {
     // Purge expired trash on open (old R-047).
     final purged = await widget.store.purgeExpired();
     final trash = await widget.store.loadTrash();
@@ -452,132 +471,149 @@ class _TrashPageState extends State<TrashPage> {
             ? 'موارد حذف‌شده تا یک ماه قابل بازیابی‌اند'
             : '${toFaDigits('${_trash.length}')} مورد حذف‌شده',
       ),
-      body: _loading
-          ? ListView(
-              padding: const EdgeInsetsDirectional.all(
-                ParadiseSpacing.pagePadding,
+      body: _loadError != null && !_loading
+          ? Center(
+              child: Padding(
+                padding: const EdgeInsets.all(ParadiseSpacing.pagePadding),
+                child: ParadiseErrorState(
+                  message: _loadError!,
+                  onRetry: () {
+                    setState(() {
+                      _loading = true;
+                      _loadError = null;
+                    });
+                    _load();
+                  },
+                ),
               ),
-              children: const [ParadiseSkeletonList()],
             )
-          : _trash.isEmpty
-              ? Center(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const ParadiseEmptyState(
-                        icon: Icons.delete_outline,
-                        title: 'سطل زباله خالی است',
-                        message:
-                            'موردی حذف نشده است؛ موارد حذف‌شده تا یک ماه اینجا می‌مانند و قابل بازیابی‌اند.',
-                      ),
-                      if (_purged > 0)
-                        Padding(
-                          padding: const EdgeInsetsDirectional.only(
-                            top: ParadiseSpacing.md,
-                          ),
-                          child: Text(
-                            '${toFaDigits('$_purged')} مورد قدیمی‌تر از یک ماه برای همیشه حذف شد.',
-                            style: ParadiseTypography.caption(palette),
-                            textAlign: TextAlign.center,
-                          ),
-                        ),
-                    ],
-                  ),
-                )
-              : ListView.builder(
+          : _loading
+              ? ListView(
                   padding: const EdgeInsetsDirectional.all(
                     ParadiseSpacing.pagePadding,
                   ),
-                  itemCount: _trash.length,
-                  itemBuilder: (context, index) {
-                    final record = _trash[index];
-                    return ParadiseStaggeredEntrance(
-                      index: index > 8 ? 8 : index,
-                      child: Padding(
-                        padding: const EdgeInsetsDirectional.only(
-                          bottom: ParadiseSpacing.cardGap,
-                        ),
-                        child: ParadiseCard(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
+                  children: const [ParadiseSkeletonList()],
+                )
+              : _trash.isEmpty
+                  ? Center(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const ParadiseEmptyState(
+                            icon: Icons.delete_outline,
+                            title: 'سطل زباله خالی است',
+                            message:
+                                'موردی حذف نشده است؛ موارد حذف‌شده تا یک ماه اینجا می‌مانند و قابل بازیابی‌اند.',
+                          ),
+                          if (_purged > 0)
+                            Padding(
+                              padding: const EdgeInsetsDirectional.only(
+                                top: ParadiseSpacing.md,
+                              ),
+                              child: Text(
+                                '${toFaDigits('$_purged')} مورد قدیمی‌تر از یک ماه برای همیشه حذف شد.',
+                                style: ParadiseTypography.caption(palette),
+                                textAlign: TextAlign.center,
+                              ),
+                            ),
+                        ],
+                      ),
+                    )
+                  : ListView.builder(
+                      padding: const EdgeInsetsDirectional.all(
+                        ParadiseSpacing.pagePadding,
+                      ),
+                      itemCount: _trash.length,
+                      itemBuilder: (context, index) {
+                        final record = _trash[index];
+                        return ParadiseStaggeredEntrance(
+                          index: index > 8 ? 8 : index,
+                          child: Padding(
+                            padding: const EdgeInsetsDirectional.only(
+                              bottom: ParadiseSpacing.cardGap,
+                            ),
+                            child: ParadiseCard(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  ParadiseIconTile(
-                                    icon: _trashKindIcons[record.kind] ??
-                                        Icons.delete_outline,
-                                    tone: record.kind == 'person'
-                                        ? ParadiseTileTone.neutral
-                                        : ParadiseTileTone.primary,
+                                  Row(
+                                    children: [
+                                      ParadiseIconTile(
+                                        icon: _trashKindIcons[record.kind] ??
+                                            Icons.delete_outline,
+                                        tone: record.kind == 'person'
+                                            ? ParadiseTileTone.neutral
+                                            : ParadiseTileTone.primary,
+                                      ),
+                                      const SizedBox(width: ParadiseSpacing.md),
+                                      Expanded(
+                                        child: Text(
+                                          _titleOf(record),
+                                          style: ParadiseTypography.cardTitle(
+                                            palette,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
                                   ),
-                                  const SizedBox(width: ParadiseSpacing.md),
-                                  Expanded(
-                                    child: Text(
-                                      _titleOf(record),
-                                      style: ParadiseTypography.cardTitle(
+                                  const SizedBox(height: ParadiseSpacing.sm),
+                                  Text(
+                                    'حذف‌شده در ${phase5Date(record.deletedAtMillis)}',
+                                    style: ParadiseTypography.caption(palette),
+                                  ),
+                                  if (record.reason.isNotEmpty)
+                                    Text(
+                                      'دلیل: ${record.reason}',
+                                      style:
+                                          ParadiseTypography.caption(palette),
+                                    ),
+                                  const SizedBox(height: ParadiseSpacing.sm),
+                                  // The People section was removed by
+                                  // owner order: old trashed person
+                                  // rows cannot be restored — they
+                                  // stay listed until the 30-day
+                                  // purge removes them for good.
+                                  if (record.kind == 'person')
+                                    Text(
+                                      'بخش اشخاص حذف شده است؛ این مورد پس از یک ماه برای همیشه پاک می‌شود.',
+                                      style: ParadiseTypography.caption(
                                         palette,
                                       ),
+                                    )
+                                  else
+                                    Row(
+                                      children: [
+                                        Expanded(
+                                          child: ParadiseButton(
+                                            label: 'بازیابی',
+                                            icon: Icons.restore_outlined,
+                                            variant:
+                                                ParadiseButtonVariant.secondary,
+                                            fullWidth: true,
+                                            onPressed: () async {
+                                              final ok = await widget.store
+                                                  .restoreTrash(record.id);
+                                              if (!context.mounted) return;
+                                              showParadiseSnackBar(
+                                                context,
+                                                ok
+                                                    ? 'بازیابی شد.'
+                                                    : 'بازیابی ممکن نشد.',
+                                                isError: !ok,
+                                              );
+                                              await _load();
+                                            },
+                                          ),
+                                        ),
+                                      ],
                                     ),
-                                  ),
                                 ],
                               ),
-                              const SizedBox(height: ParadiseSpacing.sm),
-                              Text(
-                                'حذف‌شده در ${phase5Date(record.deletedAtMillis)}',
-                                style: ParadiseTypography.caption(palette),
-                              ),
-                              if (record.reason.isNotEmpty)
-                                Text(
-                                  'دلیل: ${record.reason}',
-                                  style: ParadiseTypography.caption(palette),
-                                ),
-                              const SizedBox(height: ParadiseSpacing.sm),
-                              // The People section was removed by
-                              // owner order: old trashed person
-                              // rows cannot be restored — they
-                              // stay listed until the 30-day
-                              // purge removes them for good.
-                              if (record.kind == 'person')
-                                Text(
-                                  'بخش اشخاص حذف شده است؛ این مورد پس از یک ماه برای همیشه پاک می‌شود.',
-                                  style: ParadiseTypography.caption(
-                                    palette,
-                                  ),
-                                )
-                              else
-                                Row(
-                                  children: [
-                                    Expanded(
-                                      child: ParadiseButton(
-                                        label: 'بازیابی',
-                                        icon: Icons.restore_outlined,
-                                        variant:
-                                            ParadiseButtonVariant.secondary,
-                                        fullWidth: true,
-                                        onPressed: () async {
-                                          final ok = await widget.store
-                                              .restoreTrash(record.id);
-                                          if (!context.mounted) return;
-                                          showParadiseSnackBar(
-                                            context,
-                                            ok
-                                                ? 'بازیابی شد.'
-                                                : 'بازیابی ممکن نشد.',
-                                            isError: !ok,
-                                          );
-                                          await _load();
-                                        },
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                            ],
+                            ),
                           ),
-                        ),
-                      ),
-                    );
-                  },
-                ),
+                        );
+                      },
+                    ),
     );
   }
 }

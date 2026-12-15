@@ -34,6 +34,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:paradise/accounting/ledger_store.dart';
@@ -163,6 +164,7 @@ class _PropertiesPageState extends State<PropertiesPage> {
   /// device just shows no tag instead of an error.
   Set<String> _sharedIds = {};
   bool _loading = true;
+  String? _loadError;
   final _searchController = TextEditingController();
 
   @override
@@ -191,6 +193,24 @@ class _PropertiesPageState extends State<PropertiesPage> {
   }
 
   Future<void> _load() async {
+    try {
+      await _loadInner();
+      if (mounted && _loadError != null) {
+        setState(() => _loadError = null);
+      }
+    } catch (_) {
+      // Error state, never skeleton-forever or fake zeros
+      // (audit F-41).
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _loadError = 'خطا در خواندن اطلاعات ذخیره‌شده';
+        });
+      }
+    }
+  }
+
+  Future<void> _loadInner() async {
     final files = await widget.store.loadProperties();
     if (!mounted) return;
     setState(() {
@@ -515,104 +535,121 @@ class _PropertiesPageState extends State<PropertiesPage> {
             ),
           ),
           Expanded(
-            child: _loading
-                ? Padding(
-                    padding: EdgeInsetsDirectional.fromSTEB(
-                      sidePadding,
-                      ParadiseSpacing.lg,
-                      sidePadding,
-                      0,
-                    ),
-                    child: const ParadiseSkeletonList(itemCount: 4),
-                  )
-                : visible.isEmpty
-                    ? LayoutBuilder(
-                        builder: (context, constraints) {
-                          // The empty state scrolls when it does not
-                          // fit; the minHeight keeps it centred
-                          // when there IS room (safe-zone scan
-                          // R-242).
-                          return SingleChildScrollView(
-                            child: ConstrainedBox(
-                              constraints: BoxConstraints(
-                                minHeight: constraints.maxHeight,
-                              ),
-                              child: Center(
-                                child: Padding(
-                                  padding: EdgeInsetsDirectional.fromSTEB(
-                                    sidePadding,
-                                    ParadiseSpacing.lg,
-                                    sidePadding,
-                                    ParadiseSpacing.lg,
-                                  ),
-                                  child: SizedBox(
-                                    width: double.infinity,
-                                    child: filteredEmpty
-                                        ? ParadiseEmptyState(
-                                            icon: Icons.folder_outlined,
-                                            title: 'فایلی پیدا نشد',
-                                            message:
-                                                'جست‌وجو یا فیلترها را تغییر دهید، یا فایل تازه‌ای بسازید.',
-                                            actionLabel: 'برداشتن فیلترها',
-                                            onAction: () {
-                                              _searchController.clear();
-                                              setState(() {
-                                                _query = '';
-                                                _tab = 'all';
-                                                _typeFilter = 'all';
-                                                _statusFilter = 'all';
-                                                _sort = 'newest';
-                                              });
-                                            },
-                                          )
-                                        : ParadiseEmptyState(
-                                            icon: Icons.home_outlined,
-                                            title: 'فایلی نیست',
-                                            message:
-                                                'اولین فایل ملکی خود را بسازید.',
-                                            actionLabel: 'فایل جدید',
-                                            onAction: () => _openForm(),
-                                          ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          );
+            child: _loadError != null && !_loading
+                ? Center(
+                    child: Padding(
+                      padding:
+                          const EdgeInsets.all(ParadiseSpacing.pagePadding),
+                      child: ParadiseErrorState(
+                        message: _loadError!,
+                        onRetry: () {
+                          setState(() {
+                            _loading = true;
+                            _loadError = null;
+                          });
+                          _load();
                         },
-                      )
-                    // Endless list (old R-089): every file is
-                    // shown, no numbered pages. Large photo
-                    // cards (prototype .file-card). No
-                    // pull-to-refresh (stage 8): the list
-                    // reloads itself after every change.
-                    : ListView.builder(
-                        controller: _scroll,
+                      ),
+                    ),
+                  )
+                : _loading
+                    ? Padding(
                         padding: EdgeInsetsDirectional.fromSTEB(
                           sidePadding,
                           ParadiseSpacing.lg,
                           sidePadding,
-                          ParadiseSpacing.pagePadding +
-                              ParadiseSpacing.fabClearance +
-                              MediaQuery.paddingOf(context).bottom,
+                          0,
                         ),
-                        itemCount: visible.length,
-                        itemBuilder: (context, index) {
-                          final file = visible[index];
-                          return ParadiseStaggeredEntrance(
-                            index: index,
-                            child: Padding(
-                              padding: const EdgeInsets.only(
-                                bottom: ParadiseSpacing.lg,
-                              ),
-                              child: _PropertyFileCard(
-                                file: file,
-                                shared: _sharedIds.contains(file.id),
-                                onTap: () => _openDetail(file),
-                              ),
+                        child: const ParadiseSkeletonList(itemCount: 4),
+                      )
+                    : visible.isEmpty
+                        ? LayoutBuilder(
+                            builder: (context, constraints) {
+                              // The empty state scrolls when it does not
+                              // fit; the minHeight keeps it centred
+                              // when there IS room (safe-zone scan
+                              // R-242).
+                              return SingleChildScrollView(
+                                child: ConstrainedBox(
+                                  constraints: BoxConstraints(
+                                    minHeight: constraints.maxHeight,
+                                  ),
+                                  child: Center(
+                                    child: Padding(
+                                      padding: EdgeInsetsDirectional.fromSTEB(
+                                        sidePadding,
+                                        ParadiseSpacing.lg,
+                                        sidePadding,
+                                        ParadiseSpacing.lg,
+                                      ),
+                                      child: SizedBox(
+                                        width: double.infinity,
+                                        child: filteredEmpty
+                                            ? ParadiseEmptyState(
+                                                icon: Icons.folder_outlined,
+                                                title: 'فایلی پیدا نشد',
+                                                message:
+                                                    'جست‌وجو یا فیلترها را تغییر دهید، یا فایل تازه‌ای بسازید.',
+                                                actionLabel: 'برداشتن فیلترها',
+                                                onAction: () {
+                                                  _searchController.clear();
+                                                  setState(() {
+                                                    _query = '';
+                                                    _tab = 'all';
+                                                    _typeFilter = 'all';
+                                                    _statusFilter = 'all';
+                                                    _sort = 'newest';
+                                                  });
+                                                },
+                                              )
+                                            : ParadiseEmptyState(
+                                                icon: Icons.home_outlined,
+                                                title: 'فایلی نیست',
+                                                message:
+                                                    'اولین فایل ملکی خود را بسازید.',
+                                                actionLabel: 'فایل جدید',
+                                                onAction: () => _openForm(),
+                                              ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              );
+                            },
+                          )
+                        // Endless list (old R-089): every file is
+                        // shown, no numbered pages. Large photo
+                        // cards (prototype .file-card). No
+                        // pull-to-refresh (stage 8): the list
+                        // reloads itself after every change.
+                        : ListView.builder(
+                            controller: _scroll,
+                            padding: EdgeInsetsDirectional.fromSTEB(
+                              sidePadding,
+                              ParadiseSpacing.lg,
+                              sidePadding,
+                              ParadiseSpacing.pagePadding +
+                                  ParadiseSpacing.fabClearance +
+                                  MediaQuery.paddingOf(context).bottom,
                             ),
-                          );
-                        },
-                      ),
+                            itemCount: visible.length,
+                            itemBuilder: (context, index) {
+                              final file = visible[index];
+                              return ParadiseStaggeredEntrance(
+                                index: index,
+                                child: Padding(
+                                  padding: const EdgeInsets.only(
+                                    bottom: ParadiseSpacing.lg,
+                                  ),
+                                  child: _PropertyFileCard(
+                                    file: file,
+                                    shared: _sharedIds.contains(file.id),
+                                    onTap: () => _openDetail(file),
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
           ),
         ],
       ),
@@ -1996,6 +2033,11 @@ class PropertyDetailPage extends StatelessWidget {
                       'اتاق',
                       toFaDigits('${file.rooms}'),
                     ),
+                  if (file.floor != null)
+                    phase5InfoRow(
+                      'طبقه',
+                      toFaDigits('${file.floor}'),
+                    ),
                   if (file.totalPriceRial != null)
                     _moneyInfoRow(
                       context,
@@ -2007,6 +2049,12 @@ class PropertyDetailPage extends StatelessWidget {
                       context,
                       'قیمت هر متر',
                       file.pricePerMetreRial!,
+                    ),
+                  if (file.rentDepositRial != null)
+                    _moneyInfoRow(
+                      context,
+                      'ودیعه / رهن',
+                      file.rentDepositRial!,
                     ),
                   if (file.monthlyRentRial != null)
                     _moneyInfoRow(
@@ -2022,6 +2070,50 @@ class PropertyDetailPage extends StatelessWidget {
               ),
             ),
           ),
+          if (file.latitude != null && file.longitude != null) ...[
+            const SizedBox(height: ParadiseSpacing.md),
+            ClipRRect(
+              borderRadius: const BorderRadius.all(
+                Radius.circular(ParadiseRadii.card),
+              ),
+              child: SizedBox(
+                height: 200,
+                child: FlutterMap(
+                  options: MapOptions(
+                    initialCenter: LatLng(file.latitude!, file.longitude!),
+                    initialZoom: 15,
+                    interactionOptions: const InteractionOptions(
+                      flags: InteractiveFlag.none,
+                    ),
+                  ),
+                  children: [
+                    TileLayer(
+                      urlTemplate:
+                          'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                      userAgentPackageName: 'com.paradise.paradise',
+                    ),
+                    MarkerLayer(
+                      markers: [
+                        Marker(
+                          point: LatLng(file.latitude!, file.longitude!),
+                          width: ParadiseTargets.min,
+                          height: ParadiseTargets.min,
+                          child: Icon(
+                            Icons.location_on,
+                            color: context.paradisePalette.danger,
+                            size: ParadiseIconSizes.xl,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SimpleAttributionLayer(
+                      builder: _osmAttribution,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
           const SizedBox(height: ParadiseSpacing.sm),
           // P-8: the caption is user-facing copy, not an internal
           // note — it says what the customer sees, in the
@@ -2109,3 +2201,10 @@ Widget _moneyInfoRow(BuildContext context, String label, int amountRial) {
     ),
   );
 }
+
+/// OpenStreetMap attribution for the detail map (the layer's
+/// builder form, avoiding the deprecated widget form).
+Widget _osmAttribution(BuildContext context) => const Text(
+      'OpenStreetMap contributors',
+      style: TextStyle(fontSize: 10),
+    );

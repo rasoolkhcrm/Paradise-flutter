@@ -124,10 +124,17 @@ class ParadiseSafeZone {
     if (underFab) {
       bottom += fabClearance;
     }
+    // Wide windows (Windows, audit F-41): content column caps
+    // at 820 dp centred, the same width the properties and
+    // obligations pages already used, so no screen stretches
+    // full-width while its neighbour does not.
+    final width = MediaQuery.sizeOf(context).width;
+    final extra = (width - 820) / 2;
+    final side = extra > pagePadding ? extra : pagePadding;
     return EdgeInsets.only(
-      left: pagePadding + padding.left,
+      left: side + padding.left,
       top: pagePadding + padding.top,
-      right: pagePadding + padding.right,
+      right: side + padding.right,
       bottom: bottom,
     );
   }
@@ -173,7 +180,12 @@ class ParadiseSafeBottomBar extends StatelessWidget {
       top: false,
       child: Padding(
         padding: const EdgeInsets.all(ParadiseSpacing.pagePadding),
-        child: child,
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 820),
+            child: child,
+          ),
+        ),
       ),
     );
   }

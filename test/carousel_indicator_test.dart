@@ -74,7 +74,7 @@ Future<void> _pumpAssets(WidgetTester tester, Phase5Store store) async {
 /// The rendered width of one indicator dot (the AnimatedContainer
 /// inside the dot's GestureDetector): R-332 prototype geometry —
 /// 22 dp for the active pill, 7 dp for an inactive dot, inside a
-/// fixed 26 dp slot.
+/// fixed 44 dp slot (audit F-41 touch target).
 double _dotWidth(WidgetTester tester, String key) {
   final containers = find.descendant(
     of: find.byKey(ValueKey(key)),
@@ -140,12 +140,12 @@ void main() {
       expect(centers[0].dx, greaterThan(centers[1].dx));
       expect(centers[1].dx, greaterThan(centers[2].dx));
       expect(centers[2].dx, greaterThan(centers[3].dx));
-      // One fixed slot apart: every pitch is exactly 26 dp, so
+      // One fixed slot apart: every pitch is exactly 44 dp, so
       // the pill is in step with the dots, not a detached bar.
       for (var i = 0; i < 3; i++) {
         expect(
           centers[i].dx - centers[i + 1].dx,
-          moreOrLessEquals(26, epsilon: 0.5),
+          moreOrLessEquals(44, epsilon: 0.5),
         );
       }
       // Pill and dots share one vertical centre.
@@ -199,7 +199,7 @@ void main() {
       for (var i = 0; i < 3; i++) {
         expect(
           after[i].dx - after[i + 1].dx,
-          moreOrLessEquals(26, epsilon: 0.5),
+          moreOrLessEquals(44, epsilon: 0.5),
         );
         expect(
           after[i].dx - after[i + 1].dx,

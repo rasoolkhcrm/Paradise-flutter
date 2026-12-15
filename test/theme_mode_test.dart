@@ -74,7 +74,7 @@ void main() {
       );
       expect(
         bankCardGradient('Blu'),
-        (const Color(0xFF0A4D8F), const Color(0xFF0B7FD4)),
+        (const Color(0xFF0A4D8F), const Color(0xFF0A6CB8)),
       );
       expect(
         bankCardGradient('Mellat'),
@@ -82,7 +82,7 @@ void main() {
       );
       expect(
         bankCardGradient('Saman'),
-        (const Color(0xFF065F56), const Color(0xFF0E9484)),
+        (const Color(0xFF065F56), const Color(0xFF0B7A6E)),
       );
       // Unknown banks fall back to the hero gradient, never crash.
       expect(bankCardGradient('Unknown Bank').$1, isA<Color>());

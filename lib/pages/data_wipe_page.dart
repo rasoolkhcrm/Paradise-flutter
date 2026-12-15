@@ -356,7 +356,7 @@ class _DataWipePageState extends State<DataWipePage> {
           Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              ParadiseSectionHeader(title: 'مواردی که پاک می‌شود'),
+              const ParadiseSectionHeader(title: 'مواردی که پاک می‌شود'),
               const SizedBox(height: ParadiseSpacing.sm),
               ParadiseListGroup(
                 children: [

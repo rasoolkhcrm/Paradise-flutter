@@ -33,7 +33,9 @@ class ParadiseBadge extends StatelessWidget {
       return const SizedBox.shrink();
     }
     final palette = context.paradisePalette;
-    final label = semanticLabel ?? '$count';
+    final label = semanticLabel == null
+        ? toFaDigits('$count')
+        : '$semanticLabel: ${toFaDigits('$count')}';
     if (dot) {
       return Semantics(
         label: label,
@@ -50,28 +52,30 @@ class ParadiseBadge extends StatelessWidget {
     final text = count > 99 ? '۹۹+' : toFaDigits('$count');
     return Semantics(
       label: label,
-      child: Container(
-        constraints: const BoxConstraints(minWidth: 17, minHeight: 17),
-        padding: const EdgeInsets.symmetric(
-          horizontal: ParadiseSpacing.xs,
-        ),
-        decoration: BoxDecoration(
-          color: palette.danger,
-          borderRadius: const BorderRadius.all(
-            Radius.circular(ParadiseRadii.full),
+      child: ExcludeSemantics(
+        child: Container(
+          constraints: const BoxConstraints(minWidth: 17, minHeight: 17),
+          padding: const EdgeInsets.symmetric(
+            horizontal: ParadiseSpacing.xs,
           ),
-        ),
-        alignment: Alignment.center,
-        child: Text(
-          text,
-          style: ParadiseTypography.caption(
-            palette,
-          ).copyWith(
-            color: palette.onDanger,
-            fontWeight: FontWeight.w700,
-            fontSize: 10.5,
+          decoration: BoxDecoration(
+            color: palette.danger,
+            borderRadius: const BorderRadius.all(
+              Radius.circular(ParadiseRadii.full),
+            ),
           ),
-          textAlign: TextAlign.center,
+          alignment: Alignment.center,
+          child: Text(
+            text,
+            style: ParadiseTypography.caption(
+              palette,
+            ).copyWith(
+              color: palette.onDanger,
+              fontWeight: FontWeight.w700,
+              fontSize: 10.5,
+            ),
+            textAlign: TextAlign.center,
+          ),
         ),
       ),
     );

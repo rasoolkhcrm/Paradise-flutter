@@ -24,7 +24,6 @@
 // pbkdf2Sha256Async, so unlocking never depends on this channel.
 
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:flutter/services.dart';
 import 'package:paradise/auth/pin_auth.dart';

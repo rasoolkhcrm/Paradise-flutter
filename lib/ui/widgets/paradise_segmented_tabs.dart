@@ -178,30 +178,32 @@ class _Segment extends StatelessWidget {
       fontSize: 14,
       fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
     );
-    return Semantics(
-      button: true,
-      selected: selected,
-      label: tab.label,
-      child: ParadisePressScale(
-        onTap: onTap,
-        child: SizedBox(
-          height: 44,
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              if (tab.icon != null) ...[
-                Icon(tab.icon, size: ParadiseIconSizes.md, color: color),
-                const SizedBox(width: ParadiseSpacing.xs),
-              ],
-              Flexible(
-                child: Text(
-                  tab.label,
-                  style: style,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+    return MergeSemantics(
+      child: Semantics(
+        button: true,
+        selected: selected,
+        label: tab.label,
+        child: ParadisePressScale(
+          onTap: onTap,
+          child: SizedBox(
+            height: 44,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                if (tab.icon != null) ...[
+                  Icon(tab.icon, size: ParadiseIconSizes.md, color: color),
+                  const SizedBox(width: ParadiseSpacing.xs),
+                ],
+                Flexible(
+                  child: Text(
+                    tab.label,
+                    style: style,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),

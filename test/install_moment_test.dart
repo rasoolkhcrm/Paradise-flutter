@@ -102,8 +102,7 @@ void main() {
       expect(await ledger.loadPendingReasons(), hasLength(1));
     });
 
-    test('with no moment recorded, it derives before judging (F-19)',
-        () async {
+    test('with no moment recorded, it derives before judging (F-19)', () async {
       final account = await seedAccount();
 
       await ledger.applyBankSms(

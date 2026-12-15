@@ -22,6 +22,7 @@ import 'package:paradise/sync/photo_upload.dart';
 import 'package:paradise/sync/sync_coordinator.dart';
 import 'package:paradise/sync/sync_payloads.dart';
 import 'package:paradise/sync/share_links.dart';
+import 'package:paradise/pages/phase5_helpers.dart';
 import 'package:paradise/ui/paradise_ui.dart';
 
 class SharePage extends StatefulWidget {
@@ -51,6 +52,7 @@ class _SharePageState extends State<SharePage> {
   List<ShareLink> _links = [];
   bool _loading = true;
   bool _creating = false;
+  final Set<String> _revoking = {};
   String? _error;
 
   /// Link expiry choice: 7 days by default (R-357 — links
@@ -162,7 +164,7 @@ class _SharePageState extends State<SharePage> {
         propertyId: _file.id,
         expiresInDays: _expiryDays,
         allowLocation: _allowLocation,
-        photoRefs: _chosenPhotos.toList(),
+        photoRefs: _uploadedPhotos.where(_chosenPhotos.contains).toList(),
       );
       if (!mounted) return;
       setState(() {
@@ -180,6 +182,17 @@ class _SharePageState extends State<SharePage> {
   }
 
   Future<void> _revoke(ShareLink link) async {
+    if (_revoking.contains(link.id)) return;
+    final confirmed = await showParadiseConfirmDialog(
+      context: context,
+      title: 'لغو لینک اشتراک',
+      message:
+          'این لینک دیگر باز نمی‌شود و مشتری نمی‌تواند فایل را ببیند. ادامه می‌دهید؟',
+      confirmLabel: 'لغو لینک',
+      destructive: true,
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _revoking.add(link.id));
     try {
       await _service.revokeLink(link.token, id: link.id);
       if (!mounted) return;
@@ -209,6 +222,8 @@ class _SharePageState extends State<SharePage> {
         'لغو لینک نیاز به اینترنت دارد.',
         isError: true,
       );
+    } finally {
+      if (mounted) setState(() => _revoking.remove(link.id));
     }
   }
 
@@ -307,21 +322,34 @@ class _SharePageState extends State<SharePage> {
                                 context.paradisePalette,
                               ),
                             ),
-                            for (final ref in _uploadedPhotos)
+                            for (var i = 0; i < _uploadedPhotos.length; i++)
                               CheckboxListTile(
                                 contentPadding: EdgeInsets.zero,
                                 controlAffinity:
                                     ListTileControlAffinity.leading,
-                                title: Text(
-                                  ref.split('/').last,
-                                  textDirection: TextDirection.ltr,
+                                secondary: ClipRRect(
+                                  borderRadius: const BorderRadius.all(
+                                    Radius.circular(ParadiseRadii.small),
+                                  ),
+                                  child: SizedBox(
+                                    width: 52,
+                                    height: 52,
+                                    child: PropertyPhotoImage(
+                                      source: _uploadedPhotos[i],
+                                      fit: BoxFit.cover,
+                                    ),
+                                  ),
                                 ),
-                                value: _chosenPhotos.contains(ref),
+                                title: Text(
+                                  'عکس ${toFaDigits('${i + 1}')}',
+                                ),
+                                value:
+                                    _chosenPhotos.contains(_uploadedPhotos[i]),
                                 onChanged: (v) => setState(() {
                                   if (v == true) {
-                                    _chosenPhotos.add(ref);
+                                    _chosenPhotos.add(_uploadedPhotos[i]);
                                   } else {
-                                    _chosenPhotos.remove(ref);
+                                    _chosenPhotos.remove(_uploadedPhotos[i]);
                                   }
                                 }),
                               ),
@@ -424,7 +452,10 @@ class _SharePageState extends State<SharePage> {
                                       ParadiseTextButton(
                                         label: 'لغو لینک',
                                         danger: true,
-                                        onPressed: () => _revoke(_links[i]),
+                                        onPressed:
+                                            _revoking.contains(_links[i].id)
+                                                ? null
+                                                : () => _revoke(_links[i]),
                                       ),
                                   ],
                                 ),

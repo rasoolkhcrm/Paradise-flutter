@@ -3,6 +3,7 @@
 #include <windows.h>
 
 #include "flutter_window.h"
+#include "single_instance.h"
 #include "utils.h"
 
 // Single instance (audit F-36): a named mutex held for the
@@ -35,8 +36,9 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
                       _In_ wchar_t *command_line, _In_ int show_command) {
   g_single_instance_mutex =
       ::CreateMutexW(nullptr, TRUE, L"Local\\ParadiseSingleInstance");
-  if (g_single_instance_mutex != nullptr &&
-      ::GetLastError() == ERROR_ALREADY_EXISTS) {
+  if (paradise::ShouldYieldToExistingInstance(
+          g_single_instance_mutex != nullptr,
+          ::GetLastError() == ERROR_ALREADY_EXISTS)) {
     FocusExistingInstance();
     return EXIT_SUCCESS;
   }

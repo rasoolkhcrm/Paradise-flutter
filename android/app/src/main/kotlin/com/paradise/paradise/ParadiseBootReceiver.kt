@@ -25,10 +25,27 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 
+/** Pure boot-restart decision (audit F-42: JVM-testable). */
+object BootDecision {
+    enum class Action { IGNORE, START, SHOW_STOPPED }
+
+    fun decide(
+        isBootCompleted: Boolean,
+        backgroundEnabled: Boolean,
+        hasSmsPermissions: Boolean,
+    ): Action = when {
+        !isBootCompleted -> Action.IGNORE
+        !backgroundEnabled -> Action.IGNORE
+        !hasSmsPermissions -> Action.SHOW_STOPPED
+        else -> Action.START
+    }
+}
+
 /** Restarts the foreground service after a reboot. */
 class ParadiseBootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != Intent.ACTION_BOOT_COMPLETED) {
+        val isBoot = intent.action == Intent.ACTION_BOOT_COMPLETED
+        if (!isBoot) {
             return
         }
         // F-03: no service starts after a reboot before the owner
@@ -37,7 +54,9 @@ class ParadiseBootReceiver : BroadcastReceiver() {
         // background and SMS stays in the system inbox until the
         // owner opens the app. Fail-closed when the flag or the
         // PIN record is absent or unreadable.
-        if (!ParadiseSmsReceiver.isBackgroundProcessingEnabled(context)) {
+        val backgroundEnabled =
+            ParadiseSmsReceiver.isBackgroundProcessingEnabled(context)
+        if (!backgroundEnabled) {
             return
         }
         // SMS permission revoked while the phone was off (audit
@@ -47,12 +66,23 @@ class ParadiseBootReceiver : BroadcastReceiver() {
         // stopped state instead and start nothing; opening the
         // app runs the permission gate again, and the unlock
         // after re-granting restarts monitoring.
-        if (!ParadiseSmsReceiver.hasSmsPermissions(context)) {
+        when (
+            BootDecision.decide(
+                isBootCompleted = isBoot,
+                backgroundEnabled = backgroundEnabled,
+                hasSmsPermissions =
+                    ParadiseSmsReceiver.hasSmsPermissions(context),
+            )
+        ) {
+            BootDecision.Action.SHOW_STOPPED -> {
             ParadiseForegroundService
                 .showSmsPermissionStoppedNotification(
                     context.applicationContext
                 )
-            return
+                return
+            }
+            BootDecision.Action.IGNORE -> return
+            BootDecision.Action.START -> Unit
         }
         // The service's own start() catches a refused start, so this
         // never throws into the receiver.

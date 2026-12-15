@@ -96,9 +96,11 @@ class _DashboardPageState extends State<DashboardPage>
   TgjuPrices? _prices;
   List<TgjuPrices> _priceHistory = [];
   bool _loading = true;
+  String? _loadError;
 
   /// Balance privacy toggle: the hero's eye button hides every
-  /// amount on the hero card, chart values included.
+  /// amount on the dashboard: hero, chart tooltip, recent
+  /// transactions and the assets summary (audit F-41).
   bool _hideBalance = false;
 
   /// Retrying rate fetch (R-271): owned by this page, cancelled
@@ -149,6 +151,16 @@ class _DashboardPageState extends State<DashboardPage>
     _loadInFlight = true;
     try {
       await _loadOnce();
+      if (mounted && _loadError != null) {
+        setState(() => _loadError = null);
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _loadError = 'خطا در خواندن اطلاعات ذخیره‌شده';
+        });
+      }
     } finally {
       _loadInFlight = false;
     }
@@ -390,6 +402,23 @@ class _DashboardPageState extends State<DashboardPage>
 
   @override
   Widget build(BuildContext context) {
+    if (_loadError != null && !_loading) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(ParadiseSpacing.pagePadding),
+          child: ParadiseErrorState(
+            message: _loadError!,
+            onRetry: () {
+              setState(() {
+                _loading = true;
+                _loadError = null;
+              });
+              _load();
+            },
+          ),
+        ),
+      );
+    }
     if (_loading) {
       return ListView(
         controller: _scroll,
@@ -797,12 +826,16 @@ class _DashboardPageState extends State<DashboardPage>
                     ),
                     child: Row(
                       children: [
-                        Text(
-                          'خالص جریان نقدی ۳۰ روز گذشته',
-                          style: ParadiseTypography.secondary(palette)
-                              .copyWith(color: ParadiseColors.mutedOnDark),
+                        Flexible(
+                          child: Text(
+                            'خالص جریان نقدی ۳۰ روز گذشته',
+                            style: ParadiseTypography.secondary(palette)
+                                .copyWith(color: ParadiseColors.mutedOnDark),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ),
-                        const Spacer(),
+                        const SizedBox(width: ParadiseSpacing.sm),
                         if (_hideBalance)
                           Text(
                             '••••',
@@ -1443,22 +1476,30 @@ class _DashboardPageState extends State<DashboardPage>
           if (_kindTotalRial('gold') > 0)
             phase5InfoRow(
               'طلا',
-              formatTomanWithUnit(_kindTotalRial('gold')),
+              _hideBalance
+                  ? '••••••'
+                  : formatTomanWithUnit(_kindTotalRial('gold')),
             ),
           if (_kindTotalRial('coin') > 0)
             phase5InfoRow(
               'سکه',
-              formatTomanWithUnit(_kindTotalRial('coin')),
+              _hideBalance
+                  ? '••••••'
+                  : formatTomanWithUnit(_kindTotalRial('coin')),
             ),
           if (_kindTotalRial('dollar') > 0)
             phase5InfoRow(
               'دلار',
-              formatTomanWithUnit(_kindTotalRial('dollar')),
+              _hideBalance
+                  ? '••••••'
+                  : formatTomanWithUnit(_kindTotalRial('dollar')),
             ),
           if (_kindTotalRial('cash') > 0)
             phase5InfoRow(
               'نقد',
-              formatTomanWithUnit(_kindTotalRial('cash')),
+              _hideBalance
+                  ? '••••••'
+                  : formatTomanWithUnit(_kindTotalRial('cash')),
             ),
           // Counts only (R-348): listings are clients' property,
           // so no summed listing value sits next to the owner's
@@ -1532,7 +1573,16 @@ class _DashboardPageState extends State<DashboardPage>
               ],
             ),
           ),
-          ParadiseMoneyText(amountRial: amountRial),
+          if (_hideBalance)
+            Text(
+              '••••••',
+              style: ParadiseTypography.label(palette).copyWith(
+                color: palette.textSecondary,
+                fontWeight: FontWeight.w700,
+              ),
+            )
+          else
+            ParadiseMoneyText(amountRial: amountRial),
         ],
       ),
     );

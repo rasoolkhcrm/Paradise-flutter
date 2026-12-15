@@ -65,11 +65,11 @@ class ParadiseConnectivityDot extends StatefulWidget {
 }
 
 class _ParadiseConnectivityDotState extends State<ParadiseConnectivityDot> {
-  /// Fail-open (D-111, same rule as isDeviceOnline): the light
-  /// starts green and only turns amber when the real check says
-  /// the device is genuinely offline. A check that cannot run
-  /// (no platform channel, a test) keeps the light green.
-  bool _online = true;
+  /// Fail-closed (audit F-41): unknown (null) until the first
+  /// real check resolves — the dot never claims «برخط» before
+  /// anything verified it. isDeviceOnline itself still fails
+  /// open for sync decisions (D-111); only the indicator waits.
+  bool? _online;
   StreamSubscription<List<ConnectivityResult>>? _subscription;
 
   Future<bool> Function() get _checkOnline =>
@@ -114,7 +114,7 @@ class _ParadiseConnectivityDotState extends State<ParadiseConnectivityDot> {
   /// here too.
   Future<void> _onConnectivityEvent(List<ConnectivityResult> results) async {
     if (results.any((r) => r != ConnectivityResult.none)) {
-      if (mounted && !_online) {
+      if (mounted && _online != true) {
         setState(() => _online = true);
       }
       return;
@@ -126,16 +126,35 @@ class _ParadiseConnectivityDotState extends State<ParadiseConnectivityDot> {
   Widget build(BuildContext context) {
     final palette = context.paradisePalette;
     final animated = paradiseAnimationsEnabled(context);
+    // Not colour-only (audit F-41): online is a filled circle,
+    // offline a rounded square, unknown a hollow ring; the
+    // semantic label states it in words too.
     return Semantics(
-      label: _online ? 'برخط' : 'آفلاین',
-      child: AnimatedContainer(
-        duration: animated ? ParadiseMotion.fast : Duration.zero,
-        curve: ParadiseMotion.easeOut,
-        width: widget.diameter,
-        height: widget.diameter,
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          color: _online ? palette.success : palette.warning,
+      label: switch (_online) {
+        true => 'برخط',
+        false => 'آفلاین',
+        null => 'وضعیت اتصال نامشخص',
+      },
+      child: ExcludeSemantics(
+        child: AnimatedContainer(
+          duration: animated ? ParadiseMotion.fast : Duration.zero,
+          curve: ParadiseMotion.easeOut,
+          width: widget.diameter,
+          height: widget.diameter,
+          decoration: BoxDecoration(
+            shape: BoxShape.rectangle,
+            borderRadius: BorderRadius.circular(
+              _online == false ? 2 : widget.diameter / 2,
+            ),
+            color: switch (_online) {
+              true => palette.success,
+              false => palette.warning,
+              null => Colors.transparent,
+            },
+            border: _online == null
+                ? Border.all(color: palette.textSecondary, width: 2)
+                : null,
+          ),
         ),
       ),
     );

@@ -174,6 +174,7 @@ class _AssetsPageState extends State<AssetsPage> {
   /// Append-only price history (old R-005), newest first.
   List<TgjuPrices> _priceHistory = [];
   bool _loading = true;
+  String? _loadError;
   bool _refreshingPrices = false;
 
   /// Retrying rate fetch (R-271): owned by this page, cancelled
@@ -246,6 +247,24 @@ class _AssetsPageState extends State<AssetsPage> {
   }
 
   Future<void> _load() async {
+    try {
+      await _loadInner();
+      if (mounted && _loadError != null) {
+        setState(() => _loadError = null);
+      }
+    } catch (_) {
+      // Error state, never skeleton-forever or fake zeros
+      // (audit F-41).
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _loadError = 'خطا در خواندن اطلاعات ذخیره‌شده';
+        });
+      }
+    }
+  }
+
+  Future<void> _loadInner() async {
     final assets = await widget.store.loadAssets();
     final history = await loadPriceHistory();
     if (!mounted) return;
@@ -1012,36 +1031,53 @@ class _AssetsPageState extends State<AssetsPage> {
             ),
           ),
           Expanded(
-            child: _loading
-                ? ListView(
-                    padding: ParadiseSafeZone.pageInsets(context),
-                    children: const [
-                      ParadiseSkeletonHero(),
-                      SizedBox(height: ParadiseSpacing.cardGap),
-                      ParadiseSkeletonList(),
-                    ],
+            child: _loadError != null && !_loading
+                ? Center(
+                    child: Padding(
+                      padding:
+                          const EdgeInsets.all(ParadiseSpacing.pagePadding),
+                      child: ParadiseErrorState(
+                        message: _loadError!,
+                        onRetry: () {
+                          setState(() {
+                            _loading = true;
+                            _loadError = null;
+                          });
+                          _load();
+                        },
+                      ),
+                    ),
                   )
-                : AnimatedSwitcher(
-                    duration: paradiseAnimationsEnabled(context)
-                        ? ParadiseMotion.standard
-                        : Duration.zero,
-                    switchInCurve: ParadiseMotion.easeOut,
-                    transitionBuilder: (child, animation) {
-                      return FadeTransition(
-                        opacity: animation,
-                        child: SlideTransition(
-                          position: Tween<Offset>(
-                            begin: const Offset(0, 0.05),
-                            end: Offset.zero,
-                          ).animate(animation),
-                          child: child,
-                        ),
-                      );
-                    },
-                    child: _tabIndex == 0
-                        ? _buildBankTab(palette)
-                        : _buildPersonalTab(palette),
-                  ),
+                : _loading
+                    ? ListView(
+                        padding: ParadiseSafeZone.pageInsets(context),
+                        children: const [
+                          ParadiseSkeletonHero(),
+                          SizedBox(height: ParadiseSpacing.cardGap),
+                          ParadiseSkeletonList(),
+                        ],
+                      )
+                    : AnimatedSwitcher(
+                        duration: paradiseAnimationsEnabled(context)
+                            ? ParadiseMotion.standard
+                            : Duration.zero,
+                        switchInCurve: ParadiseMotion.easeOut,
+                        transitionBuilder: (child, animation) {
+                          return FadeTransition(
+                            opacity: animation,
+                            child: SlideTransition(
+                              position: Tween<Offset>(
+                                begin: const Offset(0, 0.05),
+                                end: Offset.zero,
+                              ).animate(animation),
+                              child: child,
+                            ),
+                          );
+                        },
+                        child: _tabIndex == 0
+                            ? _buildBankTab(palette)
+                            : _buildPersonalTab(palette),
+                      ),
           ),
         ],
       ),
@@ -1508,7 +1544,7 @@ class _AssetsPageState extends State<AssetsPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        ParadiseSectionHeader(
+        const ParadiseSectionHeader(
           title: 'حساب پیدا شده',
           subtitle:
               'از روی پیامک بانکی پیدا شده است؛ فقط با تایید شما اضافه می‌شود.',

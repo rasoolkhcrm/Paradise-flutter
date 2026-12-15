@@ -101,8 +101,9 @@ const double _gestureBar = 20;
 Future<void> _pumpPhone(
   WidgetTester tester,
   Widget page,
-  Size size,
-) async {
+  Size size, {
+  ThemeMode mode = ThemeMode.light,
+}) async {
   tester.view.devicePixelRatio = 1.0;
   tester.view.physicalSize = size;
   addTearDown(tester.view.reset);
@@ -116,7 +117,8 @@ Future<void> _pumpPhone(
         GlobalWidgetsLocalizations.delegate,
       ],
       theme: paradiseLightTheme(),
-      themeMode: ThemeMode.light,
+      darkTheme: paradiseDarkTheme(),
+      themeMode: mode,
       home: Builder(
         builder: (context) {
           final data = MediaQuery.of(context);
@@ -314,6 +316,14 @@ Future<void> _scanCurrentView(
             'outside the safe area $safeRect (rect $rect) — '
             'under the notch, status bar or gesture bar',
       );
+      // Edges, not only centres (audit F-42): a fully-in-view
+      // tappable must not bleed past the screen sides.
+      expect(
+        rect.left >= -0.5 && rect.right <= size.width + 0.5,
+        isTrue,
+        reason: '$pageName at $size: $label rect $rect bleeds '
+            'past a screen edge',
+      );
       if (navRect != null &&
           !_hasAncestor(
             element,
@@ -428,10 +438,11 @@ Future<void> _scanCurrentView(
 Future<void> _scanPage(
   WidgetTester tester,
   String pageName,
-  Widget page,
-) async {
+  Widget page, {
+  ThemeMode mode = ThemeMode.light,
+}) async {
   for (final size in <Size>[_phone360, _phone412]) {
-    await _pumpPhone(tester, page, size);
+    await _pumpPhone(tester, page, size, mode: mode);
     await _scanCurrentView(tester, pageName, size);
   }
 }
@@ -511,6 +522,25 @@ void main() {
         Scaffold(
           body: BankAccountsPage(smsService: _FakeSmsService()),
         ),
+      );
+    });
+
+    testWidgets('dark theme: home shell and settings are reachable',
+        (tester) async {
+      await _pumpPhone(
+        tester,
+        const HomeShell(),
+        _phone360,
+        mode: ThemeMode.dark,
+      );
+      await _scanCurrentView(tester, 'home shell dark', _phone360);
+      await _scanPage(
+        tester,
+        'bank accounts dark',
+        Scaffold(
+          body: BankAccountsPage(smsService: _FakeSmsService()),
+        ),
+        mode: ThemeMode.dark,
       );
     });
 

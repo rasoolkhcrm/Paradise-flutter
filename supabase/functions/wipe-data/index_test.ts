@@ -8,6 +8,7 @@ import {
   assertNotIncludes,
   assertTrue,
   DEVICE_ID,
+  FAKE_ANON_JWT,
   FakeDb,
   postRequest,
   proofHeaders,
@@ -136,8 +137,7 @@ Deno.test("a storage failure fails generically and resume completes the wipe", a
   });
   const resumed = await handleRequest(
     postRequest(WIPE_DATA_PATH, resumeBody, {
-      Authorization:
-        "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJhdWQiOiJhdXRoZW50aWNhdGVkIiwicm9sZSI6ImFub24iLCJleHAiOjQxMDI0NDQ4MDB9.fakesignature",
+      Authorization: `Bearer ${FAKE_ANON_JWT}`,
     }),
     db,
   );
@@ -166,8 +166,7 @@ Deno.test("resume with a wrong token is rejected", async () => {
   });
   const response = await handleRequest(
     postRequest(WIPE_DATA_PATH, body, {
-      Authorization:
-        "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJhdWQiOiJhdXRoZW50aWNhdGVkIiwicm9sZSI6ImFub24iLCJleHAiOjQxMDI0NDQ4MDB9.fakesignature",
+      Authorization: `Bearer ${FAKE_ANON_JWT}`,
     }),
     db,
   );
@@ -207,8 +206,7 @@ Deno.test("completed resume still requires the token (audit L8)", async () => {
   });
   const response = await handleRequest(
     postRequest(WIPE_DATA_PATH, body, {
-      Authorization:
-        "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJhdWQiOiJhdXRoZW50aWNhdGVkIiwicm9sZSI6ImFub24iLCJleHAiOjQxMDI0NDQ4MDB9.fakesignature",
+      Authorization: `Bearer ${FAKE_ANON_JWT}`,
     }),
     db,
   );
@@ -245,8 +243,7 @@ function resumeRequest(
       resume_token: token,
     }),
     {
-      Authorization:
-        "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJhdWQiOiJhdXRoZW50aWNhdGVkIiwicm9sZSI6ImFub24iLCJleHAiOjQxMDI0NDQ4MDB9.fakesignature",
+      Authorization: `Bearer ${FAKE_ANON_JWT}`,
     },
   );
 }

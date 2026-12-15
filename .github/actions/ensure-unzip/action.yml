@@ -45,7 +45,9 @@ runs:
           if ($w) { $found = (Split-Path $w) }
         }
         if (-not $found) {
-          choco install unzip -y --no-progress
+          # Pinned version + required checksums (audit F-40): never
+          # install whatever the feed serves today into a release path.
+          choco install unzip --version=5.52 --require-checksums -y --no-progress
           if ($LASTEXITCODE -ne 0) { Write-Error "choco install unzip failed"; exit 1 }
           $w = (where.exe unzip 2>$null | Select-Object -First 1)
           if (-not $w) { Write-Error "unzip still not found after choco install"; exit 1 }

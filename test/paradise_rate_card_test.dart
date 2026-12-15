@@ -63,7 +63,7 @@ void main() {
     expect(find.text('دلار آمریکا · هر دلار'), findsOneWidget);
     expect(find.text('۱٬۰۰۰٬۰۰۰'), findsWidgets);
     expect(find.text('زنده'), findsOneWidget);
-    expect(find.textContaining('TGJU'), findsOneWidget);
+    expect(find.textContaining('بازار آزاد'), findsOneWidget);
     expect(_cardGradient(tester), ParadiseColors.rateDollarGradient);
 
     await tester.tap(find.byKey(const ValueKey('rate-card-gold-toggle')));

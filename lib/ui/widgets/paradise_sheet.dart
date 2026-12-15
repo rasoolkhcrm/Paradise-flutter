@@ -29,6 +29,7 @@ Future<T?> showParadiseSheet<T>({
     isDismissible: isDismissible,
     enableDrag: enableDrag,
     isScrollControlled: true,
+    constraints: const BoxConstraints(maxWidth: 640),
     backgroundColor: Colors.transparent,
     sheetAnimationStyle: disabled
         ? AnimationStyle.noAnimation

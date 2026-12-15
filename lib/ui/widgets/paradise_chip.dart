@@ -48,62 +48,66 @@ class ParadiseChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = context.paradisePalette;
-    return Semantics(
-      button: true,
-      selected: selected,
-      label: label,
-      child: InkWell(
-        onTap: () => onSelected(!selected),
-        borderRadius: const BorderRadius.all(
-          Radius.circular(ParadiseRadii.full),
-        ),
-        child: Container(
-          height: 44,
-          padding: const EdgeInsetsDirectional.symmetric(
-            horizontal: ParadiseSpacing.lg,
+    return MergeSemantics(
+      child: Semantics(
+        button: true,
+        selected: selected,
+        label: label,
+        child: InkWell(
+          onTap: () => onSelected(!selected),
+          borderRadius: const BorderRadius.all(
+            Radius.circular(ParadiseRadii.full),
           ),
-          decoration: BoxDecoration(
-            // R-329: selected is the SOLID primary fill with white
-            // text (reference chip), unselected cream + hairline.
-            color: selected ? palette.primary : palette.surface,
-            borderRadius: const BorderRadius.all(
-              Radius.circular(ParadiseRadii.full),
+          child: Container(
+            height: 44,
+            padding: const EdgeInsetsDirectional.symmetric(
+              horizontal: ParadiseSpacing.lg,
             ),
-            border: Border.fromBorderSide(
-              BorderSide(
-                color: selected ? palette.primary : palette.border,
-                width: 1.5,
+            decoration: BoxDecoration(
+              // R-329: selected is the SOLID primary fill with white
+              // text (reference chip), unselected cream + hairline.
+              color: selected ? palette.primary : palette.surface,
+              borderRadius: const BorderRadius.all(
+                Radius.circular(ParadiseRadii.full),
+              ),
+              border: Border.fromBorderSide(
+                BorderSide(
+                  color: selected ? palette.primary : palette.border,
+                  width: 1.5,
+                ),
               ),
             ),
-          ),
-          // No `alignment` here, on purpose: a Container with an
-          // alignment expands to fill its parent's width, so inside
-          // a Wrap every chip became a full-width row (M-1). The
-          // SizedBox below keeps the 48 dp height and centres the
-          // row's children vertically, so the label stays centred
-          // in the pill without the chip expanding.
-          child: SizedBox(
-            height: 44,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (icon != null) ...[
-                  Icon(
-                    icon,
-                    size: ParadiseIconSizes.sm,
-                    color: selected ? palette.onPrimary : palette.textSecondary,
+            // No `alignment` here, on purpose: a Container with an
+            // alignment expands to fill its parent's width, so inside
+            // a Wrap every chip became a full-width row (M-1). The
+            // SizedBox below keeps the 48 dp height and centres the
+            // row's children vertically, so the label stays centred
+            // in the pill without the chip expanding.
+            child: SizedBox(
+              height: 44,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (icon != null) ...[
+                    Icon(
+                      icon,
+                      size: ParadiseIconSizes.sm,
+                      color:
+                          selected ? palette.onPrimary : palette.textSecondary,
+                    ),
+                    const SizedBox(width: ParadiseSpacing.xs),
+                  ],
+                  Text(
+                    label,
+                    style: ParadiseTypography.label(palette).copyWith(
+                      color:
+                          selected ? palette.onPrimary : palette.textSecondary,
+                      fontWeight: FontWeight.w600,
+                      fontSize: 13.5,
+                    ),
                   ),
-                  const SizedBox(width: ParadiseSpacing.xs),
                 ],
-                Text(
-                  label,
-                  style: ParadiseTypography.label(palette).copyWith(
-                    color: selected ? palette.onPrimary : palette.textSecondary,
-                    fontWeight: FontWeight.w600,
-                    fontSize: 13.5,
-                  ),
-                ),
-              ],
+              ),
             ),
           ),
         ),

@@ -69,6 +69,7 @@ class _BankSmsPageState extends State<BankSmsPage>
   List<LedgerDocument> _historical = [];
   Map<String, BankAccount> _accountsById = {};
   bool _loading = true;
+  String? _loadError;
 
   /// The R-345 auto-opened reason sheet fires once, not on
   /// every reload of this page.
@@ -95,6 +96,24 @@ class _BankSmsPageState extends State<BankSmsPage>
   }
 
   Future<void> _load() async {
+    try {
+      await _loadInner();
+      if (mounted && _loadError != null) {
+        setState(() => _loadError = null);
+      }
+    } catch (_) {
+      // Error state, never skeleton-forever or fake zeros
+      // (audit F-41).
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _loadError = 'خطا در خواندن اطلاعات ذخیره‌شده';
+        });
+      }
+    }
+  }
+
+  Future<void> _loadInner() async {
     final docs = await _ledger.loadDocuments();
     final pending = await _ledger.pendingReasonDocuments();
     final historical = await _ledger.historicalUnreasonedDocuments();
@@ -204,85 +223,104 @@ class _BankSmsPageState extends State<BankSmsPage>
                     ? 'تراکنش جدیدی در انتظار دلیل نیست؛ ${toFaDigits('${_historical.length}')} تراکنش قدیمی بدون دلیل است'
                     : 'همهٔ تراکنش‌ها بررسی شده‌اند',
       ),
-      body: _loading
-          // Skeleton mirroring the grouped list (one day card +
-          // rows) instead of a bare spinner.
-          ? ListView(
-              padding: const EdgeInsets.all(ParadiseSpacing.pagePadding),
-              children: const [
-                ParadiseSkeletonCard(),
-                SizedBox(height: ParadiseSpacing.cardGap),
-                ParadiseSkeletonList(itemCount: 4),
-              ],
+      body: _loadError != null && !_loading
+          ? Center(
+              child: Padding(
+                padding: const EdgeInsets.all(ParadiseSpacing.pagePadding),
+                child: ParadiseErrorState(
+                  message: _loadError!,
+                  onRetry: () {
+                    setState(() {
+                      _loading = true;
+                      _loadError = null;
+                    });
+                    _load();
+                  },
+                ),
+              ),
             )
-          : Column(
-              children: [
-                Padding(
-                  padding: const EdgeInsetsDirectional.fromSTEB(
-                    ParadiseSpacing.pagePadding,
-                    ParadiseSpacing.sm,
-                    ParadiseSpacing.pagePadding,
-                    ParadiseSpacing.sm,
-                  ),
-                  child: Row(
-                    children: [
-                      const ParadiseLivePill(),
-                      const Spacer(),
-                      Text(
-                        '${toFaDigits('${_documents.length}')} پیامک',
-                        style: ParadiseTypography.caption(
-                          context.paradisePalette,
-                        ),
+          : _loading
+              // Skeleton mirroring the grouped list (one day card +
+              // rows) instead of a bare spinner.
+              ? ListView(
+                  padding: const EdgeInsets.all(ParadiseSpacing.pagePadding),
+                  children: const [
+                    ParadiseSkeletonCard(),
+                    SizedBox(height: ParadiseSpacing.cardGap),
+                    ParadiseSkeletonList(itemCount: 4),
+                  ],
+                )
+              : Column(
+                  children: [
+                    Padding(
+                      padding: const EdgeInsetsDirectional.fromSTEB(
+                        ParadiseSpacing.pagePadding,
+                        ParadiseSpacing.sm,
+                        ParadiseSpacing.pagePadding,
+                        ParadiseSpacing.sm,
                       ),
-                    ],
-                  ),
+                      child: Row(
+                        children: [
+                          const ParadiseLivePill(),
+                          const Spacer(),
+                          Text(
+                            '${toFaDigits('${_documents.length}')} پیامک',
+                            style: ParadiseTypography.caption(
+                              context.paradisePalette,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsetsDirectional.fromSTEB(
+                        ParadiseSpacing.pagePadding,
+                        0,
+                        ParadiseSpacing.pagePadding,
+                        ParadiseSpacing.md,
+                      ),
+                      child: ParadiseSegmentedTabs(
+                        tabs: [
+                          ParadiseSegmentedTab(
+                            label:
+                                'بررسی (${toFaDigits('${_needsReview.length}')})',
+                          ),
+                          ParadiseSegmentedTab(
+                            label:
+                                'ثبت‌شده (${toFaDigits('${_recorded.length}')})',
+                          ),
+                          ParadiseSegmentedTab(
+                            label:
+                                'قدیمی (${toFaDigits('${_historical.length}')})',
+                          ),
+                          ParadiseSegmentedTab(
+                            label:
+                                'ردشده (${toFaDigits('${_rejected.length}')})',
+                          ),
+                        ],
+                        selectedIndex: _tabs.index,
+                        onChanged: (index) => _tabs.animateTo(index),
+                      ),
+                    ),
+                    Expanded(
+                      child: TabBarView(
+                        controller: _tabs,
+                        children: [
+                          _reviewList(
+                            _needsReview,
+                            'تراکنشی در انتظار بررسی نیست.',
+                          ),
+                          _reviewList(_recorded, 'هنوز تراکنشی ثبت نشده است.'),
+                          _reviewList(
+                            _historical,
+                            'تراکنش قدیمی بدون دلیلی نیست.',
+                          ),
+                          _reviewList(_rejected, 'تراکنش ردشده‌ای نیست.'),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
-                Padding(
-                  padding: const EdgeInsetsDirectional.fromSTEB(
-                    ParadiseSpacing.pagePadding,
-                    0,
-                    ParadiseSpacing.pagePadding,
-                    ParadiseSpacing.md,
-                  ),
-                  child: ParadiseSegmentedTabs(
-                    tabs: [
-                      ParadiseSegmentedTab(
-                        label:
-                            'بررسی (${toFaDigits('${_needsReview.length}')})',
-                      ),
-                      ParadiseSegmentedTab(
-                        label: 'ثبت‌شده (${toFaDigits('${_recorded.length}')})',
-                      ),
-                      ParadiseSegmentedTab(
-                        label: 'قدیمی (${toFaDigits('${_historical.length}')})',
-                      ),
-                      ParadiseSegmentedTab(
-                        label: 'ردشده (${toFaDigits('${_rejected.length}')})',
-                      ),
-                    ],
-                    selectedIndex: _tabs.index,
-                    onChanged: (index) => _tabs.animateTo(index),
-                  ),
-                ),
-                Expanded(
-                  child: TabBarView(
-                    controller: _tabs,
-                    children: [
-                      _reviewList(
-                        _needsReview,
-                        'تراکنشی در انتظار بررسی نیست.',
-                      ),
-                      _reviewList(_recorded, 'هنوز تراکنشی ثبت نشده است.'),
-                      _reviewList(
-                        _historical,
-                        'تراکنش قدیمی بدون دلیلی نیست.',
-                      ),
-                      _reviewList(_rejected, 'تراکنش ردشده‌ای نیست.'),
-                    ],
-                  ),
-                ),
-              ],
-            ),
     );
   }
 

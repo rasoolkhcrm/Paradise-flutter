@@ -118,8 +118,8 @@ class ParadiseGradientCard extends StatelessWidget {
                 twoStop?.$2 ?? ParadiseColors.heroTo,
               ],
               // 145deg bank-card angle (R-332).
-              begin: Alignment(0.57, -1),
-              end: Alignment(-0.57, 1),
+              begin: const Alignment(0.57, -1),
+              end: const Alignment(-0.57, 1),
             ),
         borderRadius: borderRadius,
         boxShadow: ParadiseElevation.hero,
@@ -352,7 +352,7 @@ class ParadiseBankCard extends StatelessWidget {
                           Text(
                             isCard ? 'شمارهٔ کارت' : 'شمارهٔ حساب',
                             style: ParadiseTypography.caption(palette).copyWith(
-                              color: Colors.white.withValues(alpha: 0.78),
+                              color: Colors.white.withValues(alpha: 0.92),
                               fontWeight: FontWeight.w600,
                             ),
                             maxLines: 1,
@@ -389,7 +389,7 @@ class ParadiseBankCard extends StatelessWidget {
                     Text(
                       'موجودی فعلی',
                       style: ParadiseTypography.caption(palette).copyWith(
-                        color: Colors.white.withValues(alpha: 0.78),
+                        color: Colors.white.withValues(alpha: 0.92),
                         fontWeight: FontWeight.w600,
                       ),
                       maxLines: 1,
@@ -412,7 +412,7 @@ class ParadiseBankCard extends StatelessWidget {
                             TextSpan(
                               text: ' تومان',
                               style: ParadiseTypography.body(palette).copyWith(
-                                color: Colors.white.withValues(alpha: 0.85),
+                                color: Colors.white.withValues(alpha: 0.92),
                                 fontSize: 13,
                                 fontWeight: FontWeight.w600,
                               ),

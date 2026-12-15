@@ -97,7 +97,7 @@ class _ParadiseStaggeredEntranceState extends State<ParadiseStaggeredEntrance>
         curve: ParadiseMotion.easeOut,
       ),
     );
-    final delay = ParadiseMotion.staggerStep * widget.index;
+    final delay = ParadiseMotion.staggerStep * widget.index.clamp(0, 8);
     if (delay == Duration.zero) {
       _controller.forward();
     } else {

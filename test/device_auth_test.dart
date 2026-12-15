@@ -47,7 +47,8 @@ void main() {
     test('signs the exact body with the stored key', () async {
       SharedPreferences.setMockInitialValues({});
       final prefs = await SharedPreferences.getInstance();
-      final auth = DeviceAuth(prefs: prefs, secureStore: MemorySecureKeyStore());
+      final auth =
+          DeviceAuth(prefs: prefs, secureStore: MemorySecureKeyStore());
       await auth.storeDerivedKey('1234');
       final signed = await auth.signedCall({'entries': []});
       expect(signed.bodyJson, '{"entries":[]}');
@@ -71,7 +72,8 @@ void main() {
     test('signs a named endpoint with the path-bound form', () async {
       SharedPreferences.setMockInitialValues({});
       final prefs = await SharedPreferences.getInstance();
-      final auth = DeviceAuth(prefs: prefs, secureStore: MemorySecureKeyStore());
+      final auth =
+          DeviceAuth(prefs: prefs, secureStore: MemorySecureKeyStore());
       await auth.storeDerivedKey('1234');
       final signed = await auth.signedCall(
         {},
@@ -96,7 +98,8 @@ void main() {
     test('wipe-data call also carries the wipe confirmation', () async {
       SharedPreferences.setMockInitialValues({});
       final prefs = await SharedPreferences.getInstance();
-      final auth = DeviceAuth(prefs: prefs, secureStore: MemorySecureKeyStore());
+      final auth =
+          DeviceAuth(prefs: prefs, secureStore: MemorySecureKeyStore());
       await auth.storeDerivedKey('1234');
       final signed = await auth.signedCall(
         {},
@@ -119,7 +122,8 @@ void main() {
     test('unsigned when no key is stored', () async {
       SharedPreferences.setMockInitialValues({});
       final prefs = await SharedPreferences.getInstance();
-      final auth = DeviceAuth(prefs: prefs, secureStore: MemorySecureKeyStore());
+      final auth =
+          DeviceAuth(prefs: prefs, secureStore: MemorySecureKeyStore());
       final signed = await auth.signedCall({'entries': []});
       expect(signed.headers.containsKey('X-Sync-Proof'), isFalse);
     });
@@ -127,7 +131,8 @@ void main() {
     test('PIN change rotates the device key (F-37)', () async {
       SharedPreferences.setMockInitialValues({});
       final prefs = await SharedPreferences.getInstance();
-      final auth = DeviceAuth(prefs: prefs, secureStore: MemorySecureKeyStore());
+      final auth =
+          DeviceAuth(prefs: prefs, secureStore: MemorySecureKeyStore());
       final first = await auth.storeDerivedKey('1234');
       // New device: random secure key, never PIN-derived/plaintext.
       expect(first, isNot(await deriveSyncKeyHex('1234')));
@@ -146,7 +151,8 @@ void main() {
     test('same PIN again changes nothing', () async {
       SharedPreferences.setMockInitialValues({});
       final prefs = await SharedPreferences.getInstance();
-      final auth = DeviceAuth(prefs: prefs, secureStore: MemorySecureKeyStore());
+      final auth =
+          DeviceAuth(prefs: prefs, secureStore: MemorySecureKeyStore());
       await auth.storeDerivedKey('1234');
       await auth.markRegistered(true);
       await auth.storeDerivedKey('1234');
@@ -157,7 +163,8 @@ void main() {
     test('proof timestamps use the skew-corrected clock (P-11)', () async {
       SharedPreferences.setMockInitialValues({});
       final prefs = await SharedPreferences.getInstance();
-      final auth = DeviceAuth(prefs: prefs, secureStore: MemorySecureKeyStore());
+      final auth =
+          DeviceAuth(prefs: prefs, secureStore: MemorySecureKeyStore());
       await auth.storeDerivedKey('1234');
       // The phone clock is one hour behind the server: the
       // proof timestamp must be the server time, not the phone

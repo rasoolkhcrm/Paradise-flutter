@@ -57,7 +57,7 @@ class ObligationsPage extends StatefulWidget {
   /// paths (settlement timestamps) still use the real clock.
   final DateTime Function()? now;
 
-  /// Opens the «<kind> جدید» dialog for the visible tab right
+  /// Opens the «نوع جدید» dialog for the visible tab right
   /// after the first load (R-331/R-332: the dashboard quick
   /// action «چک جدید»). One-shot: a refresh or a later tab
   /// switch never re-opens it.
@@ -77,6 +77,7 @@ class _ObligationsPageState extends State<ObligationsPage> {
   int _tabIndex = 0;
   List<Obligation> _obligations = [];
   bool _loading = true;
+  String? _loadError;
   String _statusFilter = 'all';
   String _query = '';
   final _searchController = TextEditingController();
@@ -161,6 +162,24 @@ class _ObligationsPageState extends State<ObligationsPage> {
   }
 
   Future<void> _load() async {
+    try {
+      await _loadInner();
+      if (mounted && _loadError != null) {
+        setState(() => _loadError = null);
+      }
+    } catch (_) {
+      // Error state, never skeleton-forever or fake zeros
+      // (audit F-41).
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _loadError = 'خطا در خواندن اطلاعات ذخیره‌شده';
+        });
+      }
+    }
+  }
+
+  Future<void> _loadInner() async {
     final obligations = await widget.store.loadObligations();
     if (!mounted) return;
     setState(() {
@@ -356,8 +375,9 @@ class _ObligationsPageState extends State<ObligationsPage> {
                             lastDate:
                                 DateTime.now().add(const Duration(days: 3650)),
                           );
-                          if (picked != null)
+                          if (picked != null) {
                             setDialogState(() => due = picked);
+                          }
                         },
                       ),
                     ],
@@ -732,55 +752,72 @@ class _ObligationsPageState extends State<ObligationsPage> {
             ),
           ),
           Expanded(
-            child: _loading
-                ? Padding(
-                    padding: EdgeInsetsDirectional.fromSTEB(
-                      sidePadding,
-                      ParadiseSpacing.lg,
-                      sidePadding,
-                      0,
+            child: _loadError != null && !_loading
+                ? Center(
+                    child: Padding(
+                      padding:
+                          const EdgeInsets.all(ParadiseSpacing.pagePadding),
+                      child: ParadiseErrorState(
+                        message: _loadError!,
+                        onRetry: () {
+                          setState(() {
+                            _loading = true;
+                            _loadError = null;
+                          });
+                          _load();
+                        },
+                      ),
                     ),
-                    child: const ParadiseSkeletonList(itemCount: 5),
                   )
-                : ListView(
-                    controller: _scrollController,
-                    // Bottom padding clears the floating bottom
-                    // nav and the pill FAB (R-242 safe zone).
-                    padding: EdgeInsetsDirectional.fromSTEB(
-                      sidePadding,
-                      14,
-                      sidePadding,
-                      ParadiseSpacing.fabClearance +
-                          MediaQuery.paddingOf(context).bottom,
-                    ),
-                    children: [
-                      // The due-summary bar tops the list whenever
-                      // the tab holds anything — its totals are
-                      // the tab's, independent of search/filters.
-                      if (tabHasItems) ...[
-                        _summaryBar(),
-                        const SizedBox(height: ParadiseSpacing.md),
-                      ],
-                      if (items.isEmpty)
-                        Padding(
-                          padding: const EdgeInsets.symmetric(
-                            vertical: ParadiseSpacing.lg,
-                          ),
-                          child: _emptyStateFor(_currentKind),
-                        )
-                      else
-                        for (var i = 0; i < items.length; i++)
-                          ParadiseStaggeredEntrance(
-                            index: i,
-                            child: Padding(
-                              padding: const EdgeInsets.only(
-                                bottom: ParadiseSpacing.cardGap,
+                : _loading
+                    ? Padding(
+                        padding: EdgeInsetsDirectional.fromSTEB(
+                          sidePadding,
+                          ParadiseSpacing.lg,
+                          sidePadding,
+                          0,
+                        ),
+                        child: const ParadiseSkeletonList(itemCount: 5),
+                      )
+                    : ListView(
+                        controller: _scrollController,
+                        // Bottom padding clears the floating bottom
+                        // nav and the pill FAB (R-242 safe zone).
+                        padding: EdgeInsetsDirectional.fromSTEB(
+                          sidePadding,
+                          14,
+                          sidePadding,
+                          ParadiseSpacing.fabClearance +
+                              MediaQuery.paddingOf(context).bottom,
+                        ),
+                        children: [
+                          // The due-summary bar tops the list whenever
+                          // the tab holds anything — its totals are
+                          // the tab's, independent of search/filters.
+                          if (tabHasItems) ...[
+                            _summaryBar(),
+                            const SizedBox(height: ParadiseSpacing.md),
+                          ],
+                          if (items.isEmpty)
+                            Padding(
+                              padding: const EdgeInsets.symmetric(
+                                vertical: ParadiseSpacing.lg,
                               ),
-                              child: _obligationRow(items[i]),
-                            ),
-                          ),
-                    ],
-                  ),
+                              child: _emptyStateFor(_currentKind),
+                            )
+                          else
+                            for (var i = 0; i < items.length; i++)
+                              ParadiseStaggeredEntrance(
+                                index: i,
+                                child: Padding(
+                                  padding: const EdgeInsets.only(
+                                    bottom: ParadiseSpacing.cardGap,
+                                  ),
+                                  child: _obligationRow(items[i]),
+                                ),
+                              ),
+                        ],
+                      ),
           ),
         ],
       ),
@@ -813,45 +850,67 @@ class _ObligationsPageState extends State<ObligationsPage> {
     }).toList();
     int total(List<Obligation> list) =>
         list.fold(0, (sum, o) => sum + o.remainingRial);
+    // Receivables are not silently dropped (audit F-41): the
+    // two halves are amounts to PAY; what others owe the owner
+    // gets its own labelled line under them.
+    final receivables = _tabItems
+        .where((o) => !o.isSettled && o.direction == 'receivable')
+        .toList();
     return ParadiseCard(
       padding: const EdgeInsets.symmetric(
         horizontal: ParadiseSpacing.lg,
         vertical: 15,
       ),
-      child: IntrinsicHeight(
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Expanded(
-              child: _summaryHalf(
-                icon: Icons.warning_amber_outlined,
-                iconBackground: palette.dangerSoft,
-                iconColor: palette.danger,
-                label: 'سررسیدگذشته',
-                amountRial: total(overdue),
-                amountColor: palette.danger,
-                countLine: '${toFaDigits('${overdue.length}')} مورد تسویه‌نشده',
-              ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(
+                  child: _summaryHalf(
+                    icon: Icons.warning_amber_outlined,
+                    iconBackground: palette.dangerSoft,
+                    iconColor: palette.danger,
+                    label: 'سررسیدگذشته',
+                    amountRial: total(overdue),
+                    amountColor: palette.danger,
+                    countLine:
+                        '${toFaDigits('${overdue.length}')} مورد تسویه‌نشده',
+                  ),
+                ),
+                VerticalDivider(
+                  width: ParadiseSpacing.xl,
+                  thickness: 1,
+                  color: palette.borderSoft,
+                ),
+                Expanded(
+                  child: _summaryHalf(
+                    icon: Icons.calendar_month_outlined,
+                    iconBackground: palette.primarySoft,
+                    iconColor: palette.primary,
+                    label: 'سررسید این هفته',
+                    amountRial: total(week),
+                    amountColor: palette.text,
+                    countLine:
+                        '${toFaDigits('${week.length}')} مورد تا ۷ روز آینده',
+                  ),
+                ),
+              ],
             ),
-            VerticalDivider(
-              width: ParadiseSpacing.xl,
-              thickness: 1,
-              color: palette.borderSoft,
-            ),
-            Expanded(
-              child: _summaryHalf(
-                icon: Icons.calendar_month_outlined,
-                iconBackground: palette.primarySoft,
-                iconColor: palette.primary,
-                label: 'سررسید این هفته',
-                amountRial: total(week),
-                amountColor: palette.text,
-                countLine:
-                    '${toFaDigits('${week.length}')} مورد تا ۷ روز آینده',
+          ),
+          if (receivables.isNotEmpty) ...[
+            const SizedBox(height: ParadiseSpacing.sm),
+            Text(
+              'طلب شما از دیگران: ${formatTomanWithUnit(total(receivables))} (${toFaDigits('${receivables.length}')} مورد) — در دو عدد بالا حساب نشده است.',
+              style: ParadiseTypography.caption(palette).copyWith(
+                color: palette.success,
+                fontWeight: FontWeight.w700,
               ),
             ),
           ],
-        ),
+        ],
       ),
     );
   }

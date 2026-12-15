@@ -62,6 +62,7 @@ class _DealsPageState extends State<DealsPage> {
   List<Deal> _deals = [];
   List<PropertyFile> _properties = [];
   bool _loading = true;
+  String? _loadError;
 
   /// List filters and sort (old R-177): kind and status narrow the
   /// list; sort orders it by date or commission.
@@ -104,6 +105,24 @@ class _DealsPageState extends State<DealsPage> {
   }
 
   Future<void> _load() async {
+    try {
+      await _loadInner();
+      if (mounted && _loadError != null) {
+        setState(() => _loadError = null);
+      }
+    } catch (_) {
+      // Error state, never skeleton-forever or fake zeros
+      // (audit F-41).
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _loadError = 'خطا در خواندن اطلاعات ذخیره‌شده';
+        });
+      }
+    }
+  }
+
+  Future<void> _loadInner() async {
     final deals = await widget.store.loadDeals();
     final properties = await widget.store.loadProperties();
     if (!mounted) return;
@@ -270,237 +289,263 @@ class _DealsPageState extends State<DealsPage> {
             ? null
             : '${toFaDigits('${_deals.length}')} معامله',
       ),
-      body: _loading
-          ? const Padding(
-              padding: EdgeInsets.all(ParadiseSpacing.pagePadding),
-              child: ParadiseSkeletonList(itemCount: 5),
-            )
-          : Column(
-              children: [
-                Padding(
-                  padding: const EdgeInsetsDirectional.fromSTEB(
-                    ParadiseSpacing.pagePadding,
-                    ParadiseSpacing.sm,
-                    ParadiseSpacing.pagePadding,
-                    ParadiseSpacing.md,
-                  ),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: ParadiseSegmentedTabs(
-                          tabs: [
-                            for (final kind in _kindTabs)
-                              ParadiseSegmentedTab(
-                                label: kind.$2,
-                                icon: kind.$3,
-                              ),
-                          ],
-                          selectedIndex:
-                              _kindTabs.indexWhere((k) => k.$1 == _kindFilter),
-                          onChanged: (index) => setState(
-                            () => _kindFilter = _kindTabs[index].$1,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: ParadiseSpacing.sm),
-                      ParadiseFilterButton(
-                        activeCount: _activeFilterCount,
-                        onPressed: _openFilterSheet,
-                      ),
-                    ],
-                  ),
+      body: _loadError != null && !_loading
+          ? Center(
+              child: Padding(
+                padding: const EdgeInsets.all(ParadiseSpacing.pagePadding),
+                child: ParadiseErrorState(
+                  message: _loadError!,
+                  onRetry: () {
+                    setState(() {
+                      _loading = true;
+                      _loadError = null;
+                    });
+                    _load();
+                  },
                 ),
-                Expanded(
-                  child: visible.isEmpty
-                      ? LayoutBuilder(
-                          builder: (context, constraints) {
-                            return SingleChildScrollView(
-                              child: ConstrainedBox(
-                                constraints: BoxConstraints(
-                                  minHeight: constraints.maxHeight,
-                                ),
-                                child: Center(
-                                  child: ParadiseEmptyState(
-                                    icon: Icons.handshake_outlined,
-                                    title: _deals.isEmpty
-                                        ? 'معامله‌ای نیست'
-                                        : 'معامله‌ای با این فیلتر نیست',
-                                    message: _deals.isEmpty
-                                        ? 'اولین معامله را از همین‌جا ثبت کنید.'
-                                        : 'فیلترها را تغییر دهید تا معامله‌های بیشتری دیده شوند.',
-                                    actionLabel: _deals.isEmpty
-                                        ? 'معاملهٔ جدید'
-                                        : 'حذف فیلترها',
-                                    onAction: _deals.isEmpty
-                                        ? _openForm
-                                        : () => setState(() {
-                                              _kindFilter = 'all';
-                                              _statusFilter = 'all';
-                                              _sort = 'newest';
-                                            }),
+              ),
+            )
+          : _loading
+              ? const Padding(
+                  padding: EdgeInsets.all(ParadiseSpacing.pagePadding),
+                  child: ParadiseSkeletonList(itemCount: 5),
+                )
+              : Column(
+                  children: [
+                    Padding(
+                      padding: const EdgeInsetsDirectional.fromSTEB(
+                        ParadiseSpacing.pagePadding,
+                        ParadiseSpacing.sm,
+                        ParadiseSpacing.pagePadding,
+                        ParadiseSpacing.md,
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: ParadiseSegmentedTabs(
+                              tabs: [
+                                for (final kind in _kindTabs)
+                                  ParadiseSegmentedTab(
+                                    label: kind.$2,
+                                    icon: kind.$3,
                                   ),
-                                ),
+                              ],
+                              selectedIndex: _kindTabs
+                                  .indexWhere((k) => k.$1 == _kindFilter),
+                              onChanged: (index) => setState(
+                                () => _kindFilter = _kindTabs[index].$1,
                               ),
-                            );
-                          },
-                        )
-                      : ListView.builder(
-                          padding: const EdgeInsetsDirectional.fromSTEB(
-                            ParadiseSpacing.pagePadding,
-                            0,
-                            ParadiseSpacing.pagePadding,
-                            ParadiseSpacing.fabClearance,
+                            ),
                           ),
-                          itemCount: visible.length,
-                          itemBuilder: (context, index) {
-                            final deal = visible[index];
-                            final received = deal.totalCommissionRial == 0
-                                ? 1.0
-                                : deal.receivedCommissionRial /
-                                    deal.totalCommissionRial;
-                            return ParadiseStaggeredEntrance(
-                              index: index % 8,
-                              child: Padding(
-                                padding: const EdgeInsets.only(
-                                  bottom: ParadiseSpacing.cardGap,
-                                ),
-                                child: ParadiseCard(
-                                  onTap: () => _openDetail(deal),
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Row(
+                          const SizedBox(width: ParadiseSpacing.sm),
+                          ParadiseFilterButton(
+                            activeCount: _activeFilterCount,
+                            onPressed: _openFilterSheet,
+                          ),
+                        ],
+                      ),
+                    ),
+                    Expanded(
+                      child: visible.isEmpty
+                          ? LayoutBuilder(
+                              builder: (context, constraints) {
+                                return SingleChildScrollView(
+                                  child: ConstrainedBox(
+                                    constraints: BoxConstraints(
+                                      minHeight: constraints.maxHeight,
+                                    ),
+                                    child: Center(
+                                      child: ParadiseEmptyState(
+                                        icon: Icons.handshake_outlined,
+                                        title: _deals.isEmpty
+                                            ? 'معامله‌ای نیست'
+                                            : 'معامله‌ای با این فیلتر نیست',
+                                        message: _deals.isEmpty
+                                            ? 'اولین معامله را از همین‌جا ثبت کنید.'
+                                            : 'فیلترها را تغییر دهید تا معامله‌های بیشتری دیده شوند.',
+                                        actionLabel: _deals.isEmpty
+                                            ? 'معاملهٔ جدید'
+                                            : 'حذف فیلترها',
+                                        onAction: _deals.isEmpty
+                                            ? _openForm
+                                            : () => setState(() {
+                                                  _kindFilter = 'all';
+                                                  _statusFilter = 'all';
+                                                  _sort = 'newest';
+                                                }),
+                                      ),
+                                    ),
+                                  ),
+                                );
+                              },
+                            )
+                          : ListView.builder(
+                              padding: const EdgeInsetsDirectional.fromSTEB(
+                                ParadiseSpacing.pagePadding,
+                                0,
+                                ParadiseSpacing.pagePadding,
+                                ParadiseSpacing.fabClearance,
+                              ),
+                              itemCount: visible.length,
+                              itemBuilder: (context, index) {
+                                final deal = visible[index];
+                                // Zero commission is not 100% received
+                                // (audit F-41): the donut stays empty
+                                // and shows a dash.
+                                final received = deal.totalCommissionRial == 0
+                                    ? 0.0
+                                    : deal.receivedCommissionRial /
+                                        deal.totalCommissionRial;
+                                return ParadiseStaggeredEntrance(
+                                  index: index % 8,
+                                  child: Padding(
+                                    padding: const EdgeInsets.only(
+                                      bottom: ParadiseSpacing.cardGap,
+                                    ),
+                                    child: ParadiseCard(
+                                      onTap: () => _openDetail(deal),
+                                      child: Column(
                                         crossAxisAlignment:
                                             CrossAxisAlignment.start,
                                         children: [
-                                          // Commission donut (old R-098).
-                                          SizedBox(
-                                            width: 52,
-                                            height: 52,
-                                            child: Stack(
-                                              alignment: Alignment.center,
-                                              children: [
-                                                CircularProgressIndicator(
-                                                  value: received
-                                                      .clamp(0, 1)
-                                                      .toDouble(),
-                                                  color: palette.primary,
-                                                  backgroundColor:
-                                                      palette.surface2,
-                                                  strokeWidth: 6,
+                                          Row(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              // Commission donut (old R-098).
+                                              SizedBox(
+                                                width: 52,
+                                                height: 52,
+                                                child: Stack(
+                                                  alignment: Alignment.center,
+                                                  children: [
+                                                    CircularProgressIndicator(
+                                                      value: received
+                                                          .clamp(0, 1)
+                                                          .toDouble(),
+                                                      color: palette.primary,
+                                                      backgroundColor:
+                                                          palette.surface2,
+                                                      strokeWidth: 6,
+                                                    ),
+                                                    Text(
+                                                      deal.totalCommissionRial ==
+                                                              0
+                                                          ? '—'
+                                                          : toFaDigits(
+                                                              '${(received.clamp(0, 1) * 100).round()}٪',
+                                                            ),
+                                                      style: ParadiseTypography
+                                                              .caption(palette)
+                                                          .copyWith(
+                                                        fontWeight:
+                                                            FontWeight.w700,
+                                                      ),
+                                                    ),
+                                                  ],
                                                 ),
-                                                Text(
-                                                  toFaDigits(
-                                                    '${(received.clamp(0, 1) * 100).round()}٪',
-                                                  ),
-                                                  style: ParadiseTypography
-                                                          .caption(palette)
-                                                      .copyWith(
-                                                    fontWeight: FontWeight.w700,
-                                                  ),
+                                              ),
+                                              const SizedBox(
+                                                width: ParadiseSpacing.md,
+                                              ),
+                                              Expanded(
+                                                child: Column(
+                                                  crossAxisAlignment:
+                                                      CrossAxisAlignment.start,
+                                                  children: [
+                                                    Text(
+                                                      '${_kindLabels[deal.kind] ?? deal.kind} — فایل ${toFaDigits(deal.propertyCode)}',
+                                                      style: ParadiseTypography
+                                                          .cardTitle(palette),
+                                                      maxLines: 1,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                    ),
+                                                    const SizedBox(
+                                                      height: ParadiseSpacing
+                                                          .hairline,
+                                                    ),
+                                                    Text(
+                                                      phase5Date(
+                                                        deal.createdAtMillis,
+                                                      ),
+                                                      style: ParadiseTypography
+                                                          .caption(palette),
+                                                    ),
+                                                  ],
                                                 ),
-                                              ],
-                                            ),
+                                              ),
+                                              const SizedBox(
+                                                width: ParadiseSpacing.sm,
+                                              ),
+                                              ParadiseTag(
+                                                label:
+                                                    _statusLabel(deal.status),
+                                                role: _statusRole(deal.status),
+                                              ),
+                                            ],
                                           ),
                                           const SizedBox(
-                                            width: ParadiseSpacing.md,
+                                            height: ParadiseSpacing.md,
                                           ),
-                                          Expanded(
-                                            child: Column(
-                                              crossAxisAlignment:
-                                                  CrossAxisAlignment.start,
-                                              children: [
-                                                Text(
-                                                  '${_kindLabels[deal.kind] ?? deal.kind} — فایل ${toFaDigits(deal.propertyCode)}',
-                                                  style: ParadiseTypography
-                                                      .cardTitle(palette),
-                                                  maxLines: 1,
-                                                  overflow:
-                                                      TextOverflow.ellipsis,
-                                                ),
-                                                const SizedBox(
-                                                  height:
-                                                      ParadiseSpacing.hairline,
-                                                ),
-                                                Text(
-                                                  phase5Date(
-                                                    deal.createdAtMillis,
-                                                  ),
-                                                  style: ParadiseTypography
-                                                      .caption(palette),
-                                                ),
-                                              ],
-                                            ),
-                                          ),
+                                          const Divider(height: 1),
                                           const SizedBox(
-                                            width: ParadiseSpacing.sm,
+                                            height: ParadiseSpacing.sm,
                                           ),
-                                          ParadiseTag(
-                                            label: _statusLabel(deal.status),
-                                            role: _statusRole(deal.status),
-                                          ),
-                                        ],
-                                      ),
-                                      const SizedBox(
-                                        height: ParadiseSpacing.md,
-                                      ),
-                                      const Divider(height: 1),
-                                      const SizedBox(
-                                        height: ParadiseSpacing.sm,
-                                      ),
-                                      _dealMoneyRow(
-                                        context,
-                                        'قیمت نهایی',
-                                        ParadiseBalanceText(
-                                          amountRial: deal.finalPriceRial,
-                                          style: ParadiseTypography.body(
-                                            palette,
-                                          ).copyWith(
-                                            fontWeight: FontWeight.w700,
-                                          ),
-                                        ),
-                                      ),
-                                      _dealMoneyRow(
-                                        context,
-                                        'کمیسیون دریافتی',
-                                        Wrap(
-                                          children: [
+                                          _dealMoneyRow(
+                                            context,
+                                            'قیمت نهایی',
                                             ParadiseBalanceText(
-                                              amountRial:
-                                                  deal.receivedCommissionRial,
+                                              amountRial: deal.finalPriceRial,
                                               style: ParadiseTypography.body(
                                                 palette,
                                               ).copyWith(
-                                                color: palette.success,
                                                 fontWeight: FontWeight.w700,
                                               ),
                                             ),
-                                            Text(
-                                              ' از ',
-                                              style: ParadiseTypography.caption(
-                                                  palette),
+                                          ),
+                                          _dealMoneyRow(
+                                            context,
+                                            'کمیسیون دریافتی',
+                                            Wrap(
+                                              children: [
+                                                ParadiseBalanceText(
+                                                  amountRial: deal
+                                                      .receivedCommissionRial,
+                                                  style:
+                                                      ParadiseTypography.body(
+                                                    palette,
+                                                  ).copyWith(
+                                                    color: palette.success,
+                                                    fontWeight: FontWeight.w700,
+                                                  ),
+                                                ),
+                                                Text(
+                                                  ' از ',
+                                                  style: ParadiseTypography
+                                                      .caption(palette),
+                                                ),
+                                                ParadiseBalanceText(
+                                                  amountRial:
+                                                      deal.totalCommissionRial,
+                                                  style:
+                                                      ParadiseTypography.body(
+                                                    palette,
+                                                  ),
+                                                ),
+                                              ],
                                             ),
-                                            ParadiseBalanceText(
-                                              amountRial:
-                                                  deal.totalCommissionRial,
-                                              style: ParadiseTypography.body(
-                                                palette,
-                                              ),
-                                            ),
-                                          ],
-                                        ),
+                                          ),
+                                        ],
                                       ),
-                                    ],
+                                    ),
                                   ),
-                                ),
-                              ),
-                            );
-                          },
-                        ),
+                                );
+                              },
+                            ),
+                    ),
+                  ],
                 ),
-              ],
-            ),
       // The centred gradient pill FAB, like files/obligations.
       // Hidden while genuinely empty — the empty state carries
       // the one «معاملهٔ جدید» CTA.

@@ -111,11 +111,13 @@ class ParadiseButton extends StatelessWidget {
         ),
       ),
     );
-    final labelled = Semantics(
-      button: true,
-      enabled: !_disabled,
-      label: semanticLabel ?? label,
-      child: button,
+    final labelled = MergeSemantics(
+      child: Semantics(
+        button: true,
+        enabled: !_disabled,
+        label: semanticLabel ?? label,
+        child: button,
+      ),
     );
     if (!fullWidth) {
       return labelled;
@@ -145,20 +147,22 @@ class ParadiseTextButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = context.paradisePalette;
-    return Semantics(
-      button: true,
-      enabled: onPressed != null,
-      label: semanticLabel ?? label,
-      child: TextButton(
-        onPressed: onPressed,
-        style: TextButton.styleFrom(
-          foregroundColor: danger ? palette.danger : palette.primary,
-          minimumSize: const Size(
-            ParadiseTargets.min,
-            ParadiseTargets.min,
+    return MergeSemantics(
+      child: Semantics(
+        button: true,
+        enabled: onPressed != null,
+        label: semanticLabel ?? label,
+        child: TextButton(
+          onPressed: onPressed,
+          style: TextButton.styleFrom(
+            foregroundColor: danger ? palette.danger : palette.primary,
+            minimumSize: const Size(
+              ParadiseTargets.min,
+              ParadiseTargets.min,
+            ),
           ),
+          child: Text(label),
         ),
-        child: Text(label),
       ),
     );
   }
@@ -188,18 +192,20 @@ class ParadiseIconButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Semantics(
-      button: true,
-      enabled: onPressed != null,
-      label: semanticLabel ?? tooltip,
-      child: IconButton(
-        icon: Icon(icon, size: ParadiseIconSizes.lg),
-        onPressed: onPressed,
-        tooltip: tooltip,
-        color: color ?? context.paradisePalette.textSecondary,
-        constraints: const BoxConstraints.tightFor(
-          width: ParadiseTargets.min,
-          height: ParadiseTargets.min,
+    return MergeSemantics(
+      child: Semantics(
+        button: true,
+        enabled: onPressed != null,
+        label: semanticLabel ?? tooltip,
+        child: IconButton(
+          icon: Icon(icon, size: ParadiseIconSizes.lg),
+          onPressed: onPressed,
+          tooltip: tooltip,
+          color: color ?? context.paradisePalette.textSecondary,
+          constraints: const BoxConstraints.tightFor(
+            width: ParadiseTargets.min,
+            height: ParadiseTargets.min,
+          ),
         ),
       ),
     );

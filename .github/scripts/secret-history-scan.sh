@@ -13,7 +13,7 @@
 #
 # Usage: secret-history-scan.sh [repo-dir]
 # Needs full history: check out with fetch-depth: 0.
-set -u
+set -eu
 cd "${1:-.}"
 
 patterns=(
@@ -25,6 +25,9 @@ patterns=(
   'AIza[0-9A-Za-z_-]{35}'
   'sbp_[A-Za-z0-9]{20,}'
   'sb_secret_[A-Za-z0-9_-]{20,}'
+  'sb_publishable_[A-Za-z0-9_-]{20,}'
+  '^\+[[:space:]]*(storePassword|keyPassword)=[^[:space:]"'"'"'($][^[:space:]]*'
+  'ANDROID_KEYSTORE_BASE64[[:space:]]*[:=][[:space:]]*[A-Za-z0-9+/=]{40,}'
   'eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+'
   '-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----'
 )
@@ -37,21 +40,48 @@ names=(
   'Google API key'
   'Supabase personal access token (sbp_)'
   'Supabase secret key (sb_secret_)'
+  'Supabase publishable key (sb_publishable_)'
+  'key.properties password'
+  'base64 keystore blob'
   'JWT'
   'private key block'
 )
 
 failures=0
-for commit in $(git rev-list --all); do
-  diff=$(git show --format= -U0 "$commit" -- . ':!.env.example' 2>/dev/null) || continue
+# Fail closed (audit F-40): any git error aborts the scan with a
+# failure instead of silently skipping a commit. -m makes merge
+# commits show their diff against each parent, so a secret that
+# only entered through a merge is still scanned.
+commits=$(git rev-list --all)
+for commit in $commits; do
+  diff=$(git show -m --format= -U0 "$commit" -- . ':!.env.example')
   [ -z "$diff" ] && continue
   for i in "${!patterns[@]}"; do
-    if printf '%s' "$diff" | grep -q -E -e "${patterns[$i]}"; then
+    if [ "${names[$i]}" = 'JWT' ]; then
+      # One known fake anon test JWT was committed as a literal
+      # before F-40 (now built at runtime in test_helpers.ts).
+      # Allowlist it by SHA-256 hash only: any OTHER JWT-shaped
+      # token in history still fails. Values never printed.
+      candidates=$(printf '%s' "$diff" | grep -o -E -e "${patterns[$i]}" || true)
+      for candidate in $candidates; do
+        hash=$(printf '%s' "$candidate" | sha256sum | cut -d' ' -f1)
+        if [ "$hash" != 'bf2990cc88ac896d714944594de43d5489b560e42db2c6d7122ef4152a07ab68' ]; then
+          echo "SECRET IN HISTORY: JWT pattern matched in commit $commit (value not printed)."
+          failures=1
+        fi
+      done
+    elif printf '%s' "$diff" | grep -q -E -e "${patterns[$i]}"; then
       echo "SECRET IN HISTORY: ${names[$i]} pattern matched in commit $commit (value not printed)."
       failures=1
     fi
   done
 done
+
+tracked_ever=$(git log --all --pretty=format: --name-only | sort -u)
+if printf '%s\n' "$tracked_ever" | grep -q -E -i '\.(keystore|jks|p12|pfx)$|(^|/)key\.properties$'; then
+  echo 'SECRET IN HISTORY: signing material file was tracked at some commit (filenames not printed).'
+  failures=1
+fi
 
 if [ "$failures" -ne 0 ]; then
   echo 'History secret scan FAILED: a likely secret exists in git history.'

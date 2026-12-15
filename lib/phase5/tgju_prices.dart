@@ -32,7 +32,7 @@ import 'dart:io';
 const String tgjuFeedUrl = 'https://call1.tgju.org/ajax.json';
 
 /// The source label shown beside a live price (old R-036, R-073).
-const String tgjuSourceLabel = 'TGJU';
+const String tgjuSourceLabel = 'بازار آزاد';
 
 /// TGJU rate key for the US dollar (rial).
 const String dollarRateKey = 'price_dollar_rl';

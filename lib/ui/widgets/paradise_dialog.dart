@@ -136,11 +136,32 @@ class ParadiseDialog extends StatelessWidget {
       actions: actions.isEmpty
           ? null
           : [
-              Row(
-                children: [
-                  for (final action in actions) Expanded(child: action),
-                ],
-              ),
+              // Wrap instead of squeezing (audit F-41): each
+              // action keeps at least 140 dp of the dialog's
+              // usable width (screen minus dialog insets and
+              // actions padding); below that actions stack.
+              // MediaQuery, not LayoutBuilder: AlertDialog asks
+              // its actions for intrinsic sizes, which
+              // LayoutBuilder cannot answer.
+              if (MediaQuery.sizeOf(context).width - 80 < actions.length * 140)
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (var i = 0; i < actions.length; i++) ...[
+                      if (i > 0) const SizedBox(height: ParadiseSpacing.sm),
+                      actions[i],
+                    ],
+                  ],
+                )
+              else
+                Row(
+                  children: [
+                    for (var i = 0; i < actions.length; i++) ...[
+                      if (i > 0) const SizedBox(width: ParadiseSpacing.sm),
+                      Expanded(child: actions[i]),
+                    ],
+                  ],
+                ),
             ],
     );
   }

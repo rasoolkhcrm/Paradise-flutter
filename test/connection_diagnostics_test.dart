@@ -395,7 +395,8 @@ void main() {
         (tester) async {
       await pumpSettings(tester);
 
-      expect(find.text('سرور'), findsOneWidget);
+      expect(
+          find.text('نشانی سرور همگام‌سازی (برای عیب‌یابی)'), findsOneWidget);
       expect(
         find.text('rswkfachflzbpzzhhesg.supabase.co'),
         findsOneWidget,

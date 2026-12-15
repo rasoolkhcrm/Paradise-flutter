@@ -59,6 +59,29 @@ void main() {
       }
     });
 
+    test('battery, biometric, boot and FGS permissions pinned (F-42)', () {
+      final manifest = _readManifest('main');
+      for (final permission in <String>[
+        'android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS',
+        'android.permission.USE_BIOMETRIC',
+        'android.permission.RECEIVE_BOOT_COMPLETED',
+        'android.permission.FOREGROUND_SERVICE_SPECIAL_USE',
+      ]) {
+        expect(manifest, contains(permission));
+      }
+    });
+
+    test('exported flags pinned per component (F-42)', () {
+      final manifest = _readManifest('main');
+      // Only MainActivity and the system-guarded SMS receiver
+      // are exported; service and other receivers are not.
+      expect('android:exported="true"'.allMatches(manifest).length, 2);
+      expect('android:exported="false"'.allMatches(manifest).length, 3);
+      expect(manifest, contains('android.permission.BROADCAST_SMS'));
+      expect(manifest, contains('android:allowBackup="false"'));
+      expect(manifest, contains('android:foregroundServiceType="specialUse"'));
+    });
+
     test('release manifest forbids cleartext traffic (R-324, P-16)', () {
       final manifest = _readManifest('main');
       expect(

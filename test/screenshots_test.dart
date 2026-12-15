@@ -63,7 +63,7 @@ import 'package:paradise/sms/account_discovery.dart';
 import 'package:paradise/sms/sms_models.dart';
 import 'package:paradise/sms/sms_service.dart';
 import 'package:paradise/sync/persistent_outbox.dart';
-import 'package:paradise/ui/paradise_theme.dart';
+import 'package:paradise/ui/paradise_ui.dart';
 
 /// Fake SMS service: Android behaviour on the host, with a canned
 /// inbox (same pattern as test/sms_auto_discovery_test.dart).
@@ -163,6 +163,8 @@ Future<void> _pumpScreen(
   Widget screen, {
   required Size size,
   required ThemeMode mode,
+  double textScale = 1.0,
+  bool allowUnsettled = false,
 }) async {
   tester.view.devicePixelRatio = 1.0;
   tester.view.physicalSize = size;
@@ -179,6 +181,12 @@ Future<void> _pumpScreen(
       theme: paradiseLightTheme(),
       darkTheme: paradiseDarkTheme(),
       themeMode: mode,
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(
+          textScaler: TextScaler.linear(textScale),
+        ),
+        child: child!,
+      ),
       home: RepaintBoundary(key: _shotKey, child: screen),
     ),
   );
@@ -189,7 +197,9 @@ Future<void> _pumpScreen(
       const Duration(seconds: 10),
     );
   } on FlutterError {
-    // Keep whatever rendered.
+    // A never-settling screen must not be masked by the harness
+    // (audit F-42): only the live-tile map may stay unsettled.
+    if (!allowUnsettled) rethrow;
   }
   // pumpAndSettle stops as soon as no frame is scheduled, which can
   // be before a stagger Timer fires (the timer itself schedules no
@@ -671,17 +681,14 @@ Future<_Seed> _seedScreenshotData({
 void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues(<String, Object>{});
-    // Real current version from pubspec.yaml, so the More
-    // version line and the Settings version row show the true
-    // shipped version in goldens (never a sample number).
-    final pubspec = File('pubspec.yaml').readAsStringSync();
-    final version = RegExp(r'^version:\s*([0-9.]+)\+(\d+)', multiLine: true)
-        .firstMatch(pubspec)!;
+    // Fixed sample version (audit F-42): a version bump must
+    // not invalidate every golden and train regenerate-and-
+    // bless. The version line renders, masked to 1.0.0+1.
     PackageInfo.setMockInitialValues(
       appName: 'Paradise',
       packageName: 'com.paradise.paradise',
-      version: version.group(1)!,
-      buildNumber: version.group(2)!,
+      version: '1.0.0',
+      buildNumber: '1',
       buildSignature: '',
     );
     // The outbox is a process-wide singleton: entries enqueued by
@@ -1004,6 +1011,8 @@ void main() {
                 screen,
                 size: size,
                 mode: mode,
+                allowUnsettled:
+                    spec.name == 'map_picker' || spec.name == 'photo_cleanup',
               );
               await _shot(tester, fileName(spec.name, mode, size));
             },
@@ -1011,7 +1020,23 @@ void main() {
         }
       }
       if (spec.windows) {
-        testWidgets('1280x800 light', (tester) async {
+        for (final mode in [ThemeMode.light, ThemeMode.dark]) {
+          testWidgets('1280x800 ${mode.name}', (tester) async {
+            final seed = await _seedScreenshotData(
+              withData: spec.withData,
+              withDashboardHistory: spec.withDashboardHistory,
+            );
+            final screen = await spec.build(seed);
+            await _pumpScreen(
+              tester,
+              screen,
+              size: _windows,
+              mode: mode,
+            );
+            await _shot(tester, '${spec.name}_${mode.name}_1280x800');
+          });
+        }
+        testWidgets('800x600 light (intermediate)', (tester) async {
           final seed = await _seedScreenshotData(
             withData: spec.withData,
             withDashboardHistory: spec.withDashboardHistory,
@@ -1020,10 +1045,10 @@ void main() {
           await _pumpScreen(
             tester,
             screen,
-            size: _windows,
+            size: const Size(800, 600),
             mode: ThemeMode.light,
           );
-          await _shot(tester, '${spec.name}_light_1280x800');
+          await _shot(tester, '${spec.name}_light_800x600');
         });
       }
     });
@@ -1328,6 +1353,58 @@ void main() {
             'goldens/reason_sheet_${mode.name}_360x800.png',
           ),
         );
+      });
+    }
+  });
+
+  group('audit F-42 variants', () {
+    testWidgets('dashboard text-scale 1.3 light 360x800', (tester) async {
+      final seed = await _seedScreenshotData(withDashboardHistory: true);
+      await _pumpScreen(
+        tester,
+        Scaffold(
+          body: DashboardPage(
+            store: seed.store,
+            onOpenTab: (_) {},
+            now: () => _today,
+          ),
+        ),
+        size: _phone360,
+        mode: ThemeMode.light,
+        textScale: 1.3,
+      );
+      await _shot(tester, 'dashboard_data_light_360x800_textscale13');
+    });
+
+    for (final mode in [ThemeMode.light, ThemeMode.dark]) {
+      testWidgets('loading/error/empty states ${mode.name}', (tester) async {
+        await _pumpScreen(
+          tester,
+          const Scaffold(
+            body: Padding(
+              padding: EdgeInsets.all(ParadiseSpacing.pagePadding),
+              child: Column(
+                children: [
+                  ParadiseSkeletonList(itemCount: 2),
+                  SizedBox(height: ParadiseSpacing.lg),
+                  ParadiseErrorState(
+                    message: 'خطا در خواندن اطلاعات ذخیره‌شده',
+                  ),
+                  SizedBox(height: ParadiseSpacing.lg),
+                  ParadiseEmptyState(
+                    icon: Icons.inbox_outlined,
+                    title: 'موردی نیست',
+                    message: 'هنوز چیزی ثبت نشده است.',
+                  ),
+                ],
+              ),
+            ),
+          ),
+          size: _phone360,
+          mode: mode,
+          allowUnsettled: true,
+        );
+        await _shot(tester, 'states_${mode.name}_360x800');
       });
     }
   });

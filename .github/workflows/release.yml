@@ -37,7 +37,7 @@
 # the SHA came from stays as a trailing comment, so Dependabot can
 # still propose updates to them.
 #
-# Runs only when a version tag (v*) is pushed. It builds exactly two
+# Runs only when a version tag (vX.Y.Z exactly) is pushed. It builds exactly two
 # release assets — a Windows portable zip and an Android ARMv8 APK —
 # and publishes them on the GitHub release for that tag. No AAB, no
 # other APK ABI, no installer, no other artifact is published.
@@ -47,7 +47,7 @@ name: Release
 on:
   push:
     tags:
-      - 'v*'
+      - 'v*.*.*'
 
 # Read-only by default (R-342); only the release job below raises
 # this to contents: write, because publishing the release needs it.
@@ -94,6 +94,18 @@ jobs:
           # Full history: the tag-on-main check below needs it.
           fetch-depth: 0
 
+      - name: Fail if this release already exists
+        # Audit F-40: a re-pushed tag must never replace published
+        # assets. If a release for this tag exists, stop here.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $GITHUB_REF_NAME already exists; refusing to replace its assets."
+            exit 1
+          fi
+          echo "No existing release for $GITHUB_REF_NAME."
+
       - name: Check the tag commit is on main
         run: |
           set -e
@@ -111,10 +123,55 @@ jobs:
           channel: stable
 
       - name: Install dependencies
-        run: flutter pub get
+        run: flutter pub get --enforce-lockfile
+
+      - name: Check formatting
+        run: dart format --output=none --set-exit-if-changed lib/ test/
 
       - name: Analyze
-        run: flutter analyze --no-fatal-infos
+        run: |
+          # Lint gate (audit F-40): errors/warnings fail via
+          # --no-fatal-infos exit code path below; infos are capped
+          # at the 131 pre-existing material.dart deprecation infos
+          # (Flutter 3.50 deprecates the import itself). Any NEW
+          # info above that ceiling fails; fixing deprecations
+          # lowers the ceiling in the same commit.
+          set +e
+          out=$(flutter analyze --no-fatal-infos 2>&1)
+          code=$?
+          echo "$out" | tail -5
+          infos=$(echo "$out" | grep -c 'info •' || true)
+          echo "Analyzer infos: $infos (ceiling 131)"
+          if [ "$code" -ne 0 ]; then exit "$code"; fi
+          if [ "$infos" -gt 131 ]; then
+            echo 'New analyzer infos above the deprecation ceiling.'
+            exit 1
+          fi
+
+      - name: Secret scan (tracked files, filenames only)
+        run: |
+          set -e
+          if git grep -l -E -I \
+            -e 'AKIA[0-9A-Z]{16}' \
+            -e 'ghp_[A-Za-z0-9]{36}' \
+            -e 'github_pat_[A-Za-z0-9_]{22,}' \
+            -e 'xox[baprs]-[A-Za-z0-9-]{10,}' \
+            -e 'sk-[A-Za-z0-9]{20,}' \
+            -e 'AIza[0-9A-Za-z_-]{35}' \
+            -e 'sbp_[A-Za-z0-9]{20,}' \
+            -e 'sb_secret_[A-Za-z0-9_-]{20,}' \
+            -e 'sb_publishable_[A-Za-z0-9_-]{20,}' \
+            -e 'eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+' \
+            -e '-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----' \
+            -- ':!.env.example'; then
+            echo 'Secret scan FAILED (filenames only above; values never printed).'
+            exit 1
+          fi
+          if git ls-files | grep -E -i '\.(keystore|jks|p12|pfx)$|(^|/)key\.properties$'; then
+            echo 'Secret scan FAILED: tracked signing material.'
+            exit 1
+          fi
+          echo 'Secret scan clean.'
 
       - name: Run tests
         run: flutter test
@@ -131,12 +188,26 @@ jobs:
         with:
           deno-version: 2.9.9
 
+      - name: Deno format, lint, type check
+        working-directory: supabase/functions
+        run: |
+          deno fmt --check .
+          deno lint
+          deno check */index.ts _shared/device_auth.ts _shared/http.ts _shared/test_helpers.ts _shared/device_auth_test.ts _shared/http_test.ts */index_test.ts
+
       - name: Run Edge Function tests (Deno)
         # R-357: the release verify job runs the same Deno suite
         # as CI, so a release cannot ship Edge Function code
         # whose tests fail on the tagged commit.
         working-directory: supabase/functions
         run: deno test --allow-all .
+
+      - name: Run Kotlin JVM unit tests
+        working-directory: android
+        run: ./gradlew testDebugUnitTest
+
+      - name: Build Android APK (debug smoke)
+        run: flutter build apk --debug
 
   build-windows:
     needs: verify
@@ -177,7 +248,7 @@ jobs:
           channel: stable
 
       - name: Install dependencies
-        run: flutter pub get
+        run: flutter pub get --enforce-lockfile
 
       - name: Read version from pubspec.yaml
         shell: pwsh
@@ -277,6 +348,18 @@ jobs:
             exit 1
           fi
 
+      - name: Set up Flutter
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          flutter-version: '3.50.2'
+          channel: stable
+
+      - name: Install dependencies
+        # Dependencies install BEFORE the signing key lands on
+        # disk (audit F-40): pub get runs package code hooks, and
+        # they must never run with the keystore present.
+        run: flutter pub get --enforce-lockfile
+
       - name: Restore release keystore
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -291,15 +374,7 @@ jobs:
           keyAlias=$ANDROID_KEY_ALIAS
           storeFile=paradise-release.keystore
           EOF
-
-      - name: Set up Flutter
-        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
-        with:
-          flutter-version: '3.50.2'
-          channel: stable
-
-      - name: Install dependencies
-        run: flutter pub get
+          chmod 600 android/key.properties android/app/paradise-release.keystore
 
       - name: Build Android APK (release, ARMv8 only)
         env:
@@ -328,6 +403,9 @@ jobs:
     permissions:
       contents: write
     steps:
+      - name: Check out (for the SBOM lockfile)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
       - name: Download Windows portable zip
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
@@ -340,11 +418,42 @@ jobs:
           name: paradise-android-armv8
           path: dist
 
+      - name: Verify exactly two app assets, write checksums and SBOM
+        run: |
+          set -e
+          count=$(find dist -maxdepth 1 -type f | wc -l)
+          if [ "$count" -ne 2 ]; then
+            echo "Expected exactly 2 app assets in dist, found $count:"
+            ls -1 dist
+            exit 1
+          fi
+          ls dist/paradise-*-windows-portable-x64.zip dist/paradise-*-android-armv8.apk >/dev/null
+          (cd dist && sha256sum paradise-*-windows-portable-x64.zip paradise-*-android-armv8.apk > SHA256SUMS.txt)
+          cat dist/SHA256SUMS.txt
+          # Minimal SPDX SBOM from the committed lockfile (audit
+          # F-40): package names/versions that went into the build.
+          python3 - <<'PYEOF'
+          import json, re, pathlib
+          lock = pathlib.Path('pubspec.lock').read_text() if pathlib.Path('pubspec.lock').exists() else ''
+          pkgs = re.findall(r'^  ([a-z0-9_]+):\n(?:.*\n)*?    version: "([^"]+)"', lock, re.M)
+          sbom = {"spdxVersion": "SPDX-2.3", "dataLicense": "CC0-1.0",
+                  "SPDXID": "SPDXRef-DOCUMENT", "name": "paradise-flutter",
+                  "packages": [{"name": n, "versionInfo": v, "SPDXID": f"SPDXRef-{n}"} for n, v in pkgs]}
+          pathlib.Path('dist/SBOM.spdx.json').write_text(json.dumps(sbom, indent=2))
+          print(f"SBOM: {len(pkgs)} packages")
+          PYEOF
+
       - name: Publish GitHub release
         uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3
         with:
           tag_name: ${{ github.ref_name }}
           generate_release_notes: true
+          fail_on_unmatched_files: true
+          body: |
+            SHA-256 checksums are in SHA256SUMS.txt; the dependency SBOM is SBOM.spdx.json.
+            The Windows portable zip is unsigned (no code-signing certificate); verify it against SHA256SUMS.txt before running.
           files: |
             dist/paradise-*-windows-portable-x64.zip
             dist/paradise-*-android-armv8.apk
+            dist/SHA256SUMS.txt
+            dist/SBOM.spdx.json

@@ -108,12 +108,27 @@ export async function sha256Hex(message: string): Promise<string> {
 
 // --- shared fixtures -------------------------------------------
 
+// Fake anon JWT for tests, built at runtime so no JWT-shaped
+// literal sits in the tree (the secret scan flags those, audit
+// F-40). Payload: aud=authenticated, role=anon, far-future exp;
+// signature is the literal word "signature", not a real key.
+function b64url(json: string): string {
+  return btoa(json).replaceAll("+", "-").replaceAll("/", "_")
+    .replaceAll("=", "");
+}
+export const FAKE_ANON_JWT = `${
+  b64url(JSON.stringify({ alg: "HS256", typ: "JWT" }))
+}.${
+  b64url(
+    JSON.stringify({ aud: "authenticated", role: "anon", exp: 4102444800 }),
+  )
+}.signature`;
+
 export const DEVICE_ID = "11111111-1111-4111-8111-111111111111";
 export const KEY_HEX = "11".repeat(32);
 export const NEW_KEY_HEX = "22".repeat(32);
 export const AUTH_HEADERS = {
-  Authorization:
-    "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJhdWQiOiJhdXRoZW50aWNhdGVkIiwicm9sZSI6ImFub24iLCJleHAiOjQxMDI0NDQ4MDB9.fakesignature",
+  Authorization: `Bearer ${FAKE_ANON_JWT}`,
 };
 
 let nonceCounter = 0;

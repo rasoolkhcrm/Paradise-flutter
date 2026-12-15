@@ -173,11 +173,11 @@ void main() {
     // change).
     expect(
       ParadiseTypography.money(p).fontFeatures,
-      contains(FontFeature.tabularFigures()),
+      contains(const FontFeature.tabularFigures()),
     );
     expect(
       ParadiseTypography.moneyLarge(p).fontFeatures,
-      contains(FontFeature.tabularFigures()),
+      contains(const FontFeature.tabularFigures()),
     );
   });
 

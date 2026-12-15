@@ -68,9 +68,9 @@ void main() {
     expect(find.text('سلامت پیامک‌های بانکی'), findsOneWidget);
     expect(find.text('پیامک‌های پردازش‌شده'), findsOneWidget);
     expect(find.text('در انتظار بررسی'), findsOneWidget);
-    // ۳ appears twice: the SMS-transactions row and the processed
-    // row both count the same three documents.
-    expect(find.text('۳'), findsNWidgets(2));
+    // The duplicate SMS-transactions row is gone (audit F-41):
+    // ۳ appears once, on the processed row.
+    expect(find.text('۳'), findsOneWidget);
     expect(find.text('۱'), findsOneWidget);
   });
 }

@@ -51,6 +51,7 @@ class _AccountingPageState extends State<AccountingPage>
   late final LedgerStore _ledger =
       widget.ledger ?? LedgerStore(backend: JsonStore());
   bool _loading = true;
+  String? _loadError;
   // Selected period for the reports (old R-170): this month, last
   // month, the current Jalali fiscal year (Farvardin 1 to Esfand
   // 29/30), a custom month picked with the stepper, or a custom
@@ -176,7 +177,10 @@ class _AccountingPageState extends State<AccountingPage>
       }
       final file = await saveReportExcel(fileName: fileName, bytes: bytes);
       if (!mounted) return;
-      showParadiseSnackBar(context, 'فایل اکسل ذخیره شد: ${file.path}');
+      showParadiseSnackBar(
+        context,
+        'فایل اکسل «${file.path.split('/').last}» در پوشهٔ اسناد برنامه ذخیره شد.',
+      );
     } catch (_) {
       if (!mounted) return;
       showParadiseSnackBar(
@@ -207,6 +211,24 @@ class _AccountingPageState extends State<AccountingPage>
   }
 
   Future<void> _load() async {
+    try {
+      await _loadInner();
+      if (mounted && _loadError != null) {
+        setState(() => _loadError = null);
+      }
+    } catch (_) {
+      // Error state, never skeleton-forever or fake zeros
+      // (audit F-41).
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _loadError = 'خطا در خواندن اطلاعات ذخیره‌شده';
+        });
+      }
+    }
+  }
+
+  Future<void> _loadInner() async {
     final entries = await widget.store.loadJournal();
     final deals = await widget.store.loadDeals();
     final obligations = await widget.store.loadObligations();
@@ -499,46 +521,62 @@ class _AccountingPageState extends State<AccountingPage>
             ? null
             : '${toFaDigits('${_entries.length}')} تراکنش',
       ),
-      body: _loading
-          ? const Padding(
-              padding: EdgeInsets.all(ParadiseSpacing.pagePadding),
-              child: ParadiseSkeletonList(itemCount: 6),
+      body: _loadError != null && !_loading
+          ? Center(
+              child: Padding(
+                padding: const EdgeInsets.all(ParadiseSpacing.pagePadding),
+                child: ParadiseErrorState(
+                  message: _loadError!,
+                  onRetry: () {
+                    setState(() {
+                      _loading = true;
+                      _loadError = null;
+                    });
+                    _load();
+                  },
+                ),
+              ),
             )
-          : Column(
-              children: [
-                Padding(
-                  padding: const EdgeInsetsDirectional.fromSTEB(
-                    ParadiseSpacing.pagePadding,
-                    ParadiseSpacing.sm,
-                    ParadiseSpacing.pagePadding,
-                    ParadiseSpacing.md,
-                  ),
-                  child: ParadiseSegmentedTabs(
-                    tabs: const [
-                      ParadiseSegmentedTab(
-                        label: 'تراکنش‌ها',
-                        icon: Icons.receipt_long_outlined,
+          : _loading
+              ? const Padding(
+                  padding: EdgeInsets.all(ParadiseSpacing.pagePadding),
+                  child: ParadiseSkeletonList(itemCount: 6),
+                )
+              : Column(
+                  children: [
+                    Padding(
+                      padding: const EdgeInsetsDirectional.fromSTEB(
+                        ParadiseSpacing.pagePadding,
+                        ParadiseSpacing.sm,
+                        ParadiseSpacing.pagePadding,
+                        ParadiseSpacing.md,
                       ),
-                      ParadiseSegmentedTab(
-                        label: 'گزارش‌ها',
-                        icon: Icons.bar_chart_outlined,
+                      child: ParadiseSegmentedTabs(
+                        tabs: const [
+                          ParadiseSegmentedTab(
+                            label: 'تراکنش‌ها',
+                            icon: Icons.receipt_long_outlined,
+                          ),
+                          ParadiseSegmentedTab(
+                            label: 'گزارش‌ها',
+                            icon: Icons.bar_chart_outlined,
+                          ),
+                        ],
+                        selectedIndex: _tabs.index,
+                        onChanged: (index) => _tabs.animateTo(index),
                       ),
-                    ],
-                    selectedIndex: _tabs.index,
-                    onChanged: (index) => _tabs.animateTo(index),
-                  ),
+                    ),
+                    Expanded(
+                      child: TabBarView(
+                        controller: _tabs,
+                        children: [
+                          _journalList(),
+                          _reports(),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
-                Expanded(
-                  child: TabBarView(
-                    controller: _tabs,
-                    children: [
-                      _journalList(),
-                      _reports(),
-                    ],
-                  ),
-                ),
-              ],
-            ),
       // The centred gradient pill FAB, like files/obligations.
       // Hidden only on the genuinely-empty journal tab, where
       // the empty state carries the one CTA; reports keep it.

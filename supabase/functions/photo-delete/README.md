@@ -1,8 +1,8 @@
 # photo-delete Edge Function
 
-Deletes one orphaned property-photo object from the private
-`property-photos` bucket (audit F-27/F-30): a removed photo, or a queued
-upload whose property was deleted before registration.
+Deletes one orphaned property-photo object from the private `property-photos`
+bucket (audit F-27/F-30): a removed photo, or a queued upload whose property was
+deleted before registration.
 
 - Accepts `POST { ref }` with device authentication (D-033).
 - `ref` must be exactly `property-photos/<property uuid>/<file uuid>.<ext>`.
@@ -17,8 +17,8 @@ None to set. The service_role key comes only from the injected
 
 ## Deploy
 
-New function (batch 8): deploy with `verify_jwt: true` like photo-url,
-after the migration (none needed for this function) and before/with the
-client release that calls it. The client treats a missing function as a
-retryable cleanup failure and keeps the tombstone queued, so deploying
-the client first cannot lose data — but deploy this first anyway.
+New function (batch 8): deploy with `verify_jwt: true` like photo-url, after the
+migration (none needed for this function) and before/with the client release
+that calls it. The client treats a missing function as a retryable cleanup
+failure and keeps the tombstone queued, so deploying the client first cannot
+lose data — but deploy this first anyway.

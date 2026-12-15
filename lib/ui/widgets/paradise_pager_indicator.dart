@@ -27,6 +27,7 @@ library;
 
 import 'package:flutter/material.dart';
 
+import 'package:paradise/ui/paradise_format.dart';
 import 'package:paradise/ui/paradise_motion.dart';
 import 'package:paradise/ui/paradise_theme.dart';
 import 'package:paradise/ui/paradise_tokens.dart';
@@ -66,7 +67,7 @@ class ParadisePagerIndicator extends StatelessWidget {
   /// One fixed slot per dot (prototype .bank-dots button: 26 px):
   /// the dot pitch never changes, so the row never shifts when
   /// the active pill animates.
-  static const double _slotWidth = 26;
+  static const double _slotWidth = 44;
 
   /// Inactive dot diameter (prototype: 7 px).
   static const double _dotSize = 7;
@@ -113,21 +114,27 @@ class ParadisePagerIndicator extends StatelessWidget {
         ...List.generate(visibleCount, (offset) {
           final index = start + offset;
           final active = index == currentIndex;
-          return GestureDetector(
-            key: ValueKey('$dotKeyPrefix-$index'),
-            onTap: onDotTap == null ? null : () => onDotTap!(index),
-            child: SizedBox(
-              width: _slotWidth,
-              height: _slotWidth,
-              child: Center(
-                child: AnimatedContainer(
-                  duration: animated ? ParadiseMotion.fast : Duration.zero,
-                  curve: ParadiseMotion.easeInOut,
-                  width: active ? _activeWidth : _dotSize,
-                  height: _dotSize,
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(ParadiseRadii.full),
-                    color: active ? palette.primary : palette.surface3,
+          return Semantics(
+            button: onDotTap != null,
+            selected: active,
+            label:
+                'صفحهٔ ${toFaDigits('${index + 1}')} از ${toFaDigits('$total')}',
+            child: GestureDetector(
+              key: ValueKey('$dotKeyPrefix-$index'),
+              onTap: onDotTap == null ? null : () => onDotTap!(index),
+              child: SizedBox(
+                width: _slotWidth,
+                height: _slotWidth,
+                child: Center(
+                  child: AnimatedContainer(
+                    duration: animated ? ParadiseMotion.fast : Duration.zero,
+                    curve: ParadiseMotion.easeInOut,
+                    width: active ? _activeWidth : _dotSize,
+                    height: _dotSize,
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(ParadiseRadii.full),
+                      color: active ? palette.primary : palette.surface3,
+                    ),
                   ),
                 ),
               ),

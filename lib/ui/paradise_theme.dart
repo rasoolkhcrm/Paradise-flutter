@@ -52,10 +52,12 @@ class ParadiseColors {
   static const Color borderSoft = Color(0xFFEDF1EE);
   static const Color borderStrong = Color(0xFF93A198);
 
-  // --ink / --muted / --faint. Faint is for placeholders and
-  // decorative marks only; readable small text uses muted.
+  // --ink / --muted / --faint (audit F-41 contrast): muted
+  // measures 5.24:1 on --bg and 4.81:1 on the segmented track;
+  // faint, which readable captions use, measures 5.34:1 on --bg
+  // and 4.90:1 on the track. Both clear AA 4.5:1 for small text.
   static const Color ink = Color(0xFF17201C);
-  static const Color muted = Color(0xFF68766E);
+  static const Color muted = Color(0xFF5C6A62);
 
   /// Muted darkened one step for readable small text on the
   /// canvas: exact muted measures 4.39:1 on --bg (below AA for
@@ -63,7 +65,7 @@ class ParadiseColors {
   /// staying in the same family. [muted] itself stays the token
   /// for larger secondary text and icons.
   static const Color mutedStrong = Color(0xFF5C6A62);
-  static const Color faint = Color(0xFF93A198);
+  static const Color faint = Color(0xFF5A6960);
   static const Color textHeading = ink;
   static const Color text = ink;
   static const Color textSecondary = muted;
@@ -397,16 +399,16 @@ extension ParadiseThemeContext on BuildContext {
 /// pair take the hero gradient. Keys are the detector's English
 /// bank names; see [bankCardGradient].
 const Map<String, (Color, Color)> bankCardGradients = {
-  'Blu': (Color(0xFF0A4D8F), Color(0xFF0B7FD4)),
+  'Blu': (Color(0xFF0A4D8F), Color(0xFF0A6CB8)),
   'Mellat': (Color(0xFF7F1218), Color(0xFFC0272D)),
-  'Saman': (Color(0xFF065F56), Color(0xFF0E9484)),
+  'Saman': (Color(0xFF065F56), Color(0xFF0B7A6E)),
   'Tejarat': (Color(0xFF16265C), Color(0xFF2456B8)),
   'Melli': (Color(0xFF7A1020), Color(0xFFB01E32)),
   'Saderat': (Color(0xFF0A3D66), Color(0xFF1266A8)),
   'Pasargad': (Color(0xFF1C1A12), Color(0xFF3A3423)),
   'Parsian': (Color(0xFF6E1F4E), Color(0xFFA83274)),
   'Refah': (Color(0xFF3B2A7A), Color(0xFF5B45B8)),
-  'Maskan': (Color(0xFF7A3E0A), Color(0xFFB4651A)),
+  'Maskan': (Color(0xFF7A3E0A), Color(0xFF9C5512)),
   'Sepah': (Color(0xFF1E4D1A), Color(0xFF357A2B)),
   'Keshavarzi': (Color(0xFF14532D), Color(0xFF1E7A46)),
   'Shahr': (Color(0xFF7A1F3D), Color(0xFFB02A57)),
@@ -715,14 +717,19 @@ ThemeData _paradiseTheme(ParadisePalette p, Brightness brightness) {
     ),
     switchTheme: SwitchThemeData(
       thumbColor: WidgetStateProperty.resolveWith(
-        (states) =>
-            states.contains(WidgetState.selected) ? p.onPrimary : p.surface,
+        (states) => states.contains(WidgetState.selected)
+            ? p.onPrimary
+            : p.textSecondary,
       ),
       trackColor: WidgetStateProperty.resolveWith(
         (states) =>
-            states.contains(WidgetState.selected) ? p.primary : p.surface3,
+            states.contains(WidgetState.selected) ? p.primary : p.surface2,
       ),
-      trackOutlineColor: WidgetStateProperty.all(Colors.transparent),
+      trackOutlineColor: WidgetStateProperty.resolveWith(
+        (states) => states.contains(WidgetState.selected)
+            ? Colors.transparent
+            : p.textSecondary,
+      ),
     ),
     dropdownMenuTheme: DropdownMenuThemeData(
       menuStyle: MenuStyle(

@@ -46,3 +46,15 @@ test/failures/
 # Supabase CLI local state (link info, bundled CLI cache)
 supabase/.temp/
 supabase/supabase/
+
+# Signing material / dumps / release artifacts (audit F-40)
+*.p12
+*.pfx
+*.keystore.base64
+*.keystore.b64
+*keystore*.txt
+.envrc
+paradise-*.apk
+paradise-*.zip
+*.aab
+SHA256SUMS.txt

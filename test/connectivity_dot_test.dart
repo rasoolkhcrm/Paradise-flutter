@@ -1,8 +1,7 @@
-// The ONE connection light (R-336): a single text-free dot, green
-// while online, amber while offline — replacing the text-carrying
-// «به‌روزرسانی لحظه‌ای» pills. It must also FAIL OPEN exactly like
-// every other offline decision in the app (isDeviceOnline,
-// D-111): an undetermined connection never reads as offline.
+// The ONE connection light (R-336): green circle while online,
+// amber rounded square while offline, hollow ring while unknown
+// — never colour-only, and fail-closed (audit F-41): it never
+// claims online before the first check resolves.
 import 'dart:async';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
@@ -44,10 +43,8 @@ Future<void> _pump(
 }
 
 void main() {
-  testWidgets(
-      'renders green by default — a check that cannot run keeps the '
-      'light on (fail-open)', (tester) async {
-    await _pump(tester);
+  testWidgets('renders green once the check confirms online', (tester) async {
+    await _pump(tester, checkOnline: () async => true);
     expect(_dotColor(tester), paradiseLightPalette.success);
   });
 

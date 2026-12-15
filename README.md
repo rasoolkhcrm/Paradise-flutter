@@ -28,7 +28,7 @@ You need the Flutter SDK installed.
 2. Copy `.env.json.example` to `.env.json` and fill in the real Supabase URL and anon key of the Paradise-Flutter project. Never commit the real `.env.json` file. Run with `flutter run --dart-define-from-file=.env.json` (or `flutter run -d windows` / `-d android` with the same flag). The app reads the two values from `--dart-define` only (R-315): there is no `.env` file loading and no flutter_dotenv — the old `.env` flow silently left the app offline. In CI and releases the same two values come from the GitHub Actions secrets `SUPABASE_URL` and `SUPABASE_ANON_KEY` as `--dart-define` values.
 3. Run `flutter pub get` to install dependencies.
 4. Run `flutter run --dart-define-from-file=.env.json` to start the app. Use `flutter run -d windows` on Windows or `flutter run -d android` on Android (with the same `--dart-define-from-file=.env.json` flag).
-5. To run the pure Dart logic tests only (no Flutter SDK needed beyond the Dart SDK): `dart test test/`.
+5. To run the test suite: `flutter test` (most test files import flutter_test, so `dart test` cannot run them).
 
 ## Upgrading to a new version (R-027)
 

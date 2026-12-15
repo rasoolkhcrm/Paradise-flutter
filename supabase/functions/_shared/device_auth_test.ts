@@ -45,7 +45,6 @@ function assertEquals(
   }
 }
 
-
 // --- crypto helpers (WebCrypto, like the implementation) --------
 
 function hexToBytes(hex: string): Uint8Array {

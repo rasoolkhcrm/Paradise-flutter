@@ -678,7 +678,8 @@ void main() {
     test('each due notifies at most once per day', () async {
       final sent = <Map<String, String>>[];
       final notifications = ParadiseNotifications(
-        sender: ({required title, required body, required kind, itemKey}) async {
+        sender: (
+            {required title, required body, required kind, itemKey}) async {
           sent.add({'title': title, 'body': body, 'kind': kind});
         },
       );

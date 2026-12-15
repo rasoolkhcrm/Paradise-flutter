@@ -59,7 +59,7 @@ jobs:
           channel: stable
 
       - name: Install dependencies
-        run: flutter pub get
+        run: flutter pub get --enforce-lockfile
 
       - name: Check formatting
         # Fails if any file under lib/ or test/ is not dart-formatted.
@@ -69,7 +69,24 @@ jobs:
       - name: Analyze
         # Infos do not fail the build (--no-fatal-infos); errors and
         # warnings do.
-        run: flutter analyze --no-fatal-infos
+        run: |
+          # Lint gate (audit F-40): errors/warnings fail via
+          # --no-fatal-infos exit code path below; infos are capped
+          # at the 131 pre-existing material.dart deprecation infos
+          # (Flutter 3.50 deprecates the import itself). Any NEW
+          # info above that ceiling fails; fixing deprecations
+          # lowers the ceiling in the same commit.
+          set +e
+          out=$(flutter analyze --no-fatal-infos 2>&1)
+          code=$?
+          echo "$out" | tail -5
+          infos=$(echo "$out" | grep -c 'info •' || true)
+          echo "Analyzer infos: $infos (ceiling 131)"
+          if [ "$code" -ne 0 ]; then exit "$code"; fi
+          if [ "$infos" -gt 131 ]; then
+            echo 'New analyzer infos above the deprecation ceiling.'
+            exit 1
+          fi
 
       - name: Secret scan
         # Grep-based scan over tracked files for likely committed
@@ -84,7 +101,7 @@ jobs:
         # rotate it, and only then re-run.
         run: |
           set -e
-          if git grep -n -E -I \
+          if git grep -l -E -I \
             -e 'AKIA[0-9A-Z]{16}' \
             -e 'ghp_[A-Za-z0-9]{36}' \
             -e 'github_pat_[A-Za-z0-9_]{22,}' \
@@ -93,14 +110,23 @@ jobs:
             -e 'AIza[0-9A-Za-z_-]{35}' \
             -e 'sbp_[A-Za-z0-9]{20,}' \
             -e 'sb_secret_[A-Za-z0-9_-]{20,}' \
+            -e 'sb_publishable_[A-Za-z0-9_-]{20,}' \
+            -e '^[[:space:]]*(storePassword|keyPassword)=[^[:space:]"'($][^[:space:]]*' \
+            -e 'ANDROID_KEYSTORE_BASE64[[:space:]]*[:=][[:space:]]*[A-Za-z0-9+/=]{40,}' \
             -e 'eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+' \
             -e '-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----' \
             -- ':!.env.example'; then
-            echo 'Secret scan FAILED: a likely secret was found in a tracked file (see matches above).'
+            echo 'Secret scan FAILED: a likely secret was found in a tracked file (filenames only above; values never printed).'
             echo 'Remove it, rotate the credential, and re-run.'
             exit 1
           fi
           echo 'Secret scan clean.'
+          # Binary signing material must never be tracked at all
+          # (audit F-40): keystores, p12/pfx, key.properties.
+          if git ls-files | grep -E -i '\.(keystore|jks|p12|pfx)$|(^|/)key\.properties$'; then
+            echo 'Secret scan FAILED: tracked signing material (see filenames above).'
+            exit 1
+          fi
 
       - name: Secret scan (git history)
         # R-357: the grep above only sees the current tree. A
@@ -130,7 +156,7 @@ jobs:
           channel: stable
 
       - name: Install dependencies
-        run: flutter pub get
+        run: flutter pub get --enforce-lockfile
 
       - name: Run tests
         run: flutter test
@@ -208,7 +234,7 @@ jobs:
           channel: stable
 
       - name: Install dependencies
-        run: flutter pub get
+        run: flutter pub get --enforce-lockfile
 
       - name: Run Kotlin JVM unit tests
         # R-357: pure-Kotlin logic tests (notification card

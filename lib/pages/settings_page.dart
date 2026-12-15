@@ -359,10 +359,6 @@ class _SettingsPageState extends State<SettingsPage> {
                   toFaDigits('$_senderCount'),
                 ),
                 _infoRow('حساب‌های بانکی', toFaDigits('$_accountCount')),
-                _infoRow(
-                  'تراکنش‌های پیامکی',
-                  toFaDigits('$_smsTransactionCount'),
-                ),
               ],
             ),
             const SizedBox(height: ParadiseSpacing.xl),
@@ -408,7 +404,6 @@ class _SettingsPageState extends State<SettingsPage> {
                       return Material(
                         color: Colors.transparent,
                         child: SwitchListTile(
-                          activeThumbColor: palette.primary,
                           contentPadding: const EdgeInsetsDirectional.symmetric(
                             horizontal: ParadiseSpacing.lg,
                             vertical: ParadiseSpacing.xs,
@@ -538,7 +533,6 @@ class _SettingsPageState extends State<SettingsPage> {
               ParadiseCard(
                 padding: const EdgeInsetsDirectional.all(ParadiseSpacing.sm),
                 child: SwitchListTile(
-                  activeThumbColor: palette.primary,
                   title: Text(
                     'اجرای خودکار با شروع ویندوز',
                     style: ParadiseTypography.cardTitle(palette),
@@ -578,7 +572,8 @@ class _SettingsPageState extends State<SettingsPage> {
             ParadiseListGroup(
               children: [
                 _infoRow('وضعیت اتصال', _connected ? 'متصل' : 'آفلاین'),
-                _infoRow('سرور', Uri.parse(paradiseSupabaseUrl).host),
+                _infoRow('نشانی سرور همگام‌سازی (برای عیب‌یابی)',
+                    Uri.parse(paradiseSupabaseUrl).host),
                 _infoRow(
                   'آخرین اتصال موفق',
                   _lastSuccessMillis == null

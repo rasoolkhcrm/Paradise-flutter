@@ -106,3 +106,27 @@ overwritten by an older build.
 `public.sync_outbox` is intentionally **not** dropped: wipe RPCs
 still reference it, so it is not proven dead. It is locked down
 (grants revoked, FORCE RLS) pending a separately verified removal.
+
+## Release supply chain (audit F-40, R-363)
+
+- Release tags must match `vX.Y.Z` exactly, point at a commit on
+  `main`, match the pubspec version, and increase versionCode.
+  If a GitHub release for the tag already exists the workflow
+  fails instead of replacing its assets.
+- Every release publishes exactly two app assets (Windows
+  portable zip, Android ARMv8 APK) plus `SHA256SUMS.txt` and an
+  SPDX SBOM (`SBOM.spdx.json`) generated from `pubspec.lock`.
+  Verify downloads against the checksums.
+- The Windows zip is **unsigned**: no code-signing certificate
+  is available, so Windows SmartScreen may warn. This is a
+  known residual; the SHA-256 checksum is the integrity check.
+- Secret scans never print values (filenames / pattern names
+  only), cover history including merge diffs, and fail closed.
+- Residuals that need a live Gradle run or repo settings, not
+  code: Gradle dependency lockfiles / verification metadata
+  (generate with `./gradlew --write-locks` and
+  `--write-verification-metadata sha256` on a machine with the
+  Android SDK, then commit the results), and a GitHub
+  environment/reviewer gate on the release job (repository
+  settings, owner action). Build-provenance attestation is not
+  published; checksums + SBOM are the current substitute.
