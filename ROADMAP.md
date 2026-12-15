@@ -2,14 +2,14 @@
 
 This is the plan for the future: what gets built, and in what order. `STATUS.md` looks at the present and `REQUIREMENTS.md` records what I asked for, while this file looks ahead. Every item here should trace back to a requirement. It's written in English only.
 
-Last updated: 2026-12-15 (v1.9.12 published; deep-audit fix round R-358..R-364 implemented locally, pending the owner's ship order)
+Last updated: 2026-12-15 (v1.9.13 published; deep-audit fix round R-358..R-364 shipped on the owner's 2026-12-15 ship order)
 
 ---
 
 ## Current plan (2026-12-15)
 
-- [x] v1.8.x–v1.9.12 shipped in owner-ordered releases: Vazirmatn font, bootstrap-code removal (open device registration, owner-accepted risk), wipe fix, notification card, share-page redesign, full bank identifiers unmasked, 30-day rate charts, deep-audit Batch 1+2 (R-351..R-357).
-- [ ] Deep-audit fix round R-358..R-364 (the 2026-12-15 full audit, F-01..F-43 + every Low): implemented locally in batches, pending the owner's explicit ship order — deploy order is migrations first (through 20261215000007), then Edge Functions, then one push, then the release. No step happens without his say-so for that step.
+- [x] v1.8.x–v1.9.13 shipped in owner-ordered releases: Vazirmatn font, bootstrap-code removal (open device registration, owner-accepted risk), wipe fix, notification card, share-page redesign, full bank identifiers unmasked, 30-day rate charts, deep-audit Batch 1+2 (R-351..R-357), full deep-audit fix round R-358..R-364 (v1.9.13).
+- [x] Deep-audit fix round R-358..R-364 (the 2026-12-15 full audit, F-01..F-43 + every Low): shipped as v1.9.13+32 on the owner's 2026-12-15 ship order — migrations through 20261215000007 applied live, then Edge Functions deployed, then one push, then the release.
 - [ ] Owner phone/Windows verification of the shipped behaviour (notification card, background SMS survival, sync/parity, full numbers on Windows).
 - [ ] Planned, not started: SQLite/Drift migration (R-305), ledger-at-rest encryption (R-318). PIN minimum stays 4 digits.
 - [ ] Owner actions: offline encrypted backup of the release keystore (R-322).
