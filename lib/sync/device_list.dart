@@ -1,6 +1,6 @@
 // Registered-device list + revocation (F-37): the owner sees
-// every device that registered itself (registration stays
-// open, D-106) and can revoke a lost one from a surviving
+// every device that registered with the code word (R-369)
+// and can revoke a lost one from a surviving
 // device. A revoked device's key is rejected server-side.
 library;
 

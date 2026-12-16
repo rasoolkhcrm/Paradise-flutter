@@ -4,9 +4,17 @@
 // Placement in the flow (lib/main.dart):
 //   PermissionGate -> PinLock -> SupabaseBootstrap -> BankAccountsPage
 //
-// First launch asks the owner to set a 4-8 digit PIN (entered
-// twice to confirm). Afterwards the app opens only with the correct
-// PIN. No SMS scanning, sync or background work starts before the
+// First install on a device asks for the owner's one code word
+// first (R-369): a correct code registers the device on the
+// server, then the owner sets a 4-8 digit PIN (entered twice to
+// confirm) and is offered fingerprint. Afterwards the app opens
+// only with the correct PIN or fingerprint — the code word is
+// never asked again on a registered device, so an upgrading
+// install sees no code-word prompt. A PIN-set but
+// never-registered install is asked once after its PIN unlock.
+// Offline first run explains that this one registration needs a
+// connection; offline-first is preserved after registration.
+// No SMS scanning, sync or background work starts before the
 // PIN is entered: [SupabaseBootstrap] is the child of this widget,
 // so it only mounts after an unlock, and the foreground service is
 // started here, after every unlock (and re-asserted on a resume
@@ -101,8 +109,17 @@ enum _PinPhase {
   /// Still reading whether a PIN is set.
   checking,
 
+  /// This device is not registered yet: the owner code-word
+  /// screen (R-369), before PIN setup on a first install, or
+  /// once after a PIN unlock on a never-registered install.
+  codeWord,
+
   /// No PIN yet: the setup screen.
   setup,
+
+  /// PIN just set and biometrics are available: the one-time
+  /// fingerprint offer before the app opens (R-369).
+  fingerprintOffer,
 
   /// A PIN is set and the app is locked.
   locked,
@@ -128,6 +145,8 @@ class PinLock extends StatefulWidget {
     this.now,
     this.onUnlocked,
     this.startSmsListener,
+    this.registerWithCodeWord,
+    this.codeWordRequired,
   });
 
   /// The app, shown after unlock.
@@ -160,6 +179,17 @@ class PinLock extends StatefulWidget {
   /// it never runs before the first unlock.
   final Future<void> Function()? startSmsListener;
 
+  /// Registers this device with the owner code word (R-369).
+  /// Defaults to [SupabaseService.registerDeviceWithCodeWord];
+  /// injectable so widget tests never touch the network.
+  final Future<CodeWordRegistrationResult> Function(String codeWord)?
+      registerWithCodeWord;
+
+  /// Whether this install must ask for the code word (R-369).
+  /// Defaults to [DeviceAuth.codeWordRequired]; injectable so
+  /// tests can pin the fresh-install and upgrade paths.
+  final Future<bool> Function()? codeWordRequired;
+
   @override
   State<PinLock> createState() => _PinLockState();
 }
@@ -176,6 +206,16 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
 
   final _pinController = TextEditingController();
   final _confirmController = TextEditingController();
+  final _codeController = TextEditingController();
+
+  /// After a correct code word: true on a first install (PIN
+  /// setup comes next), false when the PIN already exists and
+  /// the app opens straight away.
+  bool _codeWordThenSetup = true;
+
+  /// Code-word field visibility toggle (the code is obscured by
+  /// default, like a password).
+  bool _codeVisible = false;
   String? _error;
   int _retryAfterSeconds = 0;
   Timer? _lockoutTimer;
@@ -255,19 +295,47 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
         expectedLength = null;
       }
     }
+    // R-369: a first install (no PIN, never registered) asks
+    // for the code word before PIN setup. A registered device
+    // with no PIN (registered, then killed before setup) goes
+    // straight to setup — no second code-word prompt.
+    var needsCode = false;
+    if (!isSet) {
+      needsCode = await _needsCodeWord();
+    }
     if (!mounted) {
       return;
     }
     setState(() {
-      _phase = isSet ? _PinPhase.locked : _PinPhase.setup;
+      _phase = isSet
+          ? _PinPhase.locked
+          : needsCode
+              ? _PinPhase.codeWord
+              : _PinPhase.setup;
+      _codeWordThenSetup = true;
       _retryAfterSeconds = retryAfter;
       _expectedPinLength = expectedLength;
     });
     if (retryAfter > 0) {
       _startLockoutCountdown();
     }
-    if (isSet) {
+    // Locked: the fingerprint key. Setup: the fingerprint offer
+    // after the PIN is set. Both need the availability answer.
+    if (isSet || !needsCode) {
       _checkBiometrics();
+    }
+  }
+
+  /// Whether this install must ask for the code word (R-369).
+  /// Never throws: a failed read answers false, so a registered
+  /// device can never be trapped on the code-word screen by a
+  /// storage hiccup (see DeviceAuth.codeWordRequired).
+  Future<bool> _needsCodeWord() async {
+    try {
+      return await (widget.codeWordRequired ??
+          () => DeviceAuth().codeWordRequired)();
+    } catch (_) {
+      return false;
     }
   }
 
@@ -306,6 +374,7 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
     _confirmController.removeListener(_onEntryChanged);
     _pinController.dispose();
     _confirmController.dispose();
+    _codeController.dispose();
     super.dispose();
   }
 
@@ -385,10 +454,30 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
     });
   }
 
+  /// Unlock gate (R-369): a PIN-set but never-registered
+  /// install (set up offline on the old version, or after a
+  /// wipe) is asked for the code word once here, instead of
+  /// opening into a sync that can only fail. A registered
+  /// device — every normal upgrade — passes straight through.
+  Future<void> _unlock() async {
+    if (await _needsCodeWord()) {
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _phase = _PinPhase.codeWord;
+        _codeWordThenSetup = false;
+        _error = null;
+      });
+      return;
+    }
+    await _finishUnlock();
+  }
+
   /// Marks this launch unlocked: records the time, enables
   /// background processing, starts the background service once,
   /// and shows the app.
-  Future<void> _unlock() async {
+  Future<void> _finishUnlock() async {
     _lastUnlockedAt = _now();
     await _enableBackgroundProcessing();
     await _startBackground();
@@ -499,9 +588,20 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
         _confirmController.clear();
         // Fire-and-forget: the unlock must never wait on key
         // storage (a slow or hung store must not keep the owner
-        // locked out). The server registration happens later, at
-        // the first sync upload, and retries there.
+        // locked out). The device is already registered (code
+        // word, R-369) or was registered before; the key store
+        // here only keeps the legacy path whole.
         _storeDeviceKey(pin);
+        // R-369: offer fingerprint once, right after PIN setup,
+        // when this device has it. No biometrics (most Windows
+        // PCs) goes straight into the app.
+        if (_biometricsAvailable == true) {
+          setState(() {
+            _phase = _PinPhase.fingerprintOffer;
+            _error = null;
+          });
+          return;
+        }
         await _unlock();
       case PinSetupResult.invalidFormat:
         setState(() {
@@ -545,10 +645,14 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
       return;
     }
     if (status == PinStatus.absent) {
+      final needsCode = await _needsCodeWord();
       if (!mounted) {
         return;
       }
-      setState(() => _phase = _PinPhase.setup);
+      setState(() {
+        _phase = needsCode ? _PinPhase.codeWord : _PinPhase.setup;
+        _codeWordThenSetup = true;
+      });
       return;
     }
     setState(() {
@@ -589,9 +693,15 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
         });
         _startLockoutCountdown();
       case PinVerifyResult.notSet:
+        final needsCode = await _needsCodeWord();
+        if (!mounted) {
+          return;
+        }
         setState(() {
-          _phase = _PinPhase.setup;
-          _error = 'رمز تعیین نشده است؛ اول یک رمز تعیین کنید.';
+          _phase = needsCode ? _PinPhase.codeWord : _PinPhase.setup;
+          _codeWordThenSetup = true;
+          _error =
+              needsCode ? null : 'رمز تعیین نشده است؛ اول یک رمز تعیین کنید.';
         });
       case PinVerifyResult.invalidFormat:
         setState(() {
@@ -782,8 +892,12 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
             ),
           ),
         );
+      case _PinPhase.codeWord:
+        return _buildCodeWordScaffold();
       case _PinPhase.setup:
         return _buildSetupScaffold();
+      case _PinPhase.fingerprintOffer:
+        return _buildFingerprintOfferScaffold();
       case _PinPhase.locked:
         return _buildLockedScaffold();
       case _PinPhase.corrupt:
@@ -1272,6 +1386,267 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
   /// setup form, no app content. Exactly two owner-only options:
   /// retry the read, or an explicit reset that wipes local data
   /// (see [_confirmCorruptReset]). Nothing here can open the app.
+  /// Submits the code word (R-369): the server registers this
+  /// device, then PIN setup (first install) or the app itself
+  /// (PIN already set). A wrong code shows one generic error;
+  /// no connection explains that this one registration needs
+  /// the internet. The typed code is sent exactly as typed —
+  /// never trimmed or normalized, never stored.
+  Future<void> _submitCodeWord() async {
+    if (_busy) {
+      return;
+    }
+    if (_codeController.text.trim().isEmpty) {
+      setState(() => _error = 'کد را وارد کنید.');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    CodeWordRegistrationResult result;
+    try {
+      result = await (widget.registerWithCodeWord ??
+          SupabaseService.instance.registerDeviceWithCodeWord)(
+        _codeController.text,
+      );
+    } catch (_) {
+      result = CodeWordRegistrationResult.unavailable;
+    }
+    if (!mounted) {
+      return;
+    }
+    setState(() => _busy = false);
+    switch (result) {
+      case CodeWordRegistrationResult.registered:
+        _codeController.clear();
+        if (_codeWordThenSetup) {
+          setState(() {
+            _phase = _PinPhase.setup;
+            _error = null;
+          });
+          _checkBiometrics();
+        } else {
+          await _finishUnlock();
+        }
+      case CodeWordRegistrationResult.wrongCode:
+        setState(() {
+          _error = 'کد درست نیست؛ دوباره بررسی کنید. '
+              'اگر چند بار اشتباه وارد کرده‌اید، مدتی صبر کنید و بعد تلاش کنید.';
+        });
+      case CodeWordRegistrationResult.unavailable:
+        setState(() {
+          _error = 'برای ثبت این دستگاه اتصال اینترنت لازم است؛ '
+              'اتصال را بررسی کنید و دوباره تلاش کنید.';
+        });
+    }
+  }
+
+  /// The code-word screen (R-369), in the login design: logo,
+  /// plain explanation, one obscured field, one primary action.
+  /// Same flow on Android and Windows.
+  Widget _buildCodeWordScaffold() {
+    final palette = context.paradisePalette;
+    return _loginBackground(
+      context,
+      child: SafeArea(
+        child: SingleChildScrollView(
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 430),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 30,
+                  vertical: 22,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const SizedBox(height: ParadiseSpacing.xxl),
+                    Center(child: _logoMark()),
+                    const SizedBox(height: 20),
+                    Text(
+                      'ثبت این دستگاه',
+                      style: TextStyle(
+                        fontFamily: ParadiseTypography.fontFamily,
+                        fontSize: 21,
+                        height: 1.4,
+                        fontWeight: FontWeight.w800,
+                        color: palette.textHeading,
+                      ),
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'برای اولین بار روی این دستگاه، کد مخصوص خودتان را '
+                      'وارد کنید. بعد از ثبت، فقط با رمز عبور یا اثر انگشت '
+                      'وارد می‌شوید و این کد دیگر پرسیده نمی‌شود.',
+                      style: TextStyle(
+                        fontFamily: ParadiseTypography.fontFamily,
+                        fontSize: 13.5,
+                        height: 1.8,
+                        fontWeight: FontWeight.w400,
+                        color: palette.textSecondary,
+                      ),
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: ParadiseSpacing.xl),
+                    ParadiseTextField(
+                      controller: _codeController,
+                      label: 'کد',
+                      obscureText: !_codeVisible,
+                      enabled: !_busy,
+                      textInputAction: TextInputAction.done,
+                      onSubmitted: (_) => _submitCodeWord(),
+                      suffixIcon: IconButton(
+                        icon: Icon(
+                          _codeVisible
+                              ? Icons.visibility_off_outlined
+                              : Icons.visibility_outlined,
+                        ),
+                        tooltip: _codeVisible ? 'پنهان‌کردن کد' : 'نمایش کد',
+                        onPressed: () =>
+                            setState(() => _codeVisible = !_codeVisible),
+                      ),
+                    ),
+                    const SizedBox(height: ParadiseSpacing.sm),
+                    Text(
+                      'ثبت دستگاه یک بار به اینترنت نیاز دارد؛ بعد از آن '
+                      'برنامه مثل همیشه بدون اینترنت هم کار می‌کند.',
+                      style: TextStyle(
+                        fontFamily: ParadiseTypography.fontFamily,
+                        fontSize: 12.5,
+                        height: 1.7,
+                        color: palette.textSecondary,
+                      ),
+                      textAlign: TextAlign.center,
+                    ),
+                    if (_error != null) ...[
+                      const SizedBox(height: ParadiseSpacing.md),
+                      Text(
+                        _error!,
+                        style: TextStyle(
+                          fontFamily: ParadiseTypography.fontFamily,
+                          fontSize: 12.5,
+                          height: 1.6,
+                          fontWeight: FontWeight.w600,
+                          color: palette.danger,
+                        ),
+                        textAlign: TextAlign.center,
+                      ),
+                    ],
+                    const SizedBox(height: ParadiseSpacing.lg),
+                    ParadiseButton(
+                      label: 'ثبت دستگاه',
+                      icon: Icons.lock_outline,
+                      fullWidth: true,
+                      loading: _busy,
+                      onPressed: _busy ? null : _submitCodeWord,
+                    ),
+                    const SizedBox(height: ParadiseSpacing.lg),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// The one-time fingerprint offer after PIN setup (R-369).
+  /// Accepting runs one biometric prompt to prove it works;
+  /// either way the app opens and the PIN stays the fallback.
+  Widget _buildFingerprintOfferScaffold() {
+    final palette = context.paradisePalette;
+    return _loginBackground(
+      context,
+      child: SafeArea(
+        child: SingleChildScrollView(
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 430),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 30,
+                  vertical: 22,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const SizedBox(height: ParadiseSpacing.xxl),
+                    Center(child: _logoMark()),
+                    const SizedBox(height: 20),
+                    Text(
+                      'ورود با اثر انگشت',
+                      style: TextStyle(
+                        fontFamily: ParadiseTypography.fontFamily,
+                        fontSize: 21,
+                        height: 1.4,
+                        fontWeight: FontWeight.w800,
+                        color: palette.textHeading,
+                      ),
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'از این به بعد می‌توانید به جای رمز عبور، با اثر '
+                      'انگشت وارد شوید. رمز عبور همیشه راه دوم ورود است.',
+                      style: TextStyle(
+                        fontFamily: ParadiseTypography.fontFamily,
+                        fontSize: 13.5,
+                        height: 1.8,
+                        fontWeight: FontWeight.w400,
+                        color: palette.textSecondary,
+                      ),
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: ParadiseSpacing.xl),
+                    ParadiseButton(
+                      label: 'فعال‌کردن اثر انگشت',
+                      icon: Icons.fingerprint,
+                      fullWidth: true,
+                      loading: _biometricBusy,
+                      onPressed: _biometricBusy ? null : _acceptFingerprint,
+                    ),
+                    const SizedBox(height: ParadiseSpacing.md),
+                    ParadiseButton(
+                      label: 'فعلاً نه',
+                      variant: ParadiseButtonVariant.secondary,
+                      fullWidth: true,
+                      onPressed: _biometricBusy ? null : _unlock,
+                    ),
+                    const SizedBox(height: ParadiseSpacing.lg),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Fingerprint offer accepted: one prompt proves the sensor;
+  /// success or failure alike, the app opens (the PIN keypad is
+  /// always there next launch).
+  Future<void> _acceptFingerprint() async {
+    if (_biometricBusy) {
+      return;
+    }
+    setState(() => _biometricBusy = true);
+    try {
+      await _biometrics.authenticate();
+    } catch (_) {
+      // The PIN remains the way in; nothing is lost.
+    }
+    if (!mounted) {
+      return;
+    }
+    setState(() => _biometricBusy = false);
+    await _unlock();
+  }
+
   Widget _buildCorruptScaffold() {
     final palette = context.paradisePalette;
     return _loginBackground(
@@ -1515,8 +1890,11 @@ class _PinLockState extends State<PinLock> with WidgetsBindingObserver {
     }
     _pinController.clear();
     _confirmController.clear();
+    // R-369: the reset destroyed the device identity, so this
+    // is a fresh device again — code word first, then PIN setup.
     setState(() {
-      _phase = _PinPhase.setup;
+      _phase = _PinPhase.codeWord;
+      _codeWordThenSetup = true;
       _setupConfirm = false;
       _error = null;
     });

@@ -217,6 +217,33 @@ Deno.test("legacy rotation proof is single-use (replay window closed)", async ()
 
 Deno.test("registration quota stops device minting from one source", async () => {
   const db = new FakeDb(false);
+  // R-369: even with the correct code word, the successful-
+  // registration quota still applies. Seed the gate with a hash
+  // of a throwaway test code word.
+  const salt = new Uint8Array(16).fill(7);
+  const material = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode("test-code-word-not-real"),
+    "PBKDF2",
+    false,
+    ["deriveBits"],
+  );
+  const derived = new Uint8Array(
+    await crypto.subtle.deriveBits(
+      { name: "PBKDF2", hash: "SHA-256", salt, iterations: 100000 },
+      material,
+      256,
+    ),
+  );
+  const b64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
+  db.seed("registration_gate", [{
+    id: 1,
+    kdf: "PBKDF2-HMAC-SHA256",
+    iterations: 100000,
+    salt_b64: b64(salt),
+    hash_b64: b64(derived),
+    dklen: 32,
+  }]);
   // Pre-fill the source bucket at the hourly limit.
   db.seed(
     "rate_events",
@@ -226,7 +253,11 @@ Deno.test("registration quota stops device minting from one source", async () =>
       created_at: new Date().toISOString(),
     })),
   );
-  const body = JSON.stringify({ syncKeyHex: NEW_KEY_HEX, deviceId: OTHER_ID });
+  const body = JSON.stringify({
+    syncKeyHex: NEW_KEY_HEX,
+    deviceId: OTHER_ID,
+    codeWord: "test-code-word-not-real",
+  });
   const res = await pinRegister.handleRequest(
     postRequest(PIN_REGISTER_PATH, body, {
       ...AUTH_HEADERS,

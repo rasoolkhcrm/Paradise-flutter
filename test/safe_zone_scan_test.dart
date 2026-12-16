@@ -486,6 +486,8 @@ void main() {
         'PIN lock',
         PinLock(
           auth: auth,
+          // R-369: registered device — PIN setup keypad scan.
+          codeWordRequired: () async => false,
           child: const Text('inside'),
         ),
       );

@@ -1,5 +1,5 @@
-// Device authentication (D-033, replaces D-012; F-01/F-08; the
-// F-04 first-registration gate was removed, see D-106 below).
+// Device authentication (D-033, replaces D-012; F-01/F-08;
+// first registration is gated by the owner code word, R-369).
 //
 // The owner's app proves it knows the device sync key on every
 // protected Edge Function call, with a replay-proof v2 protocol
@@ -36,13 +36,15 @@
 // (offline), the old key keeps signing — the owner is never
 // locked out by a failed migration.
 //
-// First registration (D-106, R-334) is open: the device sends its
-// id and key to pin-register and the server accepts it — no code
-// to create, nothing to type. The one-time bootstrap code
-// (F-04/D-070) was removed by the owner's explicit order: he
-// never created one, hit the registration wall in v1.9.0 and
-// decided the gate must not exist. The accepted tradeoff is
-// recorded in D-106.
+// First registration (R-369, D-121, superseding open
+// registration D-106): a NEW device must present the owner's
+// one code word to pin-register before the server inserts its
+// row; the app asks for it on first install, before PIN setup.
+// An already-registered device never sees that screen again
+// (see [DeviceAuth.codeWordRequired]) and its rotation/sync
+// proofs are unchanged. The code word itself is never stored
+// on the device or baked into the app — it is typed once, sent
+// once over HTTPS, and forgotten.
 //
 // This file holds only the pure pieces (derive, store, sign). The
 // network registration (pin-register) lives in SupabaseService,
@@ -366,6 +368,58 @@ class DeviceAuth {
     return prefs.getBool(syncKeyRegisteredKey) ?? false;
   }
 
+  /// Ensures a device sync key exists WITHOUT a PIN (R-369):
+  /// the code-word registration runs before PIN setup, so the
+  /// key must be generated first and registered with the code
+  /// word. An existing key (active random or legacy) is returned
+  /// as-is; a fresh install gets a random key in secure storage,
+  /// exactly like [storeDerivedKey]'s new-device branch. Throws
+  /// when secure storage fails — no key, no registration.
+  Future<String> ensureDeviceKey() async {
+    final existing = await loadKeyHex();
+    if (existing != null) return existing;
+    final prefs = await _store;
+    final next = _randomHex(32);
+    await _secureStore.write(secureActiveKeyKey, next);
+    await prefs.setBool(syncKeyMigratedKey, true);
+    await prefs.setBool(syncKeyRegisteredKey, false);
+    await prefs.setInt(
+      syncKeyCreatedMillisKey,
+      DateTime.now().millisecondsSinceEpoch,
+    );
+    return next;
+  }
+
+  /// True when this install must ask for the owner code word
+  /// before it can register (R-369): it is not registered yet
+  /// AND no rotation proof is staged. An already-registered
+  /// device (the upgrade path) and a device mid-rotation (the
+  /// server row exists, the old key proves it) never see the
+  /// code-word screen. Pure predicate, split out for tests.
+  static bool codeWordRequiredFor({
+    required bool registered,
+    required bool hasPrevKey,
+  }) =>
+      !registered && !hasPrevKey;
+
+  /// [codeWordRequiredFor] read from this install's storage.
+  /// Never throws. A storage failure answers "not required":
+  /// wrongly asking a registered device for the code word would
+  /// break the upgrade promise, while a fresh install whose
+  /// storage read failed once is asked again on the next launch
+  /// (the flag is still unset) and sync simply waits meanwhile.
+  Future<bool> get codeWordRequired async {
+    try {
+      if (await isRegistered) return false;
+      return codeWordRequiredFor(
+        registered: false,
+        hasPrevKey: await loadPrevKeyHex() != null,
+      );
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// Marks the stored key registered (or not) and, on success,
   /// drops the previous key (the rotation is done).
   Future<void> markRegistered(bool value) async {
@@ -445,7 +499,7 @@ class DeviceAuth {
 
   /// Deletes all key material (secure + legacy) after a wipe.
   /// The device id is KEPT: the wiped device re-registers under
-  /// the same id (open first registration, D-106).
+  /// the same id, with the owner code word (R-369).
   ///
   /// Every delete is attempted even when an earlier one fails,
   /// and failures are AGGREGATED and thrown (R-357): a wipe
@@ -541,9 +595,10 @@ class DeviceAuth {
   /// The headers for the pin-register call. A rotation (the
   /// device already has a server row) needs the old-key proof
   /// over the v2 rotation message, keyed by the PREVIOUS key.
-  /// A first registration (D-106) needs no proof: only the
-  /// device id travels, so the server can name the new
-  /// device_auth row. [bodyJson] is the exact JSON body the
+  /// A first registration needs no proof header: the owner code
+  /// word travels in the body instead (R-369), and only the
+  /// device id travels in headers, so the server can name the
+  /// new device_auth row. [bodyJson] is the exact JSON body the
   /// caller is about to send: the legacy fallback (no current
   /// key) binds its proof to that body (P-02), and without it no
   /// legacy proof can be issued at all — an unbound proof is
@@ -552,8 +607,8 @@ class DeviceAuth {
     final prevHex = await loadPrevKeyHex();
     final id = await deviceId;
     if (prevHex == null) {
-      // First registration: open (D-106), the device id is all
-      // the server needs to insert the row.
+      // First registration: the code word in the body is the
+      // gate (R-369); the device id names the new row.
       return {'X-Sync-Device': id};
     }
     final keyHex = await loadKeyHex();

@@ -1,12 +1,23 @@
 # Security lifecycle (audit batch 9: F-36/F-37/F-38/F-39/F-43)
 
-## Accepted risk (owner decision, unchanged)
+## Registration gate (R-369, D-121)
 
-First device registration is **open** (D-106): anyone with the public
-install file can register a new device id and read synced data, write
-fake data, and run the full wipe. The owner accepted this risk on
-2026-12-15. This batch does **not** lock registration and does not add
-one-tap approval. What it adds is lifecycle control around it:
+First registration of a NEW device needs the owner's one code word
+(no username): pin-register verifies it against a salted
+PBKDF2-HMAC-SHA256 hash (600,000 iterations) in the locked-down
+`registration_gate` table (RLS + FORCE RLS, no policies,
+service-role only; seeded server-side out of band — the code word
+and its hash are never in this repo, a log, or the app). Every
+failure returns the same generic 401; attempts are rate-limited
+per source (10/hour) and globally (100/day) before the derivation,
+and never feed the proof-failure lockout. Already-registered
+devices are untouched and never see the code-word screen again;
+the code word alone can never rotate or take over an existing
+device row. This supersedes open registration (D-106), whose
+accepted risk ended when real data reached the server. Owner
+reset/change is server-side only: update the single
+`registration_gate` row with a fresh salted hash (see D-121).
+Lifecycle control around registration:
 
 - **Device list + revocation** (Settings → «دستگاه‌های ثبت‌شده», the
   `devices` Edge Function): every registered device is visible with
@@ -26,7 +37,7 @@ one-tap approval. What it adds is lifecycle control around it:
 - **Quotas**: successful first registrations are limited per source
   (10/hour) and globally (100/day); successful authenticated calls
   are limited per device (600/minute). These bound quota/cost
-  flooding without changing open registration.
+  flooding, on top of the code-word gate.
 - **Share tokens** are stored only as SHA-256 hashes. The plaintext
   is returned once at creation and cached on the creating device;
   other devices list/revoke the link without the URL.
@@ -53,6 +64,9 @@ hash is claimed as a nonce, closing the 300-second replay window).
 **Removal trigger:** every owner device on a post-transition release
 for 30 days → set `PARADISE_DISABLE_LEGACY_PROOFS=1` on the Edge
 Functions → delete the legacy code paths in the next batch.
+Update 2026-12-16 (external audit A-05): the flag IS now set live,
+so legacy proof forms are refused; deleting the dead code paths is
+a later batch.
 
 ## Auth hardening (F-38)
 

@@ -158,7 +158,9 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   setUp(() {
-    SharedPreferences.setMockInitialValues(<String, Object>{});
+    // R-369: an already-registered device — no code-word prompt.
+    SharedPreferences.setMockInitialValues(
+        <String, Object>{'sync_key_registered': true});
   });
 
   group('item 3: app-wide foreground SMS listener', () {

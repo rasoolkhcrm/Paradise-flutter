@@ -498,6 +498,8 @@ void main() {
           home: PinLock(
             auth: PinAuth(store: store, iterations: 100, now: () => _today),
             now: () => _today,
+            // R-369: registered device — PIN setup keypad.
+            codeWordRequired: () async => false,
             child: const Text('bank accounts page'),
           ),
         ),

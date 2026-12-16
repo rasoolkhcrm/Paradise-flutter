@@ -53,6 +53,37 @@ void main() {
       expect(parseTomanInput('-5'), isNull);
       expect(parseTomanInput(''), isNull);
     });
+
+    test('Toman input rejects zero and overflow (audit A-06)', () {
+      expect(parseTomanInput('0'), isNull);
+      expect(parseTomanInput('۰'), isNull);
+      expect(parseTomanInput('000'), isNull);
+      // x10 would wrap past the 64-bit range: rejected, never a
+      // negative Rial.
+      expect(parseTomanInput('922337203685477581'), isNull);
+      expect(parseTomanInput('99999999999999999999999999'), isNull);
+      expect(parseTomanInput('922337203685477580'), 9223372036854775800);
+      expect(parseTomanInput('1.5'), isNull);
+      expect(parseTomanInput('+5'), isNull);
+    });
+
+    test('quantity input rejects Infinity/NaN/zero/negative (A-06)', () {
+      expect(parseQuantityInput('10'), 10);
+      expect(parseQuantityInput('۲٫۵'), 2.5);
+      expect(parseQuantityInput('۱٬۲۵۰'), 1250);
+      expect(parseQuantityInput('1,250.5'), 1250.5);
+      expect(parseQuantityInput('Infinity'), isNull);
+      expect(parseQuantityInput('-Infinity'), isNull);
+      expect(parseQuantityInput('NaN'), isNull);
+      expect(parseQuantityInput('1e999'), isNull);
+      expect(parseQuantityInput('1e5'), isNull);
+      expect(parseQuantityInput('0'), isNull);
+      expect(parseQuantityInput('0.0'), isNull);
+      expect(parseQuantityInput('-3'), isNull);
+      expect(parseQuantityInput(''), isNull);
+      expect(parseQuantityInput('abc'), isNull);
+      expect(parseQuantityInput('9999999999999999'), isNull);
+    });
   });
 
   group('double-entry journal (old R-010)', () {

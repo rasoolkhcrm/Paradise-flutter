@@ -99,12 +99,18 @@ const Map<String, String> _fixedUnits = {
 };
 
 /// Quantity without a trailing '.0' (26 dollars, not 26.0),
-/// Persian digits with the ٬ separator for whole quantities.
+/// Persian digits with the ٬ thousand separator (audit A-10:
+/// the separator the comment always promised), ٫ for the
+/// fraction. parseQuantityInput accepts this exact form back,
+/// so an untouched edit field re-saves the same quantity.
 String _formatQuantity(double amount) {
+  if (!amount.isFinite) return toFaDigits('$amount');
   if (amount == amount.truncateToDouble()) {
-    return toFaDigits('${amount.toInt()}');
+    return formatWholeNumberFa(amount.toInt());
   }
-  return toFaDigits('$amount').replaceAll('.', '٫');
+  final parts = amount.toString().split('.');
+  final whole = formatWholeNumberFa(int.parse(parts[0]));
+  return '$whole٫${toFaDigits(parts[1])}';
 }
 
 /// Share percent in Persian digits, one decimal. A share is a

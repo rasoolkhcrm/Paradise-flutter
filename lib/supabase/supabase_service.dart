@@ -84,6 +84,23 @@ class SyncIngestException implements Exception {
   String toString() => 'sync-ingest failed (status $status): $message';
 }
 
+/// Outcome of one code-word registration attempt (R-369).
+enum CodeWordRegistrationResult {
+  /// The server registered (or re-confirmed) this device.
+  registered,
+
+  /// The server refused: wrong code word, or too many attempts.
+  /// One generic outcome on purpose — the server answers every
+  /// failure with the same 401, and the UI shows one generic
+  /// Persian error, so there is no oracle to learn from.
+  wrongCode,
+
+  /// No answer at all (offline, timeout, server error, no anon
+  /// key configured): the UI explains a connection is needed
+  /// for this one registration.
+  unavailable,
+}
+
 /// Loads settings and owns the Supabase client. Call [initialize] once,
 /// after the permission gate passes.
 class SupabaseService {
@@ -918,6 +935,15 @@ class SupabaseService {
         await _tryMigrateSyncKey();
         return true;
       }
+      // R-369: a never-registered device registers ONLY with
+      // the owner code word, asked for on the first-run screen.
+      // The lazy sync-time path must not fire codeless attempts
+      // (they can only fail now, and must not burn the server's
+      // attempt quota). A staged rotation (prev key present)
+      // still goes through below with its proof.
+      if (await auth.codeWordRequired) {
+        return false;
+      }
       final keyHex = await auth.loadKeyHex();
       if (keyHex == null) {
         return false;
@@ -948,6 +974,77 @@ class SupabaseService {
       return ok;
     } catch (_) {
       return false;
+    }
+  }
+
+  /// Registers THIS device with the owner code word (R-369):
+  /// the first-run gate, before PIN setup. Deliberately a plain
+  /// HTTPS call, not the Supabase client: SupabaseBootstrap only
+  /// mounts after unlock, and registration must happen before
+  /// the PIN exists. The device key is generated first
+  /// ([DeviceAuth.ensureDeviceKey]); the code word is sent once
+  /// over HTTPS and never stored or logged. On success the
+  /// local registration flag is set, so this device never sees
+  /// the code-word screen again. Never throws.
+  Future<CodeWordRegistrationResult> registerDeviceWithCodeWord(
+    String codeWord,
+  ) async {
+    final anonKey = _setting('SUPABASE_ANON_KEY');
+    if (anonKey == null || anonKey.isEmpty) {
+      return CodeWordRegistrationResult.unavailable;
+    }
+    final url = _setting('SUPABASE_URL') ?? paradiseSupabaseUrl;
+    final auth = DeviceAuth();
+    final String keyHex;
+    final String deviceId;
+    try {
+      keyHex = await auth.ensureDeviceKey();
+      deviceId = await auth.deviceId;
+    } catch (_) {
+      return CodeWordRegistrationResult.unavailable;
+    }
+    final bodyJson = jsonEncode({
+      'syncKeyHex': keyHex,
+      'label': Platform.isWindows ? 'ویندوز' : 'گوشی',
+      'platform': Platform.operatingSystem,
+      'codeWord': codeWord,
+    });
+    final client = HttpClient();
+    try {
+      client.connectionTimeout = const Duration(seconds: 15);
+      final request = await client
+          .postUrl(Uri.parse('$url/functions/v1/pin-register'))
+          .timeout(const Duration(seconds: 30));
+      request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $anonKey');
+      request.headers.set('apikey', anonKey);
+      request.headers.contentType = ContentType.json;
+      request.headers.set('X-Sync-Device', deviceId);
+      request.write(bodyJson);
+      final response =
+          await request.close().timeout(const Duration(seconds: 30));
+      final text = await response
+          .transform(utf8.decoder)
+          .join()
+          .timeout(const Duration(seconds: 10));
+      noteServerReachable();
+      if (response.statusCode == 401) {
+        return CodeWordRegistrationResult.wrongCode;
+      }
+      if (response.statusCode != 200) {
+        return CodeWordRegistrationResult.unavailable;
+      }
+      final data = jsonDecode(text);
+      final ok = data is Map &&
+          (data['registered'] == true || data['rotated'] == true);
+      if (!ok) return CodeWordRegistrationResult.unavailable;
+      await auth.markRegistered(true);
+      return CodeWordRegistrationResult.registered;
+    } catch (_) {
+      // Offline / timeout / malformed answer: one plain outcome,
+      // the code word is never in any log or error.
+      return CodeWordRegistrationResult.unavailable;
+    } finally {
+      client.close();
     }
   }
 

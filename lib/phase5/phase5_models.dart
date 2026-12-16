@@ -35,24 +35,52 @@ String normalizeDigits(String text) {
 
 /// Parses a human-entered Toman amount (Persian digits and commas
 /// allowed) into stored Rial. Returns null when the text is not a
-/// plain non-negative number. A Toman amount is multiplied by 10;
-/// a sub-Toman remainder cannot be typed, so nothing is lost.
+/// plain POSITIVE whole number (audit A-06: zero, negative and
+/// overflow values are rejected here, at the one Toman->Rial
+/// step, so no caller can store them and wedge the sync queue).
+/// A Toman amount is multiplied by 10; a sub-Toman remainder
+/// cannot be typed, so nothing is lost.
 int? parseTomanInput(String text) {
   final cleaned =
       normalizeDigits(text.trim()).replaceAll(RegExp(r'[,\s٬]'), '');
   if (cleaned.isEmpty || !RegExp(r'^\d+$').hasMatch(cleaned)) {
     return null;
   }
-  final toman = int.tryParse(cleaned);
-  if (toman == null) return null;
-  return toman * 10;
+  // BigInt first: a digit string past the 64-bit range must be
+  // rejected, never wrapped by the x10 into a negative Rial.
+  final toman = BigInt.tryParse(cleaned);
+  if (toman == null || toman <= BigInt.zero) return null;
+  final rial = toman * BigInt.from(10);
+  if (rial > BigInt.from(9223372036854775807)) return null;
+  return rial.toInt();
 }
 
+/// Largest quantity the asset form accepts (audit A-06): far
+/// beyond any real grams/coins/dollars/cash holding, small
+/// enough that quantity x price can never overflow downstream.
+const double maxQuantityInput = 1e15;
+
 /// Parses a plain decimal quantity (grams, coin count, dollars).
+/// Persian digits, ٬/, thousand separators and the ٫ decimal
+/// separator are accepted (the edit form seeds the field with
+/// exactly that display form). Returns null for anything that is
+/// not a plain positive decimal (audit A-06): Infinity, NaN,
+/// exponent forms, signs, zero, negatives and overflow are all
+/// rejected, so a bad quantity can never be stored or queued
+/// for sync (JSON cannot even encode Infinity/NaN).
 double? parseQuantityInput(String text) {
-  final cleaned = normalizeDigits(text.trim()).replaceAll(',', '');
-  if (cleaned.isEmpty) return null;
-  return double.tryParse(cleaned);
+  final cleaned = normalizeDigits(text.trim())
+      .replaceAll(RegExp(r'[,\s٬]'), '')
+      .replaceAll('٫', '.');
+  if (!RegExp(r'^\d+(\.\d+)?$').hasMatch(cleaned)) return null;
+  final value = double.tryParse(cleaned);
+  if (value == null ||
+      !value.isFinite ||
+      value <= 0 ||
+      value > maxQuantityInput) {
+    return null;
+  }
+  return value;
 }
 
 /// A new local id: kind prefix + millis + a random suffix, unique

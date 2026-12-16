@@ -1,8 +1,12 @@
-// Unit tests for pin-register (R-341): open first
-// registration stays open (D-106 — no bootstrap gate),
-// rotation needs the old-key proof (v2 and legacy forms),
-// replayed nonces and locked sources are rejected, and the
-// body size limit applies. The Supabase client is faked.
+// Unit tests for pin-register (R-341, R-369): first
+// registration of a new device needs the owner code word
+// (generic 401 for wrong/missing/malformed, attempt quotas,
+// unseeded gate fails closed, code word alone can never take
+// over an existing row), rotation needs the old-key proof
+// (v2 and legacy forms), replayed nonces and locked sources
+// are rejected, and the body size limit applies. The
+// Supabase client is faked; the gate row seeded here holds a
+// hash of a throwaway test code word, never a real one.
 import {
   assertEquals,
   AUTH_HEADERS,
@@ -45,19 +49,209 @@ async function v2RotationHeaders(
   };
 }
 
-Deno.test("first registration is open: device id + key, no code, no proof", async () => {
+const TEST_CODE_WORD = "test-code-word-not-real";
+
+/** Seeds registration_gate with a PBKDF2 hash of the test code
+ *  word (minimum accepted iterations, to keep the suite fast). */
+async function seedGate(db: FakeDb): Promise<void> {
+  const salt = new Uint8Array(16).fill(7);
+  const material = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(TEST_CODE_WORD),
+    "PBKDF2",
+    false,
+    ["deriveBits"],
+  );
+  const derived = new Uint8Array(
+    await crypto.subtle.deriveBits(
+      { name: "PBKDF2", hash: "SHA-256", salt, iterations: 100000 },
+      material,
+      256,
+    ),
+  );
+  const b64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
+  db.seed("registration_gate", [{
+    id: 1,
+    kdf: "PBKDF2-HMAC-SHA256",
+    iterations: 100000,
+    salt_b64: b64(salt),
+    hash_b64: b64(derived),
+    dklen: 32,
+  }]);
+}
+
+function registerBodyWithCode(codeWord: unknown): string {
+  return JSON.stringify({
+    syncKeyHex: NEW_KEY_HEX,
+    deviceId: DEVICE_ID,
+    codeWord,
+  });
+}
+
+Deno.test("first registration with the correct code word succeeds", async () => {
   const db = new FakeDb(false);
-  const body = registerBody();
+  await seedGate(db);
   const response = await handleRequest(
-    postRequest(PIN_REGISTER_PATH, body, AUTH_HEADERS),
+    postRequest(
+      PIN_REGISTER_PATH,
+      registerBodyWithCode(TEST_CODE_WORD),
+      AUTH_HEADERS,
+    ),
     db,
   );
-  assertEquals(response.status, 200, "open registration succeeds (D-106)");
+  assertEquals(response.status, 200, "correct code word registers (R-369)");
   const json = await responseJson(response);
   assertEquals(json.registered, true, "registered flag is set");
   const rows = db.rows("device_auth");
   assertEquals(rows.length, 1, "one device row created");
   assertEquals(rows[0].sync_key, NEW_KEY_HEX, "the sent key is stored");
+});
+
+Deno.test("first registration without a code word is a generic 401", async () => {
+  const db = new FakeDb(false);
+  await seedGate(db);
+  const response = await handleRequest(
+    postRequest(PIN_REGISTER_PATH, registerBody(), AUTH_HEADERS),
+    db,
+  );
+  assertEquals(response.status, 401, "codeless registration is refused");
+  const json = await responseJson(response);
+  assertEquals(
+    json.errors,
+    ["device authentication failed"],
+    "the error is the generic one, no oracle",
+  );
+  assertEquals(db.rows("device_auth").length, 0, "nothing registered");
+  assertEquals(
+    db.rpcCalls.filter((c) => c.name === "check_and_record_rate").length,
+    0,
+    "a codeless request consumes no attempt quota",
+  );
+});
+
+Deno.test("a wrong code word is the same generic 401 and registers nothing", async () => {
+  const db = new FakeDb(false);
+  await seedGate(db);
+  const response = await handleRequest(
+    postRequest(
+      PIN_REGISTER_PATH,
+      registerBodyWithCode("wrong-code-word"),
+      AUTH_HEADERS,
+    ),
+    db,
+  );
+  assertEquals(response.status, 401, "wrong code word is refused");
+  const json = await responseJson(response);
+  assertEquals(
+    json.errors,
+    ["device authentication failed"],
+    "identical generic error as the missing-code case",
+  );
+  assertEquals(db.rows("device_auth").length, 0, "nothing registered");
+});
+
+Deno.test("a malformed code word is the same generic 401", async () => {
+  const db = new FakeDb(false);
+  await seedGate(db);
+  for (const bad of ["", 42, null, "x".repeat(300)]) {
+    const response = await handleRequest(
+      postRequest(
+        PIN_REGISTER_PATH,
+        registerBodyWithCode(bad),
+        AUTH_HEADERS,
+      ),
+      db,
+    );
+    assertEquals(response.status, 401, `malformed code ${typeof bad} is 401`);
+  }
+  assertEquals(db.rows("device_auth").length, 0, "nothing registered");
+});
+
+Deno.test("an unseeded gate fails closed for new registrations", async () => {
+  const db = new FakeDb(false);
+  const response = await handleRequest(
+    postRequest(
+      PIN_REGISTER_PATH,
+      registerBodyWithCode(TEST_CODE_WORD),
+      AUTH_HEADERS,
+    ),
+    db,
+  );
+  assertEquals(response.status, 401, "no gate row, no registration");
+  assertEquals(db.rows("device_auth").length, 0, "nothing registered");
+});
+
+Deno.test("code-word attempts are quota-limited per source", async () => {
+  const db = new FakeDb(false);
+  await seedGate(db);
+  // Ten wrong attempts from one source are admitted to the
+  // derivation; the eleventh is refused by quota — and even the
+  // CORRECT code word then gets the same generic 401 until the
+  // window passes (the quota is on attempts, not failures).
+  for (let i = 0; i < 10; i++) {
+    const r = await handleRequest(
+      postRequest(
+        PIN_REGISTER_PATH,
+        registerBodyWithCode("wrong-" + i),
+        AUTH_HEADERS,
+      ),
+      db,
+    );
+    assertEquals(r.status, 401, `wrong attempt ${i} is 401`);
+  }
+  const correct = await handleRequest(
+    postRequest(
+      PIN_REGISTER_PATH,
+      registerBodyWithCode(TEST_CODE_WORD),
+      AUTH_HEADERS,
+    ),
+    db,
+  );
+  assertEquals(correct.status, 401, "quota exhausted: generic 401");
+  assertEquals(db.rows("device_auth").length, 0, "nothing registered");
+});
+
+Deno.test("correct code word + exact registered key re-confirms only", async () => {
+  const db = new FakeDb();
+  await seedGate(db);
+  const body = JSON.stringify({
+    syncKeyHex: KEY_HEX,
+    deviceId: DEVICE_ID,
+    codeWord: TEST_CODE_WORD,
+  });
+  const response = await handleRequest(
+    postRequest(PIN_REGISTER_PATH, body, AUTH_HEADERS),
+    db,
+  );
+  assertEquals(response.status, 200, "same registration re-confirmed");
+  assertEquals(
+    db.rows("device_auth")[0].sync_key,
+    KEY_HEX,
+    "the key is unchanged",
+  );
+});
+
+Deno.test("the code word alone can never take over an existing row", async () => {
+  const db = new FakeDb();
+  await seedGate(db);
+  const response = await handleRequest(
+    postRequest(
+      PIN_REGISTER_PATH,
+      registerBodyWithCode(TEST_CODE_WORD),
+      AUTH_HEADERS,
+    ),
+    db,
+  );
+  assertEquals(
+    response.status,
+    401,
+    "correct code + different key is still refused without proof",
+  );
+  assertEquals(
+    db.rows("device_auth")[0].sync_key,
+    KEY_HEX,
+    "the old key is untouched",
+  );
 });
 
 Deno.test("rotation without a proof is rejected and keeps the old key", async () => {
@@ -160,9 +354,13 @@ Deno.test("a locked source is rejected before the device row is touched", async 
     failures: 5,
     locked_until: new Date(Date.now() + 60_000).toISOString(),
   }]);
-  const body = registerBody();
+  await seedGate(db);
   const response = await handleRequest(
-    postRequest(PIN_REGISTER_PATH, body, AUTH_HEADERS),
+    postRequest(
+      PIN_REGISTER_PATH,
+      registerBodyWithCode(TEST_CODE_WORD),
+      AUTH_HEADERS,
+    ),
     db,
   );
   assertEquals(response.status, 401, "locked source is 401");
@@ -192,8 +390,13 @@ Deno.test("registration is refused with 409 during a wipe (F-24)", async () => {
     state: "database_done",
     updated_at: new Date().toISOString(),
   }]);
+  await seedGate(db);
   const response = await handleRequest(
-    postRequest(PIN_REGISTER_PATH, registerBody(), AUTH_HEADERS),
+    postRequest(
+      PIN_REGISTER_PATH,
+      registerBodyWithCode(TEST_CODE_WORD),
+      AUTH_HEADERS,
+    ),
     db,
   );
   assertEquals(response.status, 409, "wipe guard refuses registration");

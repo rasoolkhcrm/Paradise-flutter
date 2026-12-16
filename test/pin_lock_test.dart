@@ -51,7 +51,8 @@ void main() {
     // The lock screen stores the derived device sync key (D-033)
     // and the settings page reads package info and counts at
     // unlock time, so the plugin storage must exist in tests.
-    SharedPreferences.setMockInitialValues({});
+    // R-369: an already-registered device — no code-word prompt.
+    SharedPreferences.setMockInitialValues({'sync_key_registered': true});
   });
 
   /// The app behind the lock: visible only after an unlock.

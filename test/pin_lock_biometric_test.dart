@@ -72,7 +72,8 @@ void main() {
 
   setUp(() {
     now = DateTime(2026, 12, 10, 12, 0, 0);
-    SharedPreferences.setMockInitialValues({});
+    // R-369: an already-registered device — no code-word prompt.
+    SharedPreferences.setMockInitialValues({'sync_key_registered': true});
     // F-37: a new device stores its random sync key in secure
     // storage at first PIN unlock; mock the channel in memory.
     final secureValues = <String, String>{};
@@ -125,6 +126,8 @@ void main() {
           lockTimeout: lockTimeout,
           now: () => now,
           onUnlocked: onUnlocked,
+          // R-369: a registered device — PIN/fingerprint only.
+          codeWordRequired: () async => false,
           child: unlockedChild,
         ),
       ),

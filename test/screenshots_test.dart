@@ -1095,6 +1095,10 @@ void main() {
                   now: () => _today,
                 ),
                 now: () => _today,
+                // R-369: a registered device goes straight to
+                // PIN setup; the code-word screen has its own
+                // tests (test/code_word_gate_test.dart).
+                codeWordRequired: () async => false,
                 child: const Text('bank accounts page'),
               ),
               size: size,

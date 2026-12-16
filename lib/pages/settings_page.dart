@@ -231,9 +231,10 @@ class _SettingsPageState extends State<SettingsPage> {
     try {
       await SupabaseService.instance.initialize();
       if (SupabaseService.isConnected.value) {
-        // A reconnect also retries the device registration (open
-        // first registration, D-106), so one tap covers both the
-        // connection and the first registration. Best-effort: a
+        // A reconnect also retries the device registration
+        // (rotation completion; a never-registered device waits
+        // for the code-word screen, R-369), so one tap covers
+        // both the connection and the registration. Best-effort: a
         // failed registration leaves the diagnostics rows to
         // explain it.
         await SupabaseService.instance.ensureDeviceRegistered();

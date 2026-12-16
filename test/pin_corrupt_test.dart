@@ -262,7 +262,9 @@ void main() {
       expect(find.text('خطا در خواندن رمز عبور'), findsOneWidget);
       expect(secure.values['pin_auth_v1'], isNotNull);
 
-      // Confirm: the record is wiped and the setup screen shows.
+      // Confirm: the record is wiped and the code-word screen
+      // shows (R-369: the reset destroyed the device identity,
+      // so registration with the code word comes before setup).
       await tester.tap(
         find.text('بازنشانی رمز و پاک‌کردن داده‌های محلی'),
       );
@@ -270,7 +272,8 @@ void main() {
       await tester.tap(find.text('پاک‌کردن داده‌ها و بازنشانی'));
       await tester.pumpAndSettle();
       expect(secure.values['pin_auth_v1'], isNull);
-      expect(find.text('تعیین رمز عبور'), findsOneWidget);
+      expect(find.text('ثبت این دستگاه'), findsOneWidget);
+      expect(find.text('تعیین رمز عبور'), findsNothing);
       expect(find.text('bank accounts page'), findsNothing);
     });
   });
