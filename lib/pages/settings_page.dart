@@ -101,6 +101,15 @@ class _SettingsPageState extends State<SettingsPage> {
   int _pendingSmsCount = 0;
   int _pendingSyncCount = 0;
 
+  /// Pending entries the server rejected repeatedly and the
+  /// uploader is skipping until their quarantine expires
+  /// (owner report 2026-12-16: a bare «۱ در انتظار ارسال»
+  /// while connected, with no error and no explanation). Shown
+  /// with the reason and the retry time so the count is never
+  /// a mystery; the data stays on the phone, never dropped.
+  int _quarantinedSyncCount = 0;
+  int? _nextSyncRetryMillis;
+
   /// Connection diagnostics (R-268): read from
   /// [SupabaseService] on every load. Honest by construction —
   /// connected is true only after a real successful initialize,
@@ -185,6 +194,11 @@ class _SettingsPageState extends State<SettingsPage> {
       _smsTransactionCount = smsTransactionCount;
       _pendingSmsCount = pendingSmsCount;
       _pendingSyncCount = PersistentOutbox.instance.pendingCount;
+      final nowMillis = DateTime.now().millisecondsSinceEpoch;
+      _quarantinedSyncCount =
+          PersistentOutbox.instance.quarantinedCountAt(nowMillis);
+      _nextSyncRetryMillis =
+          PersistentOutbox.instance.nextQuarantineRetryMillisAt(nowMillis);
       _connected = SupabaseService.isConnected.value;
       _lastSuccessMillis =
           SupabaseService.lastSuccessfulConnectAt?.millisecondsSinceEpoch;
@@ -669,6 +683,17 @@ class _SettingsPageState extends State<SettingsPage> {
                   'موارد در انتظار ارسال',
                   toFaDigits('$_pendingSyncCount'),
                 ),
+                // A server-rejected entry waiting out its
+                // quarantine explains itself here (reason + next
+                // automatic retry), instead of sitting as a
+                // permanent unexplained count while everything
+                // else says «متصل» with no error.
+                if (_quarantinedSyncCount > 0)
+                  _infoRow(
+                    'دلیل انتظار',
+                    'سرور قبول نکرد؛ روی گوشی محفوظ است و '
+                        '${_nextSyncRetryMillis == null ? 'خودش دوباره تلاش می‌کند' : '${formatDateTimeMillis(_nextSyncRetryMillis!, 'fa')} دوباره تلاش می‌کند'}',
+                  ),
                 _infoRow(
                   'دستگاه در سرور ثبت شده',
                   _deviceRegistered ? 'بله' : 'خیر',

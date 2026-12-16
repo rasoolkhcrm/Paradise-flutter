@@ -572,7 +572,17 @@ class SupabaseService {
       final batch = outbox.entries
           .where(
             (entry) =>
-                !attemptedThisRun.contains(entry.id) &&
+                // The attempted key is id+payloadHash (recorded in
+                // _uploadSingles): checking the bare id here never
+                // matched, so one server-rejected entry was
+                // re-batched and re-failed inside the SAME run
+                // until it burned all 5 attempts and quarantined
+                // for 24h in seconds (owner report 2026-12-16:
+                // a permanent unexplained «۱ در انتظار ارسال»).
+                // Payload-aware, so an edit made mid-run still
+                // uploads in this run.
+                !attemptedThisRun
+                    .contains('${entry.id}|${entry.payloadHash}') &&
                 !entry.isQuarantinedAt(nowMillis),
           )
           .take(syncIngestBatchSize)

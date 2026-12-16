@@ -400,6 +400,21 @@ class SyncOutbox {
   int quarantinedCountAt(int nowMillis) =>
       _entries.where((e) => e.isQuarantinedAt(nowMillis)).length;
 
+  /// When the next quarantined entry is retried (epoch millis),
+  /// or null when nothing is quarantined. Settings shows this
+  /// so a quarantined entry never sits as a mysterious
+  /// permanent pending count (owner report 2026-12-16).
+  int? nextQuarantineRetryMillisAt(int nowMillis) {
+    int? earliest;
+    for (final entry in _entries) {
+      if (!entry.isQuarantinedAt(nowMillis)) continue;
+      if (earliest == null || entry.quarantinedUntilMillis < earliest) {
+        earliest = entry.quarantinedUntilMillis;
+      }
+    }
+    return earliest;
+  }
+
   /// Marks an entry as failed. It stays in the queue for a later
   /// retry. Returns true when this failure quarantined the
   /// entry, so the uploader can log and surface it honestly
