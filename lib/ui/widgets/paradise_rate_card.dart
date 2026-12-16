@@ -684,7 +684,15 @@ class _ParadiseRateCardState extends State<ParadiseRateCard> {
       average =
           series.fold<int>(0, (sum, p) => sum + p.priceRial) ~/ series.length;
     }
-    Widget stat(String label, int? value) {
+    String? dateOf(int? value) {
+      if (value == null) return null;
+      for (final point in series) {
+        if (point.priceRial == value) return _shortJalali(point.millis);
+      }
+      return null;
+    }
+
+    Widget stat(String label, int? value, {bool withDate = false}) {
       return Expanded(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -699,6 +707,15 @@ class _ParadiseRateCardState extends State<ParadiseRateCard> {
               overflow: TextOverflow.ellipsis,
             ),
             const SizedBox(height: ParadiseSpacing.xs),
+            if (withDate && dateOf(value) != null)
+              Text(
+                dateOf(value)!,
+                style: ParadiseTypography.caption(palette).copyWith(
+                  color: _subColor,
+                  fontSize: 10.5,
+                ),
+                maxLines: 1,
+              ),
             FittedBox(
               fit: BoxFit.scaleDown,
               alignment: AlignmentDirectional.centerStart,
@@ -743,9 +760,9 @@ class _ParadiseRateCardState extends State<ParadiseRateCard> {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          stat('بیشترین', high),
+          stat('بیشترین', high, withDate: true),
           _statDivider(),
-          stat('کمترین', low),
+          stat('کمترین', low, withDate: true),
           _statDivider(),
           stat('میانگین', average),
         ],

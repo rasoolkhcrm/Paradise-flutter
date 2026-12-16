@@ -61,6 +61,7 @@ class ParadiseTextField extends StatelessWidget {
     this.controller,
     this.label,
     this.hint,
+    this.helperText,
     this.errorText,
     this.keyboardType,
     this.obscureText = false,
@@ -84,6 +85,11 @@ class ParadiseTextField extends StatelessWidget {
   /// Label shown above the field (preferred over a bare hint).
   final String? label;
   final String? hint;
+
+  /// Plain-language guidance under the field (R-368): what to
+  /// type, with an example — never a bare label the owner has
+  /// to guess at.
+  final String? helperText;
   final String? errorText;
   final TextInputType? keyboardType;
   final bool obscureText;
@@ -137,6 +143,8 @@ class ParadiseTextField extends StatelessWidget {
         fillColor: filled ? palette.surface : null,
         labelText: label,
         hintText: hint,
+        helperText: helperText,
+        helperMaxLines: 2,
         errorText: errorText,
         // Field errors wrap to two lines instead of truncating
         // mid-sentence: the PIN lockout message ("…۳۰ ثانیه دیگر

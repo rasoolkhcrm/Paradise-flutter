@@ -166,8 +166,9 @@ void main() {
     });
   });
 
-  group('R-209 last list item clears the FAB', () {
-    testWidgets('assets list bottom padding clears the FAB', (tester) async {
+  group('R-209/R-368 nothing floats over the assets list', () {
+    testWidgets('no FAB on assets; list padding is the page padding',
+        (tester) async {
       SharedPreferences.setMockInitialValues({});
       final store = Phase5Store(JsonStore());
       await store.saveAssets([
@@ -185,17 +186,16 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
       await tester.pump(const Duration(milliseconds: 500));
-      // The FAB belongs to the personal tab (R-252), so switch
-      // to it before checking its list's bottom padding.
+      // R-368: the floating add pill covered the daily-rate
+      // chart, so it is gone; the personal list needs only the
+      // standard page padding at the bottom.
       await tester.tap(find.text('دارایی‌های شخصی'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
+      expect(find.byType(FloatingActionButton), findsNothing);
       final list = tester.widget<ListView>(find.byType(ListView).first);
       final padding = list.padding!.resolve(TextDirection.rtl);
-      expect(
-        padding.bottom,
-        ParadiseSpacing.pagePadding + ParadiseSpacing.fabClearance,
-      );
+      expect(padding.bottom, ParadiseSpacing.pagePadding);
     });
   });
 
@@ -286,6 +286,10 @@ void main() {
         find.widgetWithText(ParadiseTextField, 'توضیحات'),
         'خریداری‌شده برای هدیه',
       );
+      // R-368 form is taller (helpers + live preview): scroll
+      // the save button into view before tapping it.
+      await tester.ensureVisible(find.text('ذخیره'));
+      await tester.pump();
       await tester.tap(find.text('ذخیره'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));

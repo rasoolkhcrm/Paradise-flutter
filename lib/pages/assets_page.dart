@@ -87,6 +87,37 @@ const Map<String, String> _coinLabels = {
   'rob': 'ربع‌سکه',
 };
 
+/// Fixed unit per asset kind (R-368): the form never asks the
+/// owner what the unit is — gold is grams, a coin is a count,
+/// dollars are dollars, cash is Toman. Only 'other' keeps a
+/// free-text unit, because nothing else can name it.
+const Map<String, String> _fixedUnits = {
+  'gold': 'گرم',
+  'coin': 'عدد',
+  'dollar': 'دلار',
+  'cash': 'تومان',
+};
+
+/// Quantity without a trailing '.0' (26 dollars, not 26.0),
+/// Persian digits with the ٬ separator for whole quantities.
+String _formatQuantity(double amount) {
+  if (amount == amount.truncateToDouble()) {
+    return toFaDigits('${amount.toInt()}');
+  }
+  return toFaDigits('$amount').replaceAll('.', '٫');
+}
+
+/// Share percent in Persian digits, one decimal. A share is a
+/// ratio, not money, so it rounds to the nearest tenth and the
+/// legend sums to ~100 instead of visibly falling short.
+String _formatSharePercent(double share) {
+  final truncated = (share * 1000).round() / 10;
+  final text = truncated == truncated.truncateToDouble()
+      ? '${truncated.toInt()}'
+      : truncated.toStringAsFixed(1);
+  return '${toFaDigits(text).replaceAll('.', '٫')}٪';
+}
+
 /// Property kinds for a personal real-estate asset (old R-119).
 const Map<String, String> _propertyKindLabels = {
   'apartment': 'آپارتمان',
@@ -564,10 +595,10 @@ class _AssetsPageState extends State<AssetsPage> {
       text: existing?.name ?? '',
     );
     final amountController = TextEditingController(
-      text: existing == null ? '' : existing.amount.toString(),
+      text: existing == null ? '' : _formatQuantity(existing.amount),
     );
     final unitController = TextEditingController(
-      text: existing?.unit ?? '',
+      text: _fixedUnits[kind] ?? existing?.unit ?? '',
     );
     final priceController = TextEditingController(
       text: existing?.purchasePriceRial == null
@@ -630,7 +661,11 @@ class _AssetsPageState extends State<AssetsPage> {
                     ParadiseChip(
                       label: entry.value,
                       selected: kind == entry.key,
-                      onSelected: (_) => setDialogState(() => kind = entry.key),
+                      onSelected: (_) => setDialogState(() {
+                        kind = entry.key;
+                        final fixed = _fixedUnits[kind];
+                        if (fixed != null) unitController.text = fixed;
+                      }),
                     ),
                 ],
               ),
@@ -657,34 +692,91 @@ class _AssetsPageState extends State<AssetsPage> {
               ParadiseTextField(
                 controller: nameController,
                 label: 'نام',
+                helperText: 'اختیاری؛ خالی بماند، نام نوع دارایی ثبت می‌شود.',
               ),
               const SizedBox(height: ParadiseSpacing.md),
               ParadiseTextField(
                 controller: amountController,
                 label: kind == 'gold'
-                    ? 'مقدار (گرم)'
+                    ? 'مقدار طلا (گرم)'
                     : kind == 'coin'
-                        ? 'تعداد'
+                        ? 'تعداد سکه'
                         : kind == 'dollar'
-                            ? 'مقدار (دلار)'
+                            ? 'مقدار دلار'
                             : kind == 'cash'
-                                ? 'مبلغ (تومان)'
+                                ? 'مبلغ نقد (تومان)'
                                 : 'مقدار',
-                keyboardType: TextInputType.number,
+                helperText: kind == 'gold'
+                    ? 'چند گرم طلا دارید؟ مثلاً ۱۰'
+                    : kind == 'coin'
+                        ? 'چند سکه دارید؟ مثلاً ۲'
+                        : kind == 'dollar'
+                            ? 'چند دلار دارید؟ مثلاً ۱۰۰'
+                            : kind == 'cash'
+                                ? 'مبلغ پول نقد به تومان؛ مثلاً ۵۰۰۰۰۰۰'
+                                : 'مقدار دارایی را وارد کنید.',
+                keyboardType:
+                    const TextInputType.numberWithOptions(decimal: true),
                 normalizeDigits: true,
                 onChanged: (_) => setDialogState(() {}),
               ),
               const SizedBox(height: ParadiseSpacing.md),
-              ParadiseTextField(
-                controller: unitController,
-                label: 'واحد',
-              ),
-              const SizedBox(height: ParadiseSpacing.md),
-              ParadiseTextField(
-                controller: priceController,
-                label: 'قیمت خرید هر واحد (تومان)',
-                keyboardType: TextInputType.number,
-                normalizeDigits: true,
+              // R-368: the unit is fixed per kind and shown, never
+              // asked. Only 'other' can name its own unit.
+              if (kind == 'other')
+                ParadiseTextField(
+                  controller: unitController,
+                  label: 'واحد',
+                  helperText: 'مثلاً عدد، متر یا دستگاه.',
+                )
+              else
+                Row(
+                  children: [
+                    Icon(
+                      Icons.straighten_outlined,
+                      size: ParadiseIconSizes.sm,
+                      color: context.paradisePalette.textTertiary,
+                    ),
+                    const SizedBox(width: ParadiseSpacing.sm),
+                    Text(
+                      'واحد: ${_fixedUnits[kind]}',
+                      style: ParadiseTypography.caption(
+                        context.paradisePalette,
+                      ),
+                    ),
+                  ],
+                ),
+              if (kind != 'cash') ...[
+                const SizedBox(height: ParadiseSpacing.md),
+                ParadiseTextField(
+                  controller: priceController,
+                  label: kind == 'gold'
+                      ? 'قیمت خرید هر گرم (تومان)'
+                      : kind == 'coin'
+                          ? 'قیمت خرید هر سکه (تومان)'
+                          : kind == 'dollar'
+                              ? 'قیمت خرید هر دلار (تومان)'
+                              : 'قیمت خرید هر واحد (تومان)',
+                  helperText: 'اختیاری؛ برای حساب سود و زیان نسبت به قیمت روز.',
+                  keyboardType: TextInputType.number,
+                  normalizeDigits: true,
+                  onChanged: (_) => setDialogState(() {}),
+                ),
+              ],
+              _assetFormPreview(
+                context,
+                kind: kind,
+                amountText: amountController.text,
+                priceText: priceController.text,
+                livePriceRial: _prices?.priceRialFor(
+                  kind == 'gold'
+                      ? 'geram18'
+                      : kind == 'coin'
+                          ? coinKey
+                          : kind == 'dollar'
+                              ? 'price_dollar_rl'
+                              : '',
+                ),
               ),
               const SizedBox(height: ParadiseSpacing.md),
               ParadiseCard(
@@ -774,7 +866,7 @@ class _AssetsPageState extends State<AssetsPage> {
               // changed (old R-238).
               if (existing != null &&
                   amountController.text.trim() !=
-                      existing.amount.toString()) ...[
+                      _formatQuantity(existing.amount)) ...[
                 const SizedBox(height: ParadiseSpacing.md),
                 ParadiseTextField(
                   controller: reasonController,
@@ -799,7 +891,8 @@ class _AssetsPageState extends State<AssetsPage> {
                   // form and every field survive a bad value.
                   final amount = parseQuantityInput(amountController.text);
                   if (amount == null) {
-                    setDialogState(() => error = 'مقدار معتبر نیست.');
+                    setDialogState(
+                        () => error = 'مقدار را وارد کنید؛ فقط عدد، مثلاً ۱۰.');
                     return;
                   }
                   if (existing != null &&
@@ -811,8 +904,8 @@ class _AssetsPageState extends State<AssetsPage> {
                   }
                   if (priceController.text.trim().isNotEmpty &&
                       parseTomanInput(priceController.text) == null) {
-                    setDialogState(() =>
-                        error = 'قیمت خرید معتبر نیست؛ فقط عدد وارد کنید.');
+                    setDialogState(() => error =
+                        'قیمت خرید را فقط با عدد وارد کنید؛ مثلاً ۵۰۰۰۰۰۰.');
                     return;
                   }
                   if (salePriceController.text.trim().isNotEmpty &&
@@ -834,7 +927,7 @@ class _AssetsPageState extends State<AssetsPage> {
                       amountController.text !=
                           (existing == null
                               ? ''
-                              : existing.amount.toString()) ||
+                              : _formatQuantity(existing.amount)) ||
                       unitController.text != (existing?.unit ?? '') ||
                       priceController.text !=
                           (existing?.purchasePriceRial == null
@@ -924,17 +1017,7 @@ class _AssetsPageState extends State<AssetsPage> {
             ? _kindLabels[kind]!
             : nameController.text.trim(),
         amount: amount,
-        unit: unitController.text.trim().isEmpty
-            ? (kind == 'gold'
-                ? 'گرم'
-                : kind == 'coin'
-                    ? 'عدد'
-                    : kind == 'dollar'
-                        ? 'دلار'
-                        : kind == 'cash'
-                            ? 'تومان'
-                            : '')
-            : unitController.text.trim(),
+        unit: _fixedUnits[kind] ?? unitController.text.trim(),
         purchasePriceRial: purchasePrice,
         purchaseAtMillis: purchaseAt.millisecondsSinceEpoch,
         description: descriptionController.text.trim(),
@@ -949,6 +1032,68 @@ class _AssetsPageState extends State<AssetsPage> {
       ),
     );
     await _load();
+  }
+
+  /// Live totals inside the asset form (R-368): as the owner
+  /// types quantity and purchase price, the sheet shows the
+  /// purchase total (مقدار × قیمت خرید) and, when a live rate
+  /// exists, today's value — so the two fields explain
+  /// themselves by their result. Display only; the stored
+  /// values are untouched. Cash is its own total.
+  Widget _assetFormPreview(
+    BuildContext context, {
+    required String kind,
+    required String amountText,
+    required String priceText,
+    required int? livePriceRial,
+  }) {
+    final amount = parseQuantityInput(amountText);
+    if (amount == null || amount <= 0) return const SizedBox.shrink();
+    final palette = context.paradisePalette;
+    final purchaseUnitRial = kind == 'cash' ? 10 : parseTomanInput(priceText);
+    final rows = <(String, int)>[
+      if (purchaseUnitRial != null)
+        (
+          kind == 'cash' ? 'مبلغ نقد' : 'مجموع خرید',
+          (amount * purchaseUnitRial).truncate(),
+        ),
+      if (kind != 'cash' && livePriceRial != null)
+        ('ارزش روز با نرخ فعلی', (amount * livePriceRial).truncate()),
+    ];
+    if (rows.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: ParadiseSpacing.md),
+      child: ParadiseCard(
+        padding: const EdgeInsetsDirectional.symmetric(
+          horizontal: ParadiseSpacing.md,
+          vertical: ParadiseSpacing.sm,
+        ),
+        child: Column(
+          children: [
+            for (var i = 0; i < rows.length; i++) ...[
+              if (i > 0) const SizedBox(height: ParadiseSpacing.xs),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      rows[i].$1,
+                      style: ParadiseTypography.caption(palette),
+                    ),
+                  ),
+                  Text(
+                    formatTomanWithUnit(rows[i].$2),
+                    style: ParadiseTypography.label(palette).copyWith(
+                      fontWeight: FontWeight.w800,
+                      color: palette.textHeading,
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
   }
 
   Future<void> _deleteAsset(PersonalAsset asset) async {
@@ -1081,16 +1226,12 @@ class _AssetsPageState extends State<AssetsPage> {
           ),
         ],
       ),
-      // The add button belongs to the personal tab only: the bank
-      // tab adds accounts through confirm-first discovery, never
-      // here.
-      floatingActionButton: _tabIndex == 1
-          ? ParadisePillFab(
-              label: 'دارایی جدید',
-              onPressed: () => _editAsset(),
-            )
-          : null,
-      floatingActionButtonLocation: FloatingActionButtonLocation.centerFloat,
+      // R-368: no floating add button on this page. The pill FAB
+      // floated over the daily-rate chart while scrolling (owner
+      // screenshot 2026-12-16); the personal tab's add action
+      // lives in its section header and under its list instead,
+      // and the bank tab adds accounts through confirm-first
+      // discovery, never here.
     );
   }
 
@@ -1168,12 +1309,28 @@ class _AssetsPageState extends State<AssetsPage> {
         ],
         const SizedBox(height: ParadiseSpacing.lg),
         _bankSection(
-          Text(
-            'کارت‌های بانکی',
-            style: ParadiseTypography.body(palette).copyWith(
-              fontWeight: FontWeight.w700,
-              color: palette.textHeading,
-            ),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
+            children: [
+              Expanded(
+                child: Text(
+                  'کارت‌های بانکی',
+                  style: ParadiseTypography.body(palette).copyWith(
+                    fontWeight: FontWeight.w700,
+                    color: palette.textHeading,
+                  ),
+                ),
+              ),
+              // R-368: the all-accounts total at a glance, so the
+              // deck never has to be swiped card by card to know
+              // the whole balance. Display truncation as always.
+              Text(
+                'مجموع موجودی: ${formatTomanWithUnit(_bankAccounts.fold<int>(0, (sum, a) => sum + a.balanceRial))}',
+                style: ParadiseTypography.caption(palette),
+                maxLines: 1,
+              ),
+            ],
           ),
         ),
         const SizedBox(height: ParadiseSpacing.sm),
@@ -1687,11 +1844,9 @@ class _AssetsPageState extends State<AssetsPage> {
     return ListView(
       key: const ValueKey('assets-personal-tab'),
       controller: _personalScroll,
-      // Bottom padding clears the floating action button
-      // (R-209): the last asset must not slide under it.
       padding: EdgeInsets.only(
         top: ParadiseSpacing.md,
-        bottom: ParadiseSafeZone.pageInsets(context, underFab: true).bottom,
+        bottom: ParadiseSafeZone.pageInsets(context).bottom,
       ),
       physics: const AlwaysScrollableScrollPhysics(),
       children: [
@@ -1715,7 +1870,10 @@ class _AssetsPageState extends State<AssetsPage> {
     );
   }
 
-  /// The personal tab's sections, top to bottom.
+  /// The personal tab's sections, top to bottom (R-368 order):
+  /// total, allocation, the owner's own asset list with its add
+  /// action, then the market (daily rate + price history). His
+  /// assets come before the market card he only consults.
   List<Widget> _personalTabChildren(ParadisePalette palette) {
     return [
       // The one primary number of this section: the total
@@ -1726,11 +1884,24 @@ class _AssetsPageState extends State<AssetsPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                'مجموع دارایی‌های شخصی',
-                style: ParadiseTypography.body(palette).copyWith(
-                  color: Colors.white,
-                ),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'مجموع دارایی‌های شخصی',
+                      style: ParadiseTypography.body(palette).copyWith(
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                  if (_assets.isNotEmpty)
+                    Text(
+                      '${toFaDigits('${_assets.length}')} دارایی',
+                      style: ParadiseTypography.caption(palette).copyWith(
+                        color: Colors.white.withValues(alpha: 0.8),
+                      ),
+                    ),
+                ],
               ),
               const SizedBox(height: ParadiseSpacing.sm),
               FittedBox(
@@ -1772,22 +1943,55 @@ class _AssetsPageState extends State<AssetsPage> {
         ),
       ),
       const SizedBox(height: ParadiseSpacing.section),
-      // Allocation donut (R-329): the personal portfolio at a
-      // glance — the donut with the total in its heart and the
-      // per-kind legend beside it, like the reference. Values are
-      // live-priced when possible, else purchase price.
+      // Allocation (R-368): each kind's amount AND share of the
+      // total, one proportional bar, tap a row to isolate it.
       if (_assets.isNotEmpty) ...[
         ParadiseStaggeredEntrance(
           index: 1,
           child: ParadiseCard(
-            child: _allocationCard(palette),
+            child: _AllocationCard(
+              kindTotals: _kindTotals(),
+              totalRial: _totalRial,
+            ),
           ),
         ),
         const SizedBox(height: ParadiseSpacing.section),
       ],
-      // Daily-rate card (R-212c): the same ParadiseRateCard
-      // as on the dashboard — live prices plus history
-      // already load on this page.
+      if (_assets.isEmpty)
+        ParadiseEmptyState(
+          icon: Icons.account_balance_wallet_outlined,
+          title: 'هنوز دارایی ثبت نشده است',
+          message: 'طلا، سکه، دلار، نقد و سایر دارایی‌ها را اینجا ثبت کنید.',
+          actionLabel: 'دارایی جدید',
+          onAction: () => _editAsset(),
+        )
+      else ...[
+        ParadiseSectionHeader(
+          title: 'دارایی‌های من',
+          actionLabel: 'دارایی جدید',
+          onAction: () => _editAsset(),
+        ),
+        const SizedBox(height: ParadiseSpacing.sm),
+        // Asset rows in ONE grouped surface with hairline
+        // dividers — the same list pattern as every other
+        // repetitive list.
+        ParadiseListGroup(
+          children: [
+            for (var i = 0; i < _assets.length; i++) _assetRow(_assets[i]),
+          ],
+        ),
+        const SizedBox(height: 14),
+        ParadiseButton(
+          label: 'افزودن دارایی',
+          icon: Icons.add,
+          variant: ParadiseButtonVariant.secondary,
+          fullWidth: true,
+          onPressed: () => _editAsset(),
+        ),
+      ],
+      const SizedBox(height: ParadiseSpacing.section),
+      // Daily-rate card: the same ParadiseRateCard as on the
+      // dashboard — live prices plus history already load here.
       const ParadiseSectionHeader(title: 'نرخ روز'),
       const SizedBox(height: 10),
       ParadiseStaggeredEntrance(
@@ -1797,13 +2001,10 @@ class _AssetsPageState extends State<AssetsPage> {
           history: _priceHistory,
         ),
       ),
-      const SizedBox(height: ParadiseSpacing.section),
       if (_priceHistory.length > 1) ...[
+        const SizedBox(height: ParadiseSpacing.section),
         const ParadiseSectionHeader(title: 'سابقه قیمت‌ها'),
         const SizedBox(height: ParadiseSpacing.sm),
-        // R-329: the history rows sit in ONE grouped surface with
-        // hairline dividers — price rows are repetitive list
-        // rows, not cards.
         ParadiseListGroup(
           children: [
             for (final entry in _priceHistory.take(5))
@@ -1839,156 +2040,26 @@ class _AssetsPageState extends State<AssetsPage> {
               ),
           ],
         ),
-        const SizedBox(height: ParadiseSpacing.section),
-      ],
-      if (_assets.isEmpty)
-        ParadiseEmptyState(
-          icon: Icons.account_balance_wallet_outlined,
-          title: 'هنوز دارایی ثبت نشده است',
-          message: 'طلا، سکه، دلار، نقد و سایر دارایی‌ها را اینجا ثبت کنید.',
-          actionLabel: 'دارایی جدید',
-          onAction: () => _editAsset(),
-        )
-      else ...[
-        const ParadiseSectionHeader(title: 'دارایی‌های من'),
-        const SizedBox(height: ParadiseSpacing.sm),
-        // R-329: the asset rows sit in ONE grouped surface with
-        // hairline dividers — the same list pattern as every
-        // other repetitive list.
-        ParadiseListGroup(
-          children: [
-            for (var i = 0; i < _assets.length; i++) _assetRow(_assets[i]),
-          ],
-        ),
-        const SizedBox(height: 14),
-        // The prototype's ghost add button under the list
-        // (the FAB stays as the always-reachable twin).
-        ParadiseButton(
-          label: 'افزودن دارایی',
-          icon: Icons.add,
-          variant: ParadiseButtonVariant.secondary,
-          fullWidth: true,
-          onPressed: () => _editAsset(),
-        ),
       ],
     ];
   }
 
-  /// The allocation donut card content (R-329): the donut with the
-  /// live-priced total in its heart and the per-kind legend
-  /// beside it. Ring segments only for kinds with a positive
-  /// net value (a ring cannot draw a negative slice), but the
-  /// LEGEND lists every kind with its signed net (audit Low,
-  /// batch 11), so legend rows sum exactly to the heart total
-  /// even when a kind is zero or negative.
-  Widget _allocationCard(ParadisePalette palette) {
-    final kindTotals = <String, int>{};
+  /// Live-priced (else purchase-priced) net value per asset
+  /// kind, largest first — the allocation chart's data. Legend
+  /// rows sum exactly to the hero total, zero/negative kinds
+  /// included.
+  Map<String, int> _kindTotals() {
+    final totals = <String, int>{};
     for (final asset in _assets) {
       final value =
           asset.currentValueRial(_prices?.priceRialFor(asset.rateKey)) ??
               asset.purchaseValueRial() ??
               0;
-      kindTotals[asset.kind] = (kindTotals[asset.kind] ?? 0) + value;
+      totals[asset.kind] = (totals[asset.kind] ?? 0) + value;
     }
-    final segmentColor = {
-      'gold': ParadiseColors.gold500,
-      'coin': ParadiseColors.gold400,
-      'dollar': ParadiseColors.pine500,
-      'cash': ParadiseColors.pine600,
-      'other': palette.textTertiary,
-    };
-    final legendEntries = kindTotals.entries.toList();
-    final segments = legendEntries
-        .where((e) => e.value > 0)
-        .map(
-          (e) => ParadiseDonutSegment(
-            label: _kindLabels[e.key] ?? e.key,
-            valueRial: e.value,
-            color: segmentColor[e.key] ?? palette.textTertiary,
-          ),
-        )
-        .toList();
-    return Row(
-      children: [
-        SizedBox(
-          width: 136,
-          height: 136,
-          child: Stack(
-            alignment: Alignment.center,
-            children: [
-              ParadiseDonut(
-                segments: segments,
-                size: 136,
-                thickness: 16,
-              ),
-              Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Text(
-                      formatToman(_totalRial),
-                      style: ParadiseTypography.moneyLarge(
-                        palette,
-                      ).copyWith(fontSize: 18),
-                      maxLines: 1,
-                    ),
-                  ),
-                  Text(
-                    'تومان',
-                    style: ParadiseTypography.caption(palette),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(width: ParadiseSpacing.md),
-        Expanded(
-          child: Column(
-            children: [
-              for (final entry in legendEntries)
-                Padding(
-                  padding: const EdgeInsets.symmetric(
-                    vertical: ParadiseSpacing.xs,
-                  ),
-                  child: Row(
-                    children: [
-                      Container(
-                        width: 10,
-                        height: 10,
-                        decoration: BoxDecoration(
-                          color:
-                              segmentColor[entry.key] ?? palette.textTertiary,
-                          shape: BoxShape.circle,
-                        ),
-                      ),
-                      const SizedBox(width: ParadiseSpacing.sm),
-                      Expanded(
-                        child: Text(
-                          _kindLabels[entry.key] ?? entry.key,
-                          style: ParadiseTypography.label(palette).copyWith(
-                            fontWeight: FontWeight.w700,
-                            color: palette.textHeading,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                      Text(
-                        formatToman(entry.value),
-                        style: ParadiseTypography.label(palette).copyWith(
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-            ],
-          ),
-        ),
-      ],
-    );
+    final entries = totals.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+    return {for (final e in entries) e.key: e.value};
   }
 
   /// One asset row for the grouped list (R-329): the kind tile,
@@ -2021,7 +2092,9 @@ class _AssetsPageState extends State<AssetsPage> {
                   overflow: TextOverflow.ellipsis,
                 ),
                 Text(
-                  '${_kindLabels[asset.kind] ?? asset.kind}${asset.kind == 'other' && asset.propertyKind.isNotEmpty ? ' • ${_propertyKindLabels[asset.propertyKind] ?? asset.propertyKind}' : ''} • ${toFaDigits('${asset.amount}')} ${asset.unit}',
+                  asset.kind == 'cash'
+                      ? 'نقد'
+                      : '${_kindLabels[asset.kind] ?? asset.kind}${asset.kind == 'other' && asset.propertyKind.isNotEmpty ? ' • ${_propertyKindLabels[asset.propertyKind] ?? asset.propertyKind}' : ''} • ${_formatQuantity(asset.amount)} ${asset.unit}',
                   style: ParadiseTypography.caption(palette),
                 ),
                 if (asset.description.isNotEmpty)
@@ -2074,6 +2147,191 @@ class _AssetsPageState extends State<AssetsPage> {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Allocation chart (R-368, replacing the R-329 donut): one
+/// proportional stacked bar over a legend that always shows
+/// each kind's amount AND its share percent of the total —
+/// the donut legend showed amounts only, and a single kind
+/// rendered as an unexplained full ring. Tapping a legend row
+/// isolates that kind (bar and rows dim the rest); tapping it
+/// again restores all. Segment widths animate on data change.
+/// The bar runs in the page's RTL direction (largest kind at
+/// the reading start); it is a share bar, not a time axis.
+class _AllocationCard extends StatefulWidget {
+  const _AllocationCard({required this.kindTotals, required this.totalRial});
+
+  /// Net value per kind in Rial, largest first.
+  final Map<String, int> kindTotals;
+
+  /// Hero total the shares are taken of.
+  final int totalRial;
+
+  @override
+  State<_AllocationCard> createState() => _AllocationCardState();
+}
+
+class _AllocationCardState extends State<_AllocationCard> {
+  String? _selectedKind;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.paradisePalette;
+    final colors = <String, Color>{
+      'gold': ParadiseColors.gold500,
+      'coin': ParadiseColors.gold400,
+      'dollar': ParadiseColors.pine500,
+      'cash': ParadiseColors.pine600,
+      'other': palette.textTertiary,
+    };
+    final entries = widget.kindTotals.entries.toList();
+    final positiveTotal = entries
+        .where((e) => e.value > 0)
+        .fold<int>(0, (sum, e) => sum + e.value);
+    final animate = paradiseAnimationsEnabled(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                'ترکیب دارایی‌ها',
+                style: ParadiseTypography.cardTitle(palette),
+              ),
+            ),
+            Text(
+              'سهم از مجموع',
+              style: ParadiseTypography.caption(palette),
+            ),
+          ],
+        ),
+        const SizedBox(height: ParadiseSpacing.md),
+        // The proportional bar: positive kinds only (a share bar
+        // cannot draw a negative slice); the legend below still
+        // lists every kind with its signed net.
+        if (positiveTotal > 0)
+          ClipRRect(
+            borderRadius: const BorderRadius.all(
+              Radius.circular(ParadiseRadii.full),
+            ),
+            child: SizedBox(
+              height: 18,
+              child: Row(
+                children: [
+                  for (final entry in entries.where((e) => e.value > 0))
+                    Expanded(
+                      flex: entry.value,
+                      child: AnimatedContainer(
+                        duration:
+                            animate ? ParadiseMotion.standard : Duration.zero,
+                        curve: ParadiseMotion.easeOut,
+                        margin: const EdgeInsetsDirectional.only(end: 2),
+                        decoration: BoxDecoration(
+                          color: (colors[entry.key] ?? palette.textTertiary)
+                              .withValues(
+                            alpha: _selectedKind == null ||
+                                    _selectedKind == entry.key
+                                ? 1
+                                : 0.25,
+                          ),
+                          borderRadius: const BorderRadius.all(
+                            Radius.circular(ParadiseRadii.full),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        const SizedBox(height: ParadiseSpacing.sm),
+        for (final entry in entries)
+          Semantics(
+            button: true,
+            selected: _selectedKind == entry.key,
+            label:
+                '${_kindLabels[entry.key] ?? entry.key}، ${formatTomanWithUnit(entry.value)}',
+            child: Material(
+              color: Colors.transparent,
+              child: InkWell(
+                key: ValueKey('allocation-row-${entry.key}'),
+                borderRadius: const BorderRadius.all(
+                  Radius.circular(ParadiseRadii.control),
+                ),
+                onTap: () => setState(
+                  () => _selectedKind =
+                      _selectedKind == entry.key ? null : entry.key,
+                ),
+                child: AnimatedOpacity(
+                  duration: animate ? ParadiseMotion.fast : Duration.zero,
+                  opacity: _selectedKind == null || _selectedKind == entry.key
+                      ? 1
+                      : 0.45,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: ParadiseSpacing.xs,
+                      vertical: ParadiseSpacing.sm,
+                    ),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 10,
+                          height: 10,
+                          decoration: BoxDecoration(
+                            color: colors[entry.key] ?? palette.textTertiary,
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                        const SizedBox(width: ParadiseSpacing.sm),
+                        Expanded(
+                          child: Text(
+                            _kindLabels[entry.key] ?? entry.key,
+                            style: ParadiseTypography.label(palette).copyWith(
+                              fontWeight: FontWeight.w700,
+                              color: palette.textHeading,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        Text(
+                          formatToman(entry.value),
+                          style: ParadiseTypography.label(palette).copyWith(
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        const SizedBox(width: ParadiseSpacing.xs),
+                        Text(
+                          'تومان',
+                          style: ParadiseTypography.caption(palette),
+                        ),
+                        const SizedBox(width: ParadiseSpacing.md),
+                        SizedBox(
+                          width: 52,
+                          child: Text(
+                            widget.totalRial > 0
+                                ? _formatSharePercent(
+                                    entry.value / widget.totalRial,
+                                  )
+                                : '—',
+                            textAlign: TextAlign.end,
+                            style: ParadiseTypography.label(palette).copyWith(
+                              fontWeight: FontWeight.w800,
+                              color: palette.primary,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
     );
   }
 }

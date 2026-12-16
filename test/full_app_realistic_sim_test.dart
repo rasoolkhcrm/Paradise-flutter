@@ -993,11 +993,11 @@ void main() {
         expect(find.text(name), findsOneWidget);
       }
       // Quantity + unit caption of the gold row reads exactly
-      // ('طلا • ۱۲۰.۵ گرم' — toFaDigits maps the decimal digits
-      // too), and the garden carries its property kind
-      // ('سایر • باغ • ۲.۰ هکتار').
-      expect(find.textContaining('طلا • ۱۲۰.۵'), findsOneWidget);
-      expect(find.textContaining('سایر • باغ • ۲.۰'), findsOneWidget);
+      // ('طلا • ۱۲۰٫۵ گرم' — R-368 quantity formatting: Persian
+      // decimal separator, no trailing .0), and the garden
+      // carries its property kind ('سایر • باغ • ۲ هکتار').
+      expect(find.textContaining('طلا • ۱۲۰٫۵'), findsOneWidget);
+      expect(find.textContaining('سایر • باغ • ۲ هکتار'), findsOneWidget);
     });
   });
 }
