@@ -36,7 +36,7 @@ dependencies:
   # User data location (R-027): resolves the per-user data directory
   # outside the app folder, so a Windows Portable update never wipes
   # local data — see lib/storage/paradise_paths.dart.
-  path_provider: ^2.1.0
+  path_provider: ^2.1.7
   connectivity_plus: ^7.3.2
   image_picker: ^1.2.4
   # Gentle photo compression before upload (R-347): pure-Dart
