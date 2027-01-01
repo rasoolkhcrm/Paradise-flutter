@@ -32,7 +32,7 @@ dependencies:
   # and anon key come from --dart-define-from-file=.env.json
   # (local dev) or --dart-define (CI/release), never from committed
   # code — see lib/supabase/supabase_service.dart.
-  supabase_flutter: ^2.0.0
+  supabase_flutter: ^2.18.6
   # User data location (R-027): resolves the per-user data directory
   # outside the app folder, so a Windows Portable update never wipes
   # local data — see lib/storage/paradise_paths.dart.
